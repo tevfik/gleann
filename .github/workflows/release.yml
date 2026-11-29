@@ -13,6 +13,13 @@ on:
 permissions:
   contents: read
 
+# Oldest glibc a Linux release asset may require (Ubuntu 22.04 = 2.35, Debian 12
+# = 2.36). Linux build jobs run on ubuntu-22.04 runners, and
+# scripts/check-glibc-floor.sh fails the job if any binary or bundled .so
+# references a newer GLIBC_ version, so the image cannot drift unnoticed.
+env:
+  GLIBC_FLOOR: "2.35"
+
 jobs:
   test:
     name: Test before release
@@ -134,11 +141,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             goos: linux
             goarch: amd64
             suffix: linux-amd64
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             goos: linux
             goarch: arm64
             suffix: linux-arm64
@@ -195,6 +202,13 @@ jobs:
           mkdir -p build
           go build -tags "eif" -ldflags "-s -w -X main.version=${VERSION}" -o build/gleann-eif ./cmd/gleann
 
+      - name: Check glibc floor and smoke test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" build/gleann-eif
+          HOME="$RUNNER_TEMP/smoke-home" build/gleann-eif version
+
       - name: Rename and compress binary
         shell: bash
         run: |
@@ -220,11 +234,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             goos: linux
             goarch: amd64
             suffix: linux-amd64
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             goos: linux
             goarch: arm64
             suffix: linux-arm64
@@ -373,7 +387,20 @@ jobs:
             export CGO_CFLAGS="-fno-tree-vectorize -fmath-errno"
             export CGO_CXXFLAGS="-fno-tree-vectorize -fmath-errno"
           fi
+          if [ "$RUNNER_OS" == "Linux" ]; then
+            # task full checks the staged binary and every bundled .so against this floor.
+            export GLEANN_GLIBC_FLOOR="$GLIBC_FLOOR"
+          fi
           task full FAISS_LIB_DIR=/usr/local/lib FAISS_INC_DIR=/usr/local/include
+
+      - name: Smoke test gleann-full
+        # The launcher unpacks FAISS and the other bundled libraries on first
+        # run, so this proves the bundle loads on the build runner (the glibc
+        # floor of the bundle itself was checked inside `task full`).
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          HOME="$RUNNER_TEMP/smoke-home" build/gleann-full version
 
       - name: Rename and compress binary
         shell: bash
@@ -407,11 +434,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             suffix: linux-amd64
             lib: libkuzu.so
             rpath: "$ORIGIN"
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             suffix: linux-arm64
             lib: libkuzu.so
             rpath: "$ORIGIN"
@@ -478,6 +505,11 @@ jobs:
             echo "::error::kuzu-memory-export did not start with the bundled ${{ matrix.lib }} (exit ${status})"
             exit 1
           fi
+
+      - name: Check glibc floor
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/check-glibc-floor.sh "$GLIBC_FLOOR" tools/kuzu-memory-export/build
 
       - name: Compress binary and library
         shell: bash

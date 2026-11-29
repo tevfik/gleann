@@ -169,6 +169,12 @@ tasks:
             fi
           done
         fi
+      - |
+        # Release guard: with GLEANN_GLIBC_FLOOR set (Linux release builds), fail
+        # when the staged binary or any bundled library needs a newer glibc.
+        if [ -n "${GLEANN_GLIBC_FLOOR:-}" ]; then
+          scripts/check-glibc-floor.sh "$GLEANN_GLIBC_FLOOR" {{.BUILD_DIR}}/stage
+        fi
       - tar czf cmd/gleann-full-launcher/payload.tar.gz -C {{.BUILD_DIR}}/stage .
       - CGO_ENABLED=0 go build -ldflags "{{.LDFLAGS}}" -o {{.BINARY_FULL}} ./cmd/gleann-full-launcher
       - tar -czf cmd/gleann-full-launcher/payload.tar.gz -T /dev/null 2>/dev/null || tar -czf cmd/gleann-full-launcher/payload.tar.gz --files-from /dev/null 2>/dev/null || true
