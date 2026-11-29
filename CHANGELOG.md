@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **arm64 builds on GCC 11.** bitllm.c (submodule) builds its dotprod/i8mm kernels in separate translation units and selects them at run time, so the eif/full Linux arm64 builds work on ubuntu-22.04, and CPUs without dotprod no longer run SDOT in the BERT path.
 - Linux release binaries (including gleann-full's bundled FAISS) run on glibc 2.35+ again (Ubuntu 22.04/24.04); the v1.22.0 full asset required glibc 2.43. The Linux release jobs now build on `ubuntu-22.04` runners (`ubuntu-22.04-arm` for arm64) and fail when a binary or bundled library references a newer glibc than the 2.35 floor.
 
 ## [v1.22.0] — 2026-11-26
