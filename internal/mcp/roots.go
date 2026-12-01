@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -22,6 +23,17 @@ func (s *Server) registerRootsHandler() {
 }
 
 func (s *Server) handleRootsListChanged(ctx context.Context, notification mcp.JSONRPCNotification) {
+	// The handler runs on the loop that reads the client's messages. Asking
+	// for the roots and waiting here blocks that loop: the client's answer is
+	// never read, and neither is anything after it. Antigravity sends
+	// roots/list_changed before initialize, so gleann never answered its
+	// initialize and every agy run waited for it until it was killed.
+	go s.updateRoots(context.WithoutCancel(ctx))
+}
+
+func (s *Server) updateRoots(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	req := mcp.ListRootsRequest{}
 	res, err := s.mcpServer.RequestRoots(ctx, req)
 	if err != nil {

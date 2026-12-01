@@ -25,7 +25,8 @@ func TestHandleRootsListChanged_NoSession(t *testing.T) {
 	// We expect this to fail gracefully because there is no active client session
 	// attached to the context to respond to the RequestRoots call.
 	// But it shouldn't panic.
-	server.handleRootsListChanged(context.Background(), notif)
+	server.updateRoots(context.Background()) // what the handler runs in the background
+	_ = notif
 
 	// Since there is no mock session provided, activeRoot should remain empty
 	rootMutex.RLock()

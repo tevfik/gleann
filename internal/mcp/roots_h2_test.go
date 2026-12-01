@@ -57,7 +57,7 @@ func TestH2RootsListChanged_SwitchesIndexDirAndDropsSearchers(t *testing.T) {
 		ch:    make(chan mcpsdk.JSONRPCNotification, 1),
 	}
 	ctx := srv.mcpServer.WithContext(context.Background(), sess)
-	srv.handleRootsListChanged(ctx, mcpsdk.JSONRPCNotification{})
+	srv.updateRoots(ctx) // the work the handler starts in the background
 
 	rootMutex.RLock()
 	got := activeRoot
@@ -86,7 +86,7 @@ func TestH2RootsListChanged_NoRootsOrErrorKeepsConfig(t *testing.T) {
 		srv := NewServer(Config{IndexDir: t.TempDir(), EmbeddingProvider: "custom"})
 		before := srv.config.IndexDir
 		sess.ch = make(chan mcpsdk.JSONRPCNotification, 1)
-		srv.handleRootsListChanged(srv.mcpServer.WithContext(context.Background(), sess), mcpsdk.JSONRPCNotification{})
+		srv.updateRoots(srv.mcpServer.WithContext(context.Background(), sess))
 		if srv.config.IndexDir != before {
 			t.Errorf("IndexDir changed to %q", srv.config.IndexDir)
 		}
