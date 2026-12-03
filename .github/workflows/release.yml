@@ -1,11 +1,26 @@
 name: CI/CD
 
+# Where this runs: lane/** pushes, tags v*, pull requests, workflow_dispatch and
+# a weekly schedule (run by GitHub on main). Not on a push to main: main is
+# fast-forwarded to a SHA whose lane run already built every variant, and the
+# macOS jobs here are the most expensive in the repository. Publishing stays
+# tag-only (publish-release, verify-go-install).
+#
+# macOS jobs: a runner that cannot be acquired ("The job was not acquired by
+# Runner of type hosted even after multiple attempts", macOS arm64 capacity)
+# cannot be retried from YAML; re-run the failed job. Each macOS job has an
+# explicit timeout-minutes (counted from job start, not queue time) so a stuck
+# job fails visibly.
 on:
   push:
-    branches: [ "main", "lane/**" ]
+    branches: [ "lane/**" ]
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
+  schedule:
+    # Weekly build of every variant on main (Monday 05:23 UTC, off-peak).
+    - cron: "23 5 * * 1"
 
 # Least privilege: the build jobs only read the repository and upload
 # artifacts. `contents: write` is granted per job where a release is created
@@ -137,6 +152,8 @@ jobs:
     name: Build EIF Runtime (${{ matrix.suffix }})
     needs: test
     runs-on: ${{ matrix.os }}
+    # macOS: explicit cap, 30 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 360 }}
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +247,8 @@ jobs:
     name: Build Full (FAISS + Native) (${{ matrix.suffix }})
     needs: test
     runs-on: ${{ matrix.os }}
+    # macOS: explicit cap, 60 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || 360 }}
     strategy:
       fail-fast: false
       matrix:
@@ -430,6 +449,8 @@ jobs:
     name: Build kuzu-memory-export (${{ matrix.suffix }})
     needs: test
     runs-on: ${{ matrix.os }}
+    # macOS: explicit cap, 25 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 360 }}
     strategy:
       fail-fast: false
       matrix:
