@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -166,5 +167,77 @@ func TestInjectContextUserKeepsHistory(t *testing.T) {
 	}
 	if out = injectContextUser([]map[string]any{{"role": "system", "content": "S"}}, "CTX"); out[0]["content"] != "S\n\nCTX" {
 		t.Fatalf("no user message: %v", out)
+	}
+}
+
+// Extra upstream response headers reach the client only when proxy_response_headers lists them, whatever their
+// case; the environment variable replaces the key; refused names are skipped with a warning.
+func TestPassthroughRelaysListedResponseHeaders(t *testing.T) {
+	up := &idUpstream{chatReply: func(w http.ResponseWriter) {
+		w.Header().Set("X-Upstream-Budget", "123")
+		w.Header().Set("X-Upstream-Other", "9")
+		w.Header().Set("Set-Cookie", "session=1")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = io.WriteString(w, "{}")
+	}}
+	run := func(t *testing.T, env string, cfg []string) http.Header {
+		t.Helper()
+		t.Setenv("GLEANN_PROXY_RESPONSE_HEADERS", env)
+		s := newIDServer(t, up)
+		s.config.ProxyResponseHeaders = cfg
+		w := httptest.NewRecorder()
+		s.handleChatCompletions(w, chatReq(context.Background(), ""))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d", w.Code)
+		}
+		return w.Header()
+	}
+	if h := run(t, "", nil); h.Get("X-Upstream-Budget") != "" || h.Get("X-Upstream-Other") != "" {
+		t.Errorf("unlisted headers leaked: %v", h)
+	}
+	h := run(t, "", []string{"x-upstream-BUDGET"})
+	if h.Get("X-Upstream-Budget") != "123" || h.Get("X-Upstream-Other") != "" {
+		t.Errorf("listed header: %v", h)
+	}
+	// Refused names stay out even when listed.
+	h = run(t, "", []string{"Set-Cookie", "Access-Control-Allow-Origin", "X-Upstream-Budget"})
+	if h.Get("Set-Cookie") != "" || h.Get("Access-Control-Allow-Origin") != "" || h.Get("X-Upstream-Budget") != "123" {
+		t.Errorf("refused headers: %v", h)
+	}
+	// The environment replaces the key.
+	h = run(t, "X-Upstream-Other", []string{"X-Upstream-Budget"})
+	if h.Get("X-Upstream-Other") != "9" || h.Get("X-Upstream-Budget") != "" {
+		t.Errorf("env override: %v", h)
+	}
+}
+
+func TestProxyHeaderWarningsNameRefusedEntries(t *testing.T) {
+	t.Setenv("GLEANN_PROXY_RESPONSE_HEADERS", "")
+	s := newProxyTestServer(t)
+	s.config.ProxyResponseHeaders = []string{"X-Upstream-Budget", "Connection", "Set-Cookie"}
+	got := strings.Join(s.proxyHeaderWarnings(), "\n")
+	if !strings.Contains(got, `"Connection"`) || !strings.Contains(got, `"Set-Cookie"`) || strings.Contains(got, "Budget") {
+		t.Fatalf("warnings:\n%s", got)
+	}
+	s.config.ProxyResponseHeaders = []string{"X-Upstream-Budget"}
+	if w := s.proxyHeaderWarnings(); len(w) != 0 {
+		t.Fatalf("warnings for a valid list: %v", w)
+	}
+}
+
+// A header the upstream sends several times reaches the client with every value.
+func TestPassthroughRelaysEveryValueOfAListedHeader(t *testing.T) {
+	t.Setenv("GLEANN_PROXY_RESPONSE_HEADERS", "")
+	up := &idUpstream{chatReply: func(w http.ResponseWriter) {
+		w.Header().Add("X-Two", "a")
+		w.Header().Add("X-Two", "b")
+		_, _ = io.WriteString(w, "{}")
+	}}
+	s := newIDServer(t, up)
+	s.config.ProxyResponseHeaders = []string{"X-Two"}
+	w := httptest.NewRecorder()
+	s.handleChatCompletions(w, chatReq(context.Background(), ""))
+	if got := w.Header().Values("X-Two"); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("X-Two = %v", got)
 	}
 }

@@ -188,7 +188,7 @@ Use gleann indexes as if they were OpenAI models. Compatible with any tool that 
 |--------|------|-------------|
 | GET | `/v1/models` | List indexes as OpenAI-compatible model objects |
 | POST | `/v1/chat/completions` | Chat completions with automatic RAG injection |
-| POST | `/stop` | Forwarded to the LLM server in pass-through mode (below); `404` otherwise |
+| POST | `/stop` | Pass-through mode only (below): stops one request by id, or is forwarded to the LLM server; `404` otherwise. Same token scope as `/v1/chat/completions` |
 
 **Model naming**: `"gleann/<index-name>"` for RAG-augmented answers, `"gleann/"` for pure LLM pass-through.
 
@@ -205,13 +205,19 @@ goes to the configured OpenAI-compatible server unchanged (every field, e.g. `ch
 comes back byte for byte with its status code, so clients keep whatever their LLM server streams (reasoning,
 timing metrics, errors). The only change is the retrieved context, which is appended to the first system message
 (or added as one), and the model name, which becomes `llm_model` when it named indexes. The passages follow an intro
-sentence that is configurable (`proxy_context_intro` / `GLEANN_PROXY_CONTEXT_INTRO`, English by default) and always
-ends with the instruction to answer in the language of the user's question. Indexes can also be given
+sentence that is configurable (`proxy_context_intro` / `GLEANN_PROXY_CONTEXT_INTRO`). Unset, it follows the language
+of the question: a Turkish question gets a Turkish text (sentence, the rule "Kullanıcının sorusunun dilinde (Türkçe)
+yanıt ver." and a `Bağlam:` label), an English one the English sentence and the rule "Answer in English, the language
+of the user's question.", anything else the English sentence and "Answer in the language of the user's question."
+The language is read from the user's last message only, without `<document ...>...</document>` blocks and
+`[bracketed]` lines (a system message, earlier turns and attachments are ignored). Turkish means any of ğ ş ı İ,
+several of ç ö ü, or a common Turkish word; English means Latin letters only and at least two common English words
+(German, French and other ASCII text stay generic; a German question with two umlauts counts as Turkish). A configured
+intro always wins; it gets the English rule for an English question and the neutral rule otherwise. Indexes can also be given
 in an `X-Gleann-Index` header (`docs,code`, `@tag`). The reply carries `X-Gleann-Sources`, the passages' sources in
 order as a percent-encoded JSON list of `{index, source, score}`. With several indexes, one that cannot be loaded
 or searched (for example an index in the old store format) is left out and logged, and the reply lists it in
-`X-Gleann-Skipped-Indexes`, a percent-encoded JSON list of `{index, reason}`. `POST /stop` is forwarded to the LLM
-server in this mode. Optional headers in this mode:
+`X-Gleann-Skipped-Indexes`, a percent-encoded JSON list of `{index, reason}`. Optional headers in this mode:
 
 | Header | Effect |
 |---|---|
@@ -219,9 +225,40 @@ server in this mode. Optional headers in this mode:
 | `X-Gleann-Max-Context-Chars: N` | Keep the best passages up to N characters (at least one passage). |
 | `X-Gleann-Hybrid-Alpha: A` | Vector/lexical weight for this request (0 to 1, `0` = lexical only); see the custom headers above. |
 | `X-Gleann-Cover: true` | Several indexes: an index whose best passage is close to the overall best keeps that passage in the context, replacing the lowest-ranked extra passage of another index. The context keeps its top-k and `X-Gleann-Max-Context-Chars` size, no index loses its only passage, and the order of the others stays. "Close" means a vector distance at most the overall best plus a margin, or a BM25 score at least a share of the overall best and above a floor (vector test only when the search weighs vectors, lexical only when it weighs BM25). Config `proxy_cover` turns it on by default; `false` turns it off for a request. |
+| `X-Request-Id: ID` | Names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters; anything else is `400`). It goes to the LLM server, whose `X-Request-Id` response header comes back to the client. A second request with an id that is still in flight answers `409` and the first is unaffected. |
+| `X-Conversation-Id: ID` | Forwarded to the LLM server unchanged. |
 | `X-Gleann-Cover-Margin: M`, `-Share: S`, `-Floor: F` | Thresholds of "close" for this request: vector distance margin (default 0.1), BM25 share 0 to 1 (default 0.6) and BM25 floor (default 1.0). Defaults are starting points, not calibrated to a model: distance and BM25 scales depend on your embedding model and corpus. Config: `proxy_cover_margin`, `proxy_cover_share`, `proxy_cover_floor`. Invalid values are ignored. |
 | `X-Gleann-Rerank: true` or a model | Rerank this request with the configured reranker, or with the named model. |
 | `X-Gleann-Rerank-Pool: N` | Candidates sent to the reranker. |
+
+**Stopping a request.** `POST /stop?id=<id>` (or `POST /stop` with the `X-Request-Id` header) stops the in-flight
+pass-through request with that id:
+- still searching or building its context in the proxy: that work is cancelled, nothing goes to the LLM server, and the
+  answer is `200 {"stopped":"<id>"}`. The original chat request ends with a complete JSON error and status `499`
+  (no partial reply);
+- already sent to the LLM server: the proxy calls `POST <base>/stop?id=<id>` (a `404` is retried a few times over about
+  two seconds, since the server may not have admitted the request yet). An unreachable server answers `502`; a `404`
+  for an id the proxy still tracks answers `200 {"stopped":"<id>"}`; any other answer is copied (status and body, as
+  `application/json`). Whatever the server answered, the proxy's own request for that id then ends too: the call to
+  the LLM server is cancelled and the client's chat request ends with `499` and a complete JSON error when no
+  reply byte was written yet, or simply ends when the answer is already streaming (a streamed reply can end
+  mid-event);
+- unknown to the proxy: the LLM server's answer (a `404` and its body when it does not know the id either) is copied.
+
+A client that closes its connection while its request runs on the LLM server also gets that server's
+`POST /stop?id=<id>` (best effort, in the background), unless a stop was already sent for it (a `404` there is retried briefly too). A malformed id is `400`.
+`POST /stop` without an id is forwarded to the LLM server's `/stop` unchanged (raw query and body) and its reply
+returned. The route needs the same token scope as `/v1/chat/completions` (it needed admin before), and `X-Gleann-Target`, `GLEANN_TAGS` and
+the request's indexes are checked as there. Request ids are chosen by clients and are not secrets: any client with
+the query scope that knows an id can stop that request, and a bare `POST /stop` stops whatever the LLM server runs.
+
+**Response headers.** The reply carries the LLM server's `Content-Type`, `Cache-Control` and `X-Request-Id`. Further
+upstream headers are copied when the config key `proxy_response_headers` (or `GLEANN_PROXY_RESPONSE_HEADERS`,
+comma-separated, which overrides the key) lists them; names are case-insensitive. Hop-by-hop headers (`Connection`,
+`Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-*`, `TE`, `Trailer`), `Set-Cookie`, `Content-Length`,
+`Access-Control-*`, `X-Gleann-*` and `WWW-Authenticate` are refused: skipped with a warning at start-up, and a settings save naming
+one is rejected. The setting can be changed with `PUT /api/settings` (and the web UI) like `proxy_mode`; it is not one of the keys the HTTP API protects. A header the LLM server sends several times is relayed with every value. Streamed chunks are copied byte for byte, so fields gleann does not know (for example a status-only
+chunk with `"choices": []`) reach the client unchanged.
 
 With several indexes, the passages are ranked together and the best top-k are kept, whichever index they come
 from.

@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -193,21 +194,16 @@ func EnsureConfig(ollamaHost string, quiet bool) (bool, error) {
 		// later; nothing is downloaded here.
 		cfg["setup_notice"] = NoOllamaNotice(det.OllamaHost)
 	}
-	// Merge: keys the user already has win over detected defaults.
-	for k, v := range existing {
-		cfg[k] = v
+	// Keys the user already has win over detected defaults: only the missing ones are added (through cfgfile, which
+	// leaves every other key as it is), and the file is marked completed. A .bak keeps any previous file.
+	for k := range existing {
+		delete(cfg, k)
 	}
 	cfg["completed"] = true
-
-	// Write atomically (tmp + rename), keeping a .bak of any previous file.
-	if err := os.MkdirAll(home+"/.gleann", 0o755); err != nil {
-		return false, err
-	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
 	if prev, perr := fsretry.ReadFile(cfgPath); perr == nil {
 		_ = os.WriteFile(cfgPath+".bak", prev, 0o600)
 	}
-	if err := writeConfigAtomic(home, cfgPath, data); err != nil {
+	if err := cfgfile.Edit(cfgPath, cfg, nil); err != nil {
 		return false, err
 	}
 
@@ -215,29 +211,6 @@ func EnsureConfig(ollamaHost string, quiet bool) (bool, error) {
 		fmt.Println("   ✓ Config saved to ~/.gleann/config.json")
 	}
 	return true, nil
-}
-
-// writeConfigAtomic writes data to cfgPath via a private temp file and a
-// rename, so a crash never leaves a half-written config.
-func writeConfigAtomic(home, cfgPath string, data []byte) error {
-	tmp, err := os.CreateTemp(home+"/.gleann", ".config-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	// The config holds API keys: keep it private.
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return fsretry.Rename(tmp.Name(), cfgPath)
 }
 
 // clearStaleNotice removes the first-run "setup_notice" from an existing
@@ -251,12 +224,7 @@ func clearStaleNotice(home, cfgPath string, existing map[string]any, ollamaHost 
 	if !DetectOllama(ollamaHost).OllamaFound && !localEmbeddingModelPresent(existing) {
 		return
 	}
-	delete(existing, "setup_notice")
-	data, err := json.MarshalIndent(existing, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = writeConfigAtomic(home, cfgPath, data)
+	_ = cfgfile.Edit(cfgPath, nil, []string{"setup_notice"})
 }
 
 // localEmbeddingModelPresent reports whether the config selects a local
@@ -539,11 +507,8 @@ func ApplyDetectedConfig(dc DetectedConfig) error {
 	if dc.DocEmbeddingModel != "" {
 		cfg["doc_embedding_model"] = dc.DocEmbeddingModel
 	}
-	if err := os.MkdirAll(home+"/.gleann", 0o755); err != nil {
-		return err
-	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	// The config file may later hold API keys (written by the server, TUI
-	// or CLI); keep it private to the user.
-	return os.WriteFile(home+"/.gleann/config.json", data, 0o600)
+	// Only these keys are set; every other key of an existing config.json (auth, allowed_roots, proxy_*, keys of
+	// other versions) stays, and the file is written privately and atomically.
+	// The optional keys this writer owns are removed when it has no value for them.
+	return cfgfile.Edit(home+"/.gleann/config.json", cfg, []string{"ollama_api_key", "code_embedding_model", "doc_embedding_model"})
 }

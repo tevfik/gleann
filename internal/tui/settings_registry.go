@@ -31,7 +31,8 @@ func Settings() *settings.Registry[OnboardResult] {
 		Save: func(c *OnboardResult) error {
 			c.CORSOrigins = splitOrigins(c.corsText)
 			c.AllowedRoots = splitRoots(c.rootsText)
-			return saveExact(configPath(), *c)
+			c.ProxyResponseHeaders = gleann.SplitProxyResponseHeaders(c.proxyHeadersText)
+			return saveExact(configPath(), *c, nil, false)
 		},
 		BeforeSave: func(c *OnboardResult) { c.Completed = true },
 		Validate:   validateSettings,
@@ -245,10 +246,27 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Options: settings.Opts("", "Default (gleann chat client)", "passthrough", "Pass-through"),
 			Bind:    func(c *OnboardResult) any { return &c.ProxyMode }},
 		{Key: "proxy_context_intro", Label: "Pass-through context intro", Type: settings.Text, Group: groupServices,
-			Help: "The sentence that opens the retrieved context in pass-through mode. Empty = gleann's English default. " +
+			Help: "The sentence that opens the retrieved context in pass-through mode. Empty = gleann's default, which " +
+				"follows the language of the question (Turkish, English, else a generic English sentence). " +
 				"gleann always adds an instruction to answer in the language of the question. GLEANN_PROXY_CONTEXT_INTRO overrides it.",
 			Placeholder: func(*OnboardResult) string { return "gleann default" },
 			Bind:        func(c *OnboardResult) any { return &c.ProxyContextIntro }},
+		{Key: "proxy_response_headers", Label: "Pass-through response headers", Type: settings.Text, Group: groupServices,
+			Help: "Comma-separated upstream response headers that pass-through mode copies to the client, besides " +
+				"Content-Type, Cache-Control and X-Request-Id (names are case-insensitive). Connection and other hop-by-hop " +
+				"headers, Set-Cookie, Content-Length, Access-Control-* and WWW-Authenticate are refused. " +
+				"GLEANN_PROXY_RESPONSE_HEADERS overrides it.",
+			Placeholder: func(*OnboardResult) string { return "none" },
+			Bind:        func(c *OnboardResult) any { return &c.proxyHeadersText },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				names := gleann.SplitProxyResponseHeaders(fmt.Sprint(v))
+				for _, n := range names {
+					if err := gleann.CheckProxyResponseHeader(n); err != nil {
+						return nil, err
+					}
+				}
+				return strings.Join(names, ", "), nil
+			}},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",
@@ -317,6 +335,7 @@ func loadSettings() (*OnboardResult, error) {
 	}
 	r.corsText = strings.Join(r.CORSOrigins, ", ")
 	r.rootsText = strings.Join(r.AllowedRoots, ", ")
+	r.proxyHeadersText = strings.Join(r.ProxyResponseHeaders, ", ")
 	return &r, nil
 }
 

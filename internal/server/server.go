@@ -29,6 +29,7 @@ import (
 	"github.com/tevfik/gleann/internal/auth"
 
 	"github.com/tevfik/gleann/internal/background"
+	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/indexing"
@@ -97,6 +98,15 @@ type Server struct {
 
 	autoIndexer *background.AutoIndexer
 	aiMu        sync.Mutex // guards autoIndexer
+
+	// Pass-through requests in flight by X-Request-Id (see proxy_requests.go), and the seams tests use: how often
+	// and how a stop the upstream does not know yet is retried (zero values: the defaults), and a call made before
+	// the proxy searches for a request.
+	inflight                  inflightRequests
+	stopRetryAttempts         int
+	stopRetryWait             func(context.Context) bool
+	beforePassthroughRetrieve func(context.Context)
+	runStopLater              func(func()) // nil: run in a goroutine
 
 	bus      *eventbus.Bus // In-process pub/sub for lifecycle events
 	stopCh   chan struct{} // closed on Stop() to signal background goroutines
@@ -337,7 +347,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	// OpenAI-compatible proxy endpoints.
 	mux.HandleFunc("GET /v1/models", s.handleListModels)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
-	mux.HandleFunc("POST /stop", s.handleProxyStop) // proxy_mode passthrough: forwarded to the LLM server
+	mux.HandleFunc("POST /stop", s.handleProxyStop) // proxy_mode passthrough: stops one request by id, or is forwarded to the LLM server
 
 	// OpenAPI / Swagger documentation.
 	mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPISpec)
@@ -486,6 +496,9 @@ func (s *Server) Start() error {
 	srv := s.server
 	s.startMu.Unlock()
 
+	for _, w := range s.proxyHeaderWarnings() {
+		log.Printf("WARNING: %s", w)
+	}
 	log.Printf("gleann server starting on %s", s.addr)
 	// A Stop that ran during set-up has already shut srv down: ListenAndServe
 	// then returns http.ErrServerClosed at once.
@@ -2375,7 +2388,7 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	// restart would load. Start-up-only overrides (embedded llama-server URL,
 	// provider fallback) are not written unless the user changed them.
 	toSave, changedOverrides := s.withoutRuntimeOverrides(newConfig, prev)
-	if err := saveServerConfig(toSave); err != nil {
+	if err := saveServerConfig(prev, toSave); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save config: "+err.Error())
 		return
 	}
@@ -2432,115 +2445,59 @@ func serverConfigPath() (string, error) {
 	return filepath.Join(home, ".gleann", "config.json"), nil
 }
 
-// saveServerConfig merges cfg into ~/.gleann/config.json, preserving keys
-// gleann.Config does not know about (e.g. roles, TUI-only settings) and
-// setting the "completed" marker so auto-setup (EnsureConfig) won't
-// overwrite user-saved settings on restart. The file contains API keys, so
-// it is written atomically with mode 0600.
-func saveServerConfig(cfg gleann.Config) error {
+// serverConfigMap is cfg as the keys config.json holds: gleann.Config's own keys plus the flat reranker keys every
+// command reads (rerank_enabled / rerank_model / rerank_provider, see cmd/gleann applySavedReranker), so a save from
+// here reaches the CLI, the MCP server and the TUI as well.
+func serverConfigMap(cfg gleann.Config) (map[string]any, error) {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("marshal config: %w", err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("re-decode config: %w", err)
+	}
+	m["rerank_enabled"] = cfg.SearchConfig.UseReranker
+	if v := cfg.SearchConfig.RerankerConfig.Model; v != "" {
+		m["rerank_model"] = v
+	}
+	if v := cfg.SearchConfig.RerankerConfig.Provider; v != "" {
+		m["rerank_provider"] = string(v)
+	}
+	return m, nil
+}
+
+// saveServerConfig writes the difference between prev (the config that was running) and cfg to
+// ~/.gleann/config.json through internal/cfgfile, the one writer of that file: a key whose value did not change
+// keeps its value on disk (a setting edited elsewhere since start-up is not overwritten with the running one, and
+// keys gleann.Config does not know are kept), a key that became empty is removed, and "completed" is set so
+// auto-setup (EnsureConfig) won't overwrite user-saved settings on restart.
+func saveServerConfig(prev, cfg gleann.Config) error {
 	cfgPath, err := serverConfigPath()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
-
-	// Read existing config as raw map to preserve unknown fields.
-	existing := make(map[string]any)
-	if data, err := fsretry.ReadFile(cfgPath); err == nil {
-		if len(strings.TrimSpace(string(data))) > 0 {
-			if err := json.Unmarshal(data, &existing); err != nil {
-				return fmt.Errorf("existing %s is not valid JSON (fix or remove it): %w", cfgPath, err)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", cfgPath, err)
-	}
-
-	// Marshal the new config into a map and merge.
-	raw, err := json.Marshal(cfg)
+	next, err := serverConfigMap(cfg)
 	if err != nil {
-		return fmt.Errorf("marshal config: %w", err)
+		return err
 	}
-	incoming := make(map[string]any)
-	if err := json.Unmarshal(raw, &incoming); err != nil {
-		return fmt.Errorf("re-decode config: %w", err)
+	before, err := serverConfigMap(prev)
+	if err != nil {
+		return err
 	}
-	// The reranker is persisted in the flat keys every command reads
-	// (rerank_enabled / rerank_model / rerank_provider, see
-	// cmd/gleann applySavedReranker), so a save from here reaches the CLI,
-	// the MCP server and the TUI as well.
-	incoming["rerank_enabled"] = cfg.SearchConfig.UseReranker
-	delete(existing, "rerank_model")
-	delete(existing, "rerank_provider")
-	if m := cfg.SearchConfig.RerankerConfig.Model; m != "" {
-		incoming["rerank_model"] = m
-	}
-	if p := cfg.SearchConfig.RerankerConfig.Provider; p != "" {
-		incoming["rerank_provider"] = string(p)
-	}
-	// Keys owned by gleann.Config that were omitted (omitempty, i.e. now
-	// empty) must be removed, otherwise clearing a value such as an API
-	// key would silently keep the old one on disk.
-	for _, k := range configJSONKeys() {
-		if _, ok := incoming[k]; !ok {
-			delete(existing, k)
+	set := map[string]any{"completed": true}
+	for k, v := range next {
+		if ov, ok := before[k]; !ok || !reflect.DeepEqual(ov, v) {
+			set[k] = v
 		}
 	}
-	for k, v := range incoming {
-		existing[k] = v
-	}
-	existing["completed"] = true
-
-	b, err := json.MarshalIndent(existing, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal config file: %w", err)
-	}
-	return writeFileAtomic(cfgPath, b, 0o600)
-}
-
-// writeFileAtomic writes data to a temp file in the target directory with
-// the given mode and renames it over path, so readers never observe a
-// partially written file and the final mode is perm even if path existed
-// with looser permissions.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after a successful rename
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := fsretry.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-	return nil
-}
-
-// configJSONKeys returns the top-level JSON keys of gleann.Config.
-func configJSONKeys() []string {
-	t := reflect.TypeOf(gleann.Config{})
-	keys := make([]string, 0, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
-		tag := t.Field(i).Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
-		if name == "" || name == "-" {
-			continue
+	var remove []string
+	for k := range before {
+		if _, ok := next[k]; !ok {
+			remove = append(remove, k)
 		}
-		keys = append(keys, name)
 	}
-	return keys
+	return cfgfile.Edit(cfgPath, set, remove)
 }
 
 func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {

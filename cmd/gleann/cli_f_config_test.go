@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -179,7 +180,7 @@ func TestFApplySavedConfigCopiesSettings(t *testing.T) {
 		"expand": true, "expand_model": "small",
 		"auth": "token", "cors_origins": ["https://a.example"], "allowed_roots": ["/srv"],
 		"rate_limit": 5, "rate_burst": 9,
-		"proxy_mode": "inject", "proxy_context_intro": "Context:", "proxy_cover": true,
+		"proxy_mode": "inject", "proxy_context_intro": "Context:", "proxy_cover": true, "proxy_response_headers": ["X-Upstream-Budget"],
 		"proxy_cover_margin": 0.25, "proxy_cover_share": 0.5, "proxy_cover_floor": 0.1
 	}`)
 	cfg := gleann.DefaultConfig()
@@ -216,6 +217,7 @@ func TestFApplySavedConfigCopiesSettings(t *testing.T) {
 		{"burst", cfg.RateBurst, 9},
 		{"proxy mode", cfg.ProxyMode, "inject"},
 		{"proxy intro", cfg.ProxyContextIntro, "Context:"},
+		{"proxy response headers", strings.Join(cfg.ProxyResponseHeaders, ","), "X-Upstream-Budget"},
 		{"proxy cover", cfg.ProxyCover, true},
 		{"cover margin", cfg.ProxyCoverMargin, float32(0.25)},
 		{"cover share", cfg.ProxyCoverShare, float32(0.5)},

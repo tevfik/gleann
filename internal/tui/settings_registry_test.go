@@ -236,3 +236,47 @@ func TestSettingsAllowedRootsRoundTrip(t *testing.T) {
 		t.Fatalf("allowed_roots not saved as a list: %v", raw)
 	}
 }
+
+func TestSettingsProxyResponseHeaders(t *testing.T) {
+	reg := Settings()
+	f, ok := reg.Field("proxy_response_headers")
+	if !ok {
+		t.Fatal("the registry (TUI and web UI) must list proxy_response_headers")
+	}
+	for _, key := range []string{"proxy_mode", "proxy_context_intro"} {
+		other, _ := reg.Field(key)
+		if other == nil || other.Group != f.Group {
+			t.Errorf("proxy_response_headers must sit in the group of %s", key)
+		}
+	}
+	home := settingsHome(t)
+	path := filepath.Join(home, ".gleann", "config.json")
+	if err := os.WriteFile(path, []byte(`{"proxy_response_headers":["X-Upstream-Budget"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.Display(c, "proxy_response_headers"); got != "X-Upstream-Budget" {
+		t.Fatalf("shows %q", got)
+	}
+	for _, bad := range []string{"Connection", "Set-Cookie", "content-length", "Access-Control-Allow-Origin", "www-authenticate", "X-Ok, Proxy-Foo", "bad name"} {
+		if err := reg.Set(c, "proxy_response_headers", bad); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	if _, errs := reg.Update(c, map[string]any{"proxy_response_headers": " x-a ,X-B,, "}); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if err := reg.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{}
+	data, _ := os.ReadFile(path)
+	_ = json.Unmarshal(data, &raw)
+	list, _ := raw["proxy_response_headers"].([]any)
+	if len(list) != 2 || list[0] != "x-a" || list[1] != "X-B" {
+		t.Fatalf("not saved as a list: %v", raw)
+	}
+}

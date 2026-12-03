@@ -55,6 +55,8 @@ func TestAuth_RequiredAndScopes(t *testing.T) {
 		{"admin can write config", "POST", "/api/config", bearer(admin), 200},
 		{"v1 needs token", "POST", "/v1/chat/completions", nil, 401},
 		{"v1 with query", "POST", "/v1/chat/completions", bearer(q), 200},
+		{"stop needs token", "POST", "/stop", nil, 401},
+		{"stop with query", "POST", "/stop", bearer(q), 200},
 		{"a2a needs token", "POST", "/a2a/v1/message:send", nil, 401},
 	}
 	for _, c := range cases {

@@ -74,8 +74,9 @@ These variables configure the REST API server (`gleann serve`).
 | `GLEANN_MAX_BODY_BYTES` | `16777216` | Maximum POST/PUT/PATCH body size in bytes (16 MiB default; `0` disables the cap) |
 | `GLEANN_WEBHOOK_ALLOW_PRIVATE` | _(unset)_ | Set to `1` to allow webhook URLs whose hostname resolves to loopback / link-local / private addresses (off by default to block SSRF) |
 
-| `GLEANN_PROXY_CONTEXT_INTRO` | config `proxy_context_intro` | Replaces the sentence that opens the retrieved context in pass-through proxy mode; gleann always appends the instruction to answer in the language of the user's question |
-| `GLEANN_PROXY_MODE` | config `proxy_mode` | `passthrough` forwards `/v1/chat/completions` and `POST /stop` to the LLM server unchanged (see the API reference); any other non-empty value turns it off, overriding the config |
+| `GLEANN_PROXY_CONTEXT_INTRO` | config `proxy_context_intro` | Replaces the sentence that opens the retrieved context in pass-through proxy mode; gleann always appends the instruction to answer in the language of the user's question (Turkish and English questions get their own text; see the API reference) |
+| `GLEANN_PROXY_RESPONSE_HEADERS` | config `proxy_response_headers` | Comma-separated extra upstream response headers that pass-through proxy mode copies to the client; refused names (hop-by-hop, `Set-Cookie`, `Content-Length`, `Access-Control-*`, `X-Gleann-*`, `WWW-Authenticate`) are skipped with a warning |
+| `GLEANN_PROXY_MODE` | config `proxy_mode` | `passthrough` forwards `/v1/chat/completions` to the LLM server unchanged (plus the retrieved context) and handles `POST /stop` by request id or forwards it (see the API reference); any other non-empty value turns it off, overriding the config |
 | `GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE` | _(unset)_ | Set to `1` to let `POST /api/models/download` fetch from private, loopback or link-local addresses (off by default to block SSRF) |
 
 Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` header. Timed-out requests receive `504 Gateway Timeout`. The `/health` and `/metrics` endpoints bypass rate limiting. SSE streaming endpoints bypass the timeout middleware.

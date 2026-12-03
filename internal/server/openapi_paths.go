@@ -1313,7 +1313,7 @@ func openAPIPathsProxy() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"proxy"},
 				"summary":     "OpenAI-compatible RAG chat completions",
-				"description": "Drop-in for OpenAI chat completions. Set model to gleann/<index> to enable RAG. Multi-index: gleann/a,b. Pure LLM: gleann/.\n\nOptional override headers:\n- X-Gleann-Top-K: number of RAG results (default: config top_k)\n- X-Gleann-Min-Score: minimum similarity score\n- X-Gleann-Hybrid-Alpha: vector vs lexical weight, 0 to 1 (0 = lexical only; invalid values are ignored)\n- X-Gleann-Cover: true (pass-through mode, several indexes) keeps the best passage of every index whose best passage is close to the overall best; X-Gleann-Cover-Margin / -Share / -Floor set what close means",
+				"description": "Drop-in for OpenAI chat completions. Set model to gleann/<index> to enable RAG. Multi-index: gleann/a,b. Pure LLM: gleann/.\n\nOptional override headers:\n- X-Gleann-Top-K: number of RAG results (default: config top_k)\n- X-Gleann-Min-Score: minimum similarity score\n- X-Gleann-Hybrid-Alpha: vector vs lexical weight, 0 to 1 (0 = lexical only; invalid values are ignored)\n- X-Gleann-Cover: true (pass-through mode, several indexes) keeps the best passage of every index whose best passage is close to the overall best; X-Gleann-Cover-Margin / -Share / -Floor set what close means\n\nIn pass-through mode:\n- X-Request-Id: names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters, else 400); it goes to the upstream, whose X-Request-Id response header comes back. A second request with an id still in flight answers 409. POST /stop?id=<id> stops it\n- X-Conversation-Id: forwarded to the upstream\n- Upstream response headers listed in proxy_response_headers (GLEANN_PROXY_RESPONSE_HEADERS) are copied to the client; a request stopped before it reached the upstream answers 499",
 				"operationId": "chatCompletions",
 				"requestBody": map[string]any{
 					"required": true,
@@ -1331,7 +1331,9 @@ func openAPIPathsProxy() map[string]any {
 							"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}},
 						},
 					},
-					"400": map[string]any{"description": "Invalid request"},
+					"400": map[string]any{"description": "Invalid request (pass-through mode: or a malformed X-Request-Id)"},
+					"409": map[string]any{"description": "Pass-through mode: a request with this X-Request-Id is already in flight"},
+					"499": map[string]any{"description": "Pass-through mode: the request was stopped (POST /stop) before it reached the upstream"},
 					"500": map[string]any{"description": "LLM or RAG error"},
 				},
 			},

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"reflect"
 
 	"github.com/tevfik/gleann/internal/server"
@@ -19,6 +20,11 @@ import (
 // embedded llama-server URL, a provider fallback); those keep their running
 // value unless the save changed them on disk.
 func mountSettings(srv *server.Server, args []string, asLoaded gleann.Config, overrides []string) {
+	srv.SetSettingsHandler(settingsHandler(srv, args, asLoaded, overrides)) // the server's auth middleware guards /api/
+}
+
+// settingsHandler builds the GET/PUT /api/settings handler mountSettings installs.
+func settingsHandler(srv *server.Server, args []string, asLoaded gleann.Config, overrides []string) http.Handler {
 	reg := tui.Settings()
 	save := reg.Save
 	reg.Save = func(c *tui.OnboardResult) error {
@@ -30,7 +36,7 @@ func mountSettings(srv *server.Server, args []string, asLoaded gleann.Config, ov
 		srv.ApplyConfig(keepRuntimeOverrides(fresh, srv.CurrentConfig(), asLoaded, overrides))
 		return nil
 	}
-	srv.SetSettingsHandler(reg.Handler(nil)) // the server's auth middleware guards /api/
+	return reg.Handler(nil)
 }
 
 // keepRuntimeOverrides returns fresh with each overridden key set back to

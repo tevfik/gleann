@@ -273,9 +273,16 @@ type Config struct {
 
 	// ProxyContextIntro replaces the sentence that opens the retrieved context in pass-through proxy mode
 	// ("Use the following context, retrieved from the user's documents, to answer. ..."), for example to
-	// write it in the users' language or to name the documents. gleann always appends an instruction to
-	// answer in the language of the user's question. GLEANN_PROXY_CONTEXT_INTRO overrides it.
+	// write it in the users' language or to name the documents. Unset, the intro follows the language of the
+	// user's question (Turkish and English are recognised, else a generic English one is used). gleann always
+	// appends an instruction to answer in the language of the question. GLEANN_PROXY_CONTEXT_INTRO overrides it.
 	ProxyContextIntro string `json:"proxy_context_intro,omitempty"`
+
+	// ProxyResponseHeaders lists extra upstream response headers that pass-through mode copies to the client,
+	// besides Content-Type, Cache-Control and X-Request-Id (names are case-insensitive). Hop-by-hop headers,
+	// Set-Cookie, Content-Length, Access-Control-* and WWW-Authenticate are refused (see
+	// CheckProxyResponseHeader). GLEANN_PROXY_RESPONSE_HEADERS (comma-separated) overrides it.
+	ProxyResponseHeaders []string `json:"proxy_response_headers,omitempty"`
 
 	// ProxyCover turns on "cover" for multi-index pass-through answers by default (X-Gleann-Cover per request
 	// overrides it): an index whose best passage is close to the overall best keeps that passage in the

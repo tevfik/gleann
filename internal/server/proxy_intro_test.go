@@ -24,7 +24,7 @@ func TestPassthroughIntro(t *testing.T) {
 			t.Setenv("GLEANN_PROXY_CONTEXT_INTRO", c.env)
 			s := newProxyTestServer(t)
 			s.config.ProxyContextIntro = c.cfg
-			got := s.passthroughIntro()
+			got := s.passthroughIntro("")
 			if want := c.wantPrefix + " " + rule; got != want {
 				t.Errorf("intro = %q, want %q", got, want)
 			}

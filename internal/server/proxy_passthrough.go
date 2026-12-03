@@ -2,12 +2,15 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -20,7 +23,9 @@ import (
 // and text and streams only the answer text. In pass-through mode the client's request goes to the LLM server
 // unchanged (every field, e.g. chat_template_kwargs), except for the retrieved context, and the server's reply goes
 // back byte for byte with its status code, so clients keep what their LLM server streams (reasoning, timing
-// metrics, errors). POST /stop is forwarded too (some LLM servers stop the running generation with it).
+// metrics, errors). X-Request-Id and X-Conversation-Id go to the LLM server and its X-Request-Id comes back; POST /stop
+// stops one request by id, or is forwarded to the LLM server (see proxy_requests.go). Upstream response headers
+// listed in proxy_response_headers are relayed too.
 //
 // Indexes come from the model name ("gleann/<index>[,<index>...]", "@tag" allowed) or from the X-Gleann-Index
 // header (the same list), and the search is the last user message's text. The passages are appended to the first
@@ -30,8 +35,8 @@ import (
 // and the best top-k kept. The reply carries X-Gleann-Sources, the passages in order as a percent-encoded JSON list
 // of {"index", "source", "score"}. With several indexes, one that cannot be loaded or searched (for example an
 // index in the old store format) is left out, logged, and listed in X-Gleann-Skipped-Indexes, a percent-encoded
-// JSON list of {"index", "reason"}. The passages follow an intro sentence (proxy_context_intro, default English)
-// that always ends with the instruction to answer in the language of the question. Optional headers:
+// JSON list of {"index", "reason"}. The passages follow an intro sentence (proxy_context_intro; the default follows the
+// language of the question, see proxy_lang.go) that always ends with the language rule. Optional headers:
 //   - X-Gleann-Context: user puts the passages into the last user message (before its text) instead of the first
 //     system message, so the conversation before it stays the same from turn to turn and the LLM server can reuse
 //     its prompt cache for it;
@@ -50,21 +55,22 @@ import (
 const defaultPassthroughIntro = "Use the following context, retrieved from the user's documents, to answer. " +
 	"If it does not contain the answer, say so."
 
-// passthroughLanguageRule ends every intro, whatever its text: the answer follows the question's language, so no
-// language needs to be detected or written into the intro.
-const passthroughLanguageRule = "Answer in the language of the user's question."
-
 // passthroughIntro returns the full text that precedes the retrieved passages: the intro (the environment
-// variable, else the config, else the default), the language rule, and the "Context:" label.
-func (s *Server) passthroughIntro() string {
+// variable, else the config, else the default for the language of question), the language rule, and the
+// "Context:" label. question is the user's last message only (see detectQuestionLanguage).
+func (s *Server) passthroughIntro(question string) string {
+	lang := detectQuestionLanguage(question)
 	intro := strings.TrimSpace(os.Getenv("GLEANN_PROXY_CONTEXT_INTRO"))
 	if intro == "" {
 		intro = strings.TrimSpace(s.cfg().ProxyContextIntro)
 	}
+	if intro == "" && lang == langTurkish {
+		return passthroughContextTR
+	}
 	if intro == "" {
 		intro = defaultPassthroughIntro
 	}
-	return intro + " " + passthroughLanguageRule + "\n\nContext:\n"
+	return intro + " " + languageRuleFor(lang) + "\n\nContext:\n"
 }
 
 // maxPassthroughBody bounds a proxied request body.
@@ -112,6 +118,11 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 	}
 	var model string
 	_ = json.Unmarshal(req["model"], &model)
+	reqID, err := requestIDFromHeader(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	indexNames := parseIndexFromModel(model)
 	if h := strings.TrimSpace(r.Header.Get("X-Gleann-Index")); h != "" {
@@ -131,6 +142,25 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
+
+	// A request with an id is tracked while it runs, so it can be stopped (POST /stop) and a second request with
+	// the same id is refused. The cancellable context covers the proxy's own work only; once the request is sent
+	// on, the client's connection alone bounds it.
+	var entry *passthroughRequest
+	ctx := r.Context()
+	if reqID != "" {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(r.Context())
+		defer cancel(nil)
+		entry = &passthroughRequest{indexNames: indexNames, cancel: cancel}
+		if !s.inflight.add(reqID, entry) {
+			writeError(w, http.StatusConflict, "a request with this X-Request-Id is already in flight")
+			return
+		}
+		defer s.inflight.remove(reqID, entry)
+	}
+	question := lastUserText(messages)
+	stopped := func() bool { return context.Cause(ctx) == errRequestStopped }
 
 	if len(indexNames) > 0 {
 		var searchOpts []gleann.SearchOption
@@ -160,8 +190,15 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		maxChars, _ := strconv.Atoi(r.Header.Get("X-Gleann-Max-Context-Chars"))
-		block, sources, skipped, err := s.retrieveProxyContextLimited(r.Context(), lastUserText(messages), indexNames,
+		if s.beforePassthroughRetrieve != nil {
+			s.beforePassthroughRetrieve(ctx)
+		}
+		block, sources, skipped, err := s.retrieveProxyContextLimited(ctx, question, indexNames,
 			searchOpts, maxChars, coverFromRequest(s.cfg(), r))
+		if stopped() {
+			writeError(w, statusRequestStopped, "request stopped")
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "RAG retrieval failed: "+err.Error())
 			return
@@ -172,7 +209,7 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		if block != "" {
-			intro := s.passthroughIntro()
+			intro := s.passthroughIntro(question)
 			if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Gleann-Context")), "user") {
 				messages = injectContextUser(messages, intro+block)
 			} else {
@@ -199,30 +236,28 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	s.forwardPassthrough(w, r, base+"/v1/chat/completions", out, apiKey)
-}
-
-// handleProxyStop forwards POST /stop to the LLM server (pass-through mode only).
-func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
-	if !s.proxyPassthrough() {
-		writeError(w, http.StatusNotFound, "POST /stop is forwarded in proxy_mode passthrough only")
+	if !entry.markForwarded() {
+		writeError(w, statusRequestStopped, "request stopped")
 		return
 	}
-	base, apiKey, err := s.passthroughUpstream()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
+	s.forwardPassthroughCtx(ctx, w, r, base+"/v1/chat/completions", out, apiKey)
+	if entry != nil && r.Context().Err() != nil && entry.goneUpstream() {
+		s.stopRequestLater(r, base, apiKey, reqID)
 	}
-	s.forwardPassthrough(w, r, base+"/stop", nil, apiKey)
 }
 
-// forwardPassthrough sends body to target and copies the answer (status, content headers, body as it arrives).
-// The upstream request ends when the client goes away.
-func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, target string, body []byte, apiKey string) {
-	up, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
+// badTargetError marks a request that could not be built (an invalid upstream URL), as opposed to one that failed
+// on the way.
+type badTargetError struct{ error }
+
+func (e *badTargetError) Unwrap() error { return e.error }
+
+// passthroughRoundTrip sends body to target (with the client's Accept, X-Conversation-Id and X-Request-Id,
+// the latter replaced by requestID when given) and returns the upstream's response.
+func (s *Server) passthroughRoundTrip(ctx context.Context, r *http.Request, target string, body []byte, apiKey, requestID string) (*http.Response, error) {
+	up, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, &badTargetError{err}
 	}
 	if body != nil {
 		up.Header.Set("Content-Type", "application/json")
@@ -230,12 +265,41 @@ func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, targ
 	if accept := r.Header.Get("Accept"); accept != "" {
 		up.Header.Set("Accept", accept)
 	}
+	if requestID == "" {
+		requestID = r.Header.Get("X-Request-Id")
+	}
+	if requestID != "" {
+		up.Header.Set("X-Request-Id", requestID)
+	}
+	if v := r.Header.Get("X-Conversation-Id"); v != "" {
+		up.Header.Set("X-Conversation-Id", v)
+	}
 	if apiKey != "" {
 		up.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	// No client timeout: a streamed answer can run for many minutes; the request context bounds it.
-	resp, err := http.DefaultTransport.RoundTrip(up)
+	return http.DefaultTransport.RoundTrip(up)
+}
+
+// forwardPassthrough sends body to target and copies the answer (status, content headers, body as it arrives).
+// The upstream request ends when the client goes away.
+func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, target string, body []byte, apiKey string) {
+	s.forwardPassthroughCtx(r.Context(), w, r, target, body, apiKey)
+}
+
+// forwardPassthroughCtx is forwardPassthrough on ctx, which a stop can cancel (it must derive from r.Context()).
+func (s *Server) forwardPassthroughCtx(ctx context.Context, w http.ResponseWriter, r *http.Request, target string, body []byte, apiKey string) {
+	resp, err := s.passthroughRoundTrip(ctx, r, target, body, apiKey, "")
 	if err != nil {
+		if context.Cause(ctx) == errRequestStopped {
+			writeError(w, statusRequestStopped, "request stopped")
+			return
+		}
+		var bad *badTargetError
+		if errors.As(err, &bad) {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		if r.Context().Err() != nil {
 			return
 		}
@@ -243,9 +307,19 @@ func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, targ
 		return
 	}
 	defer resp.Body.Close()
-	for _, h := range []string{"Content-Type", "Cache-Control"} {
-		if v := resp.Header.Get(h); v != "" {
-			w.Header().Set(h, v)
+	s.copyPassthroughResponse(w, resp)
+}
+
+// copyPassthroughResponse writes the upstream's status, the headers pass-through mode relays (Content-Type,
+// Cache-Control, X-Request-Id and proxy_response_headers) and its body as it arrives.
+func (s *Server) copyPassthroughResponse(w http.ResponseWriter, resp *http.Response) {
+	names, _ := s.passthroughResponseHeaders()
+	for _, h := range append(gleann.ProxyAlwaysCopiedHeaders(), names...) {
+		if vals := resp.Header.Values(h); len(vals) > 0 {
+			w.Header().Del(h)
+			for _, v := range vals {
+				w.Header().Add(h, v)
+			}
 		}
 	}
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -266,6 +340,23 @@ func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, targ
 			return
 		}
 	}
+}
+
+// passthroughResponseHeaders returns the extra upstream headers to relay (GLEANN_PROXY_RESPONSE_HEADERS, else
+// proxy_response_headers) and the refused entries with their reasons.
+func (s *Server) passthroughResponseHeaders() ([]string, map[string]error) {
+	return gleann.ProxyResponseHeaders(os.Getenv("GLEANN_PROXY_RESPONSE_HEADERS"), s.cfg().ProxyResponseHeaders)
+}
+
+// proxyHeaderWarnings lists one warning per refused proxy_response_headers entry, for the start-up log.
+func (s *Server) proxyHeaderWarnings() []string {
+	_, refused := s.passthroughResponseHeaders()
+	var out []string
+	for name, err := range refused {
+		out = append(out, fmt.Sprintf("proxy_response_headers: %q skipped: %v", name, err))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // lastUserText returns the text of the last user message (a string, or the text parts of a content list).

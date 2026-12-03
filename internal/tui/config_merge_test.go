@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,18 +78,12 @@ func TestMergeConfig_CompletedReplacesToggles(t *testing.T) {
 
 func TestSaveExact_RefusesInvalidExistingJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := writeSecretFile(path, []byte("{broken")); err != nil {
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := saveExact(path, OnboardResult{LLMModel: "x"})
+	err := saveExact(path, OnboardResult{LLMModel: "x"}, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Errorf("must refuse to overwrite a broken config, got %v", err)
-	}
-}
-
-func TestWriteSecretFile_FailsWhenDirectoryMissing(t *testing.T) {
-	if err := writeSecretFile(filepath.Join(t.TempDir(), "missing", "c.json"), []byte("x")); err == nil {
-		t.Error("writing into a missing directory must fail")
 	}
 }
 

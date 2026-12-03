@@ -63,14 +63,20 @@ func openAPIPathsSystem() map[string]any {
 		"/stop": map[string]any{
 			"post": map[string]any{
 				"tags":        []string{"proxy", "system"},
-				"summary":     "Stop the llama.cpp backend",
-				"description": "In proxy_mode this endpoint is a pass-through: the request is forwarded to the upstream LLM server's /stop, and its status and body are returned verbatim. Outside proxy_mode it answers 404. When the upstream is configured but unreachable it answers 503.",
+				"summary":     "Stop a pass-through chat request",
+				"description": "Only in proxy_mode passthrough (outside it: 404). With an id (`id` query parameter, or the X-Request-Id header): a request still searching in the proxy is cancelled and the answer is 200 {\"stopped\":\"<id>\"} (the chat request ends with 499); a request already sent upstream gets POST <upstream>/stop?id=<id> (a 404 is retried for about two seconds): an unreachable upstream answers 502, a 404 for an id the proxy still tracks answers 200 {\"stopped\":\"<id>\"}, any other answer is copied (status and body, application/json). Whatever the upstream answered, the proxy's own request for the id then ends too (the chat request ends with 499, or simply ends when its reply is already streaming). An id unknown to the proxy gets the upstream's answer, so 404 when it does not know it either. Without an id the call is forwarded unchanged (raw query and body) to the upstream /stop. A client that closes its connection while its request runs upstream also gets the upstream stopped (best effort). Same token scope, target and tag checks as /v1/chat/completions.",
 				"operationId": "proxyStop",
+				"parameters": []map[string]any{
+					{"name": "id", "in": "query", "required": false, "description": "Request id (`[A-Za-z0-9._:-]`, 1 to 128 characters)", "schema": map[string]any{"type": "string"}},
+					{"name": "X-Request-Id", "in": "header", "required": false, "description": "Request id, when `id` is not given", "schema": map[string]any{"type": "string"}},
+				},
 				"responses": map[string]any{
-					"200": map[string]any{"description": "Upstream response forwarded verbatim"},
-					"404": map[string]any{"description": "This endpoint is only registered in proxy_mode pass-through"},
-					"503": map[string]any{"description": "The LLM server is not running"},
+					"200": map[string]any{"description": "{\"stopped\":\"<id>\"}, or the upstream response copied"},
+					"400": map[string]any{"description": "Malformed request id"},
+					"403": map[string]any{"description": "The request's index is outside the client's target or the GLEANN_TAGS governance"},
+					"404": map[string]any{"description": "Not in proxy_mode passthrough, or the id is unknown to the proxy and the upstream"},
 					"502": map[string]any{"description": "Could not reach the upstream /stop"},
+					"503": map[string]any{"description": "No upstream LLM server is configured"},
 				},
 			},
 		},

@@ -278,6 +278,9 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"ProxyContextIntro": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "ProxyContextIntro", c.ProxyContextIntro, s.ProxyContextIntro)
 		},
+		"ProxyResponseHeaders": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "ProxyResponseHeaders", c.ProxyResponseHeaders, s.ProxyResponseHeaders)
+		},
 		"ProxyCover": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "ProxyCover", c.ProxyCover, s.ProxyCover)
 		},

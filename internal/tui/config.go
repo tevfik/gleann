@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/pkg/configpath"
 )
@@ -193,57 +194,96 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	if len(incoming.FormatText) > 0 {
 		merged.FormatText = incoming.FormatText
 	}
+	overlayNonZero(&merged, incoming)
 	return merged
 }
 
-// SaveConfig persists the configuration to disk with deep merge.
-// Exported so chat settings can call it after applying changes.
-func SaveConfig(r OnboardResult) error {
-	path := configPath()
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-
-	existing := LoadSavedConfig()
-	merged := mergeConfig(existing, &r)
-	return saveExact(path, merged)
-}
-
-// saveExact writes merged as it is (no merge: an empty value clears the
-// key), keeping the keys of config.json that OnboardResult does not model.
-// The settings registry saves through it, so a field can be cleared.
-func saveExact(path string, merged OnboardResult) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	// Keys that OnboardResult does not model (search_config, chunk_config,
-	// rate_limit, timezone, ...) live in the same file: preserve them.
-	out := map[string]any{}
-	if raw, rerr := fsretry.ReadFile(path); rerr == nil && len(strings.TrimSpace(string(raw))) > 0 {
-		if uerr := json.Unmarshal(raw, &out); uerr != nil {
-			return fmt.Errorf("existing %s is not valid JSON (%v); fix or remove it — not overwritten", path, uerr)
+// overlayNonZero copies every persisted field of src that is set (non-zero) onto dst, so a field added to
+// OnboardResult is saved without anyone listing it in mergeConfig. The fields mergeConfig treats specially keep that
+// treatment (they were set above; their incoming values are the same).
+func overlayNonZero(dst, src *OnboardResult) {
+	dv, sv := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
+	t := dv.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if f.PkgPath != "" || name == "-" || f.Name == "LlamaCPPConfig" || f.Name == "Uninstall" || f.Name == "UninstallData" {
+			continue
+		}
+		if !sv.Field(i).IsZero() {
+			dv.Field(i).Set(sv.Field(i))
 		}
 	}
-	mergedJSON, err := json.Marshal(merged)
-	if err != nil {
-		return err
+}
+
+// SaveConfig persists r on top of the saved configuration: every non-empty value of r is set, and every key r does
+// not set keeps its value on disk (unknown keys included). The few things a completed wizard result clears (see
+// mergeConfig) are removed. Use SaveConfigExact to clear any key.
+// Exported so chat settings can call it after applying changes.
+func SaveConfig(r OnboardResult) error {
+	existing := LoadSavedConfig()
+	merged := mergeConfig(existing, &r)
+	var cleared []string
+	if existing != nil {
+		have, now := jsonKeys(*existing), jsonKeys(merged)
+		for k := range have {
+			if _, ok := now[k]; !ok {
+				cleared = append(cleared, k)
+			}
+		}
 	}
-	mergedMap := map[string]any{}
-	if err := json.Unmarshal(mergedJSON, &mergedMap); err != nil {
-		return err
+	// Without a readable saved config (missing, or a value of the wrong type) a zero field of r means "not set",
+	// not "reset": it must not overwrite what the file has.
+	return saveExact(configPath(), merged, cleared, existing == nil)
+}
+
+// SaveConfigExact writes r as the whole value of every key OnboardResult owns (an empty value clears its key), as
+// `gleann config set` and the settings screens do with a config they loaded and changed. Keys OnboardResult does not
+// model are kept. Both entry points go through internal/cfgfile, the one writer of config.json.
+func SaveConfigExact(r OnboardResult) error {
+	return saveExact(configPath(), r, nil, false)
+}
+
+// jsonKeys returns the keys r serialises to (empty omitempty fields are absent).
+func jsonKeys(r OnboardResult) map[string]any {
+	raw, _ := json.Marshal(r)
+	m := map[string]any{}
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+// saveExact writes merged through cfgfile, which touches only the keys whose value changed. cleared lists keys to
+// remove; when it is nil every key OnboardResult owns that merged leaves empty is removed (the exact mode).
+// skipZero leaves out the keys merged holds as a zero value.
+func saveExact(path string, merged OnboardResult, cleared []string, skipZero bool) error {
+	set := jsonKeys(merged)
+	if skipZero {
+		for k, v := range set {
+			if z, ok := v.(string); (ok && z == "") || v == false || v == nil || v == 0.0 {
+				delete(set, k)
+			} else if m, ok := v.(map[string]any); ok && allZero(m) {
+				delete(set, k)
+			}
+		}
 	}
-	for _, k := range onboardJSONKeys() {
-		delete(out, k)
+	remove := cleared
+	if cleared == nil && !skipZero {
+		for _, k := range onboardJSONKeys() {
+			if _, ok := set[k]; !ok {
+				remove = append(remove, k)
+			}
+		}
 	}
-	for k, v := range mergedMap {
-		out[k] = v
+	return cfgfile.Edit(path, set, remove)
+}
+
+func allZero(m map[string]any) bool {
+	for _, v := range m {
+		if z, ok := v.(string); !(ok && z == "") && v != false && v != nil && v != 0.0 {
+			return false
+		}
 	}
-	data, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeSecretFile(path, data)
+	return true
 }
 
 // onboardJSONKeys lists the JSON keys owned by OnboardResult.
@@ -257,29 +297,6 @@ func onboardJSONKeys() []string {
 		}
 	}
 	return keys
-}
-
-// writeSecretFile writes data to path with mode 0600. The config holds API
-// keys, so it must not be readable by other users; os.WriteFile only applies
-// the mode when it creates the file, so existing files are tightened too.
-func writeSecretFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return fsretry.Rename(tmp.Name(), path)
 }
 
 // UpdateConfig reads the existing config, applies the mutator function,

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -72,7 +73,7 @@ func TestSaveServerConfig_Persistence(t *testing.T) {
 	cfg.SearchConfig.UseReranker = true
 	cfg.SearchConfig.RerankerConfig.Model = "rerank-m"
 	cfg.SearchConfig.RerankerConfig.Provider = "ollama"
-	if err := saveServerConfig(cfg); err != nil {
+	if err := saveServerConfig(gleann.Config{}, cfg); err != nil {
 		t.Fatal(err)
 	}
 	var disk map[string]any
@@ -88,8 +89,9 @@ func TestSaveServerConfig_Persistence(t *testing.T) {
 	}
 
 	// Clearing the reranker removes its keys instead of leaving stale values.
+	prev := cfg
 	cfg.SearchConfig.RerankerConfig.Model, cfg.SearchConfig.RerankerConfig.Provider = "", ""
-	if err := saveServerConfig(cfg); err != nil {
+	if err := saveServerConfig(prev, cfg); err != nil {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(cfgPath)
@@ -109,7 +111,7 @@ func TestSaveServerConfig_Errors(t *testing.T) {
 		if err := os.WriteFile(cfgPath, []byte("not json at all"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := saveServerConfig(gleann.DefaultConfig())
+		err := saveServerConfig(gleann.Config{}, gleann.DefaultConfig())
 		if err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 			t.Errorf("got %v", err)
 		}
@@ -123,7 +125,7 @@ func TestSaveServerConfig_Errors(t *testing.T) {
 		if err := os.MkdirAll(cfgPath, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := saveServerConfig(gleann.DefaultConfig()); err == nil {
+		if err := saveServerConfig(gleann.Config{}, gleann.DefaultConfig()); err == nil {
 			t.Error("a directory in place of config.json must fail")
 		}
 	})
@@ -133,7 +135,7 @@ func TestSaveServerConfig_Errors(t *testing.T) {
 		if _, err := serverConfigPath(); err == nil {
 			t.Skip("platform resolves a home directory without HOME")
 		}
-		if err := saveServerConfig(gleann.DefaultConfig()); err == nil {
+		if err := saveServerConfig(gleann.Config{}, gleann.DefaultConfig()); err == nil {
 			t.Error("saving without a home directory must fail")
 		}
 	})
@@ -141,44 +143,10 @@ func TestSaveServerConfig_Errors(t *testing.T) {
 		_, cfgPath := isolateHome(t)
 		_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
 		_ = os.WriteFile(cfgPath, []byte("  \n"), 0o600)
-		if err := saveServerConfig(gleann.DefaultConfig()); err != nil {
+		if err := saveServerConfig(gleann.Config{}, gleann.DefaultConfig()); err != nil {
 			t.Errorf("got %v", err)
 		}
 	})
-}
-
-func TestWriteFileAtomic(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "out.json")
-	if err := writeFileAtomic(target, []byte("v1"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeFileAtomic(target, []byte("v2"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(target); string(data) != "v2" {
-		t.Errorf("content = %q", data)
-	}
-	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".out.json.*.tmp")); len(leftovers) != 0 {
-		t.Errorf("temp files left behind: %v", leftovers)
-	}
-
-	if err := writeFileAtomic(filepath.Join(dir, "missing", "x.json"), []byte("x"), 0o600); err == nil ||
-		!strings.Contains(err.Error(), "create temp file") {
-		t.Errorf("missing directory: %v", err)
-	}
-
-	// Renaming over a non-empty directory fails and still cleans up the temp file.
-	blocked := filepath.Join(dir, "blocked")
-	if err := os.MkdirAll(filepath.Join(blocked, "child"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeFileAtomic(blocked, []byte("x"), 0o600); err == nil || !strings.Contains(err.Error(), "replace") {
-		t.Errorf("rename over directory: %v", err)
-	}
-	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".blocked.*.tmp")); len(leftovers) != 0 {
-		t.Errorf("temp files left behind after failed rename: %v", leftovers)
-	}
 }
 
 func TestHandleGetConfig_RedactsSecretOverrides(t *testing.T) {
@@ -328,5 +296,40 @@ func TestHandleUpdateConfig_PartialBodyKeepsTheRest(t *testing.T) {
 	}
 	if got.LLMModel != "m2" {
 		t.Errorf("an earlier update was lost: llm_model %q", got.LLMModel)
+	}
+}
+
+// POST /api/config writes only what it changes: a key edited on disk since the server started (here by `config
+// set`), a key only the saved-config struct knows, and a key no version knows all keep their values.
+func TestPostConfigKeepsKeysItDidNotChange(t *testing.T) {
+	_, cfgPath := isolateHome(t)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]any{
+		"embedding_model": "edited-on-disk", "llm_model": "also-edited", "proxy_response_headers": []any{"X-Disk"},
+		"proxy_mode": "passthrough", "proxy_context_intro": "intro", "rate_limit": 7.0,
+		"roles": map[string]any{"a": "b"}, "future_setting": map[string]any{"x": []any{1.0, "y"}},
+	}
+	raw, _ := json.MarshalIndent(before, "", "  ")
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{config: gleann.DefaultConfig(), searchers: map[string]*gleann.LeannSearcher{}}
+	if w := postConfig(s, `{"top_k_unused":1,"ollama_host":"http://changed.example:11434"}`); w.Code != http.StatusOK {
+		t.Fatalf("POST: %d %s", w.Code, w.Body)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	after := map[string]any{}
+	if err := json.Unmarshal(data, &after); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range before {
+		if !reflect.DeepEqual(after[k], v) {
+			t.Errorf("key %s = %#v, want it kept as %#v", k, after[k], v)
+		}
+	}
+	if after["ollama_host"] != "http://changed.example:11434" || after["completed"] != true {
+		t.Errorf("the change was not saved: %v", after)
 	}
 }

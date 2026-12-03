@@ -143,6 +143,8 @@ type OnboardResult struct {
 	ProxyMode string `json:"proxy_mode,omitempty"`
 	// ProxyContextIntro replaces the sentence that opens the retrieved context in pass-through mode.
 	ProxyContextIntro string `json:"proxy_context_intro,omitempty"`
+	// ProxyResponseHeaders: extra upstream response headers pass-through mode copies to the client.
+	ProxyResponseHeaders []string `json:"proxy_response_headers,omitempty"`
 	// ProxyCover* configure cover for multi-index pass-through answers (see gleann.Config).
 	ProxyCover       bool    `json:"proxy_cover,omitempty"`
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`
@@ -152,6 +154,8 @@ type OnboardResult struct {
 	corsText string
 	// rootsText is allowed_roots as the settings screens edit it (comma-separated).
 	rootsText string
+	// proxyHeadersText is proxy_response_headers as the settings screens edit it (comma-separated).
+	proxyHeadersText string
 
 	// CLI behavior.
 	Quiet    bool `json:"quiet,omitempty"`     // Suppress status messages.

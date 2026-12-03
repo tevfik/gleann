@@ -81,6 +81,9 @@ func requiredScope(method, path string) (auth.Scope, bool) {
 		return "", true // static web UI
 	case strings.HasPrefix(path, "/v1/"), strings.HasPrefix(path, "/a2a/"):
 		return auth.ScopeQuery, false
+	case path == "/stop" && method == http.MethodPost:
+		// Stops a pass-through chat request: the same scope as POST /v1/chat/completions.
+		return auth.ScopeQuery, false
 	case method == http.MethodPost && (strings.HasSuffix(path, "/search") || strings.HasSuffix(path, "/ask") || path == "/api/search"):
 		return auth.ScopeQuery, false
 	case isGet && (strings.HasPrefix(path, "/api/indexes") || strings.HasPrefix(path, "/api/graph/") ||

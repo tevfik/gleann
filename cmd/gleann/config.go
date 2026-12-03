@@ -419,6 +419,9 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if savedCfg.ProxyContextIntro != "" {
 		config.ProxyContextIntro = savedCfg.ProxyContextIntro
 	}
+	if len(savedCfg.ProxyResponseHeaders) > 0 {
+		config.ProxyResponseHeaders = savedCfg.ProxyResponseHeaders
+	}
 	if savedCfg.ProxyCover {
 		config.ProxyCover = true
 	}

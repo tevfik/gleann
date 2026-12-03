@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/tui"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -103,11 +104,7 @@ func cmdConfigEdit() {
 	// Ensure config file exists.
 	if _, err := os.Stat(p); os.IsNotExist(err) {
 		fmt.Printf("Config file does not exist. Creating default at %s\n", p)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			exitFunc(1)
-		}
-		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+		if err := cfgfile.Edit(p, nil, nil); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			exitFunc(1)
 		}
@@ -253,7 +250,7 @@ func cmdConfigSet(args []string) {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		exitFunc(1)
 	}
-	if err := tui.SaveConfig(*cfg); err != nil {
+	if err := tui.SaveConfigExact(*cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "error updating config: %v\n", err)
 		exitFunc(1)
 	}
@@ -304,6 +301,15 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		cfg.ServerAddr = val
 	case "backend":
 		cfg.Backend = val
+	case "proxy_response_headers", "proxy-response-headers":
+		names := gleann.SplitProxyResponseHeaders(val)
+		for _, n := range names {
+			if err := gleann.CheckProxyResponseHeader(n); err != nil {
+				return "", fmt.Errorf("proxy_response_headers: %w", err)
+			}
+		}
+		cfg.ProxyResponseHeaders = names
+		display = strings.Join(names, ", ")
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}

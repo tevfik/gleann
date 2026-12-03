@@ -203,7 +203,7 @@ func TestSaveExactH2AParentIsFile(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveExact(filepath.Join(file, "sub", "config.json"), OnboardResult{}); err == nil {
+	if err := saveExact(filepath.Join(file, "sub", "config.json"), OnboardResult{}, nil, false); err == nil {
 		t.Error("saveExact under a file succeeded")
 	}
 }
