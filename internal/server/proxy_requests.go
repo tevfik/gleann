@@ -41,6 +41,9 @@ const (
 type passthroughRequest struct {
 	indexNames []string
 	cancel     context.CancelCauseFunc
+	// upstream is the LLM server the request was admitted for. Its stop (POST /stop?id=, or a client that goes
+	// away) goes there, whatever the configuration says by then.
+	upstream resolvedUpstream
 
 	mu        sync.Mutex
 	forwarded bool // the request went on to the upstream; only the upstream can stop it now
@@ -178,7 +181,9 @@ func (s *Server) stopRetryPolicy() (int, func(context.Context) bool) {
 //     seconds first) answers 200 {"stopped":"<id>"}; any other answer, an id unknown to both included, is copied
 //     (status and body, as application/json).
 //
-// Without an id the request is forwarded unchanged (raw query and body) to the upstream's /stop.
+// Without an id the request is forwarded unchanged (raw query and body) to the upstream's /stop. The upstream is
+// the one the request was admitted for; an unknown id, or no id, uses the stop's own X-Gleann-Upstream header (see
+// resolveUpstream), else the configured server.
 func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 	if !s.proxyPassthrough() {
 		writeError(w, http.StatusNotFound, "POST /stop is available in proxy_mode passthrough only")
@@ -196,10 +201,28 @@ func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	base, apiKey, err := s.passthroughUpstream()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+	// A request in flight is stopped on the server it runs on; the stop's own X-Gleann-Upstream header is not
+	// read then. Any other stop (an unknown id, or no id) chooses its server like a chat request.
+	var entry *passthroughRequest
+	if id != "" {
+		entry = s.inflight.get(id)
+	}
+	var up resolvedUpstream
+	if entry != nil {
+		up = entry.upstream
+	} else {
+		var uerr error
+		if up, uerr = s.resolveUpstream(r); uerr != nil {
+			writeUpstreamError(w, uerr)
+			return
+		}
+	}
+	if up.err != nil {
+		writeError(w, http.StatusServiceUnavailable, up.err.Error())
 		return
+	}
+	if up.echo != "" {
+		w.Header().Set(upstreamHeader, up.echo)
 	}
 	if id == "" {
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxPassthroughBody+1))
@@ -210,15 +233,14 @@ func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 		if len(body) == 0 {
 			body = nil
 		}
-		target := base + "/stop"
+		path := "/stop"
 		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
+			path += "?" + r.URL.RawQuery
 		}
-		s.forwardPassthrough(w, r, target, body, apiKey)
+		s.forwardPassthrough(w, r, up, path, body)
 		return
 	}
 
-	entry := s.inflight.get(id)
 	var names []string
 	if entry != nil {
 		names = entry.indexNames
@@ -235,7 +257,7 @@ func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	attempts, wait := s.stopRetryPolicy()
-	resp, err := s.sendUpstreamStop(r.Context(), r, base, apiKey, id, attempts, wait,
+	resp, err := s.sendUpstreamStop(r.Context(), r, up, id, attempts, wait,
 		func() bool { return entry != nil && s.inflight.get(id) == entry })
 	var bad *badTargetError
 	if errors.As(err, &bad) {
@@ -244,7 +266,7 @@ func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if r.Context().Err() == nil {
-			writeError(w, http.StatusBadGateway, fmt.Sprintf("LLM server unreachable: %v", err))
+			writeError(w, http.StatusBadGateway, unreachableMessage(up, err))
 		}
 		return
 	}
@@ -267,11 +289,11 @@ func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 
 // sendUpstreamStop calls the upstream's POST /stop?id=<id>. An answer of 404 is retried up to attempts times, with
 // wait between the tries, while retry() says the request may still be admitted. The caller closes the response.
-func (s *Server) sendUpstreamStop(ctx context.Context, r *http.Request, base, apiKey, id string, attempts int,
+func (s *Server) sendUpstreamStop(ctx context.Context, r *http.Request, up resolvedUpstream, id string, attempts int,
 	wait func(context.Context) bool, retry func() bool) (*http.Response, error) {
-	target := base + "/stop?id=" + url.QueryEscape(id)
+	path := "/stop?id=" + url.QueryEscape(id)
 	for i := 0; ; i++ {
-		resp, err := s.passthroughRoundTrip(ctx, r, target, nil, apiKey, id)
+		resp, err := s.passthroughRoundTrip(ctx, r, up, path, nil, id)
 		if err != nil {
 			return nil, err
 		}
@@ -288,12 +310,12 @@ func (s *Server) sendUpstreamStop(ctx context.Context, r *http.Request, base, ap
 
 // stopRequestLater asks the upstream to stop id after the client went away, best effort and without waiting: the
 // upstream would otherwise keep generating for nobody. A 404 (the request is not admitted yet) is retried briefly.
-func (s *Server) stopRequestLater(r *http.Request, base, apiKey, id string) {
+func (s *Server) stopRequestLater(r *http.Request, up resolvedUpstream, id string) {
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		attempts, wait := s.stopRetryPolicy()
-		resp, err := s.sendUpstreamStop(ctx, r, base, apiKey, id, attempts, wait, func() bool { return true })
+		resp, err := s.sendUpstreamStop(ctx, r, up, id, attempts, wait, func() bool { return true })
 		if err != nil {
 			return
 		}

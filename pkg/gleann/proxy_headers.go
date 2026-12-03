@@ -17,7 +17,7 @@ func ProxyAlwaysCopiedHeaders() []string {
 
 // CheckProxyResponseHeader reports why name cannot be listed in proxy_response_headers: it is not a valid header
 // name, or it is one of the headers the proxy must never relay (hop-by-hop headers, Set-Cookie, Content-Length,
-// Access-Control-*, X-Gleann-* and WWW-Authenticate).
+// Access-Control-*, X-Gleann-*, WWW-Authenticate and the redirecting Location, Content-Location and Refresh).
 func CheckProxyResponseHeader(name string) error {
 	n := strings.TrimSpace(name)
 	if n == "" || !validHeaderToken(n) {
@@ -33,6 +33,8 @@ func CheckProxyResponseHeader(name string) error {
 		return fmt.Errorf("Content-Length cannot be copied (the proxy streams the body)")
 	case "Www-Authenticate":
 		return fmt.Errorf("WWW-Authenticate cannot be copied from the upstream")
+	case "Location", "Content-Location", "Refresh":
+		return fmt.Errorf("%s could redirect a browser client and cannot be copied from the upstream", c)
 	}
 	if strings.HasPrefix(c, "Proxy-") {
 		return fmt.Errorf("%s is a hop-by-hop header and cannot be copied", c)

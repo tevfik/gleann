@@ -21,6 +21,8 @@ func openAPIPathsHealth() map[string]any {
 										"status":  map[string]any{"type": "string", "example": "ok"},
 										"version": map[string]any{"type": "string", "example": "1.0.0"},
 										"engine":  map[string]any{"type": "string", "example": "gleann-go"},
+										"features": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "example": []string{"upstream_header"},
+											"description": "Optional capabilities: upstream_header = pass-through mode honours X-Gleann-Upstream"},
 									},
 								},
 							},
@@ -1313,7 +1315,7 @@ func openAPIPathsProxy() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"proxy"},
 				"summary":     "OpenAI-compatible RAG chat completions",
-				"description": "Drop-in for OpenAI chat completions. Set model to gleann/<index> to enable RAG. Multi-index: gleann/a,b. Pure LLM: gleann/.\n\nOptional override headers:\n- X-Gleann-Top-K: number of RAG results (default: config top_k)\n- X-Gleann-Min-Score: minimum similarity score\n- X-Gleann-Hybrid-Alpha: vector vs lexical weight, 0 to 1 (0 = lexical only; invalid values are ignored)\n- X-Gleann-Cover: true (pass-through mode, several indexes) keeps the best passage of every index whose best passage is close to the overall best; X-Gleann-Cover-Margin / -Share / -Floor set what close means\n\nIn pass-through mode:\n- X-Request-Id: names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters, else 400); it goes to the upstream, whose X-Request-Id response header comes back. A second request with an id still in flight answers 409. POST /stop?id=<id> stops it\n- X-Conversation-Id: forwarded to the upstream\n- Upstream response headers listed in proxy_response_headers (GLEANN_PROXY_RESPONSE_HEADERS) are copied to the client; a request stopped before it reached the upstream answers 499",
+				"description": "Drop-in for OpenAI chat completions. Set model to gleann/<index> to enable RAG. Multi-index: gleann/a,b. Pure LLM: gleann/.\n\nOptional override headers:\n- X-Gleann-Top-K: number of RAG results (default: config top_k)\n- X-Gleann-Min-Score: minimum similarity score\n- X-Gleann-Hybrid-Alpha: vector vs lexical weight, 0 to 1 (0 = lexical only; invalid values are ignored)\n- X-Gleann-Cover: true (pass-through mode, several indexes) keeps the best passage of every index whose best passage is close to the overall best; X-Gleann-Cover-Margin / -Share / -Floor set what close means\n\nIn pass-through mode:\n- X-Request-Id: names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters, else 400); it goes to the upstream, whose X-Request-Id response header comes back. A second request with an id still in flight answers 409. POST /stop?id=<id> stops it\n- X-Conversation-Id: forwarded to the upstream\n- X-Gleann-Upstream: <base URL> sends the request to another LLM server (for example when several machines each serve a model). The configured server is always allowed; any other must be listed in proxy_upstreams (GLEANN_PROXY_UPSTREAMS), compared in canonical scheme://host[:port] form by exact match. Malformed or repeated: 400; not allowed: 403 (nothing is sent). Other servers get no API key and no Authorization header; redirects are not followed. The reply carries X-Gleann-Upstream with the canonical URL. In default (non-pass-through) mode the header is 400\n- Upstream response headers listed in proxy_response_headers (GLEANN_PROXY_RESPONSE_HEADERS) are copied to the client; a request stopped before it reached the upstream answers 499",
 				"operationId": "chatCompletions",
 				"requestBody": map[string]any{
 					"required": true,
@@ -1331,7 +1333,8 @@ func openAPIPathsProxy() map[string]any {
 							"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}},
 						},
 					},
-					"400": map[string]any{"description": "Invalid request (pass-through mode: or a malformed X-Request-Id)"},
+					"400": map[string]any{"description": "Invalid request (pass-through mode: or a malformed X-Request-Id or X-Gleann-Upstream; default mode: X-Gleann-Upstream is not supported)"},
+					"403": map[string]any{"description": "Pass-through mode: X-Gleann-Upstream names a server that is not allowed (proxy_upstreams); or the index is outside the client's target or tag governance"},
 					"409": map[string]any{"description": "Pass-through mode: a request with this X-Request-Id is already in flight"},
 					"499": map[string]any{"description": "Pass-through mode: the request was stopped (POST /stop) before it reached the upstream"},
 					"500": map[string]any{"description": "LLM or RAG error"},

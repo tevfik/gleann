@@ -280,3 +280,97 @@ func TestSettingsProxyResponseHeaders(t *testing.T) {
 		t.Fatalf("not saved as a list: %v", raw)
 	}
 }
+
+func TestSettingsProxyUpstreams(t *testing.T) {
+	reg := Settings()
+	f, ok := reg.Field("proxy_upstreams")
+	if !ok {
+		t.Fatal("the registry (TUI and web UI) must list proxy_upstreams")
+	}
+	if other, _ := reg.Field("proxy_response_headers"); other == nil || other.Group != f.Group {
+		t.Error("proxy_upstreams must sit in the services group")
+	}
+	if f.Label != "Allowed LLM servers for pass-through requests" {
+		t.Errorf("label %q", f.Label)
+	}
+	for _, leak := range []string{"restart", "Restart"} {
+		if strings.Contains(f.Help, leak) {
+			t.Errorf("the help says %q, but the list applies live: %s", leak, f.Help)
+		}
+	}
+	for _, want := range []string{"X-Gleann-Upstream", "no API key", "GLEANN_PROXY_UPSTREAMS", "IP addresses"} {
+		if !strings.Contains(f.Help, want) {
+			t.Errorf("help lacks %q: %s", want, f.Help)
+		}
+	}
+	home := settingsHome(t)
+	path := filepath.Join(home, ".gleann", "config.json")
+	if err := os.WriteFile(path, []byte(`{"proxy_upstreams":["http://10.0.0.20:8080"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.Display(c, "proxy_upstreams"); got != "http://10.0.0.20:8080" {
+		t.Fatalf("shows %q", got)
+	}
+	for _, bad := range []string{"10.0.0.20:8080", "ftp://h", "http://u:p@h", "http://h/api", "http://h?x", "http://ok:1, http://bücher.example", "http://127.1"} {
+		if err := reg.Set(c, "proxy_upstreams", bad); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	if got := reg.Display(c, "proxy_upstreams"); got != "http://10.0.0.20:8080" {
+		t.Fatalf("a refused edit changed the value: %q", got)
+	}
+	if _, errs := reg.Update(c, map[string]any{"proxy_upstreams": " HTTP://Host-A:80/ , http://10.0.0.21:9998/v1,, http://host-a "}); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if got := reg.Display(c, "proxy_upstreams"); got != "http://host-a, http://10.0.0.21:9998" {
+		t.Fatalf("not shown in canonical form: %q", got)
+	}
+	if err := reg.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{}
+	data, _ := os.ReadFile(path)
+	_ = json.Unmarshal(data, &raw)
+	list, _ := raw["proxy_upstreams"].([]any)
+	if len(list) != 2 || list[0] != "http://host-a" || list[1] != "http://10.0.0.21:9998" {
+		t.Fatalf("not saved as a list of canonical URLs: %v", raw)
+	}
+	if _, errs := reg.Update(c, map[string]any{"proxy_upstreams": ""}); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if err := reg.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if strings.Contains(string(data), "proxy_upstreams") {
+		t.Fatalf("not cleared: %s", data)
+	}
+}
+
+func TestSettingsProxyUpstreamsEnvLockedInTUI(t *testing.T) {
+	reg := Settings()
+	home := settingsHome(t)
+	_ = home
+	t.Setenv("GLEANN_PROXY_UPSTREAMS", "http://10.0.0.50:8080")
+	c, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := reg.Field("proxy_upstreams")
+	if p := f.Placeholder(c); !strings.Contains(p, "GLEANN_PROXY_UPSTREAMS") {
+		t.Fatalf("placeholder %q", p)
+	}
+	if _, errs := reg.Update(c, map[string]any{"proxy_upstreams": "http://10.0.0.20:8080"}); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if err := reg.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.notices) != 1 || c.notices[0].Key != "proxy_upstreams" {
+		t.Fatalf("notices: %v", c.notices)
+	}
+}

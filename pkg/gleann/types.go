@@ -284,6 +284,13 @@ type Config struct {
 	// CheckProxyResponseHeader). GLEANN_PROXY_RESPONSE_HEADERS (comma-separated) overrides it.
 	ProxyResponseHeaders []string `json:"proxy_response_headers,omitempty"`
 
+	// ProxyUpstreams lists other LLM servers (base URLs such as http://10.0.0.20:8080) that a pass-through request
+	// may choose with the X-Gleann-Upstream header, for example when several machines each serve a model. The
+	// configured LLM server is always allowed. A request to one of these servers carries no API key. Entries are
+	// matched exactly after canonicalisation (see CanonicalUpstream). GLEANN_PROXY_UPSTREAMS (comma-separated)
+	// replaces the list.
+	ProxyUpstreams []string `json:"proxy_upstreams,omitempty"`
+
 	// ProxyCover turns on "cover" for multi-index pass-through answers by default (X-Gleann-Cover per request
 	// overrides it): an index whose best passage is close to the overall best keeps that passage in the
 	// context. The thresholds (0 = built-in default): ProxyCoverMargin is the largest vector distance gap to

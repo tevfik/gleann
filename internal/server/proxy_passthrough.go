@@ -101,6 +101,16 @@ func (s *Server) passthroughUpstream() (string, string, error) {
 }
 
 func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Request) {
+	// The upstream is chosen first: a refused X-Gleann-Upstream header ends the request before the body is read,
+	// an id is registered or anything is searched, and nothing goes upstream.
+	up, err := s.resolveUpstream(r)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	if up.echo != "" {
+		w.Header().Set(upstreamHeader, up.echo)
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPassthroughBody+1))
 	if err != nil || len(body) > maxPassthroughBody {
 		writeError(w, http.StatusBadRequest, "request body unreadable or too large")
@@ -152,7 +162,7 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		var cancel context.CancelCauseFunc
 		ctx, cancel = context.WithCancelCause(r.Context())
 		defer cancel(nil)
-		entry = &passthroughRequest{indexNames: indexNames, cancel: cancel}
+		entry = &passthroughRequest{indexNames: indexNames, cancel: cancel, upstream: up}
 		if !s.inflight.add(reqID, entry) {
 			writeError(w, http.StatusConflict, "a request with this X-Request-Id is already in flight")
 			return
@@ -231,18 +241,17 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 	}
 	out, _ := json.Marshal(req)
 
-	base, apiKey, err := s.passthroughUpstream()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+	if up.err != nil {
+		writeError(w, http.StatusServiceUnavailable, up.err.Error())
 		return
 	}
 	if !entry.markForwarded() {
 		writeError(w, statusRequestStopped, "request stopped")
 		return
 	}
-	s.forwardPassthroughCtx(ctx, w, r, base+"/v1/chat/completions", out, apiKey)
+	s.forwardPassthroughCtx(ctx, w, r, up, "/v1/chat/completions", out)
 	if entry != nil && r.Context().Err() != nil && entry.goneUpstream() {
-		s.stopRequestLater(r, base, apiKey, reqID)
+		s.stopRequestLater(r, up, reqID)
 	}
 }
 
@@ -252,44 +261,61 @@ type badTargetError struct{ error }
 
 func (e *badTargetError) Unwrap() error { return e.error }
 
-// passthroughRoundTrip sends body to target (with the client's Accept, X-Conversation-Id and X-Request-Id,
-// the latter replaced by requestID when given) and returns the upstream's response.
-func (s *Server) passthroughRoundTrip(ctx context.Context, r *http.Request, target string, body []byte, apiKey, requestID string) (*http.Response, error) {
-	up, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+// writeUpstreamError answers a refused X-Gleann-Upstream header.
+func writeUpstreamError(w http.ResponseWriter, err error) {
+	var ue *upstreamError
+	if errors.As(err, &ue) {
+		writeError(w, ue.status, ue.msg)
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
+// passthroughRoundTrip sends body to up's server at path (with the client's Accept, X-Conversation-Id and
+// X-Request-Id, the latter replaced by requestID when given) and returns the upstream's response. Nothing else of
+// the client's request is passed on (its Authorization, Cookie and X-Gleann-* headers stay behind). The
+// Authorization header carries the API key of the configured server only.
+func (s *Server) passthroughRoundTrip(ctx context.Context, r *http.Request, up resolvedUpstream, path string, body []byte, requestID string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, up.base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, &badTargetError{err}
 	}
 	if body != nil {
-		up.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if accept := r.Header.Get("Accept"); accept != "" {
-		up.Header.Set("Accept", accept)
+		req.Header.Set("Accept", accept)
 	}
 	if requestID == "" {
 		requestID = r.Header.Get("X-Request-Id")
 	}
 	if requestID != "" {
-		up.Header.Set("X-Request-Id", requestID)
+		req.Header.Set("X-Request-Id", requestID)
 	}
 	if v := r.Header.Get("X-Conversation-Id"); v != "" {
-		up.Header.Set("X-Conversation-Id", v)
+		req.Header.Set("X-Conversation-Id", v)
 	}
-	if apiKey != "" {
-		up.Header.Set("Authorization", "Bearer "+apiKey)
+	if up.key != "" && !up.alt {
+		req.Header.Set("Authorization", "Bearer "+up.key)
 	}
 	// No client timeout: a streamed answer can run for many minutes; the request context bounds it.
-	return http.DefaultTransport.RoundTrip(up)
+	// RoundTrip is used, not an http.Client, so a redirect is never followed (the client gets the 3xx as it is):
+	// a followed redirect could leave the allowlist.
+	if up.alt {
+		return s.altTransport.get().RoundTrip(req)
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // forwardPassthrough sends body to target and copies the answer (status, content headers, body as it arrives).
 // The upstream request ends when the client goes away.
-func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, target string, body []byte, apiKey string) {
-	s.forwardPassthroughCtx(r.Context(), w, r, target, body, apiKey)
+func (s *Server) forwardPassthrough(w http.ResponseWriter, r *http.Request, up resolvedUpstream, path string, body []byte) {
+	s.forwardPassthroughCtx(r.Context(), w, r, up, path, body)
 }
 
 // forwardPassthroughCtx is forwardPassthrough on ctx, which a stop can cancel (it must derive from r.Context()).
-func (s *Server) forwardPassthroughCtx(ctx context.Context, w http.ResponseWriter, r *http.Request, target string, body []byte, apiKey string) {
-	resp, err := s.passthroughRoundTrip(ctx, r, target, body, apiKey, "")
+func (s *Server) forwardPassthroughCtx(ctx context.Context, w http.ResponseWriter, r *http.Request, up resolvedUpstream, path string, body []byte) {
+	resp, err := s.passthroughRoundTrip(ctx, r, up, path, body, "")
 	if err != nil {
 		if context.Cause(ctx) == errRequestStopped {
 			writeError(w, statusRequestStopped, "request stopped")
@@ -303,7 +329,7 @@ func (s *Server) forwardPassthroughCtx(ctx context.Context, w http.ResponseWrite
 		if r.Context().Err() != nil {
 			return
 		}
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("LLM server unreachable: %v", err))
+		writeError(w, http.StatusBadGateway, unreachableMessage(up, err))
 		return
 	}
 	defer resp.Body.Close()

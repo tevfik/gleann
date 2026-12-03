@@ -173,6 +173,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.passthroughChatCompletions(w, r)
 		return
 	}
+	if refuseUpstreamHeaderInDefaultMode(w, r) {
+		return
+	}
 	var req oaiChatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())

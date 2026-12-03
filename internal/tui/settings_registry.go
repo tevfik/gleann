@@ -27,6 +27,13 @@ import (
 func Settings() *settings.Registry[OnboardResult] {
 	fields := settingsFields()
 	for i := range fields {
+		if fields[i].Key == "proxy_upstreams" && proxyUpstreamsEnvLocked() {
+			// The environment replaces the list for this process: say so next to the value, which then shows
+			// the list in effect (see loadSettings).
+			fields[i].Label += " (set by GLEANN_PROXY_UPSTREAMS)"
+			fields[i].Help = "LOCKED: GLEANN_PROXY_UPSTREAMS is set and replaces this list; the value shown is the one in " +
+				"effect, and a list saved here takes effect only when the variable is unset. " + fields[i].Help
+		}
 		if fields[i].Type == settings.Secret {
 			fields[i].Check = keepStoredSecret(fields[i].Key, fields[i].Check)
 		}
@@ -48,6 +55,18 @@ func Settings() *settings.Registry[OnboardResult] {
 			c.CORSOrigins = splitOrigins(c.corsText)
 			c.AllowedRoots = splitRoots(c.rootsText)
 			c.ProxyResponseHeaders = gleann.SplitProxyResponseHeaders(c.proxyHeadersText)
+			// An edited list is checked again and stored in canonical form; one left as it was loaded (a hand edit
+			// that never passed the check) is kept, and dropped entry by entry when a request uses it.
+			if c.proxyUpstreamsText != c.proxyUpstreamsShown {
+				ups, err := gleann.NormalizeProxyUpstreams(gleann.SplitProxyUpstreams(c.proxyUpstreamsText))
+				if err != nil {
+					return err
+				}
+				c.ProxyUpstreams = ups
+				if proxyUpstreamsEnvLocked() {
+					c.notices = append(c.notices, Notice{Key: "proxy_upstreams", Message: proxyUpstreamsEnvNotice})
+				}
+			}
 			return saveExactAdjusted(configPath(), *c, nil, false, func(cur map[string]json.RawMessage, set map[string]any, remove *[]string) {
 				dropEmbeddingKeyOfMovedEndpoint(cur, c, set, remove)
 			})
@@ -142,6 +161,15 @@ func storedSecret(c *OnboardResult, key string) string {
 		}
 	}
 	return ""
+}
+
+// proxyUpstreamsEnvNotice is shown when a save changes proxy_upstreams while the environment variable replaces it.
+const proxyUpstreamsEnvNotice = "GLEANN_PROXY_UPSTREAMS is set in the server's environment and replaces this list, " +
+	"so the saved list takes effect only when that variable is unset."
+
+// proxyUpstreamsEnvLocked reports whether GLEANN_PROXY_UPSTREAMS names any server (it then replaces proxy_upstreams).
+func proxyUpstreamsEnvLocked() bool {
+	return len(gleann.SplitProxyUpstreams(os.Getenv("GLEANN_PROXY_UPSTREAMS"))) > 0
 }
 
 // Notice is a message a save wants its caller to show: the save succeeded but did something the user did not ask
@@ -456,6 +484,25 @@ func settingsFields() []settings.Field[OnboardResult] {
 				}
 				return strings.Join(names, ", "), nil
 			}},
+		{Key: "proxy_upstreams", Label: "Allowed LLM servers for pass-through requests", Type: settings.Text, Group: groupServices,
+			Help: "Other LLM servers (base URLs such as http://10.0.0.20:8080) that a pass-through request may choose with the " +
+				"X-Gleann-Upstream header, for example when several machines each serve a model. The configured LLM server is " +
+				"always allowed. Requests to these servers carry no API key. Prefer IP addresses: a host name is trusted as " +
+				"your DNS resolves it. Empty: requests may use only the configured server. GLEANN_PROXY_UPSTREAMS replaces this list.",
+			Placeholder: func(*OnboardResult) string {
+				if proxyUpstreamsEnvLocked() {
+					return "locked: GLEANN_PROXY_UPSTREAMS is set and replaces this list"
+				}
+				return "none"
+			},
+			Bind: func(c *OnboardResult) any { return &c.proxyUpstreamsText },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				names, err := gleann.NormalizeProxyUpstreams(gleann.SplitProxyUpstreams(fmt.Sprint(v)))
+				if err != nil {
+					return nil, err
+				}
+				return strings.Join(names, ", "), nil
+			}},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",
@@ -529,6 +576,13 @@ func loadSettings() (*OnboardResult, error) {
 	r.corsText = strings.Join(r.CORSOrigins, ", ")
 	r.rootsText = strings.Join(r.AllowedRoots, ", ")
 	r.proxyHeadersText = strings.Join(r.ProxyResponseHeaders, ", ")
+	r.proxyUpstreamsText = strings.Join(r.ProxyUpstreams, ", ")
+	if proxyUpstreamsEnvLocked() {
+		// Show what is in effect; r.ProxyUpstreams keeps the saved list, which Save leaves alone unless edited.
+		env, _ := gleann.ProxyUpstreams(os.Getenv("GLEANN_PROXY_UPSTREAMS"), nil)
+		r.proxyUpstreamsText = strings.Join(env, ", ")
+	}
+	r.proxyUpstreamsShown = r.proxyUpstreamsText
 	return &r, nil
 }
 

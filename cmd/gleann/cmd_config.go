@@ -360,6 +360,13 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		}
 		cfg.ProxyResponseHeaders = names
 		display = strings.Join(names, ", ")
+	case "proxy_upstreams", "proxy-upstreams":
+		urls, err := gleann.NormalizeProxyUpstreams(gleann.SplitProxyUpstreams(val))
+		if err != nil {
+			return "", err
+		}
+		cfg.ProxyUpstreams = urls
+		display = strings.Join(urls, ", ")
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}

@@ -153,6 +153,8 @@ type OnboardResult struct {
 	ProxyContextIntro string `json:"proxy_context_intro,omitempty"`
 	// ProxyResponseHeaders: extra upstream response headers pass-through mode copies to the client.
 	ProxyResponseHeaders []string `json:"proxy_response_headers,omitempty"`
+	// ProxyUpstreams: other LLM servers a pass-through request may choose with X-Gleann-Upstream.
+	ProxyUpstreams []string `json:"proxy_upstreams,omitempty"`
 	// ProxyCover* configure cover for multi-index pass-through answers (see gleann.Config).
 	ProxyCover       bool    `json:"proxy_cover,omitempty"`
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`
@@ -174,6 +176,10 @@ type OnboardResult struct {
 	rootsText string
 	// proxyHeadersText is proxy_response_headers as the settings screens edit it (comma-separated).
 	proxyHeadersText string
+	// proxyUpstreamsText is proxy_upstreams as the settings screens edit it (comma-separated).
+	proxyUpstreamsText string
+	// proxyUpstreamsShown is the text the screens were given; Save stores the list only when the text differs.
+	proxyUpstreamsShown string
 
 	// CLI behavior.
 	Quiet    bool `json:"quiet,omitempty"`     // Suppress status messages.

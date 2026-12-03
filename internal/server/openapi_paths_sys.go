@@ -64,16 +64,17 @@ func openAPIPathsSystem() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"proxy", "system"},
 				"summary":     "Stop a pass-through chat request",
-				"description": "Only in proxy_mode passthrough (outside it: 404). With an id (`id` query parameter, or the X-Request-Id header): a request still searching in the proxy is cancelled and the answer is 200 {\"stopped\":\"<id>\"} (the chat request ends with 499); a request already sent upstream gets POST <upstream>/stop?id=<id> (a 404 is retried for about two seconds): an unreachable upstream answers 502, a 404 for an id the proxy still tracks answers 200 {\"stopped\":\"<id>\"}, any other answer is copied (status and body, application/json). Whatever the upstream answered, the proxy's own request for the id then ends too (the chat request ends with 499, or simply ends when its reply is already streaming). An id unknown to the proxy gets the upstream's answer, so 404 when it does not know it either. Without an id the call is forwarded unchanged (raw query and body) to the upstream /stop. A client that closes its connection while its request runs upstream also gets the upstream stopped (best effort). Same token scope, target and tag checks as /v1/chat/completions.",
+				"description": "Only in proxy_mode passthrough (outside it: 404). With an id (`id` query parameter, or the X-Request-Id header): a request still searching in the proxy is cancelled and the answer is 200 {\"stopped\":\"<id>\"} (the chat request ends with 499); a request already sent upstream gets POST <upstream>/stop?id=<id> (a 404 is retried for about two seconds): an unreachable upstream answers 502, a 404 for an id the proxy still tracks answers 200 {\"stopped\":\"<id>\"}, any other answer is copied (status and body, application/json). Whatever the upstream answered, the proxy's own request for the id then ends too (the chat request ends with 499, or simply ends when its reply is already streaming). An id unknown to the proxy gets the upstream's answer, so 404 when it does not know it either. Without an id the call is forwarded unchanged (raw query and body) to the upstream /stop. A client that closes its connection while its request runs upstream also gets the upstream stopped (best effort). Same token scope, target and tag checks as /v1/chat/completions. The upstream is the one the request was admitted for (X-Gleann-Upstream, see /v1/chat/completions); for an unknown id, or no id, the stop's own X-Gleann-Upstream header chooses it (400 malformed, 403 not allowed), else the configured server.",
 				"operationId": "proxyStop",
 				"parameters": []map[string]any{
 					{"name": "id", "in": "query", "required": false, "description": "Request id (`[A-Za-z0-9._:-]`, 1 to 128 characters)", "schema": map[string]any{"type": "string"}},
 					{"name": "X-Request-Id", "in": "header", "required": false, "description": "Request id, when `id` is not given", "schema": map[string]any{"type": "string"}},
+					{"name": "X-Gleann-Upstream", "in": "header", "required": false, "description": "Base URL of an allowed LLM server (proxy_upstreams) for an unknown id or no id; ignored for an id in flight", "schema": map[string]any{"type": "string"}},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{"description": "{\"stopped\":\"<id>\"}, or the upstream response copied"},
-					"400": map[string]any{"description": "Malformed request id"},
-					"403": map[string]any{"description": "The request's index is outside the client's target or the GLEANN_TAGS governance"},
+					"400": map[string]any{"description": "Malformed request id or X-Gleann-Upstream"},
+					"403": map[string]any{"description": "X-Gleann-Upstream names a server that is not allowed, or the request's index is outside the client's target or the GLEANN_TAGS governance"},
 					"404": map[string]any{"description": "Not in proxy_mode passthrough, or the id is unknown to the proxy and the upstream"},
 					"502": map[string]any{"description": "Could not reach the upstream /stop"},
 					"503": map[string]any{"description": "No upstream LLM server is configured"},

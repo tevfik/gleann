@@ -84,7 +84,7 @@ a token, but they are deliberately outside the spec.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Health check |
+| GET | `/health` | Health check: `{"status":"ok","version":"...","engine":"gleann-go","features":["upstream_header"]}`. `features` lists optional capabilities; `upstream_header` means pass-through mode honours `X-Gleann-Upstream` (see below). |
 
 ### Index Management
 
@@ -227,9 +227,37 @@ or searched (for example an index in the old store format) is left out and logge
 | `X-Gleann-Cover: true` | Several indexes: an index whose best passage is close to the overall best keeps that passage in the context, replacing the lowest-ranked extra passage of another index. The context keeps its top-k and `X-Gleann-Max-Context-Chars` size, no index loses its only passage, and the order of the others stays. "Close" means a vector distance at most the overall best plus a margin, or a BM25 score at least a share of the overall best and above a floor (vector test only when the search weighs vectors, lexical only when it weighs BM25). Config `proxy_cover` turns it on by default; `false` turns it off for a request. |
 | `X-Request-Id: ID` | Names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters; anything else is `400`). It goes to the LLM server, whose `X-Request-Id` response header comes back to the client. A second request with an id that is still in flight answers `409` and the first is unaffected. |
 | `X-Conversation-Id: ID` | Forwarded to the LLM server unchanged. |
+| `X-Gleann-Upstream: URL` | Sends this request to another LLM server than the configured one, for example when several machines each serve a model. See "Choosing the LLM server" below. |
 | `X-Gleann-Cover-Margin: M`, `-Share: S`, `-Floor: F` | Thresholds of "close" for this request: vector distance margin (default 0.1), BM25 share 0 to 1 (default 0.6) and BM25 floor (default 1.0). Defaults are starting points, not calibrated to a model: distance and BM25 scales depend on your embedding model and corpus. Config: `proxy_cover_margin`, `proxy_cover_share`, `proxy_cover_floor`. Invalid values are ignored. |
 | `X-Gleann-Rerank: true` or a model | Rerank this request with the configured reranker, or with the named model. |
 | `X-Gleann-Rerank-Pool: N` | Candidates sent to the reranker. |
+
+**Choosing the LLM server.** With several machines each serving a model, a client names the one it wants with
+`X-Gleann-Upstream: <base URL>` (for example `http://10.0.0.20:8080`; a trailing `/` or `/v1` is accepted) on
+`POST /v1/chat/completions` and `POST /stop`.
+- No header, or a blank one: the configured LLM server, as before.
+- The configured LLM server's own URL: allowed, with its API key, even when the allowlist is empty.
+- Any other server must be listed in `proxy_upstreams` (or `GLEANN_PROXY_UPSTREAMS`, which replaces the list). The
+  header and the list are compared in canonical form, `scheme://host[:port]`, by exact match: case, a default port
+  (`:80`, `:443`), a trailing `/` or `/v1` and a trailing dot on a host name make no difference, but a different
+  port, scheme or host (including a longer host that starts like an allowed one) is a different server. The request
+  is sent to the list's entry, never to the header's own text.
+- A malformed value (no `http`/`https` scheme, a user name, query, fragment or any other path, an IPv6 zone,
+  an internationalised host name that is not in its `xn--` form, a number-like host such as `127.1`) or more than one header line is
+  `400`; a well-formed URL that is not allowed is `403`. Both are decided before the body is read, a request id
+  registered or anything searched, and nothing is sent to any server. The answer never lists the allowed servers.
+- A request to another server than the configured one carries **no API key and no `Authorization` header at all**
+  (gleann does not hold a key per server), and its `502` answer is a plain "LLM server unreachable"; the cause is
+  logged only. Redirects are never followed (the client receives the `3xx`), and `Location`, `Content-Location` and
+  `Refresh` cannot be listed in `proxy_response_headers`. An environment proxy (`HTTP_PROXY`) is not used for
+  these servers. A host **name** on the list is trusted as your DNS resolves it, and gleann refuses to connect when
+  it resolves to a link-local, unspecified or multicast address; prefer IP addresses, which are dialled as written.
+- A reply to a request that carried the header has `X-Gleann-Upstream: <canonical URL>`, also when it named the
+  configured server. A `gleann/<index>` model is replaced by `llm_model` on every server.
+- Outside pass-through mode a request with the header is `400` ("works in proxy_mode passthrough only"): the
+  default proxy would answer from the wrong model. `GET /v1/models` ignores the header.
+- The header needs only the query scope; the list is changed with the admin scope (`proxy_upstreams` in the
+  settings screens and `PUT /api/settings`, applied without a restart; `POST /api/config` checks it too).
 
 **Stopping a request.** `POST /stop?id=<id>` (or `POST /stop` with the `X-Request-Id` header) stops the in-flight
 pass-through request with that id:
@@ -245,6 +273,12 @@ pass-through request with that id:
   mid-event);
 - unknown to the proxy: the LLM server's answer (a `404` and its body when it does not know the id either) is copied.
 
+The proxy records the LLM server a request was sent to when it admits the request. `POST /stop?id=<id>` for a request in
+flight, and the stop after a client disconnect, go to that server even if the configuration changed meanwhile; the
+stop's own `X-Gleann-Upstream` header is not read then. For an unknown id, or no id, the stop's header chooses the
+server like a chat request (`400`/`403` as above), else the configured one. Request ids are shared by all servers: the
+same id in flight to two of them is `409`.
+
 A client that closes its connection while its request runs on the LLM server also gets that server's
 `POST /stop?id=<id>` (best effort, in the background), unless a stop was already sent for it (a `404` there is retried briefly too). A malformed id is `400`.
 `POST /stop` without an id is forwarded to the LLM server's `/stop` unchanged (raw query and body) and its reply
@@ -256,7 +290,7 @@ the query scope that knows an id can stop that request, and a bare `POST /stop` 
 upstream headers are copied when the config key `proxy_response_headers` (or `GLEANN_PROXY_RESPONSE_HEADERS`,
 comma-separated, which overrides the key) lists them; names are case-insensitive. Hop-by-hop headers (`Connection`,
 `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-*`, `TE`, `Trailer`), `Set-Cookie`, `Content-Length`,
-`Access-Control-*`, `X-Gleann-*` and `WWW-Authenticate` are refused: skipped with a warning at start-up, and a settings save naming
+`Access-Control-*`, `X-Gleann-*`, `WWW-Authenticate`, `Location`, `Content-Location` and `Refresh` (which could redirect a browser client) are refused: skipped with a warning at start-up, and a settings save naming
 one is rejected. The setting can be changed with `PUT /api/settings` (and the web UI) like `proxy_mode`; it is not one of the keys the HTTP API protects. A header the LLM server sends several times is relayed with every value. Streamed chunks are copied byte for byte, so fields gleann does not know (for example a status-only
 chunk with `"choices": []`) reach the client unchanged.
 

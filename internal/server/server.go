@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -107,6 +108,11 @@ type Server struct {
 	stopRetryWait             func(context.Context) bool
 	beforePassthroughRetrieve func(context.Context)
 	runStopLater              func(func()) // nil: run in a goroutine
+
+	// Alternate upstreams (see proxy_upstreams.go): their transport and the warnings already logged.
+	altTransport   upstreamTransport
+	upstreamWarnMu sync.Mutex
+	upstreamWarned map[string]bool
 
 	bus      *eventbus.Bus // In-process pub/sub for lifecycle events
 	stopCh   chan struct{} // closed on Stop() to signal background goroutines
@@ -493,6 +499,9 @@ func (s *Server) Start() error {
 	for _, w := range s.proxyHeaderWarnings() {
 		log.Printf("WARNING: %s", w)
 	}
+	for _, w := range s.proxyUpstreamWarnings() {
+		s.warnUpstreamOnce(w)
+	}
 	log.Printf("gleann server starting on %s", s.addr)
 	// A Stop that ran during set-up has already shut srv down: ListenAndServe
 	// then returns http.ErrServerClosed at once.
@@ -513,6 +522,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	if srv != nil {
 		shutdownErr = srv.Shutdown(ctx)
 	}
+	s.altTransport.closeIdle()
 
 	// Signal background goroutines to stop and cancel lifetime-bound work
 	// (self-exec'd builds, downloads, searcher loads).
@@ -743,6 +753,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":  "ok",
 		"version": s.version,
 		"engine":  "gleann-go",
+		// What this server supports beyond the base API: upstream_header = X-Gleann-Upstream (pass-through mode).
+		"features": []string{"upstream_header"},
 	})
 }
 
@@ -2362,6 +2374,15 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if changed := changedHTTPProtected(prev, newConfig); len(changed) > 0 {
 		writeError(w, http.StatusForbidden, httpProtectedMessage(changed))
 		return
+	}
+	// proxy_upstreams is checked like a settings save, and stored in canonical form, when this update changes it.
+	if !slices.Equal(prev.ProxyUpstreams, newConfig.ProxyUpstreams) {
+		norm, err := gleann.NormalizeProxyUpstreams(newConfig.ProxyUpstreams)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		newConfig.ProxyUpstreams = norm
 	}
 	if newConfig.MultimodalModel != "" && newConfig.MultimodalModel != prev.MultimodalModel {
 		caps := multimodal.DetectCapabilities(newConfig.OllamaHost, newConfig.MultimodalModel)

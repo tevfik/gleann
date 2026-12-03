@@ -69,7 +69,7 @@ func TestForwardPassthrough_SendsAcceptAndAuthorization(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("Accept", "text/event-stream")
 	w := httptest.NewRecorder()
-	s.forwardPassthrough(w, r, ts.URL+"/x", []byte(`{}`), "sekret")
+	s.forwardPassthrough(w, r, resolvedUpstream{base: ts.URL, key: "sekret"}, "/x", []byte(`{}`))
 	if gotAccept != "text/event-stream" || gotAuth != "Bearer sekret" || gotCT != "application/json" {
 		t.Errorf("upstream headers: accept=%q auth=%q ct=%q", gotAccept, gotAuth, gotCT)
 	}
@@ -80,14 +80,14 @@ func TestForwardPassthrough_SendsAcceptAndAuthorization(t *testing.T) {
 
 	// A body-less forward (POST /stop) sets no content type and no auth header without a key.
 	gotCT, gotAuth = "unset", "unset"
-	s.forwardPassthrough(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/stop", nil), ts.URL+"/stop", nil, "")
+	s.forwardPassthrough(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/stop", nil), resolvedUpstream{base: ts.URL}, "/stop", nil)
 	if gotCT != "" || gotAuth != "" {
 		t.Errorf("body-less forward: ct=%q auth=%q", gotCT, gotAuth)
 	}
 
 	// An invalid target URL is a 500, not a panic.
 	w = httptest.NewRecorder()
-	s.forwardPassthrough(w, httptest.NewRequest(http.MethodPost, "/x", nil), "http://bad host/", nil, "")
+	s.forwardPassthrough(w, httptest.NewRequest(http.MethodPost, "/x", nil), resolvedUpstream{base: "http://bad host"}, "/", nil)
 	if w.Code != http.StatusInternalServerError {
 		t.Errorf("invalid target: %d", w.Code)
 	}
