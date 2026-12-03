@@ -46,6 +46,7 @@ type IndexSection struct {
 	Title          string `json:"title"`
 	Path           string `json:"path"`
 	Summary        string `json:"summary"`
+	Level          int    `json:"level"`
 	PassageCount   int    `json:"passage_count"`
 	FirstChunk     int    `json:"first_chunk"`
 	LastChunk      int    `json:"last_chunk"`
@@ -99,6 +100,7 @@ func ListStoredSections(ctx context.Context, indexDir, name string, limit, offse
 				Title:          s.Title,
 				Path:           s.Path,
 				Summary:        s.Summary,
+				Level:          s.Level,
 				PassageCount:   s.PassageCount,
 				FirstChunk:     s.FirstChunk,
 				LastChunk:      s.LastChunk,

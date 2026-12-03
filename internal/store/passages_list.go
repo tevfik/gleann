@@ -89,6 +89,9 @@ type Section struct {
 	Path string
 	// Summary is the section summary when the chunker wrote one.
 	Summary string
+	// Level is the heading level the chunker stored (heading_level, 1 for
+	// "#"); 0 when unknown (older passages, non-Markdown sources).
+	Level int
 	// PassageCount is how many passages this section contributed.
 	PassageCount int
 	// FirstChunk and LastChunk bound the section's chunk_no range within its
@@ -126,6 +129,7 @@ SELECT
   title,
   path,
   CAST(COALESCE(MIN(NULLIF(summary, '')), '') AS TEXT) AS summary,
+  max(level) AS level,
   count(*) AS passage_count,
   min(chunk_no) AS first_chunk,
   max(chunk_no) AS last_chunk,
@@ -141,7 +145,8 @@ FROM (
                   json_extract(meta, '$.heading'),
                   json_extract(meta, '$.title'), '') AS TEXT) AS title,
     CAST(COALESCE(json_extract(meta, '$.section_path'), '') AS TEXT) AS path,
-    CAST(COALESCE(json_extract(meta, '$.section_summary'), '') AS TEXT) AS summary
+    CAST(COALESCE(json_extract(meta, '$.section_summary'), '') AS TEXT) AS summary,
+    CAST(COALESCE(json_extract(meta, '$.heading_level'), 0) AS INTEGER) AS level
   FROM passages
   WHERE json_valid(meta)
 ) AS section_rows
@@ -171,7 +176,7 @@ func (s *Store) ListSections(ctx context.Context, limit, offset int) ([]Section,
 	out := make([]Section, 0, limit)
 	for rows.Next() {
 		var sec Section
-		if err := rows.Scan(&sec.Source, &sec.SectionID, &sec.Title, &sec.Path, &sec.Summary,
+		if err := rows.Scan(&sec.Source, &sec.SectionID, &sec.Title, &sec.Path, &sec.Summary, &sec.Level,
 			&sec.PassageCount, &sec.FirstChunk, &sec.LastChunk, &sec.FirstPassage, &sec.LastPassage); err != nil {
 			return nil, fmt.Errorf("listing sections: %w", err)
 		}

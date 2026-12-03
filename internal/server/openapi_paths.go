@@ -176,7 +176,7 @@ func openAPIPathsIndexes() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"indexes"},
 				"summary":     "List document sections",
-				"description": "Groups the stored passages of a format-2 index into document sections from their heading metadata (section_id, section_title, section_path, section_summary; falling back to heading/title), with the passage count and the chunk and passage-ID ranges of each section. Passages without section metadata are not listed.",
+				"description": "Groups the stored passages of a format-2 index into document sections from their heading metadata (section_id, section_title, section_path, section_summary; falling back to heading/title), with the heading `level` (0 when unknown), the passage count and the chunk and passage-ID ranges of each section. Passages without section metadata are not listed.",
 				"operationId": "listIndexSections",
 				"parameters":  []map[string]any{paramName(), paramListLimit(), paramListOffset()},
 				"responses": map[string]any{

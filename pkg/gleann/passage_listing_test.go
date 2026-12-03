@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tevfik/gleann/internal/store"
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // seedListingIndex creates a format-2 index named "idx" under a temp index
@@ -146,5 +147,52 @@ func TestIndexPassage_NullMetaReturnsEmptyObject(t *testing.T) {
 	md, ok := obj["metadata"].(map[string]any)
 	if !ok || md == nil {
 		t.Fatalf("serialized metadata = %T (%v), want JSON object {}", obj["metadata"], obj["metadata"])
+	}
+}
+
+func TestListStoredSections_Level(t *testing.T) {
+	indexDir := seedListingIndex(t)
+	got, err := ListStoredSections(context.Background(), indexDir, "idx", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range got {
+		if s.Level != 0 {
+			t.Errorf("section %q level = %d, want 0 without heading_level", s.SectionID, s.Level)
+		}
+	}
+}
+
+// TestListStoredSections_MarkdownHeadingLevels runs Markdown through the
+// chunker and the store: #, ## and ### sections list as levels 1, 2 and 3.
+func TestListStoredSections_MarkdownHeadingLevels(t *testing.T) {
+	md := "# Top\n\nintro text\n\n## Middle\n\nmiddle text\n\n### Deep\n\ndeep text\n"
+	chunks := chunking.NewMarkdownChunker(500, 0).ChunkMarkdown(md, "doc.md")
+	var ps []store.NewPassage
+	for _, c := range chunks {
+		meta, err := json.Marshal(c.Metadata)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps = append(ps, store.NewPassage{Text: c.Text, Meta: string(meta)})
+	}
+	base := filepath.Join(t.TempDir(), "idx", "idx")
+	sp := testPassageStore(base)
+	t.Cleanup(func() { sp.Close() })
+	if _, err := sp.st.ApplySource(context.Background(), store.SourceDelta{Source: "doc.md", Passages: ps}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ListStoredSections(context.Background(), filepath.Dir(filepath.Dir(base)), "idx", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"Top": 1, "Middle": 2, "Deep": 3}
+	if len(got) != len(want) {
+		t.Fatalf("got %d sections, want %d: %+v", len(got), len(want), got)
+	}
+	for _, s := range got {
+		if s.Level != want[s.Title] {
+			t.Errorf("section %q level = %d, want %d", s.Title, s.Level, want[s.Title])
+		}
 	}
 }

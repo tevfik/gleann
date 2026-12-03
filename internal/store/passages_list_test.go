@@ -206,6 +206,10 @@ func TestListSections_GroupsPassageMetadata(t *testing.T) {
 		details.Path != "Introduction > Details" || details.PassageCount != 1 {
 		t.Errorf("second section = %+v, want guide.md s1 Details", details)
 	}
+	if intro.Level != 1 || details.Level != 2 || fallback.Level != 0 {
+		t.Errorf("levels = %d, %d, %d; want 1, 2, 0 (0 when heading_level is missing)",
+			intro.Level, details.Level, fallback.Level)
+	}
 	if fallback.Source != "notes.md" || fallback.SectionID != "" || fallback.Title != "Fallback heading" {
 		t.Errorf("third section = %+v, want the notes.md heading fallback", fallback)
 	}

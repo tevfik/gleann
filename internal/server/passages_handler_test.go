@@ -188,7 +188,7 @@ func seedSections(t *testing.T, st *store.Store) {
 		}
 	}
 	apply("guide.md", []store.NewPassage{
-		{Text: "intro one", Meta: `{"section_id":"s0","section_title":"Introduction","section_path":"Introduction","section_summary":"Overview."}`},
+		{Text: "intro one", Meta: `{"section_id":"s0","section_title":"Introduction","section_path":"Introduction","section_summary":"Overview.","heading_level":1}`},
 		{Text: "intro two", Meta: `{"section_id":"s0","section_title":"Introduction","section_path":"Introduction","section_summary":"Overview."}`},
 		{Text: "detail", Meta: `{"section_id":"s1","section_title":"Details","section_path":"Introduction > Details"}`},
 	})
@@ -218,6 +218,9 @@ func TestHandleListSections_GroupsMetadata(t *testing.T) {
 		first.Path != "Introduction" || first.Summary != "Overview." ||
 		first.PassageCount != 2 || first.FirstChunk != 0 || first.LastChunk != 1 {
 		t.Errorf("first section = %+v", first)
+	}
+	if first.Level != 1 || got.Sections[1].Level != 0 {
+		t.Errorf("levels = %d, %d; want 1, 0", first.Level, got.Sections[1].Level)
 	}
 	if got.Sections[1].SectionID != "s1" || got.Sections[1].Title != "Details" {
 		t.Errorf("second section = %+v", got.Sections[1])

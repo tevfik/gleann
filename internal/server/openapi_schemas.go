@@ -202,6 +202,7 @@ func openAPISchemasIndex() map[string]any {
 				"title":            map[string]any{"type": "string", "description": "section_title, falling back to heading/title"},
 				"path":             map[string]any{"type": "string", "description": "Heading breadcrumb, e.g. \"Introduction > Details\""},
 				"summary":          map[string]any{"type": "string"},
+				"level":            map[string]any{"type": "integer", "description": "Heading level the chunker stored (1 for #); 0 when unknown"},
 				"passage_count":    map[string]any{"type": "integer"},
 				"first_chunk":      map[string]any{"type": "integer", "description": "First chunk_no of the section within its source"},
 				"last_chunk":       map[string]any{"type": "integer"},

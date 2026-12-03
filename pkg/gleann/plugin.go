@@ -2,14 +2,18 @@ package gleann
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -82,6 +86,10 @@ type PluginManager struct {
 	// long conversion may be too slow to answer the next health probe.
 	declared map[string]int
 	mu       sync.Mutex
+	// closed is set by Close and makes a request retry refuse to restart a
+	// plugin that was stopped on purpose. Guarded by mu; a regular
+	// EnsurePluginRunning that has to start a plugin clears it.
+	closed bool
 
 	// tokens holds the bearer token of each plugin process this manager
 	// launched, by plugin name. Separate lock: it is read while mu is held.
@@ -166,6 +174,7 @@ func NewPluginManager() (*PluginManager, error) {
 func (m *PluginManager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closed = true
 
 	procs := make([]pluginProcess, 0, len(m.activeCmds))
 	for _, cmd := range m.activeCmds {
@@ -473,6 +482,13 @@ func (m *PluginManager) FindDocumentExtractor(ext string) *Plugin {
 
 // EnsurePluginRunning pings the plugin's /health and starts it via exec.Cmd if down.
 func (m *PluginManager) EnsurePluginRunning(p *Plugin) error {
+	return m.ensurePluginRunning(p, false)
+}
+
+// ensurePluginRunning is EnsurePluginRunning; with retry set (a request retry
+// after the plugin went away) it refuses to start a plugin once Close ran, so
+// a plugin that was shut down on purpose is never brought back.
+func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	healthURL := p.URL
 	if !strings.HasSuffix(healthURL, "/") {
 		healthURL += "/"
@@ -497,12 +513,29 @@ func (m *PluginManager) EnsurePluginRunning(p *Plugin) error {
 		return nil
 	}
 
+	if retry && m.closed {
+		return fmt.Errorf("plugin manager is closed, not restarting plugin %s", p.Name)
+	}
+	m.closed = false
+
 	// If the plugin process was started by us and is still running, do not kill it
 	// just because it's temporarily busy processing an extraction under heavy CPU load.
 	if existing := m.activeCmds[p.Name]; existing != nil && existing.Process != nil {
-		if err := existing.Process.Signal(syscall.Signal(0)); err == nil {
-			// Process is alive and running
-			return nil
+		// A process that already exited but is not yet reaped is a zombie and
+		// still answers Signal(0): the reaper's channel tells it apart.
+		reaped := false
+		if ch := m.exited[existing]; ch != nil {
+			select {
+			case <-ch:
+				reaped = true
+			default:
+			}
+		}
+		if !reaped {
+			if err := existing.Process.Signal(syscall.Signal(0)); err == nil {
+				// Process is alive and running
+				return nil
+			}
 		}
 	}
 
@@ -710,7 +743,7 @@ func (m *PluginManager) processRaw(plugin *Plugin, filePath string) (map[string]
 	m.AuthorizeRequest(req, plugin)
 
 	client := &http.Client{Timeout: time.Duration(m.requestTimeout(plugin)) * time.Second}
-	resp, err := client.Do(req)
+	resp, err := m.doRestartRetry(client, req, plugin)
 	if err != nil {
 		return nil, fmt.Errorf("plugin request failed: %w", err)
 	}
@@ -730,6 +763,93 @@ func (m *PluginManager) processRaw(plugin *Plugin, filePath string) (map[string]
 	}
 
 	return result, nil
+}
+
+// pluginRetryPollInterval is how often doRestartRetry probes /health while it
+// waits for a plugin that went away. Variable so tests can shorten it.
+var pluginRetryPollInterval = 250 * time.Millisecond
+
+// pluginWentAway reports whether err from an HTTP round trip means the plugin
+// process vanished: connection refused or reset, or EOF before a response. An
+// answered HTTP status, a cancelled context, a timeout and dial failures to a
+// host that never answered (DNS, unreachable network) are not.
+func pluginWentAway(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	// On Windows syscall.ECONNREFUSED and syscall.ECONNRESET are invented
+	// values, and the Winsock errors the network stack returns are plain
+	// syscall.Errno numbers that errors.Is does not map to them.
+	if runtime.GOOS == "windows" {
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			switch errno {
+			case 10061, 10054, 10053: // WSAECONNREFUSED, WSAECONNRESET, WSAECONNABORTED
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// doRestartRetry sends req and, when the plugin process went away before it
+// answered, waits (bounded by pluginStartTimeout) until the plugin's /health
+// answers again, letting EnsurePluginRunning restart it, and sends the request
+// once more. A second failure is returned as is. Requests whose body cannot be
+// replayed are never retried.
+//
+// The plugin may already have processed the first request (the connection can
+// reset after /convert finished), so it can run twice. That is acceptable for
+// the one endpoint sent through here: /convert only converts the uploaded file
+// and stores nothing on the plugin side. Do not route a non-idempotent plugin
+// call through this function.
+func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p *Plugin) (*http.Response, error) {
+	resp, err := client.Do(req)
+	if err == nil || !pluginWentAway(err) || (req.Body != nil && req.Body != http.NoBody && req.GetBody == nil) {
+		return resp, err
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), pluginStartTimeout)
+	defer cancel()
+	if werr := m.waitPluginHealthy(ctx, p); werr != nil {
+		return nil, fmt.Errorf("plugin went away (%w) and did not come back: %w", err, werr)
+	}
+	retry := req.Clone(req.Context())
+	if req.GetBody != nil {
+		body, berr := req.GetBody()
+		if berr != nil {
+			return nil, fmt.Errorf("replaying plugin request body: %w", berr)
+		}
+		retry.Body = body
+	}
+	return client.Do(retry)
+}
+
+// waitPluginHealthy restarts the plugin when it is down (EnsurePluginRunning)
+// and then polls its /health until it answers 200 or ctx ends.
+func (m *PluginManager) waitPluginHealthy(ctx context.Context, p *Plugin) error {
+	if err := m.ensurePluginRunning(p, true); err != nil {
+		return fmt.Errorf("restarting plugin %s: %w", p.Name, err)
+	}
+	t := time.NewTicker(pluginRetryPollInterval)
+	defer t.Stop()
+	for {
+		if _, err := m.PingPlugin(p); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for plugin %s health: %w", p.Name, ctx.Err())
+		case <-t.C:
+		}
+	}
 }
 
 // GetInstalledPluginVersions returns a map of registered plugin names and their versions.
