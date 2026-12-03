@@ -1,6 +1,8 @@
 package cfgfile
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,5 +92,46 @@ func TestEditWritesThroughASymlink(t *testing.T) {
 	}
 	if got := read(t, target); !strings.Contains(got, `"keep": 1`) || !strings.Contains(got, `"new": 2`) {
 		t.Fatalf("target not edited:\n%s", got)
+	}
+}
+
+func TestUpdateSeesTheStoredKeysAndAnErrorChangesNothing(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	if err := Update(p, func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		if len(cur) != 0 {
+			t.Errorf("missing file: cur = %v", cur)
+		}
+		return map[string]any{"a": 1, "b": "x"}, nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, p)
+	wantErr := errors.New("stop")
+	err := Update(p, func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		if string(cur["b"]) != `"x"` {
+			t.Errorf("cur[b] = %s", cur["b"])
+		}
+		return map[string]any{"a": 2}, []string{"b"}, wantErr
+	})
+	if !errors.Is(err, wantErr) || read(t, p) != before {
+		t.Fatalf("err %v, file changed: %q", err, read(t, p))
+	}
+	if err := Update(p, func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		return nil, []string{"b"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, p); strings.Contains(got, `"b"`) || !strings.Contains(got, `"a"`) {
+		t.Fatalf("after remove: %s", got)
+	}
+}
+
+func TestRemovingKeysFromAMissingFileDoesNotCreateIt(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	if err := Edit(p, nil, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("file created: %v", err)
 	}
 }

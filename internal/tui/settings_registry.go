@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +25,12 @@ import (
 // options and checks. A config value no field covers fails
 // TestSettingsCoverEveryConfigKey.
 func Settings() *settings.Registry[OnboardResult] {
+	fields := settingsFields()
+	for i := range fields {
+		if fields[i].Type == settings.Secret {
+			fields[i].Check = keepStoredSecret(fields[i].Key, fields[i].Check)
+		}
+	}
 	return &settings.Registry[OnboardResult]{
 		Title:      "gleann",
 		ModelsPath: "/api/models/catalog",
@@ -29,10 +38,19 @@ func Settings() *settings.Registry[OnboardResult] {
 		Apply:      settings.Live,
 		Load:       loadSettings,
 		Save: func(c *OnboardResult) error {
+			if c.embMaxCharsLoaded {
+				c.EmbeddingMaxChars = nil
+				if c.embMaxChars >= 0 {
+					v := c.embMaxChars
+					c.EmbeddingMaxChars = &v
+				}
+			}
 			c.CORSOrigins = splitOrigins(c.corsText)
 			c.AllowedRoots = splitRoots(c.rootsText)
 			c.ProxyResponseHeaders = gleann.SplitProxyResponseHeaders(c.proxyHeadersText)
-			return saveExact(configPath(), *c, nil, false)
+			return saveExactAdjusted(configPath(), *c, nil, false, func(cur map[string]json.RawMessage, set map[string]any, remove *[]string) {
+				dropEmbeddingKeyOfMovedEndpoint(cur, c, set, remove)
+			})
 		},
 		BeforeSave: func(c *OnboardResult) { c.Completed = true },
 		Validate:   validateSettings,
@@ -40,9 +58,154 @@ func Settings() *settings.Registry[OnboardResult] {
 		// `gleann config`), the llama.cpp download defaults, and the
 		// first-run no-Ollama guidance (written by auto-setup/bootstrap).
 		Internal: []string{"completed", "llamacpp_config", "install_path", "install_completions", "roles", "format_text", "setup_notice"},
-		Fields:   settingsFields(),
+		Fields:   fields,
 	}
 }
+
+// SettingsHandler serves reg like reg.Handler(nil) and adds a "notices" list to a successful PUT answer when the
+// save did something the request did not ask for (see Notice). Saves are serialised so a notice reaches the request
+// that caused it.
+func SettingsHandler(reg *settings.Registry[OnboardResult]) http.Handler {
+	var mu sync.Mutex
+	var notices []Notice
+	save := reg.Save
+	reg.Save = func(c *OnboardResult) error {
+		err := save(c)
+		notices = append(notices, c.notices...)
+		return err
+	}
+	inner := reg.Handler(nil)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		notices = nil
+		rec := httptest.NewRecorder()
+		inner.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		if rec.Code == http.StatusOK && len(notices) > 0 {
+			var m map[string]any
+			if json.Unmarshal(body, &m) == nil {
+				m["notices"] = notices
+				if b, err := json.Marshal(m); err == nil {
+					body = append(b, '\n')
+				}
+			}
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	})
+}
+
+// keepStoredSecret makes a submitted secret that equals the redaction marker
+// (a client that round-trips what a GET showed) mean "unchanged": the stored
+// value stays instead of the marker being saved as the key. Any other
+// submission is recorded as sent, which Save uses to tell a re-entered key
+// from one that was left alone.
+func keepStoredSecret(key string, next func(*OnboardResult, any) (any, error)) func(*OnboardResult, any) (any, error) {
+	return func(c *OnboardResult, v any) (any, error) {
+		if s, _ := v.(string); s == gleann.RedactedSecret {
+			return storedSecret(c, key), nil
+		}
+		if c.secretsSent == nil {
+			c.secretsSent = map[string]bool{}
+		}
+		c.secretsSent[key] = true
+		if next != nil {
+			return next(c, v)
+		}
+		return v, nil
+	}
+}
+
+// storedSecret returns the current value of the secret setting key.
+func storedSecret(c *OnboardResult, key string) string {
+	switch key {
+	case "openai_api_key":
+		return c.OpenAIKey
+	case "ollama_api_key":
+		return c.OllamaAPIKey
+	case "anthropic_api_key":
+		return c.AnthropicKey
+	case "embedding_api_key":
+		return c.EmbeddingAPIKey
+	}
+	if f, ok := Settings().Field(key); ok {
+		if p, ok := f.Bind(c).(*string); ok {
+			return *p
+		}
+	}
+	return ""
+}
+
+// Notice is a message a save wants its caller to show: the save succeeded but did something the user did not ask
+// for. PUT /api/settings returns them as "notices", the TUI settings screen appends them to its status line.
+type Notice struct {
+	Key     string `json:"key"`
+	Message string `json:"message"`
+}
+
+const embeddingKeyDroppedMessage = "The embedding server changed, so the stored embedding_api_key was removed " +
+	"(it is never sent to a server it was not entered for). Enter the key again to keep using one."
+
+// sameEndpoint reports whether two base URLs name the same server: spaces, trailing slashes and a trailing /v1 are
+// ignored, and so is the case of the scheme and host.
+func sameEndpoint(a, b string) bool {
+	norm := func(u string) string {
+		u = gleann.NormalizeOpenAIBaseURL(u)
+		if p, err := url.Parse(u); err == nil && p.Host != "" {
+			p.Scheme, p.Host = strings.ToLower(p.Scheme), strings.ToLower(p.Host)
+			return p.String()
+		}
+		return u
+	}
+	return norm(a) == norm(b)
+}
+
+// dropEmbeddingKeyOfMovedEndpoint removes embedding_api_key from the write when the endpoint it belongs to
+// (embedding_base_url, else openai_base_url) really changed against cur, the keys stored on disk (supplied by the
+// writer inside its read-modify-write), and the request did not send a key: the stored key is never sent to a server
+// it was not entered for. A cosmetic edit of the URL keeps the key. The drop is recorded in c.notices.
+func dropEmbeddingKeyOfMovedEndpoint(cur map[string]json.RawMessage, c *OnboardResult, set map[string]any, remove *[]string) {
+	if c.secretsSent["embedding_api_key"] {
+		return
+	}
+	str := func(k string) string {
+		var v string
+		_ = json.Unmarshal(cur[k], &v)
+		return v
+	}
+	if str("embedding_api_key") == "" {
+		return
+	}
+	endpoint := func(embedding, openai string) string {
+		if embedding != "" {
+			return embedding
+		}
+		return openai
+	}
+	if sameEndpoint(endpoint(str("embedding_base_url"), str("openai_base_url")), endpoint(c.EmbeddingBaseURL, c.OpenAIBaseURL)) {
+		return
+	}
+	c.EmbeddingAPIKey = ""
+	delete(set, "embedding_api_key")
+	*remove = append(*remove, "embedding_api_key")
+	c.notices = append(c.notices, Notice{Key: "embedding_api_key", Message: embeddingKeyDroppedMessage})
+}
+
+// Upper bounds of the embedding tuning settings, shared by the registry and
+// `gleann config set`.
+const (
+	EmbeddingBatchSizeMax   = 4096
+	EmbeddingConcurrencyMax = 256
+	EmbeddingMaxCharsMax    = 1000000
+)
 
 const (
 	groupEmbedding = "Embedding"
@@ -89,6 +252,32 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Apply:   settings.Restart, // the server starts the embedded llama-server only at start-up
 			Check:   checkProvider("embedding")},
 		emb, code, docs,
+		{Key: "embedding_base_url", Label: "Embedding server URL", Type: settings.Text, Group: groupEmbedding,
+			Help: "A separate OpenAI-compatible server for embeddings (openai provider only). Empty = the OpenAI-compatible URL " +
+				"below, which then serves chat and embeddings. GLEANN_EMBEDDING_BASE_URL overrides it.",
+			VisibleIf: &settings.Cond{Key: "embedding_provider", Equals: "openai"},
+			Bind:      func(c *OnboardResult) any { return &c.EmbeddingBaseURL },
+			Check:     checkHTTPURL},
+		{Key: "embedding_api_key", Label: "Embedding server API key", Type: settings.Secret, Group: groupEmbedding,
+			Help: "Bearer key for the embedding server URL. It is the only key sent there: the OpenAI API key is not used for a " +
+				"separate embedding server. GLEANN_EMBEDDING_API_KEY overrides it.",
+			VisibleIf: &settings.Cond{Key: "embedding_provider", Equals: "openai"},
+			Bind:      func(c *OnboardResult) any { return &c.EmbeddingAPIKey }},
+		{Key: "embedding_batch_size", Label: "Embedding batch size", Type: settings.Number, Group: groupEmbedding,
+			Help: "Texts per embedding request. 0 = the provider default (Ollama 256, llama.cpp 32, built-in 64, others 100).",
+			Min:  settings.F(0), Max: settings.F(EmbeddingBatchSizeMax), Step: settings.F(1),
+			Bind: func(c *OnboardResult) any { return &c.EmbeddingBatchSize }},
+		{Key: "embedding_concurrency", Label: "Embedding concurrency", Type: settings.Number, Group: groupEmbedding,
+			Help: "Embedding requests in flight at once. 0 = the provider default (Ollama and llama.cpp 2, built-in 1, others 20).",
+			Min:  settings.F(0), Max: settings.F(EmbeddingConcurrencyMax), Step: settings.F(1),
+			Bind: func(c *OnboardResult) any { return &c.EmbeddingConcurrency }},
+		{Key: "embedding_max_chars", Label: "Embedding character cut", Type: settings.Number, Group: groupEmbedding,
+			Help: "Longest text, in characters, sent to the embedder. -1 = the default: a token-limit estimate per model " +
+				"(none for the built-in engine, which tokenizes itself). 0 = never cut: the whole text goes to a server that " +
+				"truncates by tokens itself. A positive value is a hard cap. Changing it changes the vectors of long passages: " +
+				"rebuild existing indexes.",
+			Min: settings.F(-1), Max: settings.F(EmbeddingMaxCharsMax), Step: settings.F(100),
+			Bind: func(c *OnboardResult) any { return &c.embMaxChars }},
 
 		// ── Language model ──
 		{Key: "llm_provider", Label: "LLM provider", Type: settings.Select, Group: groupLLM,
@@ -321,6 +510,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 // invalid one an error (so a save never overwrites a file it could not read).
 func loadSettings() (*OnboardResult, error) {
 	var r OnboardResult
+	r.embMaxCharsLoaded, r.embMaxChars = true, -1
 	data, err := os.ReadFile(configPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return &r, nil
@@ -332,6 +522,9 @@ func loadSettings() (*OnboardResult, error) {
 		if err := json.Unmarshal(data, &r); err != nil {
 			return nil, fmt.Errorf("%s is not valid JSON: %w", configPath(), err)
 		}
+	}
+	if r.EmbeddingMaxChars != nil {
+		r.embMaxChars = *r.EmbeddingMaxChars
 	}
 	r.corsText = strings.Join(r.CORSOrigins, ", ")
 	r.rootsText = strings.Join(r.AllowedRoots, ", ")
@@ -512,6 +705,10 @@ func modelOptions(c *OnboardResult, provider, kind string) ([]settings.Option, e
 		}
 		if provider == "openai" {
 			host, key = c.OpenAIBaseURL, c.OpenAIKey
+			if kind == modelcatalog.Embedding && strings.TrimSpace(c.EmbeddingBaseURL) != "" {
+				// The embedding models live on the separate embedding server.
+				host, key = c.EmbeddingBaseURL, c.EmbeddingAPIKey
+			}
 		}
 		return cached(provider+"|"+host+"|"+kind, func() ([]settings.Option, error) {
 			models, err := fetchModels(provider, host, key)
@@ -605,4 +802,18 @@ func ResetModelOptionsCache() {
 	optionsCache.Lock()
 	optionsCache.m = map[string]cachedOptions{}
 	optionsCache.Unlock()
+}
+
+// checkHTTPURL accepts an empty value or an http(s) URL with a host.
+func checkHTTPURL(_ *OnboardResult, v any) (any, error) {
+	s, _ := v.(string)
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%q is not a URL: use http://host:port or https://host:port", s)
+	}
+	return s, nil
 }

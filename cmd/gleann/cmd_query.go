@@ -621,6 +621,7 @@ Options:
 		if savedCfg.OpenAIKey != "" && cfg.OpenAIAPIKey == "" {
 			cfg.OpenAIAPIKey = savedCfg.OpenAIKey
 		}
+		savedCfg.ApplyEmbeddingTo(&cfg)
 	}
 
 	// If no index given, launch index picker.

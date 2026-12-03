@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +71,7 @@ func maskConfigSecrets(cfg tui.OnboardResult) tui.OnboardResult {
 	cfg.OllamaAPIKey = gleann.MaskSecret(cfg.OllamaAPIKey)
 	cfg.OpenAIKey = gleann.MaskSecret(cfg.OpenAIKey)
 	cfg.AnthropicKey = gleann.MaskSecret(cfg.AnthropicKey)
+	cfg.EmbeddingAPIKey = gleann.MaskSecret(cfg.EmbeddingAPIKey)
 	return cfg
 }
 
@@ -254,7 +256,32 @@ func cmdConfigSet(args []string) {
 		fmt.Fprintf(os.Stderr, "error updating config: %v\n", err)
 		exitFunc(1)
 	}
+	// SaveConfig keeps the old value for an empty or zero one: reset these keys.
+	if k := embeddingKeyToClear(key, val); k != "" {
+		if err := tui.ClearSavedKeys(k); err != nil {
+			fmt.Fprintf(os.Stderr, "error updating config: %v\n", err)
+			exitFunc(1)
+		}
+	}
 	fmt.Printf("✅ Updated %s = %s\n", key, display)
+}
+
+// embeddingKeyToClear returns the config.json key `config set key val` must
+// remove: the embedding keys whose empty value (or 0 for the sizes) means
+// "unset" and that SaveConfig's merge would otherwise keep.
+func embeddingKeyToClear(key, val string) string {
+	val = strings.TrimSpace(val)
+	switch key {
+	case "embedding_base_url", "embedding-base-url", "embedding_api_key", "embedding-api-key":
+		if val == "" {
+			return strings.ReplaceAll(key, "-", "_")
+		}
+	case "embedding_batch_size", "embedding-batch-size", "embedding_concurrency", "embedding-concurrency":
+		if n, err := strconv.Atoi(val); err == nil && n == 0 {
+			return strings.ReplaceAll(key, "-", "_")
+		}
+	}
+	return ""
 }
 
 // applyConfigSet applies `gleann config set <key> <val>` to cfg and returns
@@ -292,6 +319,29 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		display = gleann.MaskSecret(val)
 	case "openai_base_url", "openai-base-url", "base_url", "base-url":
 		cfg.OpenAIBaseURL = val
+	case "embedding_base_url", "embedding-base-url":
+		cfg.EmbeddingBaseURL = val
+	case "embedding_api_key", "embedding-api-key":
+		cfg.EmbeddingAPIKey = val
+		display = gleann.MaskSecret(val)
+	case "embedding_batch_size", "embedding-batch-size":
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil || n < 0 || n > tui.EmbeddingBatchSizeMax {
+			return "", fmt.Errorf("embedding_batch_size must be a whole number from 0 to %d (0 = provider default), got %q", tui.EmbeddingBatchSizeMax, val)
+		}
+		cfg.EmbeddingBatchSize = n
+	case "embedding_concurrency", "embedding-concurrency":
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil || n < 0 || n > tui.EmbeddingConcurrencyMax {
+			return "", fmt.Errorf("embedding_concurrency must be a whole number from 0 to %d (0 = provider default), got %q", tui.EmbeddingConcurrencyMax, val)
+		}
+		cfg.EmbeddingConcurrency = n
+	case "embedding_max_chars", "embedding-max-chars":
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil || n < -1 || n > tui.EmbeddingMaxCharsMax {
+			return "", fmt.Errorf("embedding_max_chars must be a whole number from -1 to %d (-1 = provider default, 0 = no cut), got %q", tui.EmbeddingMaxCharsMax, val)
+		}
+		cfg.EmbeddingMaxChars = &n
 	case "anthropic_api_key", "anthropic_key":
 		cfg.AnthropicKey = val
 		display = gleann.MaskSecret(val)

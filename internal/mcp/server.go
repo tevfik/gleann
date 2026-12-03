@@ -34,11 +34,18 @@ type Config struct {
 	OllamaAPIKey      string // optional Bearer key for Ollama (auth proxy / hosted)
 	OpenAIAPIKey      string
 	OpenAIBaseURL     string
-	LLMProvider       string
-	LLMModel          string
-	Version           string
-	CleanToolNames    bool
-	ToolsProfile      string // "core" (default), "full", or comma-separated list of tool names
+	// Embedding* mirror the gleann.Config keys of the same name: a separate
+	// embedding server, batch size, concurrency and character cut.
+	EmbeddingBaseURL     string
+	EmbeddingAPIKey      string
+	EmbeddingBatchSize   int
+	EmbeddingConcurrency int
+	EmbeddingMaxChars    *int
+	LLMProvider          string
+	LLMModel             string
+	Version              string
+	CleanToolNames       bool
+	ToolsProfile         string // "core" (default), "full", or comma-separated list of tool names
 	// BuildConfig optionally supplies the full gleann configuration used
 	// when gleann_sync builds or syncs an index in-process (backend,
 	// chunking, multimodal model, ...). IndexDir is always taken from
@@ -159,19 +166,18 @@ func NewServer(cfg Config) *Server {
 	glCfg.OllamaAPIKey = cfg.OllamaAPIKey
 	glCfg.OpenAIAPIKey = cfg.OpenAIAPIKey
 	glCfg.OpenAIBaseURL = cfg.OpenAIBaseURL
+	glCfg.EmbeddingBaseURL = cfg.EmbeddingBaseURL
+	glCfg.EmbeddingAPIKey = cfg.EmbeddingAPIKey
+	glCfg.EmbeddingBatchSize = cfg.EmbeddingBatchSize
+	glCfg.EmbeddingConcurrency = cfg.EmbeddingConcurrency
+	glCfg.EmbeddingMaxChars = cfg.EmbeddingMaxChars
 	glCfg.LLMProvider = cfg.LLMProvider
 	glCfg.LLMModel = cfg.LLMModel
 	if cfg.SearcherCacheBudget > 0 {
 		glCfg.SearcherCacheBudget = cfg.SearcherCacheBudget
 	}
 
-	baseURL, apiKey := glCfg.EmbeddingEndpoint()
-	embedder := embedding.NewComputer(embedding.Options{
-		Provider: embedding.Provider(cfg.EmbeddingProvider),
-		Model:    cfg.EmbeddingModel,
-		BaseURL:  baseURL,
-		APIKey:   apiKey,
-	})
+	embedder := embedding.NewComputer(embedding.OptionsFromConfig(glCfg, cfg.EmbeddingModel))
 
 	// Resolve the effective profile before the SDK server is built: the
 	// initialize instructions must describe the tools this server actually
@@ -494,15 +500,7 @@ func (s *Server) acquireSearcher(name string) (*gleann.LeannSearcher, func(), er
 	if meta, err := gleann.GetIndexMeta(s.config.IndexDir, name); err == nil && meta.EmbeddingModel != "" {
 		if embedder == nil || embedder.ModelName() != meta.EmbeddingModel {
 			// Auto-adapt to the index's embedding model using the configured provider
-			baseURL, apiKey := s.config.EmbeddingEndpoint()
-			embedder = embedding.NewComputer(embedding.Options{
-				Provider:    embedding.Provider(s.config.EmbeddingProvider),
-				Model:       meta.EmbeddingModel,
-				BaseURL:     baseURL,
-				APIKey:      apiKey,
-				BatchSize:   s.config.BatchSize,
-				Concurrency: s.config.Concurrency,
-			})
+			embedder = embedding.NewComputer(embedding.OptionsFromConfig(s.config, meta.EmbeddingModel))
 		}
 	}
 

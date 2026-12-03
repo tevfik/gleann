@@ -120,6 +120,11 @@ func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string)
 	buildCfg := getConfig(nil)
 	applySavedConfig(&buildCfg, nil)
 	cfg.BuildConfig = &buildCfg
+	cfg.EmbeddingBaseURL = buildCfg.EmbeddingBaseURL
+	cfg.EmbeddingAPIKey = buildCfg.EmbeddingAPIKey
+	cfg.EmbeddingBatchSize = buildCfg.EmbeddingBatchSize
+	cfg.EmbeddingConcurrency = buildCfg.EmbeddingConcurrency
+	cfg.EmbeddingMaxChars = buildCfg.EmbeddingMaxChars
 
 	server := mcp.NewServer(cfg)
 	defer server.Close()

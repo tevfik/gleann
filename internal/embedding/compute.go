@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tevfik/gleann/internal/netutil"
 	gleann "github.com/tevfik/gleann/pkg/gleann"
@@ -56,6 +57,7 @@ type Computer struct {
 	batchSize      int
 	concurrency    int
 	promptTemplate string
+	maxChars       *int // see Options.MaxChars
 	client         *http.Client
 	mu             sync.Mutex
 
@@ -72,6 +74,44 @@ type Options struct {
 	BatchSize      int
 	Concurrency    int    // Number of concurrent batches
 	PromptTemplate string // Prepended to text before embedding
+
+	// MaxChars is the character cut applied to every text before it is
+	// embedded. nil or -1 = the provider default (the token-limit estimate of
+	// the model; none for eif, which tokenizes itself); 0 = no cut, the whole
+	// text goes to the embedder; a positive value caps the text at that many
+	// bytes (on a rune boundary).
+	MaxChars *int
+
+	// OwnKeyOnly stops NewComputer from filling an empty APIKey from the
+	// environment (OPENAI_API_KEY): set for a separate embedding server,
+	// which only ever gets its own key.
+	OwnKeyOnly bool
+}
+
+// OptionsFromConfig builds the Options every embedder of cfg uses: the
+// provider's endpoint and key (cfg.EmbeddingEndpoint), the batch size and
+// concurrency (embedding_batch_size / embedding_concurrency, else batch_size /
+// concurrency, else the provider default) and the character cut
+// (embedding_max_chars). model is the embedding model to use.
+func OptionsFromConfig(cfg gleann.Config, model string) Options {
+	baseURL, apiKey := cfg.EmbeddingEndpoint()
+	opts := Options{
+		Provider:    Provider(cfg.EmbeddingProvider),
+		Model:       model,
+		BaseURL:     baseURL,
+		APIKey:      apiKey,
+		BatchSize:   cfg.BatchSize,
+		Concurrency: cfg.Concurrency,
+		MaxChars:    cfg.EmbeddingMaxChars,
+		OwnKeyOnly:  cfg.EmbeddingKeyIsOwn(),
+	}
+	if cfg.EmbeddingBatchSize > 0 {
+		opts.BatchSize = cfg.EmbeddingBatchSize
+	}
+	if cfg.EmbeddingConcurrency > 0 {
+		opts.Concurrency = cfg.EmbeddingConcurrency
+	}
+	return opts
 }
 
 // NewComputer creates a new embedding computer.
@@ -119,7 +159,7 @@ func NewComputer(opts Options) *Computer {
 		opts.BaseURL = gleann.NormalizeOpenAIBaseURL(opts.BaseURL)
 	}
 
-	if opts.APIKey == "" {
+	if opts.APIKey == "" && !opts.OwnKeyOnly {
 		switch opts.Provider {
 		case ProviderOllama:
 			opts.APIKey = os.Getenv(gleann.OllamaAPIKeyEnv)
@@ -152,6 +192,7 @@ func NewComputer(opts Options) *Computer {
 		batchSize:      opts.BatchSize,
 		concurrency:    opts.Concurrency,
 		promptTemplate: opts.PromptTemplate,
+		maxChars:       opts.MaxChars,
 		client: &http.Client{
 			// Per-batch timeout: 5 minutes covers even large batches on modest GPUs.
 			Timeout: 5 * time.Minute,
@@ -197,10 +238,9 @@ func (c *Computer) Compute(ctx context.Context, texts []string) ([][]float32, er
 		}
 	}
 
-	// Truncate texts that exceed model's token limit.
-	tokenLimit := GetModelTokenLimit(c.model)
+	// Cut texts that exceed the model's limit (or the configured cap).
 	for i, t := range processedTexts {
-		processedTexts[i] = TruncateToTokenLimit(t, tokenLimit)
+		processedTexts[i] = c.cutText(t, 1)
 	}
 
 	allEmbeddings := make([][]float32, len(processedTexts))
@@ -274,7 +314,7 @@ func (c *Computer) Compute(ctx context.Context, texts []string) ([][]float32, er
 						var single [][]float32
 						var singleErr error
 						// Aggressively truncate on retry.
-						truncated := TruncateToTokenLimit(text, GetModelTokenLimit(c.model)/2)
+						truncated := c.cutText(text, 2)
 						switch c.provider {
 						case ProviderOllama:
 							single, singleErr = c.computeOllama(ctx, []string{truncated})
@@ -416,6 +456,61 @@ var modelTokenLimits = map[string]int{
 	"text-embedding-004": 2048,
 	// Default fallback
 	"default": 384,
+}
+
+// cutPolicy resolves the character cut: cap > 0 is an explicit byte cap,
+// none means the text is sent whole, and neither means the token-limit
+// estimate of the model. eif tokenizes itself, so its default is none.
+func (c *Computer) cutPolicy() (capChars int, none bool) {
+	if c.maxChars != nil {
+		switch {
+		case *c.maxChars == 0:
+			return 0, true
+		case *c.maxChars > 0:
+			return *c.maxChars, false
+		}
+	}
+	return 0, c.provider == ProviderEIF
+}
+
+// cutText applies the cut policy to t. shrink > 1 makes the cut tighter for
+// the one-by-one retry after a failed batch; a text that is sent whole stays
+// whole.
+func (c *Computer) cutText(t string, shrink int) string {
+	capChars, none := c.cutPolicy()
+	switch {
+	case none:
+		return t
+	case capChars > 0:
+		return capText(t, max(1, capChars/shrink))
+	}
+	return TruncateToTokenLimit(t, GetModelTokenLimit(c.model)/shrink)
+}
+
+// cacheSalt names the cut policy for the embedding cache key. The default
+// token-limit policy of the non-eif providers returns "" so existing cache
+// entries stay valid; any other policy yields different vectors for long texts
+// and gets its own keys.
+func (c *Computer) cacheSalt() string {
+	capChars, none := c.cutPolicy()
+	switch {
+	case none:
+		return "cut=none"
+	case capChars > 0:
+		return fmt.Sprintf("cut=%d", capChars)
+	}
+	return ""
+}
+
+// capText cuts t to at most n bytes without splitting a UTF-8 sequence.
+func capText(t string, n int) string {
+	if n <= 0 || len(t) <= n {
+		return t
+	}
+	for n > 0 && !utf8.RuneStart(t[n]) {
+		n--
+	}
+	return t[:n]
 }
 
 // GetModelTokenLimit returns the token limit for a model.

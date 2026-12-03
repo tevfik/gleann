@@ -70,10 +70,8 @@ func initLlamaCPPQuiet(ctx context.Context, config *gleann.Config, quiet bool) e
 	}
 
 	// Override configuration to use the internal server
-	config.EmbeddingProvider = "openai"
-	config.OpenAIBaseURL = globalLlamaRunner.BaseURL()
+	config.UseEmbeddedEmbeddingServer(globalLlamaRunner.BaseURL())
 	config.OllamaHost = globalLlamaRunner.BaseURL()
-	config.OpenAIAPIKey = "gleann-embedded"
 	if config.BatchSize <= 0 {
 		config.BatchSize = 32
 	}

@@ -77,10 +77,18 @@ type OnboardResult struct {
 	OpenAIKey          string `json:"openai_api_key,omitempty"`
 	OpenAIBaseURL      string `json:"openai_base_url,omitempty"`
 	AnthropicKey       string `json:"anthropic_api_key,omitempty"`
-	LLMProvider        string `json:"llm_provider"`
-	LLMModel           string `json:"llm_model"`
-	RerankEnabled      bool   `json:"rerank_enabled"`
-	RerankModel        string `json:"rerank_model,omitempty"`
+	// A separate OpenAI-compatible server for embeddings (see
+	// gleann.Config.EmbeddingBaseURL), batching and the character cut.
+	EmbeddingBaseURL     string `json:"embedding_base_url,omitempty"`
+	EmbeddingAPIKey      string `json:"embedding_api_key,omitempty"`
+	EmbeddingBatchSize   int    `json:"embedding_batch_size,omitempty"`
+	EmbeddingConcurrency int    `json:"embedding_concurrency,omitempty"`
+	// EmbeddingMaxChars: nil/-1 = provider default, 0 = no cut, n > 0 = cap.
+	EmbeddingMaxChars *int   `json:"embedding_max_chars,omitempty"`
+	LLMProvider       string `json:"llm_provider"`
+	LLMModel          string `json:"llm_model"`
+	RerankEnabled     bool   `json:"rerank_enabled"`
+	RerankModel       string `json:"rerank_model,omitempty"`
 	// RerankProvider: "" or "auto" (bitllm.c in process when available, else
 	// the embedding provider), "eif", "ollama", "llamacpp", "jina", "cohere", "voyage".
 	RerankProvider string `json:"rerank_provider,omitempty"`
@@ -150,6 +158,16 @@ type OnboardResult struct {
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`
 	ProxyCoverShare  float64 `json:"proxy_cover_share,omitempty"`
 	ProxyCoverFloor  float64 `json:"proxy_cover_floor,omitempty"`
+	// embMaxChars is embedding_max_chars as the settings screens edit it:
+	// -1 stands for "unset" (nil).
+	// secretsSent records the secret settings a request submitted (see Settings).
+	secretsSent map[string]bool
+	// notices are set by a save and read by whoever showed the save to the user.
+	notices []Notice
+
+	embMaxChars       int
+	embMaxCharsLoaded bool // set by loadSettings; without it Save keeps EmbeddingMaxChars
+
 	// corsText is cors_origins as the settings screens edit it (comma-separated).
 	corsText string
 	// rootsText is allowed_roots as the settings screens edit it (comma-separated).

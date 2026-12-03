@@ -115,10 +115,16 @@ func (c *CachedComputer) Compute(ctx context.Context, texts []string) ([][]float
 	c.mu.RLock()
 	model := c.inner.ModelName()
 	c.mu.RUnlock()
+	// The inner computer cuts long texts after the key is made, so its cut
+	// policy is part of the key.
+	salt := ""
+	if sc, ok := c.inner.(interface{ cacheSalt() string }); ok {
+		salt = sc.cacheSalt()
+	}
 
 	// Check cache for each text: L1 (otter) → L2 (disk).
 	for i, text := range texts {
-		key := cacheKey(model, text)
+		key := cacheKeySalted(model, salt, text)
 
 		// L1: in-memory cache.
 		if c.l1 != nil {
@@ -193,7 +199,7 @@ func (c *CachedComputer) Compute(ctx context.Context, texts []string) ([][]float
 		for j, idx := range batchIdx {
 			result[idx] = computed[j]
 			c.noteDim(len(computed[j]))
-			key := cacheKey(model, texts[idx])
+			key := cacheKeySalted(model, salt, texts[idx])
 			// A failed write (for example a reader holding the file on
 			// Windows) only means this vector is computed again next time.
 			_ = c.saveToDisk(key, computed[j])
@@ -277,8 +283,19 @@ func (c *CachedComputer) ClearCache() error {
 
 // cacheKey produces a hex-encoded SHA-256 hash of model+text.
 func cacheKey(model, text string) string {
+	return cacheKeySalted(model, "", text)
+}
+
+// cacheKeySalted is cacheKey for an inner computer whose cut policy changes
+// the vectors of long texts (see Computer.cacheSalt). An empty salt gives the
+// historical key.
+func cacheKeySalted(model, salt, text string) string {
 	h := sha256.New()
 	h.Write([]byte(model))
+	if salt != "" {
+		h.Write([]byte{0})
+		h.Write([]byte(salt))
+	}
 	h.Write([]byte{0}) // separator
 	h.Write([]byte(text))
 	return fmt.Sprintf("%x", h.Sum(nil))

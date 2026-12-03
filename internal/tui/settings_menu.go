@@ -323,6 +323,9 @@ func (m *SettingsModel) change(key string, edit func(*OnboardResult) error) {
 	if m.reg.NeedsRestart([]string{key}) {
 		m.notice = "Saved. " + m.reg.Note
 	}
+	for _, n := range cfg.notices {
+		m.notice += " " + n.Message
+	}
 	if n := len(m.rows()); m.cursor >= n {
 		m.cursor = n - 1
 	}

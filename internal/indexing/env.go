@@ -21,16 +21,7 @@ import (
 // NewEmbedder initializes an embedding.Computer from cfg, routing the base
 // URL and API key based on the configured provider.
 func NewEmbedder(cfg gleann.Config) *embedding.Computer {
-	baseURL, apiKey := cfg.EmbeddingEndpoint()
-
-	return embedding.NewComputer(embedding.Options{
-		Provider:    embedding.Provider(cfg.EmbeddingProvider),
-		Model:       cfg.EmbeddingModel,
-		BaseURL:     baseURL,
-		APIKey:      apiKey,
-		BatchSize:   cfg.BatchSize,
-		Concurrency: cfg.Concurrency,
-	})
+	return embedding.NewComputer(embedding.OptionsFromConfig(cfg, cfg.EmbeddingModel))
 }
 
 // llamaRunner is the part of *llamacpp.Runner startLlamaCPP uses.
@@ -69,10 +60,8 @@ func startLlamaCPP(ctx context.Context, cfg *gleann.Config, p *printer) (stop fu
 	if err := runner.Start(ctx); err != nil {
 		return func() {}, fmt.Errorf("failed to start embedded llama-server: %w", err)
 	}
-	cfg.EmbeddingProvider = "openai"
-	cfg.OpenAIBaseURL = runner.BaseURL()
+	cfg.UseEmbeddedEmbeddingServer(runner.BaseURL())
 	cfg.OllamaHost = runner.BaseURL()
-	cfg.OpenAIAPIKey = "gleann-embedded"
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = 32
 	}

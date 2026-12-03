@@ -7,6 +7,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/server"
 	"github.com/tevfik/gleann/internal/tui"
+	"github.com/tevfik/gleann/modules/settings"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -25,6 +26,11 @@ func mountSettings(srv *server.Server, args []string, asLoaded gleann.Config, ov
 
 // settingsHandler builds the GET/PUT /api/settings handler mountSettings installs.
 func settingsHandler(srv *server.Server, args []string, asLoaded gleann.Config, overrides []string) http.Handler {
+	return tui.SettingsHandler(settingsRegistryFor(srv, args, asLoaded, overrides))
+}
+
+// settingsRegistryFor returns the settings registry whose saves apply to srv.
+func settingsRegistryFor(srv *server.Server, args []string, asLoaded gleann.Config, overrides []string) *settings.Registry[tui.OnboardResult] {
 	reg := tui.Settings()
 	save := reg.Save
 	reg.Save = func(c *tui.OnboardResult) error {
@@ -36,12 +42,14 @@ func settingsHandler(srv *server.Server, args []string, asLoaded gleann.Config, 
 		srv.ApplyConfig(keepRuntimeOverrides(fresh, srv.CurrentConfig(), asLoaded, overrides))
 		return nil
 	}
-	return reg.Handler(nil)
+	return reg
 }
 
 // keepRuntimeOverrides returns fresh with each overridden key set back to
 // its running value when the disk value did not change since start-up.
 func keepRuntimeOverrides(fresh, running, asLoaded gleann.Config, overrides []string) gleann.Config {
+	// The embedded llama-server pin is not persisted: a save keeps it.
+	fresh.EmbeddedEmbedding = running.EmbeddedEmbedding
 	if len(overrides) == 0 {
 		fresh.EmbedderResolver = defaultEmbedderResolver(fresh)
 		return fresh
@@ -61,6 +69,7 @@ func keepRuntimeOverrides(fresh, running, asLoaded gleann.Config, overrides []st
 	if err := json.Unmarshal(raw, &out); err != nil {
 		out = fresh
 	}
+	out.EmbeddedEmbedding = running.EmbeddedEmbedding
 	out.EmbedderResolver = defaultEmbedderResolver(out)
 	return out
 }

@@ -351,6 +351,7 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if savedCfg.OllamaAPIKey != "" && config.OllamaAPIKey == "" {
 		config.OllamaAPIKey = savedCfg.OllamaAPIKey
 	}
+	savedCfg.ApplyEmbeddingTo(config)
 	if savedCfg.OpenAIBaseURL != "" && config.OpenAIBaseURL == "" {
 		// Same normalisation as --openai-base-url: a saved key ending in "/"
 		// must not produce "…/v1//embeddings".

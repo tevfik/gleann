@@ -9,7 +9,7 @@ func openAPIPathsConfig() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"config"},
 				"summary":     "Get the running configuration",
-				"description": "Returns the live configuration as JSON, with `openai_api_key` and `ollama_api_key` redacted. Keys follow the configuration structure the CLI writes to config.json. When serve was started with flags that pin certain keys, a `runtime_overrides` object carries the on-disk value of each of those keys (secrets among them redacted too).",
+				"description": "Returns the live configuration as JSON, with `openai_api_key`, `ollama_api_key` and `embedding_api_key` redacted. Keys follow the configuration structure the CLI writes to config.json. When serve was started with flags that pin certain keys, a `runtime_overrides` object carries the on-disk value of each of those keys (secrets among them redacted too).",
 				"operationId": "getConfig",
 				"responses": map[string]any{
 					"200": map[string]any{

@@ -342,6 +342,37 @@ type Config struct {
 	// OpenAIAPIKey is the OpenAI API key.
 	OpenAIAPIKey string `json:"openai_api_key,omitempty"`
 
+	// EmbeddingBaseURL is a separate OpenAI-compatible server for embeddings.
+	// When set (or GLEANN_EMBEDDING_BASE_URL), the openai embedding provider
+	// uses it instead of OpenAIBaseURL, so chat and embeddings can live on
+	// different servers. Empty = OpenAIBaseURL, as before.
+	EmbeddingBaseURL string `json:"embedding_base_url,omitempty"`
+
+	// EmbeddingAPIKey is the API key for EmbeddingBaseURL
+	// (GLEANN_EMBEDDING_API_KEY overrides it). It is a secret.
+	EmbeddingAPIKey string `json:"embedding_api_key,omitempty"`
+
+	// EmbeddingBatchSize overrides BatchSize for embedding requests
+	// (0 = BatchSize, else the provider default).
+	EmbeddingBatchSize int `json:"embedding_batch_size,omitempty"`
+
+	// EmbeddingConcurrency overrides Concurrency for embedding requests
+	// (0 = Concurrency, else the provider default).
+	EmbeddingConcurrency int `json:"embedding_concurrency,omitempty"`
+
+	// EmbeddingMaxChars is the character cut applied to every text before it
+	// is embedded. nil or -1 = the provider default (a token-limit estimate
+	// per model; none for eif, which tokenizes itself); 0 = no cut, the whole
+	// text goes to the embedder, which truncates by tokens itself; a positive
+	// value caps the text at that many bytes.
+	EmbeddingMaxChars *int `json:"embedding_max_chars,omitempty"`
+
+	// EmbeddedEmbedding is set (by UseEmbeddedEmbeddingServer) while the
+	// embeddings come from the llama-server gleann started itself: its URL in
+	// OpenAIBaseURL then wins over embedding_base_url and its environment
+	// variable. Never persisted.
+	EmbeddedEmbedding bool `json:"-"`
+
 	// BuildPromptTemplate is prepended to text during indexing (e.g., "passage: ").
 	BuildPromptTemplate string `json:"build_prompt_template,omitempty"`
 

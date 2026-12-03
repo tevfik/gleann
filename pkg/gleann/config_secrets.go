@@ -21,11 +21,13 @@ const RedactedSecret = "********"
 // Current secrets:
 //   - OpenAIAPIKey                             (openai_api_key)
 //   - OllamaAPIKey                             (ollama_api_key)
+//   - EmbeddingAPIKey                          (embedding_api_key)
 //   - SearchConfig.RerankerConfig.APIKey       (search_config.reranker_config.api_key)
 func (c *Config) secretFields() []*string {
 	return []*string{
 		&c.OpenAIAPIKey,
 		&c.OllamaAPIKey,
+		&c.EmbeddingAPIKey,
 		&c.SearchConfig.RerankerConfig.APIKey,
 	}
 }
@@ -74,9 +76,16 @@ func (c *Config) RestoreRedactedSecrets(prev Config) {
 // secretEndpoints returns, index-aligned with secretFields, the endpoint each
 // secret is sent to.
 func (c *Config) secretEndpoints() []*string {
+	// The embedding key goes to embedding_base_url, or to openai_base_url
+	// while that is empty: a changed target must not keep the stored key.
+	embEP := c.EmbeddingBaseURL
+	if embEP == "" {
+		embEP = c.OpenAIBaseURL
+	}
 	return []*string{
 		&c.OpenAIBaseURL,
 		&c.OllamaHost,
+		&embEP,
 		&c.SearchConfig.RerankerConfig.BaseURL,
 	}
 }

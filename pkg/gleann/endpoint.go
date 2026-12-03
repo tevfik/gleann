@@ -92,16 +92,87 @@ func (c Config) ApplyChatEndpoint(cc *ChatConfig) {
 	cc.BaseURL, cc.APIKey = c.ChatEndpoint(cc.Provider)
 }
 
+// Environment variables that point the openai embedding provider at its own
+// server. They beat the config keys (unlike OPENAI_BASE_URL, which only fills
+// an unset openai_base_url): a deployment sets them per process.
+const (
+	EmbeddingBaseURLEnv = "GLEANN_EMBEDDING_BASE_URL"
+	EmbeddingAPIKeyEnv  = "GLEANN_EMBEDDING_API_KEY"
+)
+
+// openAIEmbeddingEndpoint resolves the server the openai embedding provider
+// talks to. The embedding endpoint (GLEANN_EMBEDDING_BASE_URL, else
+// embedding_base_url) wins; otherwise openai_base_url, as before.
+//
+// The API key is paired with the endpoint: embedding key
+// (GLEANN_EMBEDDING_API_KEY, else embedding_api_key) first; when the separate
+// embedding URL is in use and no embedding key is set the key stays empty, so
+// openai_api_key (meant for the chat server) is never sent to another server;
+// otherwise openai_api_key.
+func (c Config) openAIEmbeddingEndpoint() (baseURL, apiKey string) {
+	baseURL, apiKey, _ = c.openAIEmbeddingTarget()
+	return baseURL, apiKey
+}
+
+// EmbeddingKeyIsOwn reports whether the openai embedding provider talks to a
+// separate embedding server: then the key from EmbeddingEndpoint is the only
+// one that may be sent there, with no fallback to any environment variable.
+func (c Config) EmbeddingKeyIsOwn() bool {
+	if c.EmbeddingProvider != "openai" {
+		return false
+	}
+	_, _, separate := c.openAIEmbeddingTarget()
+	return separate
+}
+
+func (c Config) openAIEmbeddingTarget() (baseURL, apiKey string, separate bool) {
+	if c.EmbeddedEmbedding {
+		return NormalizeOpenAIBaseURL(c.OpenAIBaseURL), c.OpenAIAPIKey, false
+	}
+	baseURL = NormalizeOpenAIBaseURL(os.Getenv(EmbeddingBaseURLEnv))
+	if baseURL == "" {
+		baseURL = NormalizeOpenAIBaseURL(c.EmbeddingBaseURL)
+	}
+	separate = baseURL != ""
+	if !separate {
+		baseURL = NormalizeOpenAIBaseURL(c.OpenAIBaseURL)
+	}
+	switch {
+	case strings.TrimSpace(os.Getenv(EmbeddingAPIKeyEnv)) != "":
+		apiKey = strings.TrimSpace(os.Getenv(EmbeddingAPIKeyEnv))
+	case c.EmbeddingAPIKey != "":
+		apiKey = c.EmbeddingAPIKey
+	case !separate:
+		apiKey = c.OpenAIAPIKey
+	}
+	return baseURL, apiKey, separate
+}
+
+// UseEmbeddedEmbeddingServer points c at the llama-server gleann started for
+// its embeddings: provider openai, the server's URL and a placeholder key.
+// A separate embedding server (embedding_base_url or its environment
+// variable) is ignored from here on: choosing the embedded server explicitly
+// must not send the corpus elsewhere.
+func (c *Config) UseEmbeddedEmbeddingServer(baseURL string) {
+	c.EmbeddingProvider = "openai"
+	c.OpenAIBaseURL = baseURL
+	c.OpenAIAPIKey = "gleann-embedded"
+	c.EmbeddingBaseURL = ""
+	c.EmbeddingAPIKey = ""
+	c.EmbeddedEmbedding = true
+}
+
 // EmbeddingEndpoint returns the base URL and API key for the configured
 // embedding provider, under the same rule as ChatEndpoint: the openai
-// provider gets openai_base_url (never the Ollama host) and only the OpenAI
-// key; gemini, eif and local providers never get the OpenAI key.
+// provider gets the embedding endpoint (embedding_base_url, else
+// openai_base_url; never the Ollama host); gemini, eif and local providers
+// never get the OpenAI key.
 func (c Config) EmbeddingEndpoint() (baseURL, apiKey string) {
 	switch c.EmbeddingProvider {
 	case "", "ollama":
 		return cleanOllamaHost(c.OllamaHost), ResolveOllamaAPIKey(c.OllamaAPIKey)
 	case "openai":
-		return NormalizeOpenAIBaseURL(c.OpenAIBaseURL), c.OpenAIAPIKey
+		return c.openAIEmbeddingEndpoint()
 	case "llamacpp":
 		// A started embedded server rewrites the provider to openai; a
 		// configured llama-server is reached through openai_base_url, else

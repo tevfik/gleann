@@ -237,13 +237,7 @@ func (s *Server) publish(topic string, payload map[string]any) {
 // version is the build-time version string (injected via -ldflags).
 func NewServer(config gleann.Config, addr, version string) *Server {
 	_ = config.ApplyStorageMode()
-	baseURL, apiKey := config.EmbeddingEndpoint()
-	embedder := embedding.NewComputer(embedding.Options{
-		Provider: embedding.Provider(config.EmbeddingProvider),
-		Model:    config.EmbeddingModel,
-		BaseURL:  baseURL,
-		APIKey:   apiKey,
-	})
+	embedder := embedding.NewComputer(embedding.OptionsFromConfig(config, config.EmbeddingModel))
 
 	if version == "" {
 		version = "dev"
@@ -2277,7 +2271,9 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func isSecretKey(k string) bool { return k == "openai_api_key" || k == "ollama_api_key" }
+func isSecretKey(k string) bool {
+	return k == "openai_api_key" || k == "ollama_api_key" || k == "embedding_api_key"
+}
 
 // readPersistedConfigMap returns ~/.gleann/config.json as a raw map (empty on
 // any error).
@@ -2319,6 +2315,7 @@ func (s *Server) withoutRuntimeOverrides(cfg, runtime gleann.Config) (out gleann
 		return cfg, nil
 	}
 	res.EmbedderResolver = cfg.EmbedderResolver
+	res.EmbeddedEmbedding = cfg.EmbeddedEmbedding
 	return res, changed
 }
 
@@ -2383,6 +2380,7 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	// Non-serialisable fields cannot come from the client; keep them.
 	newConfig.EmbedderResolver = prev.EmbedderResolver
+	newConfig.EmbeddedEmbedding = prev.EmbeddedEmbedding
 
 	// Persist first so the in-memory config never diverges from what a
 	// restart would load. Start-up-only overrides (embedded llama-server URL,
@@ -2410,13 +2408,7 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 // after saving.
 func (s *Server) ApplyConfig(cfg gleann.Config) {
 	_ = cfg.ApplyStorageMode()
-	baseURL, apiKey := cfg.EmbeddingEndpoint()
-	embedder := embedding.NewComputer(embedding.Options{
-		Provider: embedding.Provider(cfg.EmbeddingProvider),
-		Model:    cfg.EmbeddingModel,
-		BaseURL:  baseURL,
-		APIKey:   apiKey,
-	})
+	embedder := embedding.NewComputer(embedding.OptionsFromConfig(cfg, cfg.EmbeddingModel))
 	s.cfgMu.Lock()
 	s.config = cfg
 	s.embedder = embedder

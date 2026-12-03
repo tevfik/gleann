@@ -88,7 +88,10 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
       }
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
       setEdits({});
-      setNotice(body.restart_required ? (form?.restart_note || 'Saved. Restart to apply.') : 'Saved.');
+      const saved = body.restart_required ? (form?.restart_note || 'Saved. Restart to apply.') : 'Saved.';
+      // notices: things the save did that the request did not ask for (e.g. a dropped key).
+      const extra = Array.isArray(body.notices) ? body.notices.map((n: { message?: string }) => n.message).filter(Boolean) : [];
+      setNotice([saved, ...extra].join(' '));
       // Re-read: options and placeholders can depend on what was saved
       // (another provider lists other models).
       await refreshForm();

@@ -14,6 +14,7 @@ import (
 	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/pkg/configpath"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // DefaultIndexDir returns the platform-appropriate default index directory.
@@ -99,6 +100,21 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	}
 	if incoming.AnthropicKey != "" {
 		merged.AnthropicKey = incoming.AnthropicKey
+	}
+	if incoming.EmbeddingBaseURL != "" {
+		merged.EmbeddingBaseURL = incoming.EmbeddingBaseURL
+	}
+	if incoming.EmbeddingAPIKey != "" {
+		merged.EmbeddingAPIKey = incoming.EmbeddingAPIKey
+	}
+	if incoming.EmbeddingBatchSize > 0 {
+		merged.EmbeddingBatchSize = incoming.EmbeddingBatchSize
+	}
+	if incoming.EmbeddingConcurrency > 0 {
+		merged.EmbeddingConcurrency = incoming.EmbeddingConcurrency
+	}
+	if incoming.EmbeddingMaxChars != nil { // 0 is a value: no character cut
+		merged.EmbeddingMaxChars = incoming.EmbeddingMaxChars
 	}
 	if incoming.LLMProvider != "" {
 		merged.LLMProvider = incoming.LLMProvider
@@ -256,6 +272,12 @@ func jsonKeys(r OnboardResult) map[string]any {
 // remove; when it is nil every key OnboardResult owns that merged leaves empty is removed (the exact mode).
 // skipZero leaves out the keys merged holds as a zero value.
 func saveExact(path string, merged OnboardResult, cleared []string, skipZero bool) error {
+	return saveExactAdjusted(path, merged, cleared, skipZero, nil)
+}
+
+// saveExactAdjusted is saveExact with adjust, which sees the keys stored on disk (inside the writer's
+// read-modify-write) and may change the set and remove lists before they are applied.
+func saveExactAdjusted(path string, merged OnboardResult, cleared []string, skipZero bool, adjust func(cur map[string]json.RawMessage, set map[string]any, remove *[]string)) error {
 	set := jsonKeys(merged)
 	if skipZero {
 		for k, v := range set {
@@ -274,7 +296,12 @@ func saveExact(path string, merged OnboardResult, cleared []string, skipZero boo
 			}
 		}
 	}
-	return cfgfile.Edit(path, set, remove)
+	return cfgfile.Update(path, func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		if adjust != nil {
+			adjust(cur, set, &remove)
+		}
+		return set, remove, nil
+	})
 }
 
 func allZero(m map[string]any) bool {
@@ -395,4 +422,35 @@ func LoadSavedConfig() *OnboardResult {
 		return nil
 	}
 	return r
+}
+
+// ApplyEmbeddingTo copies the saved embedding settings (separate server and
+// key, batch size, concurrency, character cut) into cfg where cfg has no
+// value yet, so command-line flags and values set earlier win.
+func (r *OnboardResult) ApplyEmbeddingTo(cfg *gleann.Config) {
+	if r == nil {
+		return
+	}
+	if r.EmbeddingBaseURL != "" && cfg.EmbeddingBaseURL == "" {
+		cfg.EmbeddingBaseURL = strings.TrimRight(r.EmbeddingBaseURL, "/")
+	}
+	if r.EmbeddingAPIKey != "" && cfg.EmbeddingAPIKey == "" {
+		cfg.EmbeddingAPIKey = r.EmbeddingAPIKey
+	}
+	if r.EmbeddingBatchSize > 0 && cfg.EmbeddingBatchSize <= 0 {
+		cfg.EmbeddingBatchSize = r.EmbeddingBatchSize
+	}
+	if r.EmbeddingConcurrency > 0 && cfg.EmbeddingConcurrency <= 0 {
+		cfg.EmbeddingConcurrency = r.EmbeddingConcurrency
+	}
+	if r.EmbeddingMaxChars != nil && cfg.EmbeddingMaxChars == nil {
+		v := *r.EmbeddingMaxChars
+		cfg.EmbeddingMaxChars = &v
+	}
+}
+
+// ClearSavedKeys removes keys from config.json (SaveConfig merges, so an empty
+// value cannot clear a key). Other keys are left as they are.
+func ClearSavedKeys(keys ...string) error {
+	return cfgfile.Edit(configPath(), nil, keys)
 }

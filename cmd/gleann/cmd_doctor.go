@@ -43,6 +43,14 @@ func cmdDoctor() {
 		ok(fmt.Sprintf("Config loaded (%s)", configPath))
 	}
 
+	if cfg != nil && cfg.Completed {
+		if msg, good := describeEmbeddingEndpoint(cfg); good {
+			ok(msg)
+		} else {
+			fail(msg)
+		}
+	}
+
 	// ── 2. Ollama connectivity ──────────────────────────────────────────
 	fmt.Println()
 	fmt.Println("Ollama")
@@ -518,4 +526,49 @@ func warnLegacyMemoryStores(indexDir string, warn func(string)) {
 		exp, imp := memory.LegacyImportCommands(l)
 		warn(fmt.Sprintf("Entities of index %q are in an old Kùzu store (%s) and not imported. Run: %s ; then: %s", l.Name, l.Path, exp, imp))
 	}
+}
+
+// describeEmbeddingEndpoint says which embedding endpoint the saved config
+// resolves to, the way every command resolves it (Config.EmbeddingEndpoint,
+// including GLEANN_EMBEDDING_BASE_URL). good is false when the provider needs
+// an endpoint and has none. The API key itself is never printed.
+func describeEmbeddingEndpoint(cfg *tui.OnboardResult) (msg string, good bool) {
+	gc := gleann.DefaultConfig()
+	gc.EmbeddingProvider = cfg.EmbeddingProvider
+	gc.OllamaHost = cfg.OllamaHost
+	gc.OllamaAPIKey = cfg.OllamaAPIKey
+	gc.OpenAIBaseURL = cfg.OpenAIBaseURL
+	gc.OpenAIAPIKey = cfg.OpenAIKey
+	gc.EmbeddingBaseURL = cfg.EmbeddingBaseURL
+	gc.EmbeddingAPIKey = cfg.EmbeddingAPIKey
+	provider := cfg.EmbeddingProvider
+	if provider == "" {
+		provider = "ollama"
+	}
+	baseURL, apiKey := gc.EmbeddingEndpoint()
+	switch provider {
+	case "eif", "gemini", "native", "mock":
+		return fmt.Sprintf("Embedding provider %s: no HTTP endpoint (local or provider default)", provider), true
+	case "ollama":
+		baseURL = gleann.ResolveOllamaHost("", cfg.OllamaHost)
+	case "openai":
+		if baseURL == "" {
+			return "Embedding provider openai has no endpoint: " + gleann.ErrOpenAIEndpointUnset.Error(), false
+		}
+	}
+	key := "no API key"
+	if apiKey != "" {
+		key = "API key configured"
+	}
+	source := ""
+	if provider == "openai" {
+		if os.Getenv(gleann.EmbeddingBaseURLEnv) != "" {
+			source = ", from " + gleann.EmbeddingBaseURLEnv
+		} else if cfg.EmbeddingBaseURL != "" {
+			source = ", embedding_base_url"
+		} else {
+			source = ", openai_base_url"
+		}
+	}
+	return fmt.Sprintf("Embedding endpoint (%s): %s (%s%s)", provider, baseURL, key, source), true
 }

@@ -99,6 +99,11 @@ Location: `~/.gleann/config.json`
 | `ollama_api_key` | — | Optional API key for Ollama, sent as `Authorization: Bearer <key>` on every Ollama request (chat, embeddings, reranker, model listing, multimodal). Only needed when Ollama sits behind an auth proxy or is a hosted Ollama endpoint. Falls back to the `OLLAMA_API_KEY` environment variable. Never sent to OpenAI/Anthropic |
 | `openai_api_key` | — | OpenAI API key (if using openai provider). Never sent to Ollama |
 | `openai_base_url` | — | OpenAI-compatible API base URL (vLLM, LM Studio, llama-server, Ollama's `/v1`, ...); `http://host:8000` and `http://host:8000/v1` are the same. **Required for the `openai` provider** (chat and embeddings): without it (or `OPENAI_BASE_URL`) gleann refuses to send anything and never falls back to OpenAI's cloud. Set `https://api.openai.com/v1` to use OpenAI's cloud, which sends your documents and questions there. The Ollama host is never used as an OpenAI endpoint |
+| `embedding_base_url` | — | A separate OpenAI-compatible server for embeddings, used by the `openai` embedding provider instead of `openai_base_url` (chat keeps `openai_base_url`). Same URL rules: trailing slashes and a trailing `/v1` are dropped. Unset: embeddings use `openai_base_url`, as before. Env: `GLEANN_EMBEDDING_BASE_URL` (wins over the config key). Not used by `ollama`, `eif`, `gemini` or the embedded `llamacpp` server. Takes effect on the next embedding call in `gleann serve` after a save |
+| `embedding_api_key` | — | API key for `embedding_base_url`, sent as `Authorization: Bearer <key>` to the embedding server only. A secret: redacted in `GET /api/config` and `/api/settings`, never logged. Env: `GLEANN_EMBEDDING_API_KEY`. While a separate embedding URL is set, `openai_api_key` is **not** used for it (the chat key stays with the chat server) |
+| `embedding_batch_size` | `0` | Texts per embedding request, for every provider. `0` = `batch_size`, else the provider default (Ollama 256, llama.cpp 32, built-in 64, others 100) |
+| `embedding_concurrency` | `0` | Embedding requests in flight at once, for every provider. `0` = `concurrency`, else the provider default (Ollama and llama.cpp 2, built-in 1, others 20) |
+| `embedding_max_chars` | unset | Character cut applied to each text before it is embedded. Unset or `-1`: the token-limit estimate of the model (about 800 bytes for an unknown model name), except for the built-in `eif` engine, which tokenizes itself and gets the whole text. `0`: no cut, the whole text goes to the server, which must truncate by tokens itself. A positive number: cap at that many bytes. A change alters the vectors of long passages: rebuild existing indexes (the embedding cache keys on the cut, so stale vectors are not reused) |
 | `anthropic_api_key` | — | Anthropic API key (if using the `anthropic` LLM provider). Never sent to Ollama |
 | `index_dir` | `~/.gleann/indexes` | Root directory for all index data. Each named index `<name>` is a directory `<name>/` holding one SQLite database `<name>.db` (passages, FTS5 lexical index, manifest, code and document graph), the vector files and the metadata, plus the index lock file `<name>.lock` next to it; a memory namespace's vector index is the index `<name>_memory_vectors`. Memory entities live in `memory.sqlite` in the gleann home, not here |
 | `backend` | `hnsw` | Vector search backend: `hnsw`, `diskann`, `faiss`, `faiss-hybrid` |
@@ -138,6 +143,22 @@ Location: `~/.gleann/config.json`
 | `format_text` | — | Custom format instructions (map of format name → instruction) |
 
 Every field above is also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks.
+
+### A separate embedding server
+
+Chat and embeddings can live on different OpenAI-compatible servers. Keep `openai_base_url` for chat and point the embeddings elsewhere:
+
+```bash
+gleann config set embedding_provider openai
+gleann config set openai_base_url http://chat-host:8000/v1       # chat (llm_provider openai)
+gleann config set embedding_base_url http://embed-host:9000/v1   # embeddings only
+gleann config set embedding_api_key <key>                        # optional, sent to embed-host only
+gleann config set embedding_max_chars 0       # the embedding server truncates by tokens itself
+gleann config set embedding_batch_size 16
+gleann config set embedding_concurrency 2
+```
+
+`gleann doctor` prints the embedding endpoint in use (the key is never printed). The same keys are in the TUI settings screen and `GET/PUT /api/settings`; unlike `index_dir` or `auth` they are not protected keys, in line with `openai_base_url`: the key is tied to its endpoint: both `POST /api/config` and `PUT /api/settings` drop the stored key when `embedding_base_url` (or `openai_base_url` while that is empty) changes without a new key in the same request, and a submitted `********` placeholder keeps the stored value. With `GLEANN_EMBEDDING_BASE_URL` set, the config `embedding_api_key` is sent to that URL (the environment replaces the URL, not the key); no other key, including `OPENAI_API_KEY`, is sent to a separate embedding server. `gleann config set` can reset the embedding keys (empty value, or `0` for the sizes).
 
 ## CLI Flags
 

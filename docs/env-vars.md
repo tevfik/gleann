@@ -44,6 +44,8 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 | `GLEANN_RERANK` | — | — | Set to `1` or `true` to rerank in the MCP server's search and ask tools even when the config has the reranker off (read only by MCP server) |
 | `GLEANN_RERANK_MODEL` | — | — | Reranker model for the MCP server, used when the config names none (read only by MCP server) |
 | `GLEANN_RERANK_PROVIDER` | — | config | Reranker provider for the MCP server, overriding the config (read only by MCP server) |
+| `GLEANN_EMBEDDING_BASE_URL` | `embedding_base_url` | — | Separate OpenAI-compatible server for embeddings (`openai` embedding provider only). Takes precedence over `embedding_base_url` and `openai_base_url`; chat keeps using `openai_base_url` |
+| `GLEANN_EMBEDDING_API_KEY` | `embedding_api_key` | — | API key for that embedding server; takes precedence over `embedding_api_key`. With a separate embedding URL, `openai_api_key` is never sent there |
 | `OPENAI_API_KEY` | `openai_api_key` | — | OpenAI API key |
 | `OPENAI_BASE_URL` | `openai_base_url` | — | OpenAI-compatible API base URL, used when `openai_base_url` is not set. No default: with neither set the `openai` provider fails instead of using api.openai.com |
 

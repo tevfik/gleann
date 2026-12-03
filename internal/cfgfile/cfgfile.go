@@ -30,6 +30,13 @@ type entry struct {
 // it is missing. A key whose new value equals the stored one is left untouched; a new key is appended in sorted
 // order. A file that is not a JSON object is refused and left as it is.
 func Edit(path string, set map[string]any, remove []string) error {
+	return Update(path, func(map[string]json.RawMessage) (map[string]any, []string, error) { return set, remove, nil })
+}
+
+// Update is Edit for a change that depends on what is stored: fn receives the current keys of the file (empty for a
+// missing file) while the writer holds its lock, and returns what to set and remove. An error from fn leaves the
+// file untouched. Reading the file anywhere else to decide a write races with the other writers.
+func Update(path string, fn func(cur map[string]json.RawMessage) (set map[string]any, remove []string, err error)) error {
 	mu.Lock()
 	defer mu.Unlock()
 	// A config.json that is a symlink stays one: the target is edited.
@@ -50,8 +57,14 @@ func Edit(path string, set map[string]any, remove []string) error {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	index := map[string]int{}
+	cur := make(map[string]json.RawMessage, len(entries))
 	for i, e := range entries {
 		index[e.key] = i
+		cur[e.key] = e.val
+	}
+	set, remove, err := fn(cur)
+	if err != nil {
+		return err
 	}
 	drop := map[string]bool{}
 	for _, k := range remove {
@@ -84,6 +97,9 @@ func Edit(path string, set map[string]any, remove []string) error {
 		if !drop[e.key] {
 			out = append(out, e)
 		}
+	}
+	if len(entries) == 0 && len(set) == 0 && len(remove) > 0 { // removing keys from nothing creates no file
+		return nil
 	}
 	data, err := render(out)
 	if err != nil {

@@ -290,6 +290,24 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"ProxyCoverShare": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "ProxyCoverShare", c.ProxyCoverShare, float32(s.ProxyCoverShare))
 		},
+		"EmbeddingBaseURL": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "EmbeddingBaseURL", c.EmbeddingBaseURL, s.EmbeddingBaseURL)
+		},
+		"EmbeddingAPIKey": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "EmbeddingAPIKey", c.EmbeddingAPIKey, s.EmbeddingAPIKey)
+		},
+		"EmbeddingBatchSize": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "EmbeddingBatchSize", c.EmbeddingBatchSize, s.EmbeddingBatchSize)
+		},
+		"EmbeddingConcurrency": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "EmbeddingConcurrency", c.EmbeddingConcurrency, s.EmbeddingConcurrency)
+		},
+		"EmbeddingMaxChars": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			if c.EmbeddingMaxChars == nil || s.EmbeddingMaxChars == nil {
+				t.Fatalf("EmbeddingMaxChars: config %v, saved %v", c.EmbeddingMaxChars, s.EmbeddingMaxChars)
+			}
+			eq(t, "EmbeddingMaxChars", *c.EmbeddingMaxChars, *s.EmbeddingMaxChars)
+		},
 		"ProxyCoverFloor": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "ProxyCoverFloor", c.ProxyCoverFloor, float32(s.ProxyCoverFloor))
 		},

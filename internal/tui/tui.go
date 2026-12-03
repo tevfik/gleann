@@ -297,23 +297,14 @@ func runChatFlow() error {
 		}
 		defer embedRunner.Stop()
 
-		cfg.EmbeddingProvider = "openai"
-		cfg.OpenAIBaseURL = embedRunner.BaseURL()
-		cfg.OpenAIAPIKey = "gleann-embedded"
+		cfg.UseEmbeddedEmbeddingServer(embedRunner.BaseURL())
 		fmt.Printf("✅ Embedded llama-server is ready at %s\n", cfg.OpenAIBaseURL)
 	}
 
 	// Same rule as the chat endpoint: the openai provider gets
 	// openai_base_url, never the Ollama host (which the embedding package
 	// used to rewrite to api.openai.com).
-	embHost, apiKey := cfg.EmbeddingEndpoint()
-
-	embedder := embedding.NewComputer(embedding.Options{
-		Provider: embedding.Provider(cfg.EmbeddingProvider),
-		Model:    cfg.EmbeddingModel,
-		BaseURL:  embHost,
-		APIKey:   apiKey,
-	})
+	embedder := embedding.NewComputer(embedding.OptionsFromConfig(cfg, cfg.EmbeddingModel))
 	SearcherLoader = NewSearcherLoader(cfg, embedder)
 	searcher := gleann.NewSearcher(cfg, embedder)
 	ctx := context.Background()
@@ -351,6 +342,7 @@ func loadConfig() gleann.Config {
 		if saved.OllamaAPIKey != "" {
 			cfg.OllamaAPIKey = saved.OllamaAPIKey
 		}
+		saved.ApplyEmbeddingTo(&cfg)
 		if saved.IndexDir != "" {
 			cfg.IndexDir = saved.IndexDir // already expanded by LoadSavedConfig
 		}
