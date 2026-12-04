@@ -24,6 +24,10 @@ import (
 // indexable content.
 var ErrNoDocuments = errors.New("no documents found")
 
+// ErrIndexExists is returned by a build with NewIndexOnly when the index
+// already holds passages.
+var ErrIndexExists = errors.New("index already has passages")
+
 // BuildOptions configures Build.
 type BuildOptions struct {
 	Options
@@ -59,6 +63,14 @@ type BuildOptions struct {
 	// upload) whose caller can retry; it also gives a plugin that does not
 	// start one more start attempt. Directory builds leave it off.
 	StrictReads bool
+
+	// NewIndexOnly makes the build create the index and nothing else: under the
+	// index lock it fails with ErrIndexExists if the index already holds
+	// passages (it never replaces them), and when it fails it removes what it
+	// created, but only if the index directory did not exist when the lock was
+	// taken, so an index another request or process built stays. For a REST
+	// upload.
+	NewIndexOnly bool
 
 	// Estimate is an optional pre-computed job estimate (used to scale
 	// byte-based progress). It is computed when nil.
@@ -165,7 +177,7 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	return res, nil
 }
 
-func buildOne(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
+func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr error) {
 	p := opts.printer()
 	cfg := opts.Config
 	name, docsDir := opts.Name, opts.DocsDir
@@ -181,6 +193,24 @@ func buildOne(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 		return nil, err
 	}
 	defer unlock()
+
+	if opts.NewIndexOnly {
+		// Decided under the index lock, so that no one else creates the
+		// index between this check and the build, or between the build's
+		// failure and its cleanup.
+		if meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name); merr == nil && meta.NumPassages > 0 {
+			return nil, fmt.Errorf("%w: index %q has %d passages", ErrIndexExists, name, meta.NumPassages)
+		}
+		if _, serr := os.Lstat(filepath.Join(cfg.IndexDir, name)); errors.Is(serr, fs.ErrNotExist) {
+			// Registered after "defer unlock()", so it runs first: the index
+			// is removed while the lock is still held.
+			defer func() {
+				if buildErr != nil {
+					discardNewIndex(cfg.IndexDir, name, p)
+				}
+			}()
+		}
+	}
 
 	est := opts.Estimate
 	if est == nil {
@@ -345,6 +375,23 @@ func buildOne(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	}
 
 	return res, nil
+}
+
+// discardNewIndex removes the index a failed NewIndexOnly build created. The
+// caller holds the index lock; the lock file is left for it to release.
+func discardNewIndex(indexDir, name string, p *printer) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := gleann.RemoveIndexKeepingLock(indexDir, name)
+		if err == nil || errors.Is(err, gleann.ErrNotAnIndex) {
+			return
+		}
+		if time.Now().After(deadline) {
+			p.Warnf("warning: could not remove the index %q after a failed build: %v\n", name, err)
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 // pipelineEnv bundles the resolved resources shared by the rebuild and

@@ -164,3 +164,91 @@ func TestStrictReadWithoutFatalKeepsNativeFallback(t *testing.T) {
 		t.Fatalf("items=%d err=%v", len(items), err)
 	}
 }
+
+// A plugin whose binary does not exist fails with an error that wraps
+// fs.ErrNotExist; a strict upload read must still fail on it, not treat it as
+// a vanished file and read the PDF natively.
+func TestStrictFatalReadFailsWhenPluginBinaryIsMissing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	reg := map[string]any{"plugins": []map[string]any{{
+		"name": "gleann-plugin-docs", "url": "http://127.0.0.1:1", "priority": 10,
+		"command":      []string{filepath.Join(home, "no", "such", "gleann-plugin-docs")},
+		"capabilities": []string{"document-extraction"}, "extensions": []string{".html"},
+	}}}
+	data, _ := json.Marshal(reg)
+	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := readDocumentsStrict(context.Background(), htmlDocsDir(t), ReadOptions{Mode: ModeDocs, PluginErrorsFatal: true}, newPrinter(nil, nil))
+	if !errors.Is(err, gleann.ErrPluginUnavailable) {
+		t.Fatalf("err = %v, want ErrPluginUnavailable", err)
+	}
+}
+
+// NewIndexOnly: the decision and the cleanup happen under the index lock.
+func TestNewIndexOnlyRefusesAnIndexWithPassagesAndKeepsIt(t *testing.T) {
+	env := newEnv(t)
+	opts := func(dir string) BuildOptions {
+		return BuildOptions{Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
+			Name: "ni", DocsDir: dir, InstantOnly: true, NewIndexOnly: true}
+	}
+	first := t.TempDir()
+	if err := os.WriteFile(filepath.Join(first, "a.md"), []byte("# A\n\nFirst index text.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(context.Background(), opts(first)); err != nil {
+		t.Fatal(err)
+	}
+	second := t.TempDir() // empty: would fail with ErrNoDocuments
+	_, err := Build(context.Background(), opts(second))
+	if !errors.Is(err, ErrIndexExists) {
+		t.Fatalf("err = %v, want ErrIndexExists", err)
+	}
+	if meta, merr := gleann.GetIndexMeta(env.cfg.IndexDir, "ni"); merr != nil || meta.NumPassages == 0 {
+		t.Fatalf("the existing index did not survive: %+v %v", meta, merr)
+	}
+}
+
+func TestNewIndexOnlyRemovesWhatItCreatedOnFailure(t *testing.T) {
+	env := newEnv(t)
+	_, err := Build(context.Background(), BuildOptions{
+		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
+		Name:    "fresh", DocsDir: t.TempDir(), InstantOnly: true, NewIndexOnly: true,
+	})
+	if !errors.Is(err, ErrNoDocuments) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(env.cfg.IndexDir, "fresh")); serr == nil {
+		t.Fatal("the index directory of a failed new-index build is still there")
+	}
+}
+
+// A failure after the index directory existed (another request created it)
+// must not remove it: only the build that found no directory under the lock
+// discards.
+func TestNewIndexOnlyKeepsAnIndexThatExistedUnderTheLock(t *testing.T) {
+	env := newEnv(t)
+	dir := filepath.Join(env.cfg.IndexDir, "pre")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "marker")
+	if err := os.WriteFile(marker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Build(context.Background(), BuildOptions{
+		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
+		Name:    "pre", DocsDir: t.TempDir(), InstantOnly: true, NewIndexOnly: true,
+	})
+	if !errors.Is(err, ErrNoDocuments) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, serr := os.Stat(marker); serr != nil {
+		t.Fatalf("a directory that existed before the build was removed: %v", serr)
+	}
+}

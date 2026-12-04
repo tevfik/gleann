@@ -281,15 +281,18 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 					if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
 						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{RetryStart: ro.RetryPluginStart})
 						if perr != nil {
-							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
-							if readErr != nil && ro.PluginErrorsFatal {
+							if strict && ro.PluginErrorsFatal {
 								// A strict read fails on a plugin failure; the
 								// native reader would hand back less text
-								// (a scanned PDF: only its title).
+								// (a scanned PDF: only its title). The error is
+								// sent as is, not through recordErr: a plugin
+								// binary that is missing wraps fs.ErrNotExist,
+								// which recordErr treats as a vanished file.
 								p.Warnf("Warning: plugin %s failed to extract %s: %v\n", plugin.Name, filepath.Base(fe.Path), perr)
-								resCh <- result{err: readErr}
+								resCh <- result{err: fmt.Errorf("extracting %s: %w", fe.Path, perr)}
 								continue
 							}
+							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
 							nativeFallbacks.Add(1)
 							p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
 							// Fall through to native extractor
@@ -343,13 +346,15 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 						resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 						continue
 					}
-					if perr != nil && ro.PluginErrorsFatal {
-						recordErr(fmt.Errorf("analysing %s: %w", fe.Path, perr))
-						if readErr != nil {
-							p.Warnf("Warning: vision extraction failed for %s: %v\n", filepath.Base(fe.Path), perr)
-							resCh <- result{err: readErr}
-							continue
+					if perr != nil && strict && ro.PluginErrorsFatal {
+						p.Warnf("Warning: vision extraction failed for %s: %v\n", filepath.Base(fe.Path), perr)
+						// A vision server that cannot be reached is
+						// unavailability (503 for an upload), not an own failure.
+						if gleann.IsTransportError(perr) {
+							perr = gleann.NewPluginUnavailableError("vision", "could not be reached: "+gleann.TransportReason(perr), perr)
 						}
+						resCh <- result{err: fmt.Errorf("analysing %s: %w", fe.Path, perr)}
+						continue
 					}
 					// Fallback to native if AnalyzePDF fails
 					p.Warnf("Warning: vision extraction failed for %s, falling back to native text: %v\n", filepath.Base(fe.Path), perr)
