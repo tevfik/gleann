@@ -195,7 +195,10 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := mgr.EnsurePluginRunning(plugin); err != nil {
+	// A person opened this screen: an earlier failed start (a minute of
+	// memory kept for bulk reads) must not make it answer 502 for that long.
+	mgr.ForgetStartFailure(plugin.Name)
+	if err := mgr.EnsurePluginRunningContext(r.Context(), plugin); err != nil {
 		writeError(w, http.StatusBadGateway, "plugin is not running and could not be started: "+err.Error())
 		return
 	}

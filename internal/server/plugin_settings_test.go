@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // settingsPlugin is a stand-in plugin implementing GET/PUT /settings.
@@ -159,5 +161,49 @@ func TestPluginModelsProxy(t *testing.T) {
 	resp, _ = http.Get(api.URL + "/api/plugins/gleann-plugin-docs/models")
 	if resp.StatusCode != http.StatusNotImplemented {
 		t.Errorf("plugin without models: %d", resp.StatusCode)
+	}
+}
+
+// A plugin whose start failed is started again when the settings screen asks:
+// the start-failure memory (a minute, for bulk reads) must not make the screen
+// answer 502 until it runs out.
+func TestPluginSettingsIgnoresTheStartFailureMemory(t *testing.T) {
+	skipWithoutUnix(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	counter := filepath.Join(home, "starts")
+	url := freeURL(t)
+	t.Setenv("GLEANN_FAKE_PLUGIN_ADDR", strings.TrimPrefix(url, "http://"))
+	t.Setenv("GLEANN_FAKE_PLUGIN_COUNTER", counter)
+	t.Setenv(gleann.PluginStartTimeoutEnv, "700ms")
+	// The first start never becomes healthy, the second does.
+	registerUploadPlugin(t, url, []string{os.Args[0], "-test.run=^TestFakeUploadPluginProcess$"})
+
+	s := &Server{}
+	t.Cleanup(s.closePluginManager)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/plugins/{name}/settings", s.handlePluginSettings)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	get := func() int {
+		resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/settings")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get(); code != http.StatusBadGateway {
+		t.Fatalf("first request (plugin never healthy): %d, want 502", code)
+	}
+	// Straight away: the plugin starts this time and the fake has no
+	// /settings, which the proxy reports as 501, not 502.
+	if code := get(); code != http.StatusNotImplemented {
+		t.Fatalf("second request: %d, want 501 (the plugin started and has no settings)", code)
+	}
+	if data, _ := os.ReadFile(counter); len(data) != 2 {
+		t.Fatalf("plugin started %d times, want 2", len(data))
 	}
 }
