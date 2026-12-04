@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -287,6 +288,19 @@ func TestPluginSettingsCancelledPollsDoNotSpawn(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// One poll that stays: it joins the start in flight and gets its result.
+	live := make(chan int, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/models")
+		if err != nil {
+			live <- -1
+			return
+		}
+		resp.Body.Close()
+		live <- resp.StatusCode
+	}()
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
@@ -301,7 +315,172 @@ func TestPluginSettingsCancelledPollsDoNotSpawn(t *testing.T) {
 	}
 	wg.Wait()
 	time.Sleep(500 * time.Millisecond) // let queued handlers drain
+	if code := <-live; code != http.StatusBadGateway {
+		t.Fatalf("the live poll got %d, want the 502 of the failed start", code)
+	}
 	if d, _ := os.ReadFile(counter); len(d) != 1 {
-		t.Fatalf("%d spawns, want 1: polls that had given up must not start the plugin", len(d))
+		t.Fatalf("%d spawns, want 1: polls join the start in flight and those that gave up start nothing", len(d))
+	}
+}
+
+// TestFakeSlowPluginProcess is not a test: a plugin that needs 2 seconds to
+// start.
+func TestFakeSlowPluginProcess(t *testing.T) {
+	addr := os.Getenv("GLEANN_FAKE_SLOW_ADDR")
+	if addr == "" {
+		t.Skip("helper process")
+	}
+	f, _ := os.OpenFile(os.Getenv("GLEANN_FAKE_SLOW_COUNTER"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString("x")
+	f.Close()
+	time.Sleep(2 * time.Second)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {})
+	mux.HandleFunc("/settings", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"fields":[]}`)) })
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		os.Exit(3)
+	}
+	_ = http.Serve(ln, mux)
+}
+
+func shortDeadlineServer(t *testing.T, s *Server, d time.Duration) *httptest.Server {
+	t.Helper()
+	old := globalTimeouts.dflt
+	globalTimeouts.dflt = d
+	t.Cleanup(func() { globalTimeouts.dflt = old })
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/plugins/{name}/settings", s.handlePluginSettings)
+	mux.HandleFunc("GET /api/plugins/{name}/models", s.handlePluginModels)
+	ts := httptest.NewServer(timeoutMiddlewareFor(nil)(mux))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// The route's deadline (60s by default) is shorter than a slow plugin's start
+// (minutes on a slow device). The start must not belong to the request: it is
+// not killed when the request ends, so a later request finds the plugin up.
+func TestPluginSettingsSlowStartOutlivesTheRequest(t *testing.T) {
+	skipWithoutUnix(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	counter := filepath.Join(home, "starts")
+	url := freeURL(t)
+	t.Setenv("GLEANN_FAKE_SLOW_ADDR", strings.TrimPrefix(url, "http://"))
+	t.Setenv("GLEANN_FAKE_SLOW_COUNTER", counter)
+	t.Setenv(gleann.PluginStartTimeoutEnv, "5s")
+	registerUploadPlugin(t, url, []string{os.Args[0], "-test.run=^TestFakeSlowPluginProcess$"})
+	s := &Server{}
+	t.Cleanup(s.closePluginManager)
+	ts := shortDeadlineServer(t, s, time.Second) // the plugin needs 2s
+
+	codes := make([]int, 5)
+	for i := range codes {
+		resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/settings")
+		if err == nil {
+			codes[i] = resp.StatusCode
+			resp.Body.Close()
+		}
+		time.Sleep(1500 * time.Millisecond)
+	}
+	if codes[0] != http.StatusGatewayTimeout {
+		t.Fatalf("first request: %d, want the route's 504", codes[0])
+	}
+	for i, c := range codes[2:] {
+		if c != http.StatusOK {
+			t.Fatalf("request %d: %d, want 200 once the plugin is up (codes %v)", i+3, c, codes)
+		}
+	}
+	if d, _ := os.ReadFile(counter); len(d) != 1 {
+		t.Fatalf("%d spawns for 5 requests, want 1 (codes %v)", len(d), codes)
+	}
+}
+
+// A plugin that hangs at start, polled by clients that give up after a second:
+// the start is shared and recorded when it times out, so the polls do not
+// start one process each.
+func TestPluginSettingsHangingStartIsStartedOnce(t *testing.T) {
+	skipWithoutUnix(t, "sh", "sleep")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	counter := filepath.Join(home, "starts")
+	t.Setenv(gleann.PluginStartTimeoutEnv, "2s")
+	registerUploadPlugin(t, freeURL(t), []string{"sh", "-c", "printf x >> " + counter + "; exec sleep 30"})
+	s := &Server{} // default 5s retry age
+	t.Cleanup(s.closePluginManager)
+	ts := shortDeadlineServer(t, s, time.Second)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/models"); err == nil {
+				resp.Body.Close()
+			}
+		}()
+		time.Sleep(200 * time.Millisecond)
+	}
+	wg.Wait()
+	time.Sleep(3 * time.Second) // let the start run out
+	if d, _ := os.ReadFile(counter); len(d) > 2 {
+		t.Fatalf("%d spawns for 10 polls, want at most 2", len(d))
+	}
+}
+
+// The registry and manager errors of the proxy do not reach the client with
+// their file names.
+func TestPluginSettingsRegistryErrorBodyHasNoPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/plugins/{name}/settings", s.handlePluginSettings)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError || strings.Contains(string(b), home) || strings.Contains(string(b), "plugins.json") || !strings.Contains(string(b), "error id") {
+		t.Fatalf("%d %s", resp.StatusCode, b)
+	}
+}
+
+// A request that is already gone does not begin a start.
+func TestEnsurePluginStartedSkipsAGoneRequest(t *testing.T) {
+	skipWithoutUnix(t, "sh", "sleep")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	counter := filepath.Join(home, "starts")
+	t.Setenv(gleann.PluginStartTimeoutEnv, "1s")
+	p := &gleann.Plugin{Name: "gleann-plugin-docs", URL: freeURL(t),
+		Command: []string{"sh", "-c", "printf x >> " + counter + "; exec sleep 30"}}
+	s := &Server{}
+	t.Cleanup(s.closePluginManager)
+	mgr, err := s.pluginManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.ensurePluginStarted(ctx, mgr, p, time.Second); err == nil {
+		t.Fatal("a gone request got a plugin")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if d, _ := os.ReadFile(counter); len(d) != 0 {
+		t.Fatalf("a gone request started the plugin")
 	}
 }

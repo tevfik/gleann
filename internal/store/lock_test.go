@@ -151,3 +151,20 @@ func TestReleaseAndRemoveKeepsTheFileOnANetworkFS(t *testing.T) {
 		t.Fatalf("the lock file was removed on a network file system: %v", err)
 	}
 }
+
+func TestAcquireLockErrorsAreSpecificAndHinted(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "idx.lock")
+	l, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+	if _, err := AcquireLock(lockPath); !errors.Is(err, ErrLockHeld) {
+		t.Fatalf("err = %v, want ErrLockHeld", err)
+	}
+	dir := t.TempDir()
+	_, err = AcquireLock(dir) // a directory where the lock file should be
+	if err == nil || errors.Is(err, ErrLockHeld) || !strings.Contains(err.Error(), "remove it by hand") {
+		t.Fatalf("err = %v, want an open failure with a hint", err)
+	}
+}

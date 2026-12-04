@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -123,6 +124,50 @@ func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
 // the settings and models screens start the plugin again.
 const pluginRetryMinAge = 5 * time.Second
 
+// pluginStart is a start of one plugin that requests share.
+type pluginStart struct {
+	done chan struct{}
+	err  error
+}
+
+// ensurePluginStarted makes sure the plugin runs, for a request on ctx. The
+// start itself does not belong to the request: it runs on the server's
+// lifetime, bounded by the start timeout, and requests for the same plugin
+// join it. A request that ends (the route's deadline is shorter than a slow
+// plugin's start) only stops waiting, so the start is never killed and begun
+// again by the next request; a start that fails or times out is recorded by
+// the manager like any other. A request that is already gone does not begin a
+// start.
+func (s *Server) ensurePluginStarted(ctx context.Context, mgr *gleann.PluginManager, plugin *gleann.Plugin, minAge time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.startsMu.Lock()
+	st := s.starts[plugin.Name]
+	if st == nil {
+		st = &pluginStart{done: make(chan struct{})}
+		if s.starts == nil {
+			s.starts = map[string]*pluginStart{}
+		}
+		s.starts[plugin.Name] = st
+		go func(p gleann.Plugin) {
+			mgr.ForgetStartFailureOlderThan(p.Name, minAge)
+			st.err = mgr.EnsurePluginRunningContext(s.lifetime(), &p)
+			s.startsMu.Lock()
+			delete(s.starts, p.Name)
+			s.startsMu.Unlock()
+			close(st.done)
+		}(*plugin)
+	}
+	s.startsMu.Unlock()
+	select {
+	case <-st.done:
+		return st.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // pluginManager returns the manager used to reach (and, when needed, start)
 // registered plugins for settings requests.
 func (s *Server) pluginManager() (*gleann.PluginManager, error) {
@@ -180,7 +225,7 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 	}
 	reg, err := gleann.LoadPlugins()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "could not read the plugin registry", err)
 		return
 	}
 	var plugin *gleann.Plugin
@@ -197,7 +242,7 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 
 	mgr, err := s.pluginManager()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "could not start the plugin manager", err)
 		return
 	}
 	// A person opened this screen: an earlier failed start (a minute of
@@ -209,8 +254,7 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 	if minAge <= 0 {
 		minAge = pluginRetryMinAge
 	}
-	mgr.ForgetStartFailureOlderThan(plugin.Name, minAge)
-	if err := mgr.EnsurePluginRunningContext(r.Context(), plugin); err != nil {
+	if err := s.ensurePluginStarted(r.Context(), mgr, plugin, minAge); err != nil {
 		msg := "plugin is not running and could not be started"
 		var un *gleann.PluginUnavailableError
 		if errors.As(err, &un) {

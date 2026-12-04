@@ -20,6 +20,10 @@ import (
 // The lock file lives beside the index directory, not inside it: the rebuild
 // path renames the whole <name>/ directory aside, and on Windows a directory
 // containing an open file cannot be renamed.
+// ErrLockHeld is wrapped by the error of AcquireLock when another process (or
+// handle) holds the lock.
+var ErrLockHeld = errors.New("lock is held")
+
 type Lock struct {
 	f    *os.File
 	path string
@@ -55,7 +59,7 @@ func acquireLock(path string, afterOpen func()) (*Lock, error) {
 	for range lockAttempts {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 		if err != nil {
-			return nil, fmt.Errorf("opening lock file %s: %w", path, err)
+			return nil, fmt.Errorf("opening lock file %s: %w (if no gleann process is running, check who owns the file or remove it by hand)", path, err)
 		}
 		if afterOpen != nil {
 			afterOpen()
@@ -66,7 +70,7 @@ func acquireLock(path string, afterOpen func()) (*Lock, error) {
 			// index. Builds, syncs and migrations all take this same lock.
 			name := strings.TrimSuffix(filepath.Base(path), ".lock")
 			return nil, fmt.Errorf("index %q is locked: another gleann process is building or syncing it; "+
-				"wait for it to finish or stop it (lock %s is held by another process): %w", name, path, err)
+				"wait for it to finish or stop it (lock %s is held by another process): %w: %w", name, path, ErrLockHeld, err)
 		}
 		l := &Lock{f: f, path: path, netfs: IsNetworkFS(filepath.Dir(path))}
 		if l.atPath() {

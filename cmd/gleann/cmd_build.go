@@ -23,6 +23,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/tevfik/gleann/internal/indexing"
+	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/walker"
@@ -405,6 +406,11 @@ Options:
 		fmt.Printf("🗑️  Removing existing index %q...\n", name)
 	}
 	if err := gleann.RemoveIndex(config.IndexDir, name); err != nil {
+		if errors.Is(err, store.ErrLockHeld) {
+			fmt.Fprintf(os.Stderr, "error: index %q is locked by another gleann process (a build or sync is running); wait for it to finish, then rebuild\n", name)
+			exitFunc(1)
+			return
+		}
 		if !quiet {
 			fmt.Printf("   (no existing index to remove: %v)\n", err)
 		}

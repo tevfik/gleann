@@ -100,7 +100,9 @@ type Server struct {
 	pluginMu sync.Mutex // guards pluginMgr
 	// pluginRetryMinAge overrides pluginRetryMinAge (tests).
 	pluginRetryMinAge time.Duration
-	pluginMgr         *gleann.PluginManager // started lazily for plugin settings proxying
+	startsMu          sync.Mutex
+	starts            map[string]*pluginStart // plugin starts that requests share
+	pluginMgr         *gleann.PluginManager   // started lazily for plugin settings proxying
 
 	autoIndexer *background.AutoIndexer
 	aiMu        sync.Mutex // guards autoIndexer
@@ -1838,7 +1840,7 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	// drop anything cached in the meantime.
 	s.invalidateSearcher(name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "delete failed: "+err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "delete failed", err)
 		return
 	}
 
@@ -2970,7 +2972,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			// middleware has already answered 504 (and drops this write); a
 			// client that is gone gets nothing.
 			if errors.Is(errBuild, indexing.ErrIndexLeftBehind) {
-				writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled, but a partly built index could not be removed (error id "+errID+", see the server log); delete the index before uploading again")
+				writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled, but a partly built index could not be removed (error id "+errID+", see the server log). If the index directory holds files gleann did not write, remove them by hand; otherwise delete the index. Then upload again")
 				return
 			}
 			writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled; no index was created, you can upload again")
