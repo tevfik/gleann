@@ -279,7 +279,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 				pluginSucceeded := false
 				if pluginManager != nil && !(((ext == ".pdf" && visionPDFEnabled(mmProcessor)) || multimodal.IsMultimodal(fe.Path)) && mmProcessor != nil) {
 					if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
-						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{RetryStart: ro.RetryPluginStart})
+						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
 						if perr != nil {
 							if strict && ro.PluginErrorsFatal {
 								// A strict read fails on a plugin failure; the
@@ -333,6 +333,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 				// Multimodal PDF Vision RAG extraction
 				if !pluginSucceeded && ext == ".pdf" && mmProcessor != nil {
 					pdfCfg := multimodal.DefaultPDFConfig()
+					pdfCfg.Context = ctx
 					analysis, perr := mmProcessor.AnalyzePDF(fe.Path, pdfCfg)
 					if perr == nil && analysis != nil {
 						relPath := sourceRel(dir, fe.Path)
@@ -752,7 +753,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		// Plugin extraction.
 		if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) {
 			if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
-				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{RetryStart: ro.RetryPluginStart})
+				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
 				if perr == nil {
 					doc := PluginResultToDoc(pResult)
 					mdChunks := mdChunker.ChunkDocument(doc)
@@ -778,6 +779,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		// Multimodal PDF Vision RAG extraction
 		if ext == ".pdf" && mmProcessor != nil {
 			pdfCfg := multimodal.DefaultPDFConfig()
+			pdfCfg.Context = ctx
 			analysis, perr := mmProcessor.AnalyzePDF(filePath, pdfCfg)
 			if perr == nil && analysis != nil {
 				items, fullMd := visionPDFItems(analysis, relPath, mdChunker)

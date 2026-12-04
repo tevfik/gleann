@@ -507,13 +507,31 @@ func (m *PluginManager) FindDocumentExtractor(ext string) *Plugin {
 
 // EnsurePluginRunning pings the plugin's /health and starts it via exec.Cmd if down.
 func (m *PluginManager) EnsurePluginRunning(p *Plugin) error {
-	return m.ensurePluginRunning(p, false)
+	return m.ensurePluginRunning(context.Background(), p, false)
+}
+
+// EnsurePluginRunningContext is EnsurePluginRunning that stops waiting for the
+// plugin to become healthy when ctx ends (a plugin that was being started is
+// stopped again, and the failed wait is not remembered as a failed start). The
+// returned error then wraps ctx.Err().
+func (m *PluginManager) EnsurePluginRunningContext(ctx context.Context, p *Plugin) error {
+	return m.ensurePluginRunning(ctx, p, false)
+}
+
+// ForgetStartFailure drops the remembered start failure of the named plugin,
+// so that the next EnsurePluginRunning tries to start it at once. For a caller
+// that acts on a person's request (the settings screen), which must not be
+// refused for a minute because an earlier start failed.
+func (m *PluginManager) ForgetStartFailure(name string) {
+	m.mu.Lock()
+	delete(m.startFailed, name)
+	m.mu.Unlock()
 }
 
 // ensurePluginRunning is EnsurePluginRunning; with retry set (a request retry
 // after the plugin went away) it refuses to start a plugin once Close ran, so
 // a plugin that was shut down on purpose is never brought back.
-func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
+func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retry bool) error {
 	healthURL := p.URL
 	if !strings.HasSuffix(healthURL, "/") {
 		healthURL += "/"
@@ -642,6 +660,12 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	timeout := time.Now().Add(startTimeout)
 	for time.Now().Before(timeout) {
 		select {
+		case <-ctx.Done():
+			// The caller gave up (a request that timed out or was dropped):
+			// stop what this wait started. That is not a failed start, so it
+			// is not remembered as one.
+			m.stopPluginLocked(p.Name)
+			return fmt.Errorf("waiting for plugin %s to start: %w", p.Name, ctx.Err())
 		case <-done:
 			m.stopPluginLocked(p.Name)
 			return m.noteStartFailureLocked(p, pluginUnavailable(p, "exited during startup",
@@ -692,6 +716,10 @@ func (m *PluginManager) ProcessStructured(plugin *Plugin, filePath string) (*Plu
 
 // ProcessOptions tunes ProcessStructuredOpts.
 type ProcessOptions struct {
+	// Context ends the call early: the wait for the plugin to start, the
+	// request to it and the wait after a restart. Nil means no limit beyond
+	// the plugin's own timeouts.
+	Context context.Context
 	// RetryStart makes a plugin that did not start or become healthy get one
 	// more start attempt (another wait of up to the start timeout) before the
 	// call fails. For a caller that has one explicit file and no other way to
@@ -767,11 +795,15 @@ func (m *PluginManager) processRaw(plugin *Plugin, filePath string) (map[string]
 }
 
 func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts ProcessOptions) (map[string]any, error) {
-	if err := m.EnsurePluginRunning(plugin); err != nil {
+	callCtx := opts.Context
+	if callCtx == nil {
+		callCtx = context.Background()
+	}
+	if err := m.ensurePluginRunning(callCtx, plugin, false); err != nil {
 		if opts.RetryStart && errors.Is(err, ErrPluginUnavailable) {
 			// One more start attempt, through the same restart path a plugin
 			// that went away mid-request takes.
-			ctx, cancel := context.WithTimeout(context.Background(), m.StartTimeout())
+			ctx, cancel := context.WithTimeout(callCtx, m.StartTimeout())
 			err = m.waitPluginHealthy(ctx, plugin)
 			cancel()
 		}
@@ -806,7 +838,7 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 	}
 	endpoint += "convert"
 
-	req, err := http.NewRequest("POST", endpoint, body)
+	req, err := http.NewRequestWithContext(callCtx, "POST", endpoint, body)
 	if err != nil {
 		return nil, fmt.Errorf("new http request: %w", err)
 	}
@@ -922,7 +954,7 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 // waitPluginHealthy restarts the plugin when it is down (EnsurePluginRunning)
 // and then polls its /health until it answers 200 or ctx ends.
 func (m *PluginManager) waitPluginHealthy(ctx context.Context, p *Plugin) error {
-	if err := m.ensurePluginRunning(p, true); err != nil {
+	if err := m.ensurePluginRunning(ctx, p, true); err != nil {
 		return fmt.Errorf("restarting plugin %s: %w", p.Name, err)
 	}
 	t := time.NewTicker(pluginRetryPollInterval)

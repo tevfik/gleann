@@ -3,6 +3,7 @@ package multimodal
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,10 @@ type PDFVisionConfig struct {
 	MaxPages   int  // Max pages to process (0 = all).
 	UseMarker  bool // Try gleann-plugin-marker first, VLM fallback for tables/charts.
 	MarkerOnly bool // Bug #6: when marker returns text for a page, skip the VLM entirely.
+	// Context, when set, is checked between pages: a cancelled analysis stops
+	// before the next page and returns the context's error. A call already in
+	// flight (one page's VLM request) is not interrupted.
+	Context context.Context
 }
 
 // DefaultPDFConfig returns sensible defaults.
@@ -98,6 +103,11 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 
 	// Process each page with VLM.
 	for i, imgPath := range pageImages {
+		if cfg.Context != nil {
+			if err := cfg.Context.Err(); err != nil {
+				return nil, fmt.Errorf("analysing PDF: %w", err)
+			}
+		}
 		pageNum := i + 1
 		result := PDFPageResult{
 			PageNum:   pageNum,
