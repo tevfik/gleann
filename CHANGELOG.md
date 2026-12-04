@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.23.1] — 2026-12-04
+
+### Changed
+- **The minimum Go version is 1.27.** The `go` line of every module is `1.27.0` with `toolchain go1.27.4`, CI and the release build use Go 1.27.4 (read from `go.mod`), and the Docker images use `golang:1.27`. Darwin binaries built with Go 1.27 need macOS 13 or later. `go install github.com/tevfik/gleann/cmd/gleann@latest` needs Go 1.27; with the default `GOTOOLCHAIN=auto` an older `go` fetches it.
+
+### Fixed
+- **The `-tags native` build works with Go 1.27.** The Rust core (`ext/gleann-core-rs`) is now built as a shared library only. Its static archive carried LLVM bitcode sections (`.llvmbc`, `.llvmcmd`) from the precompiled Rust standard library, which Go 1.27 refuses to link (`disallowed LTO section`). gleann always linked the shared library, so nothing changes at run time.
+
 ## [v1.23.0] — 2026-12-03
 
 ### Added
