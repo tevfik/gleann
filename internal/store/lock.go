@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -20,30 +21,67 @@ import (
 // path renames the whole <name>/ directory aside, and on Windows a directory
 // containing an open file cannot be renamed.
 type Lock struct {
-	f *os.File
+	f    *os.File
+	path string
 }
 
 // AcquireLock takes the exclusive lock at path, creating the lock file when
 // missing. It fails fast with a readable message when another process holds
 // the lock; it never waits.
+//
+// A holder may delete the lock file while it still holds the lock
+// (ReleaseAndRemove). A process that opened the file just before that would
+// then lock a file nobody can see, and a third process creating the path
+// afresh would lock it too. So after locking, the opened file must still be
+// the one at path; otherwise the lock is dropped and the attempt repeated.
 func AcquireLock(path string) (*Lock, error) {
+	return acquireLock(path, nil)
+}
+
+// lockAttempts bounds the retries of AcquireLock when the lock file is
+// replaced between opening it and locking it.
+const lockAttempts = 8
+
+// acquireLock is AcquireLock; afterOpen (tests) runs between opening the lock
+// file and locking it.
+func acquireLock(path string, afterOpen func()) (*Lock, error) {
 	// A first build takes the lock before the index directory exists.
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("creating directory for lock file %s: %w", path, err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	for range lockAttempts {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			return nil, fmt.Errorf("opening lock file %s: %w", path, err)
+		}
+		if afterOpen != nil {
+			afterOpen()
+		}
+		if err := lockFile(f); err != nil {
+			f.Close()
+			// The lock file is <IndexDir>/<name>.lock, so its base name names the
+			// index. Builds, syncs and migrations all take this same lock.
+			name := strings.TrimSuffix(filepath.Base(path), ".lock")
+			return nil, fmt.Errorf("index %q is locked: another gleann process is building or syncing it; "+
+				"wait for it to finish or stop it (lock %s is held by another process): %w", name, path, err)
+		}
+		l := &Lock{f: f, path: path}
+		if l.atPath() {
+			return l, nil
+		}
+		_ = l.Release()
+	}
+	return nil, fmt.Errorf("lock file %s keeps being replaced while it is locked", path)
+}
+
+// atPath reports whether the open lock file is still the file at its path.
+func (l *Lock) atPath() bool {
+	fi, err := l.f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("opening lock file %s: %w", path, err)
+		return false
 	}
-	if err := lockFile(f); err != nil {
-		f.Close()
-		// The lock file is <IndexDir>/<name>.lock, so its base name names the
-		// index. Builds, syncs and migrations all take this same lock.
-		name := strings.TrimSuffix(filepath.Base(path), ".lock")
-		return nil, fmt.Errorf("index %q is locked: another gleann process is building or syncing it; "+
-			"wait for it to finish or stop it (lock %s is held by another process): %w", name, path, err)
-	}
-	return &Lock{f: f}, nil
+	pi, err := os.Stat(l.path)
+	return err == nil && os.SameFile(fi, pi)
 }
 
 // ErrLockTimeout marks an AcquireLockWait that gave up while another process
@@ -80,4 +118,23 @@ func AcquireLockWait(path string, wait time.Duration) (*Lock, error) {
 // files. The OS also releases the lock if the process dies without Release.
 func (l *Lock) Release() error {
 	return errors.Join(unlockFile(l.f), l.f.Close())
+}
+
+// ReleaseAndRemove releases the lock and deletes the lock file, for a holder
+// whose index is gone (a failed first build). Where an open file can be
+// unlinked (unix) the file is removed while the lock is still held, so no other
+// process can lock it in between; AcquireLock notices the removal and retries.
+// On Windows an open file cannot be deleted: the lock is released first, then
+// the removal is tried, and a file another process has opened meanwhile simply
+// stays for it. A file that cannot be removed is not an error (a leftover lock
+// file is harmless); only the release error is returned. The file is removed
+// only if it is the one this lock holds.
+func (l *Lock) ReleaseAndRemove() error {
+	own := l.atPath()
+	removed := own && os.Remove(l.path) == nil
+	err := l.Release()
+	if own && !removed && runtime.GOOS == "windows" {
+		_ = os.Remove(l.path)
+	}
+	return err
 }

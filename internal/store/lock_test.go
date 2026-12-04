@@ -2,7 +2,10 @@ package store
 
 import (
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,4 +51,86 @@ func TestAcquireLockWaitTimesOutThenSucceeds(t *testing.T) {
 		t.Fatalf("lock after release: %v", err)
 	}
 	_ = l.Release()
+}
+
+func TestReleaseAndRemoveDeletesTheLockFile(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "idx.lock")
+	l, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.ReleaseAndRemove(); err != nil {
+		t.Fatalf("ReleaseAndRemove: %v", err)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("lock file still there: %v", err)
+	}
+	// The name is free again.
+	l2, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatalf("AcquireLock after ReleaseAndRemove: %v", err)
+	}
+	l2.Release()
+}
+
+// A lock file that someone else replaced is not removed by a holder of the old
+// one: ReleaseAndRemove deletes only the file its lock holds.
+func TestReleaseAndRemoveLeavesAReplacedFile(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "idx.lock")
+	l, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := lockPath + ".other"
+	if err := os.WriteFile(other, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		l.Release()
+		t.Skip("an open lock file cannot be replaced on windows")
+	}
+	if err := os.Rename(other, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.ReleaseAndRemove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("a file this lock does not hold was removed: %v", err)
+	}
+}
+
+// A process that opened the lock file just before its holder removed it and
+// released the lock must not end up holding a file nobody can see: the next
+// process creating the path would lock another file and both would "hold" the
+// index. AcquireLock re-checks after locking and retries on the file at path.
+func TestAcquireLockRetriesWhenTheFileWasRemovedUnderIt(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "idx.lock")
+	holder, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := true
+	l, err := acquireLock(lockPath, func() {
+		if first {
+			first = false
+			// This is the other process's window: it has the file open and has
+			// not locked it yet.
+			holder.ReleaseAndRemove()
+		}
+	})
+	if err != nil {
+		t.Fatalf("acquireLock: %v", err)
+	}
+	defer l.Release()
+	if !l.atPath() {
+		t.Fatal("the lock is held on a file that is not at the lock path")
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("lock path missing while locked: %v", err)
+	}
+	// And it really is exclusive for everyone else.
+	if _, err := AcquireLock(lockPath); err == nil {
+		t.Fatal("a second process got the lock while it is held")
+	}
 }

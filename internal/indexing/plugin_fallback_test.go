@@ -255,12 +255,55 @@ func TestNewIndexOnlyRemovesWhatItCreatedOnFailure(t *testing.T) {
 	if _, serr := os.Stat(indexPath); serr == nil {
 		t.Fatal("the index directory of a failed new-index build is still there")
 	}
+	if _, serr := os.Stat(indexPath + ".lock"); serr == nil {
+		t.Fatal("the lock file of a failed new-index build is still there")
+	}
 	// An empty source directory fails before anything is written.
 	if _, err := Build(context.Background(), BuildOptions{
 		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
 		Name:    "empty", DocsDir: t.TempDir(), InstantOnly: true, NewIndexOnly: true,
 	}); !errors.Is(err, ErrNoDocuments) {
 		t.Fatalf("err = %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(env.cfg.IndexDir, "empty.lock")); serr == nil {
+		t.Fatal("a build that failed before writing anything left its lock file")
+	}
+}
+
+// BeforeCommit runs under the lock as the last step: an error from it takes
+// the finished index back (a request that ended while the build ran), lock
+// file included; no error leaves the index and, as always, its lock file.
+func TestNewIndexOnlyBeforeCommitCanTakeTheIndexBack(t *testing.T) {
+	env := newEnv(t)
+	docs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(docs, "a.md"), []byte("# A\n\nSome text.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := func(name string, commit func() error) error {
+		_, err := Build(context.Background(), BuildOptions{
+			Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
+			Name:    name, DocsDir: docs, InstantOnly: true, NewIndexOnly: true, BeforeCommit: commit,
+		})
+		return err
+	}
+	errGone := errors.New("the request ended")
+	if err := build("late", func() error { return errGone }); !errors.Is(err, errGone) {
+		t.Fatalf("err = %v, want the BeforeCommit error", err)
+	}
+	if _, err := gleann.GetIndexMeta(env.cfg.IndexDir, "late"); err == nil {
+		t.Fatal("the index of a vetoed build is still there")
+	}
+	for _, f := range []string{"late", "late.lock"} {
+		if _, serr := os.Stat(filepath.Join(env.cfg.IndexDir, f)); serr == nil {
+			t.Fatalf("%s of a vetoed build is still there", f)
+		}
+	}
+	// The name is free: the same build works.
+	if err := build("late", func() error { return nil }); err != nil {
+		t.Fatalf("second build: %v", err)
+	}
+	if meta, err := gleann.GetIndexMeta(env.cfg.IndexDir, "late"); err != nil || meta.NumPassages < 1 {
+		t.Fatalf("meta = %+v, %v", meta, err)
 	}
 }
 

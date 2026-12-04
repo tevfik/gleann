@@ -76,6 +76,12 @@ type BuildOptions struct {
 	// on the index (a cached searcher, a graph handle), which Windows would
 	// not let the removal delete.
 	BeforeDiscard func()
+	// BeforeCommit, with NewIndexOnly, runs under the index lock as the last
+	// step of a build that succeeded. An error fails the build, so the new
+	// index is discarded: a caller whose request ended meanwhile (deadline,
+	// disconnect) says so here and no index is left that the client never
+	// heard of.
+	BeforeCommit func() error
 
 	// Estimate is an optional pre-computed job estimate (used to scale
 	// byte-based progress). It is computed when nil.
@@ -193,11 +199,14 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	if err := gleann.CheckStoreFormat(cfg.IndexDir, name); err != nil {
 		return nil, err
 	}
-	unlock, err := lockIndex(ctx, cfg.IndexDir, name)
+	unlock, err := acquireIndexLock(ctx, cfg.IndexDir, name)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	// removeLockFile is set when a failed new-index build removed its index:
+	// the lock file then goes too.
+	removeLockFile := false
+	defer func() { unlock(removeLockFile) }()
 
 	if opts.NewIndexOnly {
 		// Decided under the index lock, so that no one else creates the
@@ -214,7 +223,9 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 					if opts.BeforeDiscard != nil {
 						opts.BeforeDiscard()
 					}
-					discardNewIndex(cfg.IndexDir, name, p)
+					if discardNewIndex(cfg.IndexDir, name, p) {
+						removeLockFile = true
+					}
 				}
 			}()
 		}
@@ -382,21 +393,27 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 		}
 	}
 
+	if opts.NewIndexOnly && opts.BeforeCommit != nil {
+		if err := opts.BeforeCommit(); err != nil {
+			return nil, err
+		}
+	}
 	return res, nil
 }
 
 // discardNewIndex removes the index a failed NewIndexOnly build created. The
-// caller holds the index lock; the lock file is left for it to release.
-func discardNewIndex(indexDir, name string, p *printer) {
+// caller holds the index lock; the lock file is left for it to release. It
+// reports whether nothing of the index is left.
+func discardNewIndex(indexDir, name string, p *printer) bool {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		err := gleann.RemoveIndexKeepingLock(indexDir, name)
 		if err == nil || errors.Is(err, gleann.ErrNotAnIndex) {
-			return
+			return true
 		}
 		if time.Now().After(deadline) {
 			p.Warnf("warning: could not remove the index %q after a failed build: %v\n", name, err)
-			return
+			return false
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

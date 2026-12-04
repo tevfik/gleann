@@ -238,6 +238,19 @@ func lockIndex(ctx context.Context, indexDir, name string) (func(), error) {
 // server's build route): same semantics as lockIndex. A clash with another
 // process wraps ErrIndexLocked.
 func LockIndex(ctx context.Context, indexDir, name string) (func(), error) {
+	unlock, err := acquireIndexLock(ctx, indexDir, name)
+	if err != nil {
+		return nil, err
+	}
+	return func() { unlock(false) }, nil
+}
+
+// acquireIndexLock is LockIndex whose release func can also delete the lock
+// file (removeFile true): for the holder of a first build that failed and
+// removed its index, so that nothing of the index stays behind. The file is
+// removed under the lock, before the in-process semaphore is released, and a
+// removal that cannot be done (Windows, file open elsewhere) is ignored.
+func acquireIndexLock(ctx context.Context, indexDir, name string) (func(removeFile bool), error) {
 	// An empty directory would put <name>.lock in the working directory.
 	if indexDir == "" || name == "" {
 		return nil, errors.New("index lock needs an index directory and a name")
@@ -255,8 +268,12 @@ func LockIndex(ctx context.Context, indexDir, name string) (func(), error) {
 		<-sem
 		return nil, fmt.Errorf("%w: %v", ErrIndexLocked, err)
 	}
-	return func() {
-		_ = lock.Release()
+	return func(removeFile bool) {
+		if removeFile {
+			_ = lock.ReleaseAndRemove()
+		} else {
+			_ = lock.Release()
+		}
 		<-sem
 	}, nil
 }
