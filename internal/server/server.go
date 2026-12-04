@@ -6,6 +6,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -2736,7 +2737,11 @@ const uploadRetryAfter = "5"
 // cannot be reached, or that is itself unavailable, is 503 with Retry-After;
 // a plugin that rejects the file is 422; the rest (embedding, writing the
 // index) is 500. The kinds are told apart by error type, never by message.
-func writeUploadBuildError(w http.ResponseWriter, fileName string, err error) {
+//
+// A 500 never carries the error text: it can hold the build log, temporary and
+// index paths and plugin command lines. The detail goes to the server log
+// under errID, which the body names so that an operator can find it.
+func writeUploadBuildError(w http.ResponseWriter, fileName, errID string, err error) {
 	if errors.Is(err, indexing.ErrIndexExists) {
 		writeError(w, http.StatusConflict, "the index already has passages; uploading would replace them. Upload into a new index name, or add the file to the index's source directory and run sync")
 		return
@@ -2761,7 +2766,41 @@ func writeUploadBuildError(w http.ResponseWriter, fileName string, err error) {
 		writeError(w, http.StatusServiceUnavailable, msg)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "failed to index file: "+err.Error())
+	if errors.Is(err, indexing.ErrNoDocuments) {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to index file: %s (error id %s)", indexing.ErrNoDocuments, errID))
+		return
+	}
+	writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to index file (error id %s): see the server log", errID))
+}
+
+// newErrorID returns a short random id that ties a 500 response to its server
+// log line (the server has no request id of its own outside pass-through).
+func newErrorID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano()&0xffffffff, 16)
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// claimResponse reports whether the response of this request may still be
+// written by the handler: it takes the response away from the deadline
+// middleware, which then does not answer 504 for it. A writer that cannot be
+// claimed (no middleware) is claimable while ctx lives.
+func claimResponse(ctx context.Context, w http.ResponseWriter) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	for {
+		if c, ok := w.(interface{ claim() bool }); ok {
+			return c.claim()
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return true
+		}
+		w = u.Unwrap()
+	}
 }
 
 // pluginStatusIsTransient reports whether a plugin's error status means "try
@@ -2802,6 +2841,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// (tests): then the listener's deadline stays.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.uploadWriteWindow(r.URL.Path)))
 
+	errID := newErrorID()
 	name := r.PathValue("name")
 	if err := gleann.ValidateName(name); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
@@ -2837,7 +2877,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	tmpDir, err := os.MkdirTemp("", uploadTempPrefix+"*")
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create temp dir")
+		log.Printf("handleUpload error %s: creating the temp dir: %v", errID, err)
+		writeError(w, http.StatusInternalServerError, "failed to create temp dir (error id "+errID+"): see the server log")
 		return
 	}
 	// The build below runs synchronously, so the upload can always be
@@ -2847,16 +2888,19 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	destPath := filepath.Join(tmpDir, fileName)
 	dest, err := os.Create(destPath)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save file")
+		log.Printf("handleUpload error %s: creating the upload copy: %v", errID, err)
+		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
 		return
 	}
 	if _, err := io.Copy(dest, file); err != nil {
 		dest.Close()
-		writeError(w, http.StatusInternalServerError, "failed to save file: "+err.Error())
+		log.Printf("handleUpload error %s: copying the upload: %v", errID, err)
+		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
 		return
 	}
 	if err := dest.Close(); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save file: "+err.Error())
+		log.Printf("handleUpload error %s: closing the upload copy: %v", errID, err)
+		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
 		return
 	}
 
@@ -2879,12 +2923,38 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			s.graphPool.close(name)
 		}
 	}
-	if errBuild := s.runBuild(s.lifetime(), opts); errBuild != nil {
-		log.Printf("handleUpload index build failed: %v", errBuild)
+	// The build ends with the request: when its deadline passes or the client
+	// leaves, the plugin call, the embedding and the write stop, and the
+	// half-built index is removed under the index lock. So a 504 always means
+	// "no index was created" and the same upload can be sent again (never a
+	// 409 for work the client was told had failed). It also ends with the
+	// server (Stop).
+	buildCtx, cancelBuild := context.WithCancel(s.lifetime())
+	defer cancelBuild()
+	stopWatch := context.AfterFunc(r.Context(), cancelBuild)
+	defer stopWatch()
+	// Last step of a successful build, still under the lock: a request that
+	// ended meanwhile takes the index back with it. claimResponse also keeps
+	// the deadline middleware from answering 504 once the build has committed.
+	opts.BeforeCommit = func() error {
+		if !claimResponse(r.Context(), w) {
+			return fmt.Errorf("the request ended before the upload was committed: %w", context.Cause(r.Context()))
+		}
+		return nil
+	}
+	if errBuild := s.runBuild(buildCtx, opts); errBuild != nil {
+		log.Printf("handleUpload error %s: index build for %q failed: %v", errID, name, errBuild)
 		// A build that failed after creating the index removed it again (see
 		// BuildOptions.NewIndexOnly); drop anything cached meanwhile.
 		s.invalidateSearcher(name)
-		writeUploadBuildError(w, fileName, errBuild)
+		if rerr := r.Context().Err(); rerr != nil {
+			// The deadline passed or the client left: nothing was created. The
+			// middleware has already answered 504 (and drops this write); a
+			// client that is gone gets nothing.
+			writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled; no index was created, you can upload again")
+			return
+		}
+		writeUploadBuildError(w, fileName, errID, errBuild)
 		return
 	}
 

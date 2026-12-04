@@ -174,6 +174,22 @@ type timeoutWriter struct {
 	mu          sync.Mutex
 	wroteHeader bool
 	timedOut    bool
+	// claimed is set by claim: the handler has committed to its response.
+	claimed bool
+}
+
+// claim lets the handler take the response before it is written: it reports
+// false when the deadline has already answered, and otherwise keeps the
+// middleware from answering 504 (a handler that committed work the client
+// should hear about, like a created index, then writes its own answer).
+func (tw *timeoutWriter) claim() bool {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if tw.timedOut {
+		return false
+	}
+	tw.claimed = true
+	return true
 }
 
 func (tw *timeoutWriter) Header() http.Header { return tw.h }
@@ -186,7 +202,7 @@ func (tw *timeoutWriter) Unwrap() http.ResponseWriter { return tw.w }
 func (tw *timeoutWriter) timeout() bool {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	if tw.wroteHeader {
+	if tw.wroteHeader || tw.claimed {
 		return false
 	}
 	tw.timedOut = true
