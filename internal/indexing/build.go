@@ -71,6 +71,11 @@ type BuildOptions struct {
 	// taken, so an index another request or process built stays. For a REST
 	// upload.
 	NewIndexOnly bool
+	// BeforeDiscard, with NewIndexOnly, runs under the index lock right before
+	// a failed build's index is removed: the caller drops what it holds open
+	// on the index (a cached searcher, a graph handle), which Windows would
+	// not let the removal delete.
+	BeforeDiscard func()
 
 	// Estimate is an optional pre-computed job estimate (used to scale
 	// byte-based progress). It is computed when nil.
@@ -206,6 +211,9 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 			// is removed while the lock is still held.
 			defer func() {
 				if buildErr != nil {
+					if opts.BeforeDiscard != nil {
+						opts.BeforeDiscard()
+					}
 					discardNewIndex(cfg.IndexDir, name, p)
 				}
 			}()

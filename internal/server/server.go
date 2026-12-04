@@ -2873,6 +2873,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// upload fails: decided under the build's index lock, so an index another
 	// request built meanwhile is never replaced or deleted.
 	opts.NewIndexOnly = true
+	opts.BeforeDiscard = func() {
+		s.invalidateSearcher(name)
+		if s.graphPool != nil {
+			s.graphPool.close(name)
+		}
+	}
 	if errBuild := s.runBuild(s.lifetime(), opts); errBuild != nil {
 		log.Printf("handleUpload index build failed: %v", errBuild)
 		// A build that failed after creating the index removed it again (see

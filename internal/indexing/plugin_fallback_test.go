@@ -214,17 +214,53 @@ func TestNewIndexOnlyRefusesAnIndexWithPassagesAndKeepsIt(t *testing.T) {
 	}
 }
 
+// failingEmbedder makes the vector phase fail after the passages were stored.
+type failingEmbedder struct{}
+
+func (failingEmbedder) Compute(context.Context, []string) ([][]float32, error) {
+	return nil, errors.New("embedding backend down")
+}
+func (failingEmbedder) ComputeSingle(context.Context, string) ([]float32, error) {
+	return nil, errors.New("embedding backend down")
+}
+func (failingEmbedder) Dimensions() int   { return 8 }
+func (failingEmbedder) ModelName() string { return "failing" }
+
+// The build fails after its passages and metadata were written: the index it
+// created is removed, and BeforeDiscard runs first, while the directory is
+// still there (so the caller can release its handles).
 func TestNewIndexOnlyRemovesWhatItCreatedOnFailure(t *testing.T) {
 	env := newEnv(t)
-	_, err := Build(context.Background(), BuildOptions{
-		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
-		Name:    "fresh", DocsDir: t.TempDir(), InstantOnly: true, NewIndexOnly: true,
-	})
-	if !errors.Is(err, ErrNoDocuments) {
-		t.Fatalf("err = %v", err)
+	docs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(docs, "a.md"), []byte("# A\n\nText that needs an embedding.\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if _, serr := os.Stat(filepath.Join(env.cfg.IndexDir, "fresh")); serr == nil {
+	indexPath := filepath.Join(env.cfg.IndexDir, "fresh")
+	var hookRan, existedAtHook bool
+	_, err := Build(context.Background(), BuildOptions{
+		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none", Embedder: failingEmbedder{}},
+		Name:    "fresh", DocsDir: docs, NewIndexOnly: true,
+		BeforeDiscard: func() {
+			hookRan = true
+			_, serr := os.Stat(indexPath)
+			existedAtHook = serr == nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "embedding backend down") {
+		t.Fatalf("err = %v, want the embedding failure", err)
+	}
+	if !hookRan || !existedAtHook {
+		t.Fatalf("BeforeDiscard ran=%v, index existed when it ran=%v; want both true (it runs before the removal)", hookRan, existedAtHook)
+	}
+	if _, serr := os.Stat(indexPath); serr == nil {
 		t.Fatal("the index directory of a failed new-index build is still there")
+	}
+	// An empty source directory fails before anything is written.
+	if _, err := Build(context.Background(), BuildOptions{
+		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none"},
+		Name:    "empty", DocsDir: t.TempDir(), InstantOnly: true, NewIndexOnly: true,
+	}); !errors.Is(err, ErrNoDocuments) {
+		t.Fatalf("err = %v", err)
 	}
 }
 
