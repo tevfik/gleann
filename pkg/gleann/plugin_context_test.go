@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -98,5 +101,75 @@ func TestForgetStartFailureLetsTheNextStartRun(t *testing.T) {
 	err := m.EnsurePluginRunning(p)
 	if err == nil || strings.Contains(err.Error(), "not trying again for now") {
 		t.Fatalf("after ForgetStartFailure the start must be tried again (no command here, so it fails differently): %v", err)
+	}
+}
+
+func countStarts(counter string) int { d, _ := os.ReadFile(counter); return len(d) }
+
+// A caller whose context is already done never starts a process, including one
+// that queued on the manager while another start ran and gave up meanwhile.
+func TestEnsurePluginRunningContextDoesNotSpawnForACancelledCaller(t *testing.T) {
+	requireUnixTools(t, "sh", "sleep")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(PluginStartTimeoutEnv, "1500ms")
+	counter := filepath.Join(home, "starts")
+	m := &PluginManager{Registry: &PluginRegistry{}}
+	defer m.Close()
+	p := &Plugin{Name: "gleann-plugin-docs", URL: unusedURL(t),
+		Command: []string{"sh", "-c", "printf x >> " + counter + "; exec sleep 30"}}
+
+	// Already cancelled: no spawn.
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.EnsurePluginRunningContext(done, p); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := countStarts(counter); n != 0 {
+		t.Fatalf("%d spawns for a cancelled caller", n)
+	}
+
+	// Queued behind a start that hangs: the first spawns once; the queued ones
+	// give up while they wait and must not spawn after it.
+	first := make(chan error, 1)
+	go func() { first <- m.EnsurePluginRunningContext(context.Background(), p) }()
+	for countStarts(counter) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, c := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer c()
+			_ = m.EnsurePluginRunningContext(ctx, p)
+		}()
+	}
+	wg.Wait()
+	if err := <-first; err == nil {
+		t.Fatal("the hanging plugin became healthy")
+	}
+	if n := countStarts(counter); n != 1 {
+		t.Fatalf("%d spawns, want 1 (the queued callers had given up)", n)
+	}
+}
+
+func TestForgetStartFailureOlderThanKeepsAFreshFailure(t *testing.T) {
+	m := &PluginManager{Registry: &PluginRegistry{}}
+	p := &Plugin{Name: "gleann-plugin-docs", URL: unusedURL(t)}
+	m.mu.Lock()
+	m.noteStartFailureLocked(p, errors.New("boom"))
+	m.mu.Unlock()
+	if m.ForgetStartFailureOlderThan(p.Name, time.Hour) {
+		t.Fatal("a fresh failure was forgotten")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if !m.ForgetStartFailureOlderThan(p.Name, 10*time.Millisecond) {
+		t.Fatal("an old failure was kept")
+	}
+	if !m.ForgetStartFailureOlderThan("never-failed", time.Hour) {
+		t.Fatal("a plugin without a failure reported one")
 	}
 }

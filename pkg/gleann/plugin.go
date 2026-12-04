@@ -518,6 +518,23 @@ func (m *PluginManager) EnsurePluginRunningContext(ctx context.Context, p *Plugi
 	return m.ensurePluginRunning(ctx, p, false)
 }
 
+// ForgetStartFailureOlderThan drops the remembered start failure of the named
+// plugin when it is at least minAge old, and reports whether none is left. A
+// caller that acts on a person's request (the settings screen) uses it: a
+// person retrying after a few seconds gets a fresh start, but a screen that
+// polls every second cannot start a broken plugin on every poll.
+func (m *PluginManager) ForgetStartFailureOlderThan(name string, minAge time.Duration) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if f, ok := m.startFailed[name]; ok {
+		if time.Since(f.at) < minAge {
+			return false
+		}
+		delete(m.startFailed, name)
+	}
+	return true
+}
+
 // ForgetStartFailure drops the remembered start failure of the named plugin,
 // so that the next EnsurePluginRunning tries to start it at once. For a caller
 // that acts on a person's request (the settings screen), which must not be
@@ -547,6 +564,11 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A caller that queued on the mutex while another start ran may have given
+	// up meanwhile: it must not start a process nobody waits for.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("waiting to start plugin %s: %w", p.Name, err)
+	}
 
 	// Double check under lock
 	client = &http.Client{Timeout: 2 * time.Second}
@@ -612,6 +634,9 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 	// tracked: stop it and close its log file before starting a new one.
 	m.stopPluginLocked(p.Name)
 
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("starting plugin %s: %w", p.Name, err)
+	}
 	cmd := exec.Command(p.Command[0], p.Command[1:]...)
 	token, err := m.launchToken(p)
 	if err != nil {
