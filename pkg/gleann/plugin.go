@@ -804,7 +804,7 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 			// One more start attempt, through the same restart path a plugin
 			// that went away mid-request takes.
 			ctx, cancel := context.WithTimeout(callCtx, m.StartTimeout())
-			err = m.waitPluginHealthy(ctx, plugin)
+			err = m.waitPluginHealthy(callCtx, ctx, plugin)
 			cancel()
 		}
 		if err != nil {
@@ -937,7 +937,7 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), m.StartTimeout())
 	defer cancel()
-	if werr := m.waitPluginHealthy(ctx, p); werr != nil {
+	if werr := m.waitPluginHealthy(req.Context(), ctx, p); werr != nil {
 		return nil, fmt.Errorf("plugin went away (%w) and did not come back: %w", err, werr)
 	}
 	retry := req.Clone(req.Context())
@@ -952,9 +952,12 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 }
 
 // waitPluginHealthy restarts the plugin when it is down (EnsurePluginRunning)
-// and then polls its /health until it answers 200 or ctx ends.
-func (m *PluginManager) waitPluginHealthy(ctx context.Context, p *Plugin) error {
-	if err := m.ensurePluginRunning(ctx, p, true); err != nil {
+// and then polls its /health until it answers 200 or ctx ends. The start
+// itself is bounded by the start timeout and by callCtx (the caller's context),
+// not by ctx: ctx ends at the start timeout, and a start that reaches it must
+// still be reported as a plugin that did not become healthy.
+func (m *PluginManager) waitPluginHealthy(callCtx, ctx context.Context, p *Plugin) error {
+	if err := m.ensurePluginRunning(callCtx, p, true); err != nil {
 		return fmt.Errorf("restarting plugin %s: %w", p.Name, err)
 	}
 	t := time.NewTicker(pluginRetryPollInterval)
