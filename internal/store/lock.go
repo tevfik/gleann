@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// ErrLockHeld is wrapped by the error of AcquireLock when another process (or
+// handle) holds the lock.
+var ErrLockHeld = errors.New("lock is held")
+
 // Lock is an exclusive, OS-level lock on an index's lock file,
 // <IndexDir>/<name>.lock (RFC 003 section 3.6). It serialises builds and
 // syncs of one index across processes; searches and memory-style small
@@ -20,10 +24,6 @@ import (
 // The lock file lives beside the index directory, not inside it: the rebuild
 // path renames the whole <name>/ directory aside, and on Windows a directory
 // containing an open file cannot be renamed.
-// ErrLockHeld is wrapped by the error of AcquireLock when another process (or
-// handle) holds the lock.
-var ErrLockHeld = errors.New("lock is held")
-
 type Lock struct {
 	f    *os.File
 	path string
