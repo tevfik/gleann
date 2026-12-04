@@ -236,6 +236,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	ro := readOptionsFor(cfg, &opts.Options, tracker, mmProcessor)
 	ro.Stats = &readStats
 	ro.RetryPluginStart = opts.StrictReads
+	ro.PluginErrorsFatal = opts.StrictReads
 	read := readDocuments
 	if opts.StrictReads {
 		read = readDocumentsStrict

@@ -46,6 +46,12 @@ type ReadOptions struct {
 	// one more start attempt before its file is reported as failed. For a
 	// read of one explicit file (an upload); a bulk read leaves it off.
 	RetryPluginStart bool
+	// PluginErrorsFatal makes a strict read fail on any extractor that failed
+	// for a file (a document plugin, or vision analysis of a PDF) even when
+	// the native reader could still read it, instead of accepting the
+	// native reader's possibly thinner text. Set for a REST upload; the
+	// repair rebuild keeps the native fallback.
+	PluginErrorsFatal bool
 	// Stats, when non-nil, receives what the read did (see ReadStats).
 	Stats *ReadStats
 }
@@ -276,7 +282,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{RetryStart: ro.RetryPluginStart})
 						if perr != nil {
 							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
-							if readErr != nil {
+							if readErr != nil && ro.PluginErrorsFatal {
 								// A strict read fails on a plugin failure; the
 								// native reader would hand back less text
 								// (a scanned PDF: only its title).
@@ -336,6 +342,14 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 
 						resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 						continue
+					}
+					if perr != nil && ro.PluginErrorsFatal {
+						recordErr(fmt.Errorf("analysing %s: %w", fe.Path, perr))
+						if readErr != nil {
+							p.Warnf("Warning: vision extraction failed for %s: %v\n", filepath.Base(fe.Path), perr)
+							resCh <- result{err: readErr}
+							continue
+						}
 					}
 					// Fallback to native if AnalyzePDF fails
 					p.Warnf("Warning: vision extraction failed for %s, falling back to native text: %v\n", filepath.Base(fe.Path), perr)

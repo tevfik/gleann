@@ -87,7 +87,7 @@ func TestHealthyPluginReportsNoFallback(t *testing.T) {
 
 func TestStrictReadFailsOnPluginFailureEvenWhenNativeCouldRead(t *testing.T) {
 	registerHTMLPlugin(t, 500, `{"error":"boom"}`, "")
-	_, _, err := readDocumentsStrict(context.Background(), htmlDocsDir(t), ReadOptions{Mode: ModeDocs}, newPrinter(nil, nil))
+	_, _, err := readDocumentsStrict(context.Background(), htmlDocsDir(t), ReadOptions{Mode: ModeDocs, PluginErrorsFatal: true}, newPrinter(nil, nil))
 	var se *gleann.PluginStatusError
 	if !errors.As(err, &se) || se.StatusCode != 500 || se.Message != "boom" {
 		t.Fatalf("err = %v, want the plugin's 500", err)
@@ -96,7 +96,7 @@ func TestStrictReadFailsOnPluginFailureEvenWhenNativeCouldRead(t *testing.T) {
 
 func TestStrictReadReportsUnavailablePlugin(t *testing.T) {
 	registerHTMLPlugin(t, 0, "", "http://127.0.0.1:1")
-	_, _, err := readDocumentsStrict(context.Background(), htmlDocsDir(t), ReadOptions{Mode: ModeDocs}, newPrinter(nil, nil))
+	_, _, err := readDocumentsStrict(context.Background(), htmlDocsDir(t), ReadOptions{Mode: ModeDocs, PluginErrorsFatal: true}, newPrinter(nil, nil))
 	if !errors.Is(err, gleann.ErrPluginUnavailable) {
 		t.Fatalf("err = %v, want ErrPluginUnavailable", err)
 	}
@@ -152,5 +152,15 @@ func TestStrictBuildLeavesNoIndex(t *testing.T) {
 	}
 	if _, merr := gleann.GetIndexMeta(env.cfg.IndexDir, "strict"); merr == nil {
 		t.Fatal("a failed strict build left index metadata behind")
+	}
+}
+
+// Without PluginErrorsFatal a strict read (the repair rebuild) keeps the
+// native fallback for a failed plugin.
+func TestStrictReadWithoutFatalKeepsNativeFallback(t *testing.T) {
+	registerHTMLPlugin(t, 500, `{"error":"boom"}`, "")
+	items, _, err := readDocumentsStrict(context.Background(), htmlDocsDir(t), ReadOptions{Mode: ModeDocs}, newPrinter(nil, nil))
+	if err != nil || len(items) == 0 {
+		t.Fatalf("items=%d err=%v", len(items), err)
 	}
 }
