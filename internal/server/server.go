@@ -1840,7 +1840,11 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	// drop anything cached in the meantime.
 	s.invalidateSearcher(name)
 	if err != nil {
-		writeInternalError(w, http.StatusInternalServerError, "delete failed", err)
+		what := "delete failed"
+		if errors.Is(err, gleann.ErrNotAnIndex) {
+			what = "delete failed: the directory is not a gleann index (it holds files gleann did not write); remove it by hand"
+		}
+		writeInternalError(w, http.StatusInternalServerError, what, err)
 		return
 	}
 
