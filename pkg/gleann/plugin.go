@@ -86,7 +86,12 @@ type PluginManager struct {
 	// declared remembers each plugin's /health timeout: a plugin busy with a
 	// long conversion may be too slow to answer the next health probe.
 	declared map[string]int
-	mu       sync.Mutex
+	// startFailed remembers when starting a plugin last failed (it exited,
+	// never became healthy, or could not be spawned), so that the next files
+	// of the same build, sync or watch batch fall back at once instead of each
+	// waiting the whole start timeout. Guarded by mu; see startFailCooldown.
+	startFailed map[string]startFailure
+	mu          sync.Mutex
 	// closed is set by Close and makes a request retry refuse to restart a
 	// plugin that was stopped on purpose. Guarded by mu; a regular
 	// EnsurePluginRunning that has to start a plugin clears it.
@@ -166,6 +171,25 @@ func NewPluginManager() (*PluginManager, error) {
 		activeCmds: make(map[string]*exec.Cmd),
 		logFiles:   make(map[string]*os.File),
 	}, nil
+}
+
+// startFailCooldown is how long a failed plugin start is remembered. A caller
+// that deliberately retries (an upload, a request that lost its plugin) skips
+// it. A variable so tests can shorten it.
+var startFailCooldown = 60 * time.Second
+
+type startFailure struct {
+	at  time.Time
+	err error
+}
+
+// noteStartFailureLocked records a failed start of p and returns err.
+func (m *PluginManager) noteStartFailureLocked(p *Plugin, err error) error {
+	if m.startFailed == nil {
+		m.startFailed = map[string]startFailure{}
+	}
+	m.startFailed[p.Name] = startFailure{at: time.Now(), err: err}
+	return err
 }
 
 // Close gracefully stops any plugins that were spawned by this manager.
@@ -511,7 +535,17 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	resp, err = client.Get(healthURL)
 	if err == nil {
 		resp.Body.Close()
+		delete(m.startFailed, p.Name)
 		return nil
+	}
+
+	if f, ok := m.startFailed[p.Name]; ok {
+		if retry || time.Since(f.at) >= startFailCooldown {
+			delete(m.startFailed, p.Name)
+		} else {
+			return pluginUnavailable(p, "failed to start a moment ago and is not started again yet",
+				fmt.Errorf("plugin %s failed to start %s ago, not trying again for now: %w", p.Name, time.Since(f.at).Round(time.Second), f.err))
+		}
 	}
 
 	if retry && m.closed {
@@ -583,7 +617,7 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 		if logFile != nil {
 			logFile.Close()
 		}
-		return pluginUnavailable(p, "could not be started", fmt.Errorf("failed to auto-start plugin %s: %w", p.Name, err))
+		return m.noteStartFailureLocked(p, pluginUnavailable(p, "could not be started", fmt.Errorf("failed to auto-start plugin %s: %w", p.Name, err)))
 	}
 
 	// Reap the process whenever it exits so it never becomes a zombie.
@@ -610,8 +644,8 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 		select {
 		case <-done:
 			m.stopPluginLocked(p.Name)
-			return pluginUnavailable(p, "exited during startup",
-				fmt.Errorf("plugin %s exited during startup. Check logs at %s", p.Name, filepath.Join(logDir, p.Name+".log")))
+			return m.noteStartFailureLocked(p, pluginUnavailable(p, "exited during startup",
+				fmt.Errorf("plugin %s exited during startup. Check logs at %s", p.Name, filepath.Join(logDir, p.Name+".log"))))
 		case <-time.After(500 * time.Millisecond):
 		}
 		resp, err := client.Get(healthURL)
@@ -623,8 +657,8 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 
 	// Never became healthy: kill it and stop tracking it.
 	m.stopPluginLocked(p.Name)
-	return pluginUnavailable(p, "did not become healthy after "+startTimeout.String(),
-		fmt.Errorf("plugin %s did not become healthy after %s. Check logs at %s", p.Name, startTimeout, filepath.Join(logDir, p.Name+".log")))
+	return m.noteStartFailureLocked(p, pluginUnavailable(p, "did not become healthy after "+startTimeout.String(),
+		fmt.Errorf("plugin %s did not become healthy after %s. Check logs at %s", p.Name, startTimeout, filepath.Join(logDir, p.Name+".log"))))
 }
 
 // PluginNode represents a graph node returned by a structured plugin.
@@ -788,12 +822,12 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 		if errors.Is(err, context.Canceled) {
 			return nil, fmt.Errorf("plugin request failed: %w", err)
 		}
-		return nil, fmt.Errorf("plugin request failed: %w", pluginUnavailable(plugin, "did not answer: "+transportReason(err), err))
+		return nil, fmt.Errorf("plugin request failed: %w", pluginUnavailable(plugin, "did not answer: "+TransportReason(err), err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, readErr := io.ReadAll(resp.Body)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxPluginErrorBody))
 		if readErr != nil {
 			return nil, &PluginStatusError{Plugin: plugin.Name, StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"),
 				Message: fmt.Sprintf("body unreadable: %v", readErr), body: fmt.Sprintf("(body unreadable: %v)", readErr)}
@@ -804,7 +838,13 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 
 	var result map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("decode plugin response: %w", err)
+		// A connection lost while the body streams is the plugin going away;
+		// a body that does not parse is the plugin answering wrongly.
+		if IsTransportError(err) {
+			return nil, fmt.Errorf("decode plugin response: %w", pluginUnavailable(plugin, "dropped the connection: "+TransportReason(err), err))
+		}
+		return nil, fmt.Errorf("decode plugin response: %w", &PluginStatusError{Plugin: plugin.Name, StatusCode: http.StatusOK,
+			Message: "the plugin's answer could not be parsed", logic: true, cause: err})
 	}
 
 	return result, nil

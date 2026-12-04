@@ -1,9 +1,11 @@
 package gleann
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -53,8 +55,31 @@ func pluginUnavailable(p *Plugin, reason string, err error) error {
 	return &PluginUnavailableError{Plugin: name, Reason: reason, Err: err}
 }
 
-// transportReason shortens an HTTP client error to its cause (without the URL).
-func transportReason(err error) string {
+// NewPluginUnavailableError returns a *PluginUnavailableError, for a caller
+// outside this package that found a plugin-like service unreachable.
+func NewPluginUnavailableError(plugin, reason string, err error) error {
+	return &PluginUnavailableError{Plugin: plugin, Reason: reason, Err: err}
+}
+
+// IsTransportError reports whether err is a failure to talk to a server
+// (connection refused or reset, EOF mid-answer, timeout), as opposed to a
+// server that answered.
+func IsTransportError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if pluginWentAway(err) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne)
+}
+
+// maxPluginErrorBody bounds how much of a plugin's error answer is read.
+const maxPluginErrorBody = 64 << 10
+
+// TransportReason shortens an HTTP client error to its cause (without the URL).
+func TransportReason(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) && ue.Err != nil {
 		err = ue.Err
@@ -77,7 +102,11 @@ type PluginStatusError struct {
 
 	body  string // raw body, for Error
 	logic bool   // an error reported in a 200 body
+	cause error  // what made the answer unusable, if any
 }
+
+// Unwrap exposes the cause of an unusable answer.
+func (e *PluginStatusError) Unwrap() error { return e.cause }
 
 func (e *PluginStatusError) Error() string {
 	if e.logic {
@@ -119,7 +148,11 @@ const PluginStartTimeoutEnv = "GLEANN_PLUGIN_START_TIMEOUT"
 // configuration sets one. A variable so tests can shorten it.
 var pluginStartTimeout = DefaultPluginStartTimeout
 
-// ParsePluginStartTimeout parses a start timeout: a positive Go duration.
+// MaxPluginStartTimeout is the longest start timeout accepted.
+const MaxPluginStartTimeout = 30 * time.Minute
+
+// ParsePluginStartTimeout parses a start timeout: a positive Go duration of at
+// most MaxPluginStartTimeout.
 func ParsePluginStartTimeout(s string) (time.Duration, error) {
 	d, err := time.ParseDuration(strings.TrimSpace(s))
 	if err != nil {
@@ -127,6 +160,9 @@ func ParsePluginStartTimeout(s string) (time.Duration, error) {
 	}
 	if d <= 0 {
 		return 0, fmt.Errorf("plugin start timeout must be positive, got %q", s)
+	}
+	if d > MaxPluginStartTimeout {
+		return 0, fmt.Errorf("plugin start timeout %q is longer than the %s maximum", s, MaxPluginStartTimeout)
 	}
 	return d, nil
 }

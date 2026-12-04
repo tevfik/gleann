@@ -28,6 +28,9 @@ func TestParsePluginStartTimeout(t *testing.T) {
 		{"0", 0, false},
 		{"0s", 0, false},
 		{"-5s", 0, false},
+		{"30m", 30 * time.Minute, true},
+		{"31m", 0, false},
+		{"2h", 0, false},
 	} {
 		got, err := ParsePluginStartTimeout(c.in)
 		if (err == nil) != c.ok || got != c.want {
@@ -203,5 +206,53 @@ func TestStartFailureIsUnavailableAndNamesPluginAndTimeout(t *testing.T) {
 	}
 	if strings.Contains(ue.Describe(), home) {
 		t.Fatal("the client-facing text must not name a local path")
+	}
+}
+
+// A connection lost while the 200 body streams is unavailability; a body that
+// does not parse is the plugin answering wrongly.
+func TestProcessStructuredDecodeFailures(t *testing.T) {
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			return
+		}
+		w.Header().Set("Content-Length", "500")
+		_, _ = w.Write([]byte(`{"markdown":"# half`))
+		w.(http.Flusher).Flush()
+		hj, _ := w.(http.Hijacker)
+		conn, _, _ := hj.Hijack()
+		conn.Close()
+	}))
+	defer cut.Close()
+	m := &PluginManager{Registry: &PluginRegistry{}}
+	if _, err := m.ProcessStructured(&Plugin{Name: "docs", URL: cut.URL}, errTestFile(t)); !errors.Is(err, ErrPluginUnavailable) {
+		t.Fatalf("cut body: err = %v, want unavailable", err)
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			_, _ = w.Write([]byte(`{not json`))
+		}
+	}))
+	defer bad.Close()
+	_, err := m.ProcessStructured(&Plugin{Name: "docs", URL: bad.URL}, errTestFile(t))
+	var se *PluginStatusError
+	if errors.Is(err, ErrPluginUnavailable) || !errors.As(err, &se) || se.StatusCode != http.StatusOK {
+		t.Fatalf("malformed body: err = %v, want a status error", err)
+	}
+}
+
+func TestPluginErrorBodyIsBounded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			return
+		}
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(strings.Repeat("x", 1<<20)))
+	}))
+	defer srv.Close()
+	m := &PluginManager{Registry: &PluginRegistry{}}
+	_, err := m.ProcessStructured(&Plugin{Name: "docs", URL: srv.URL}, errTestFile(t))
+	if err == nil || len(err.Error()) > maxPluginErrorBody+100 {
+		t.Fatalf("error text of %d bytes", len(err.Error()))
 	}
 }

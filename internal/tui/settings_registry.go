@@ -508,7 +508,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 				"become healthy, as a Go duration such as 30s or 4m. Raise it on a slow device whose reader needs minutes to " +
 				"start. Applies to the next build or upload, no restart needed. GLEANN_PLUGIN_START_TIMEOUT overrides it.",
 			Placeholder: func(*OnboardResult) string {
-				if os.Getenv(gleann.PluginStartTimeoutEnv) != "" {
+				if _, err := gleann.ParsePluginStartTimeout(os.Getenv(gleann.PluginStartTimeoutEnv)); err == nil {
 					return "overridden by " + gleann.PluginStartTimeoutEnv
 				}
 				return gleann.DefaultPluginStartTimeout.String()

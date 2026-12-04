@@ -63,3 +63,19 @@ func TestSettingsPluginStartTimeout(t *testing.T) {
 		t.Fatalf("not cleared: %s", data)
 	}
 }
+
+func TestPluginStartTimeoutPlaceholderOnlyClaimsAValidOverride(t *testing.T) {
+	f, _ := Settings().Field("plugin_start_timeout")
+	for env, want := range map[string]string{"": "30s", "soon": "30s", "0": "30s", "45m": "30s", "2m": "overridden by GLEANN_PLUGIN_START_TIMEOUT"} {
+		t.Setenv("GLEANN_PLUGIN_START_TIMEOUT", env)
+		if got := f.Placeholder(&OnboardResult{}); got != want {
+			t.Errorf("env %q: placeholder %q, want %q", env, got, want)
+		}
+	}
+	settingsHome(t)
+	reg := Settings()
+	c, _ := reg.Load()
+	if err := reg.Set(c, "plugin_start_timeout", "31m"); err == nil {
+		t.Error("a start timeout above the 30m maximum must be refused")
+	}
+}
