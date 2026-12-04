@@ -150,9 +150,15 @@ func (s *Server) ensurePluginStarted(ctx context.Context, mgr *gleann.PluginMana
 			s.starts = map[string]*pluginStart{}
 		}
 		s.starts[plugin.Name] = st
+		if s.startsCancel == nil {
+			s.startsCtx, s.startsCancel = context.WithCancel(s.lifetime())
+		}
+		startCtx := s.startsCtx
+		s.startsWG.Add(1)
 		go func(p gleann.Plugin) {
+			defer s.startsWG.Done()
 			mgr.ForgetStartFailureOlderThan(p.Name, minAge)
-			st.err = mgr.EnsurePluginRunningContext(s.lifetime(), &p)
+			st.err = mgr.EnsurePluginRunningContext(startCtx, &p)
 			s.startsMu.Lock()
 			delete(s.starts, p.Name)
 			s.startsMu.Unlock()
@@ -186,6 +192,16 @@ func (s *Server) pluginManager() (*gleann.PluginManager, error) {
 
 // closePluginManager stops plugins this server had to start.
 func (s *Server) closePluginManager() {
+	// Starts that requests began (ensurePluginStarted) end first: they use the
+	// manager and must not outlive it.
+	s.startsMu.Lock()
+	cancel := s.startsCancel
+	s.startsCancel = nil
+	s.startsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.startsWG.Wait()
 	s.pluginMu.Lock()
 	m := s.pluginMgr
 	s.pluginMgr = nil
@@ -255,6 +271,14 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 		minAge = pluginRetryMinAge
 	}
 	if err := s.ensurePluginStarted(r.Context(), mgr, plugin, minAge); err != nil {
+		if r.Context().Err() != nil {
+			// The request ended while the plugin was still starting (the
+			// start goes on without it). The deadline middleware answers 504
+			// at the same moment; answer the same, so that the two writes
+			// can never disagree (a 502 racing the 504).
+			writeError(w, http.StatusGatewayTimeout, "the plugin is still starting; try again shortly")
+			return
+		}
 		msg := "plugin is not running and could not be started"
 		var un *gleann.PluginUnavailableError
 		if errors.As(err, &un) {

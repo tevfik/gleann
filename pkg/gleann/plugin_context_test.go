@@ -21,6 +21,10 @@ import (
 // start (the next caller may start the plugin again).
 func TestEnsurePluginRunningContextStopsTheStartWait(t *testing.T) {
 	requireUnixTools(t, "sleep")
+	// Starting a plugin writes its log and token under HOME.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv(PluginStartTimeoutEnv, "20s")
 	m := &PluginManager{Registry: &PluginRegistry{}}
 	defer m.Close()

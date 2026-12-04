@@ -375,25 +375,38 @@ func TestPluginSettingsSlowStartOutlivesTheRequest(t *testing.T) {
 	t.Cleanup(s.closePluginManager)
 	ts := shortDeadlineServer(t, s, time.Second) // the plugin needs 2s
 
-	codes := make([]int, 5)
-	for i := range codes {
-		resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/settings")
-		if err == nil {
-			codes[i] = resp.StatusCode
+	// Poll until the plugin answers (the start takes 2s; the deadline is 1s),
+	// bounded by a generous 30s on the test's own clock.
+	var codes []int
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); {
+		code := 0
+		if resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/settings"); err == nil {
+			code = resp.StatusCode
 			resp.Body.Close()
 		}
-		time.Sleep(1500 * time.Millisecond)
+		codes = append(codes, code)
+		if code == http.StatusOK {
+			break
+		}
+		time.Sleep(300 * time.Millisecond)
 	}
 	if codes[0] != http.StatusGatewayTimeout {
-		t.Fatalf("first request: %d, want the route's 504", codes[0])
+		t.Fatalf("first request: %d, want the route's 504 (codes %v)", codes[0], codes)
 	}
-	for i, c := range codes[2:] {
-		if c != http.StatusOK {
-			t.Fatalf("request %d: %d, want 200 once the plugin is up (codes %v)", i+3, c, codes)
+	if last := codes[len(codes)-1]; last != http.StatusOK {
+		t.Fatalf("the plugin never came up from the settings screen (codes %v)", codes)
+	}
+	for _, c := range codes[:len(codes)-1] {
+		if c != http.StatusGatewayTimeout {
+			t.Fatalf("a request before the plugin was up answered %d, want 504 (codes %v)", c, codes)
 		}
 	}
+	// And it stays up: one more request, still one spawn.
+	if resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/settings"); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("a later request: %v %v", resp, err)
+	}
 	if d, _ := os.ReadFile(counter); len(d) != 1 {
-		t.Fatalf("%d spawns for 5 requests, want 1 (codes %v)", len(d), codes)
+		t.Fatalf("%d spawns, want 1 (codes %v)", len(d), codes)
 	}
 }
 
@@ -482,5 +495,28 @@ func TestEnsurePluginStartedSkipsAGoneRequest(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if d, _ := os.ReadFile(counter); len(d) != 0 {
 		t.Fatalf("a gone request started the plugin")
+	}
+}
+
+// A request that ends while the plugin is still starting is answered 504, the
+// same as the deadline middleware answers at that moment, never 502 (the two
+// writes raced, and a 502 won on a slow machine).
+func TestPluginSettingsEndedRequestAnswers504(t *testing.T) {
+	skipWithoutUnix(t, "sh", "sleep")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(gleann.PluginStartTimeoutEnv, "3s")
+	registerUploadPlugin(t, freeURL(t), []string{"sh", "-c", "exec sleep 30"})
+	s := &Server{}
+	t.Cleanup(s.closePluginManager)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/plugins/gleann-plugin-docs/settings", nil).WithContext(ctx)
+	req.SetPathValue("name", "gleann-plugin-docs")
+	w := httptest.NewRecorder()
+	s.handlePluginSettings(w, req)
+	if w.Code != http.StatusGatewayTimeout {
+		t.Fatalf("%d %s, want 504", w.Code, w.Body)
 	}
 }

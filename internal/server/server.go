@@ -102,7 +102,10 @@ type Server struct {
 	pluginRetryMinAge time.Duration
 	startsMu          sync.Mutex
 	starts            map[string]*pluginStart // plugin starts that requests share
-	pluginMgr         *gleann.PluginManager   // started lazily for plugin settings proxying
+	startsCtx         context.Context         // ends them (closePluginManager, Stop)
+	startsCancel      context.CancelFunc
+	startsWG          sync.WaitGroup
+	pluginMgr         *gleann.PluginManager // started lazily for plugin settings proxying
 
 	autoIndexer *background.AutoIndexer
 	aiMu        sync.Mutex // guards autoIndexer
