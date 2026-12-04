@@ -291,6 +291,11 @@ type Config struct {
 	// replaces the list.
 	ProxyUpstreams []string `json:"proxy_upstreams,omitempty"`
 
+	// PluginStartTimeout is how long gleann waits for a document reader plugin it starts to become healthy,
+	// a Go duration such as "30s" or "4m" (default 30s). Raise it on a slow device whose reader needs minutes
+	// to start. Invalid, zero and negative values mean the default. GLEANN_PLUGIN_START_TIMEOUT overrides it.
+	PluginStartTimeout string `json:"plugin_start_timeout,omitempty"`
+
 	// ProxyCover turns on "cover" for multi-index pass-through answers by default (X-Gleann-Cover per request
 	// overrides it): an index whose best passage is close to the overall best keeps that passage in the
 	// context. The thresholds (0 = built-in default): ProxyCoverMargin is the largest vector distance gap to

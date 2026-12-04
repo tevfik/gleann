@@ -426,6 +426,9 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if len(savedCfg.ProxyResponseHeaders) > 0 {
 		config.ProxyResponseHeaders = savedCfg.ProxyResponseHeaders
 	}
+	if savedCfg.PluginStartTimeout != "" {
+		config.PluginStartTimeout = savedCfg.PluginStartTimeout
+	}
 	if savedCfg.ProxyCover {
 		config.ProxyCover = true
 	}

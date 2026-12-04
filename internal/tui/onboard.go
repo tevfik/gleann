@@ -155,6 +155,8 @@ type OnboardResult struct {
 	ProxyResponseHeaders []string `json:"proxy_response_headers,omitempty"`
 	// ProxyUpstreams: other LLM servers a pass-through request may choose with X-Gleann-Upstream.
 	ProxyUpstreams []string `json:"proxy_upstreams,omitempty"`
+	// PluginStartTimeout: how long gleann waits for a plugin it starts to become healthy (a Go duration).
+	PluginStartTimeout string `json:"plugin_start_timeout,omitempty"`
 	// ProxyCover* configure cover for multi-index pass-through answers (see gleann.Config).
 	ProxyCover       bool    `json:"proxy_cover,omitempty"`
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`

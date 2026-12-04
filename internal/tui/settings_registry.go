@@ -503,6 +503,27 @@ func settingsFields() []settings.Field[OnboardResult] {
 				}
 				return strings.Join(names, ", "), nil
 			}},
+		{Key: "plugin_start_timeout", Label: "Plugin start timeout", Type: settings.Text, Group: groupIndex, Default: gleann.DefaultPluginStartTimeout.String(),
+			Help: "How long gleann waits for a document reader plugin it starts (for example the one that reads PDFs) to " +
+				"become healthy, as a Go duration such as 30s or 4m. Raise it on a slow device whose reader needs minutes to " +
+				"start. Applies to the next build or upload, no restart needed. GLEANN_PLUGIN_START_TIMEOUT overrides it.",
+			Placeholder: func(*OnboardResult) string {
+				if os.Getenv(gleann.PluginStartTimeoutEnv) != "" {
+					return "overridden by " + gleann.PluginStartTimeoutEnv
+				}
+				return gleann.DefaultPluginStartTimeout.String()
+			},
+			Bind: func(c *OnboardResult) any { return &c.PluginStartTimeout },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s == "" {
+					return "", nil
+				}
+				if _, err := gleann.ParsePluginStartTimeout(s); err != nil {
+					return nil, err
+				}
+				return s, nil
+			}},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",

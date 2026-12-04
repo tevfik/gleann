@@ -367,6 +367,15 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		}
 		cfg.ProxyUpstreams = urls
 		display = strings.Join(urls, ", ")
+	case "plugin_start_timeout", "plugin-start-timeout":
+		val = strings.TrimSpace(val)
+		if val != "" {
+			if _, err := gleann.ParsePluginStartTimeout(val); err != nil {
+				return "", fmt.Errorf("plugin_start_timeout: %w", err)
+			}
+		}
+		cfg.PluginStartTimeout = val
+		display = val
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}
