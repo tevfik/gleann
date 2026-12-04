@@ -774,10 +774,10 @@ reader, which can return only the title of a scanned PDF, and it leaves no index
 | Status | Meaning |
 |--------|---------|
 | 200 | Indexed: `{"status":"indexed","file":"report.pdf"}` |
-| 409 | The index already has passages; upload into a new name, or add the file to the index's source directory and run sync |
-| 422 | The plugin answered with an error other than 503 for this file. `error` carries the plugin's message. Retrying the same file will not help |
+| 409 | The index already has passages (also when another request built it while this upload waited for the index lock); upload into a new name, or add the file to the index's source directory and run sync. The existing index is never touched |
+| 422 | The plugin answered with another error status, or with an answer gleann cannot parse, for this file. `error` carries the plugin's message. Retrying the same file will not help |
 | 500 | gleann's own failure: nothing to index, embedding, or writing the index |
-| 503 | The plugin is not available: it did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered 503 (the document reader does this when its remote inference server is down). `error` names the plugin and the reason, for example `plugin gleann-plugin-docs did not become healthy after 30s`. `Retry-After` (seconds) says when to try again: the plugin's own value when it sent one, else `5` |
+| 503 | The plugin is not available: it did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered 503, 429, 502 or 504 (the document reader answers 503 when its remote inference server is down). `error` names the plugin and the reason, for example `plugin gleann-plugin-docs did not become healthy after 30s`. `Retry-After` (seconds) says when to try again: the plugin's own value when it sent one (delta-seconds clamped to 1-300, or an HTTP-date turned into seconds), else `5` |
 
 gleann does the waiting itself, so a `503` is the last resort. The upload waits for the plugin to start, up to the
 start timeout (`GLEANN_PLUGIN_START_TIMEOUT` or `plugin_start_timeout`, default `30s`; set it higher, for
@@ -785,10 +785,11 @@ example `4m`, on a device whose reader starts slowly), and if the plugin still i
 plugin once more and waits again before answering `503`. The start timeout covers waiting for the plugin to
 start only; the conversion itself keeps the plugin's own request timeout. The request deadline and the write
 timeout of the listener are extended by two start timeouts (capped at 30 minutes each) so that this wait is never
-cut short by `GLEANN_TIMEOUT_BUILD_S`. A change of `plugin_start_timeout` applies to the next upload. The
-listener's write timeout is computed when the server starts (at least 30 minutes, else the build limit plus two
-start timeouts plus 5 minutes), so restart the server after raising the value far enough that this
-no longer fits in 30 minutes.
+cut short by `GLEANN_TIMEOUT_BUILD_S`. A change of `plugin_start_timeout` applies to the next upload,
+and so does the write deadline: the upload handler sets it from the live value. The value is at most `30m`.
+A start that failed is remembered for a minute: while an operation reads many files, the files after the first
+failure are read by the native reader at once instead of each waiting the start timeout (an upload skips this and
+starts the plugin once more).
 
 Markdown and plain text files, and any file whose extension no plugin handles, are read without a plugin.
 
