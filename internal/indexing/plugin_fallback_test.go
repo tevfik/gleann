@@ -331,3 +331,84 @@ func TestNewIndexOnlyKeepsAnIndexThatExistedUnderTheLock(t *testing.T) {
 		t.Fatalf("a directory that existed before the build was removed: %v", serr)
 	}
 }
+
+// An index directory that already exists but is empty (a person made it, a
+// failed discard left it): a failed or vetoed upload puts it back as it found
+// it, with no passages, so the retry is not met with "already has passages".
+func TestNewIndexOnlyRestoresAnEmptyExistingDirectory(t *testing.T) {
+	env := newEnv(t)
+	docs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(docs, "a.md"), []byte("# A\n\nText that needs an embedding.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.cfg.IndexDir, "pre")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	build := func(opts Options, commit func() error, instant bool) error {
+		opts.Config, opts.NoTracker, opts.NoPlugins, opts.MultimodalModel = env.cfg, true, true, "none"
+		_, err := Build(context.Background(), BuildOptions{Options: opts, Name: "pre", DocsDir: docs, InstantOnly: instant, NewIndexOnly: true, BeforeCommit: commit})
+		return err
+	}
+	check := func(what string, err error) {
+		t.Helper()
+		if errors.Is(err, ErrIndexLeftBehind) {
+			t.Fatalf("%s: reported a left-behind index: %v", what, err)
+		}
+		if _, merr := gleann.GetIndexMeta(env.cfg.IndexDir, "pre"); merr == nil {
+			t.Fatalf("%s: the index is still there", what)
+		}
+		entries, rerr := os.ReadDir(dir)
+		if rerr != nil || len(entries) != 0 {
+			t.Fatalf("%s: the directory is not back to empty: %v %v", what, entries, rerr)
+		}
+	}
+	// Fails after the passages are stored.
+	err := build(Options{Embedder: failingEmbedder{}}, nil, false)
+	if err == nil || !strings.Contains(err.Error(), "embedding backend down") {
+		t.Fatalf("err = %v", err)
+	}
+	check("embedding failure", err)
+	// Finishes, then the caller vetoes it.
+	err = build(Options{}, func() error { return errors.New("the request ended") }, true)
+	if err == nil {
+		t.Fatal("vetoed build succeeded")
+	}
+	check("vetoed commit", err)
+	// The same upload then works.
+	if err := build(Options{}, nil, true); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if meta, merr := gleann.GetIndexMeta(env.cfg.IndexDir, "pre"); merr != nil || meta.NumPassages < 1 {
+		t.Fatalf("meta = %+v, %v", meta, merr)
+	}
+}
+
+// A directory that holds files is not the build's to remove: they stay, and
+// the error says an index is left behind, so the caller does not claim that
+// nothing is.
+func TestNewIndexOnlyReportsWhatItCannotTakeBack(t *testing.T) {
+	env := newEnv(t)
+	docs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(docs, "a.md"), []byte("# A\n\nText that needs an embedding.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.cfg.IndexDir, "own")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(foreign, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Build(context.Background(), BuildOptions{
+		Options: Options{Config: env.cfg, NoTracker: true, NoPlugins: true, MultimodalModel: "none", Embedder: failingEmbedder{}},
+		Name:    "own", DocsDir: docs, NewIndexOnly: true,
+	})
+	if !errors.Is(err, ErrIndexLeftBehind) || !strings.Contains(err.Error(), "embedding backend down") {
+		t.Fatalf("err = %v, want ErrIndexLeftBehind wrapping the embedding failure", err)
+	}
+	if data, rerr := os.ReadFile(foreign); rerr != nil || string(data) != "mine" {
+		t.Fatalf("the foreign file was touched: %q %v", data, rerr)
+	}
+}

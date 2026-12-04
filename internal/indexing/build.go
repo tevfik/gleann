@@ -28,6 +28,12 @@ var ErrNoDocuments = errors.New("no documents found")
 // already holds passages.
 var ErrIndexExists = errors.New("index already has passages")
 
+// ErrIndexLeftBehind marks the error of a failed NewIndexOnly build that could
+// not take its work back: an index with passages is still there (the directory
+// held other files, so the build did not own it; or removing it failed). The
+// caller must not promise that no index exists.
+var ErrIndexLeftBehind = errors.New("a partly built index was left behind")
+
 // BuildOptions configures Build.
 type BuildOptions struct {
 	Options
@@ -215,20 +221,43 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 		if meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name); merr == nil && meta.NumPassages > 0 {
 			return nil, fmt.Errorf("%w: index %q has %d passages", ErrIndexExists, name, meta.NumPassages)
 		}
-		if _, serr := os.Lstat(filepath.Join(cfg.IndexDir, name)); errors.Is(serr, fs.ErrNotExist) {
-			// Registered after "defer unlock()", so it runs first: the index
-			// is removed while the lock is still held.
-			defer func() {
-				if buildErr != nil {
-					if opts.BeforeDiscard != nil {
-						opts.BeforeDiscard()
-					}
-					if discardNewIndex(cfg.IndexDir, name, p) {
+		// What the build may take back: an index directory that did not exist,
+		// or one that exists and is empty (it is put back empty). A directory
+		// that holds files is not the build's to remove (a database left by a
+		// sync that emptied the index, a graph, a person's files): the build
+		// then writes into it and cannot undo that.
+		indexPath := filepath.Join(cfg.IndexDir, name)
+		absent, emptyDir := false, false
+		if fi, serr := os.Lstat(indexPath); errors.Is(serr, fs.ErrNotExist) {
+			absent = true
+		} else if serr == nil && fi.IsDir() {
+			entries, rerr := os.ReadDir(indexPath)
+			emptyDir = rerr == nil && len(entries) == 0
+		}
+		// Registered after "defer unlock()", so it runs first: the index is
+		// removed while the lock is still held.
+		defer func() {
+			if buildErr == nil {
+				return
+			}
+			if absent || emptyDir {
+				if opts.BeforeDiscard != nil {
+					opts.BeforeDiscard()
+				}
+				if discardNewIndex(cfg.IndexDir, name, p) {
+					if emptyDir {
+						_ = os.Mkdir(indexPath, 0o755) // the state it was found in
+					} else {
 						removeLockFile = true
 					}
 				}
-			}()
-		}
+			}
+			// Whatever the build could not take back is reported, so the
+			// caller never claims that nothing is left.
+			if meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name); merr == nil && meta.NumPassages > 0 {
+				buildErr = fmt.Errorf("%w: %w", ErrIndexLeftBehind, buildErr)
+			}
+		}()
 	}
 
 	est := opts.Estimate
@@ -403,13 +432,18 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 
 // discardNewIndex removes the index a failed NewIndexOnly build created. The
 // caller holds the index lock; the lock file is left for it to release. It
-// reports whether nothing of the index is left.
+// reports whether the index directory is gone (false when it was refused,
+// because it holds a file gleann did not write, or the removal failed).
 func discardNewIndex(indexDir, name string, p *printer) bool {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		err := gleann.RemoveIndexKeepingLock(indexDir, name)
-		if err == nil || errors.Is(err, gleann.ErrNotAnIndex) {
+		if err == nil {
 			return true
+		}
+		if errors.Is(err, gleann.ErrNotAnIndex) {
+			p.Warnf("warning: the directory of index %q was not removed after a failed build: %v\n", name, err)
+			return false
 		}
 		if time.Now().After(deadline) {
 			p.Warnf("warning: could not remove the index %q after a failed build: %v\n", name, err)

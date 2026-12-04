@@ -23,6 +23,9 @@ import (
 type Lock struct {
 	f    *os.File
 	path string
+	// netfs is set when the lock file is on a network file system, where it
+	// is never deleted (see ReleaseAndRemove).
+	netfs bool
 }
 
 // AcquireLock takes the exclusive lock at path, creating the lock file when
@@ -65,7 +68,7 @@ func acquireLock(path string, afterOpen func()) (*Lock, error) {
 			return nil, fmt.Errorf("index %q is locked: another gleann process is building or syncing it; "+
 				"wait for it to finish or stop it (lock %s is held by another process): %w", name, path, err)
 		}
-		l := &Lock{f: f, path: path}
+		l := &Lock{f: f, path: path, netfs: IsNetworkFS(filepath.Dir(path))}
 		if l.atPath() {
 			return l, nil
 		}
@@ -129,7 +132,14 @@ func (l *Lock) Release() error {
 // stays for it. A file that cannot be removed is not an error (a leftover lock
 // file is harmless); only the release error is returned. The file is removed
 // only if it is the one this lock holds.
+//
+// On a network file system the file is left in place: the re-check in
+// AcquireLock relies on a stat of the path, which another host may answer from
+// its attribute cache after the file is gone.
 func (l *Lock) ReleaseAndRemove() error {
+	if l.netfs {
+		return l.Release()
+	}
 	own := l.atPath()
 	removed := own && os.Remove(l.path) == nil
 	err := l.Release()

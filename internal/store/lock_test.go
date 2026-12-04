@@ -134,3 +134,20 @@ func TestAcquireLockRetriesWhenTheFileWasRemovedUnderIt(t *testing.T) {
 		t.Fatal("a second process got the lock while it is held")
 	}
 }
+
+// A lock file that is on a network file system is never deleted: the re-check
+// after locking cannot be trusted there.
+func TestReleaseAndRemoveKeepsTheFileOnANetworkFS(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "idx.lock")
+	l, err := AcquireLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.netfs = true
+	if err := l.ReleaseAndRemove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("the lock file was removed on a network file system: %v", err)
+	}
+}

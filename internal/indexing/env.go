@@ -245,6 +245,12 @@ func LockIndex(ctx context.Context, indexDir, name string) (func(), error) {
 	return func() { unlock(false) }, nil
 }
 
+// LockIndexRemovable is LockIndex whose release func can also delete the lock
+// file (see acquireIndexLock): for the server's routes that remove an index.
+func LockIndexRemovable(ctx context.Context, indexDir, name string) (func(removeFile bool), error) {
+	return acquireIndexLock(ctx, indexDir, name)
+}
+
 // acquireIndexLock is LockIndex whose release func can also delete the lock
 // file (removeFile true): for the holder of a first build that failed and
 // removed its index, so that nothing of the index stays behind. The file is

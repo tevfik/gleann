@@ -1372,8 +1372,27 @@ func isIndexFile(entryName, name string) bool {
 }
 
 // RemoveIndex removes an index and all its associated files (vector index, graph database, sync state).
+//
+// It takes the index lock (<name>.lock) for the removal, so an index that a
+// build or sync is writing is refused instead of deleted under it, and deletes
+// the lock file while holding it (never after releasing it: a process that
+// locked the file meanwhile would be holding one that is no longer at the
+// path).
 func RemoveIndex(indexDir, name string) error {
-	return removeIndex(indexDir, name, true)
+	if err := checkPathName(name); err != nil {
+		return err
+	}
+	lock, err := store.AcquireLock(filepath.Join(indexDir, name+".lock"))
+	if err != nil {
+		return fmt.Errorf("removing index %q: %w", name, err)
+	}
+	rerr := removeIndex(indexDir, name, false)
+	if rerr != nil {
+		// Nothing was removed completely: keep the lock file with the index.
+		_ = lock.Release()
+		return rerr
+	}
+	return lock.ReleaseAndRemove()
 }
 
 // RemoveIndexKeepingLock is RemoveIndex for a caller that holds <name>.lock
