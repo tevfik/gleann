@@ -157,6 +157,14 @@ func timeoutHandler(next http.Handler, extra func(path string) time.Duration) ht
 		case <-done:
 			// Normal completion; nothing to do.
 		case <-ctx.Done():
+			if extra != nil && extra(r.URL.Path) > 0 {
+				// An upload ends its build when the deadline passes and tells
+				// the client what became of it (an index left behind or not):
+				// let it answer first. It returns as soon as the build is
+				// cancelled and cleaned up, which the 504 waits for anyway
+				// (the response is only sent when the handler returns).
+				<-done
+			}
 			if tw.timeout() {
 				writeError(w, http.StatusGatewayTimeout,
 					"request timed out — try a shorter query or increase GLEANN_TIMEOUT_*_S")

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -118,6 +119,10 @@ func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
 }
 
+// pluginRetryMinAge is how old a remembered plugin start failure must be before
+// the settings and models screens start the plugin again.
+const pluginRetryMinAge = 5 * time.Second
+
 // pluginManager returns the manager used to reach (and, when needed, start)
 // registered plugins for settings requests.
 func (s *Server) pluginManager() (*gleann.PluginManager, error) {
@@ -197,9 +202,21 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 	}
 	// A person opened this screen: an earlier failed start (a minute of
 	// memory kept for bulk reads) must not make it answer 502 for that long.
-	mgr.ForgetStartFailure(plugin.Name)
+	// But the screen polls (the model catalog every second while a download
+	// runs), so only a failure that is a few seconds old is forgotten: a
+	// broken plugin is started at most once per interval, not once per poll.
+	minAge := s.pluginRetryMinAge
+	if minAge <= 0 {
+		minAge = pluginRetryMinAge
+	}
+	mgr.ForgetStartFailureOlderThan(plugin.Name, minAge)
 	if err := mgr.EnsurePluginRunningContext(r.Context(), plugin); err != nil {
-		writeError(w, http.StatusBadGateway, "plugin is not running and could not be started: "+err.Error())
+		msg := "plugin is not running and could not be started"
+		var un *gleann.PluginUnavailableError
+		if errors.As(err, &un) {
+			msg = un.Describe() // path-free by contract
+		}
+		writeInternalError(w, http.StatusBadGateway, msg, err)
 		return
 	}
 
@@ -218,7 +235,7 @@ func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missi
 	mgr.AuthorizeRequest(req, plugin)
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "plugin request failed: "+err.Error())
+		writeInternalError(w, http.StatusBadGateway, "plugin request failed", err)
 		return
 	}
 	defer resp.Body.Close()

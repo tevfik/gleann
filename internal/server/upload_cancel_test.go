@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // deadlineServer serves h behind the real deadline middleware with a short
@@ -24,7 +26,13 @@ func deadlineServer(t *testing.T, h http.Handler, build time.Duration) *httptest
 	old := globalTimeouts.build
 	globalTimeouts.build = build
 	t.Cleanup(func() { globalTimeouts.build = old }) // after srv.Close: LIFO
-	srv := httptest.NewServer(timeoutMiddlewareFor(nil)(h))
+	// The upload route has a start budget as extra time, like the real server.
+	srv := httptest.NewServer(timeoutMiddlewareFor(func(p string) time.Duration {
+		if strings.HasSuffix(p, "/upload") {
+			return time.Millisecond
+		}
+		return 0
+	})(h))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -111,8 +119,8 @@ func TestUploadDeadlineCancelsThePluginCallAndLeavesNoIndex(t *testing.T) {
 	srv := deadlineServer(t, h, time.Second)
 
 	got := postUpload(t, context.Background(), srv.URL, "slow", "scan.pdf", fakePDF)
-	if got.code != http.StatusGatewayTimeout {
-		t.Fatalf("upload: %d %s, want 504", got.code, got.body)
+	if got.code != http.StatusGatewayTimeout || !strings.Contains(got.body, "no index was created") {
+		t.Fatalf("upload: %d %s, want 504 saying no index was created", got.code, got.body)
 	}
 	if got.took > 8*time.Second {
 		t.Fatalf("the 504 took %v for a 1s deadline", got.took)
@@ -154,8 +162,8 @@ func TestUploadDeadlineCancelsTheEmbeddingAndLeavesNoIndex(t *testing.T) {
 
 	const text = "# Notes\n\nSome text that needs an embedding.\n"
 	got := postUpload(t, context.Background(), srv.URL, "emb", "notes.md", text)
-	if got.code != http.StatusGatewayTimeout {
-		t.Fatalf("upload: %d %s, want 504", got.code, got.body)
+	if got.code != http.StatusGatewayTimeout || !strings.Contains(got.body, "no index was created") {
+		t.Fatalf("upload: %d %s, want 504 saying no index was created", got.code, got.body)
 	}
 	if got.took > 8*time.Second {
 		t.Fatalf("the 504 took %v for a 1s deadline", got.took)
@@ -319,4 +327,145 @@ func TestFailedUploadLeavesNoLockFile(t *testing.T) {
 	}
 	assertNoIndex(t, h, cfg.IndexDir, "lockless")
 	assertNoLockFile(t, cfg.IndexDir, "lockless")
+}
+
+// slowEmbedderServer returns an Ollama stand-in that holds embedding requests
+// until they are cancelled (closing sawCancel) or 15 seconds pass.
+func slowEmbedderServer(t *testing.T, sawCancel chan struct{}) *httptest.Server {
+	t.Helper()
+	fast := newFakeOllama(t)
+	var once sync.Once
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		select {
+		case <-r.Context().Done():
+			once.Do(func() { close(sawCancel) })
+		case <-time.After(15 * time.Second):
+			fast.Config.Handler.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(slow.Close)
+	return slow
+}
+
+// An empty index directory already exists: the 504 is still true (no index),
+// the directory is back to empty and the retry works, not 409.
+func TestUploadDeadlineWithAnEmptyExistingDirectoryLeavesNoIndex(t *testing.T) {
+	s, h, cfg := newBuildServer(t)
+	sawCancel := make(chan struct{})
+	cfg.OllamaHost = slowEmbedderServer(t, sawCancel).URL
+	s.ApplyConfig(cfg)
+	srv := deadlineServer(t, h, time.Second)
+	dir := filepath.Join(cfg.IndexDir, "emb")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const text = "# Notes\n\nSome text that needs an embedding.\n"
+	got := postUpload(t, context.Background(), srv.URL, "emb", "notes.md", text)
+	if got.code != http.StatusGatewayTimeout || !strings.Contains(got.body, "no index was created") {
+		t.Fatalf("upload: %d %s, want 504 with no index", got.code, got.body)
+	}
+	waitFor(t, sawCancel, "the embedder to see the cancelled call")
+	if _, err := gleann.GetIndexMeta(cfg.IndexDir, "emb"); err == nil {
+		t.Fatal("an index exists after the 504")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("the directory is not back to empty: %v", entries)
+	}
+	cfg.OllamaHost = newFakeOllama(t).URL
+	s.ApplyConfig(cfg)
+	if again := postUpload(t, context.Background(), srv.URL, "emb", "notes.md", text); again.code != http.StatusOK {
+		t.Fatalf("second upload: %d %s", again.code, again.body)
+	}
+}
+
+// A directory that holds files cannot be taken back: the 504 must not say that
+// no index was created.
+func TestUploadDeadlineDoesNotClaimNoIndexWhenItCannotTakeItBack(t *testing.T) {
+	s, h, cfg := newBuildServer(t)
+	sawCancel := make(chan struct{})
+	cfg.OllamaHost = slowEmbedderServer(t, sawCancel).URL
+	s.ApplyConfig(cfg)
+	srv := deadlineServer(t, h, time.Second)
+	dir := filepath.Join(cfg.IndexDir, "emb")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := postUpload(t, context.Background(), srv.URL, "emb", "notes.md", "# Notes\n\nText.\n")
+	if got.code != http.StatusGatewayTimeout {
+		t.Fatalf("upload: %d %s", got.code, got.body)
+	}
+	if strings.Contains(got.body, "no index was created") || !strings.Contains(got.body, "partly built index") {
+		t.Fatalf("504 body claims too much: %s", got.body)
+	}
+	if home, _ := os.UserHomeDir(); strings.Contains(got.body, home) || strings.Contains(got.body, cfg.IndexDir) {
+		t.Fatalf("504 body names a local path: %s", got.body)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "notes.txt")); err != nil || string(data) != "mine" {
+		t.Fatalf("a foreign file was touched: %q %v", data, err)
+	}
+}
+
+// A 422 passes the plugin's message on, with absolute paths cut to file names.
+func TestUpload422BodyHasNoAbsolutePaths(t *testing.T) {
+	_, h, _ := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "cannot parse /tmp/gleann_upload_123/scan.pdf (see /var/log/plugin/x.log) page 3", http.StatusUnprocessableEntity)
+	}), nil)
+	w := doUpload(t, h, "paths", "scan.pdf", fakePDF)
+	msg := uploadError(t, w)
+	if w.Code != http.StatusUnprocessableEntity || strings.Contains(msg, "/tmp") || strings.Contains(msg, "/var") || strings.Contains(msg, uploadTempPrefix) {
+		t.Fatalf("upload: %d %q", w.Code, msg)
+	}
+	if !strings.Contains(msg, "scan.pdf") || !strings.Contains(msg, "page 3") {
+		t.Fatalf("the message lost its content: %q", msg)
+	}
+}
+
+func TestStripAbsPaths(t *testing.T) {
+	for in, want := range map[string]string{
+		"cannot open /tmp/a/b/file.pdf now":  "cannot open file.pdf now",
+		`failed "/home/u/.gleann/x.log"`:     `failed "x.log"`,
+		`C:\Users\u\AppData\file.pdf is bad`: "file.pdf is bad",
+		"use and/or then http://host/path/x": "use and/or then http://host/path/x",
+		"relative/dir/file.txt stays":        "relative/dir/file.txt stays",
+		"no paths here":                      "no paths here",
+	} {
+		if got := stripAbsPaths(in); got != want {
+			t.Errorf("stripAbsPaths(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The build route's 500 carries a short message and an id, not the builder's
+// error with the index directory.
+func TestBuildRoute500HasNoPaths(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	// A file where the index directory should be: the builder cannot create it.
+	blocker := filepath.Join(cfg.IndexDir, "x")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/indexes/x/build", strings.NewReader(`{"items":[{"text":"hello"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("build: %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), cfg.IndexDir) {
+		t.Fatalf("500 body names the index directory: %s", w.Body)
+	}
+	m := regexp.MustCompile(`error id ([0-9a-f]{8})`).FindStringSubmatch(w.Body.String())
+	if m == nil || !strings.Contains(logBuf.String(), "error "+m[1]) || !strings.Contains(logBuf.String(), cfg.IndexDir) {
+		t.Fatalf("no id in the body, or the detail is not in the log under it: %s\n%s", w.Body, logBuf.String())
+	}
 }

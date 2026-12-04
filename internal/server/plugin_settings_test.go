@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -180,7 +183,7 @@ func TestPluginSettingsIgnoresTheStartFailureMemory(t *testing.T) {
 	// The first start never becomes healthy, the second does.
 	registerUploadPlugin(t, url, []string{os.Args[0], "-test.run=^TestFakeUploadPluginProcess$"})
 
-	s := &Server{}
+	s := &Server{pluginRetryMinAge: 50 * time.Millisecond}
 	t.Cleanup(s.closePluginManager)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/plugins/{name}/settings", s.handlePluginSettings)
@@ -198,12 +201,107 @@ func TestPluginSettingsIgnoresTheStartFailureMemory(t *testing.T) {
 	if code := get(); code != http.StatusBadGateway {
 		t.Fatalf("first request (plugin never healthy): %d, want 502", code)
 	}
-	// Straight away: the plugin starts this time and the fake has no
-	// /settings, which the proxy reports as 501, not 502.
+	// A moment later (the failure is older than the retry interval): the
+	// plugin starts this time and the fake has no /settings, which the proxy
+	// reports as 501, not 502.
+	time.Sleep(100 * time.Millisecond)
 	if code := get(); code != http.StatusNotImplemented {
 		t.Fatalf("second request: %d, want 501 (the plugin started and has no settings)", code)
 	}
 	if data, _ := os.ReadFile(counter); len(data) != 2 {
 		t.Fatalf("plugin started %d times, want 2", len(data))
+	}
+}
+
+// The model catalog polls every second while a download runs. A plugin that
+// crashes at start must not be spawned once per poll: the failure is forgotten
+// only when it is a few seconds old.
+func TestPluginSettingsPollingDoesNotRespawnABrokenPlugin(t *testing.T) {
+	skipWithoutUnix(t, "sh")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	counter := filepath.Join(home, "starts")
+	t.Setenv(gleann.PluginStartTimeoutEnv, "5s")
+	registerUploadPlugin(t, freeURL(t), []string{"sh", "-c", "printf x >> " + counter + "; exit 1"})
+
+	s := &Server{} // the default retry interval (5s)
+	t.Cleanup(s.closePluginManager)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/plugins/{name}/models", s.handlePluginModels)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	var body string
+	for i := 0; i < 20; i++ {
+		resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/models")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("poll %d: %d %s", i, resp.StatusCode, b)
+		}
+		body = string(b)
+		time.Sleep(50 * time.Millisecond)
+	}
+	d, _ := os.ReadFile(counter)
+	if len(d) > 2 {
+		t.Fatalf("a broken plugin was spawned %d times by 20 polls", len(d))
+	}
+	if strings.Contains(body, home) || strings.Contains(body, ".log") {
+		t.Fatalf("502 body names a local path: %s", body)
+	}
+}
+
+// Polls that give up while queued behind a start that hangs do not each spawn
+// a process.
+func TestPluginSettingsCancelledPollsDoNotSpawn(t *testing.T) {
+	skipWithoutUnix(t, "sh", "sleep")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	counter := filepath.Join(home, "starts")
+	t.Setenv(gleann.PluginStartTimeoutEnv, "2s")
+	registerUploadPlugin(t, freeURL(t), []string{"sh", "-c", "printf x >> " + counter + "; exec sleep 30"})
+
+	s := &Server{pluginRetryMinAge: time.Nanosecond}
+	t.Cleanup(s.closePluginManager)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/plugins/{name}/models", s.handlePluginModels)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	var wg sync.WaitGroup
+	// The first request waits for the whole start timeout; the others give up
+	// after 300ms while they queue behind it.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if resp, err := http.Get(ts.URL + "/api/plugins/gleann-plugin-docs/models"); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for {
+		if d, _ := os.ReadFile(counter); len(d) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/plugins/gleann-plugin-docs/models", nil)
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	time.Sleep(500 * time.Millisecond) // let queued handlers drain
+	if d, _ := os.ReadFile(counter); len(d) != 1 {
+		t.Fatalf("%d spawns, want 1: polls that had given up must not start the plugin", len(d))
 	}
 }

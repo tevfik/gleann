@@ -22,6 +22,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,8 +97,10 @@ type Server struct {
 	expanderMu sync.Mutex
 	expanders  map[string]*gleann.LLMQueryExpander
 
-	pluginMu  sync.Mutex            // guards pluginMgr
-	pluginMgr *gleann.PluginManager // started lazily for plugin settings proxying
+	pluginMu sync.Mutex // guards pluginMgr
+	// pluginRetryMinAge overrides pluginRetryMinAge (tests).
+	pluginRetryMinAge time.Duration
+	pluginMgr         *gleann.PluginManager // started lazily for plugin settings proxying
 
 	autoIndexer *background.AutoIndexer
 	aiMu        sync.Mutex // guards autoIndexer
@@ -1491,7 +1494,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	// at the same time answers 409. The access and existence check of a create
 	// and the create itself happen while holding it, so two creates cannot both
 	// pass the check; the second one sees the first one's index.
-	unlock, err := indexing.LockIndex(r.Context(), s.cfg().IndexDir, name)
+	unlock, err := indexing.LockIndexRemovable(r.Context(), s.cfg().IndexDir, name)
 	if err != nil {
 		if errors.Is(err, indexing.ErrIndexLocked) {
 			writeError(w, http.StatusConflict, fmt.Sprintf("index %q is being built or synced by another gleann process; retry when it finishes", name))
@@ -1500,16 +1503,12 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "waiting for a concurrent build of this index: "+err.Error())
 		return
 	}
-	// A failed create removes the partial index while holding the lock, minus
-	// the lock file itself (Windows cannot delete it while open); the file goes
-	// after the release.
+	// A failed create removes the partial index while holding the lock; the
+	// lock file goes with it, removed under the lock (never after the release:
+	// a process that locked the file meanwhile would then hold a file that is
+	// no longer at the path).
 	var removeLockFile bool
-	defer func() {
-		unlock()
-		if removeLockFile {
-			_ = gleann.RemoveIndexLockFile(s.cfg().IndexDir, name)
-		}
-	}()
+	defer func() { unlock(removeLockFile) }()
 	// A build may create the index: under GLEANN_TAGS that needs an allowed tag
 	// in the request (it is stored with the index).
 	if err := s.checkIndexCreateAccess(r, name, req.Tags); err != nil {
@@ -1558,7 +1557,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 
 	builder, err := gleann.NewBuilder(cfg, emb)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "create builder: "+err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "create builder failed", err)
 		return
 	}
 
@@ -1598,7 +1597,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 			"index": name,
 			"error": err.Error(),
 		})
-		writeError(w, http.StatusInternalServerError, "build failed: "+err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "build failed", err)
 		return
 	}
 	buildDuration := time.Since(start)
@@ -1704,7 +1703,7 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 
 	builder, err := gleann.NewBuilder(cfg, emb)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "create builder: "+err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "create builder failed", err)
 		return
 	}
 
@@ -1712,7 +1711,7 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 	stats, err := builder.UpdateIndexWithStats(r.Context(), name, items, req.Sources)
 	serverMetrics.RecordUpdate(stats, err != nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "update index failed: "+err.Error())
+		writeInternalError(w, http.StatusInternalServerError, "update index failed", err)
 		return
 	}
 
@@ -1814,7 +1813,7 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	// Take the index lock (the one builds and syncs hold) for the whole
 	// removal, so no sync or build can run against a half-deleted index.
 	lctx, lcancel := context.WithTimeout(r.Context(), deleteLockTimeout)
-	release, lerr := indexing.LockIndex(lctx, s.cfg().IndexDir, name)
+	release, lerr := indexing.LockIndexRemovable(lctx, s.cfg().IndexDir, name)
 	lcancel()
 	if lerr != nil {
 		writeError(w, http.StatusConflict, fmt.Sprintf("index %q is busy (a build or sync holds its lock), retry shortly: %v", name, lerr))
@@ -1834,10 +1833,7 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	s.invalidateSearcher(name)
 
 	err := s.removeIndexRetrying(name)
-	release()
-	if err == nil {
-		_ = gleann.RemoveIndexLockFile(s.cfg().IndexDir, name)
-	}
+	release(err == nil) // the lock file goes under the lock, with the index
 	// A request may have re-loaded the index while it was being removed;
 	// drop anything cached in the meantime.
 	s.invalidateSearcher(name)
@@ -2642,7 +2638,10 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 		s.bgManager.Submit(background.TaskTypeAutoIndex, func(progress func(pct float64, msg string)) error {
 			progress(0.1, fmt.Sprintf("Building index '%s' from '%s'", name, req.Path))
 			if err := s.runBuild(ctx, opts); err != nil {
-				return fmt.Errorf("indexing failed: %w", err)
+				// The task result is shown to clients: no build log or paths.
+				id := newErrorID()
+				log.Printf("index-path build of %q failed (error %s): %v", name, id, err)
+				return fmt.Errorf("indexing failed (error id %s): see the server log", id)
 			}
 			progress(1.0, fmt.Sprintf("Index '%s' built successfully from '%s'", name, req.Path))
 			return nil
@@ -2753,7 +2752,7 @@ func writeUploadBuildError(w http.ResponseWriter, fileName, errID string, err er
 			writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("plugin %s is unavailable: %s", statusErr.Plugin, statusErr.Message))
 			return
 		}
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("plugin %s could not read %s: %s", statusErr.Plugin, fileName, statusErr.Message))
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("plugin %s could not read %s: %s", statusErr.Plugin, fileName, stripAbsPaths(statusErr.Message)))
 		return
 	}
 	if errors.Is(err, gleann.ErrPluginUnavailable) {
@@ -2771,6 +2770,16 @@ func writeUploadBuildError(w http.ResponseWriter, fileName, errID string, err er
 		return
 	}
 	writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to index file (error id %s): see the server log", errID))
+}
+
+// writeInternalError answers status with a short message and a random error
+// id, and logs the full error under that id: the error text (builder, SQLite
+// and file system errors, build logs) carries local paths and must not reach a
+// client.
+func writeInternalError(w http.ResponseWriter, status int, what string, err error) {
+	id := newErrorID()
+	log.Printf("%s (error %s): %v", what, id, err)
+	writeError(w, status, fmt.Sprintf("%s (error id %s): see the server log", what, id))
 }
 
 // newErrorID returns a short random id that ties a 500 response to its server
@@ -2801,6 +2810,15 @@ func claimResponse(ctx context.Context, w http.ResponseWriter) bool {
 		}
 		w = u.Unwrap()
 	}
+}
+
+// absPathRE matches absolute paths (unix, and Windows with a drive letter) in a
+// message; a plugin that echoes the temporary path of the upload would leak it.
+var absPathRE = regexp.MustCompile(`(^|[\s"'(=])(?:[A-Za-z]:\\|/)(?:[^\s"'<>:;,()\[\]{}]+[/\\])+([^\s"'<>:;,()\[\]{}/\\]*)`)
+
+// stripAbsPaths reduces every absolute path in s to its file name.
+func stripAbsPaths(s string) string {
+	return absPathRE.ReplaceAllString(s, "$1$2")
 }
 
 // pluginStatusIsTransient reports whether a plugin's error status means "try
@@ -2951,6 +2969,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			// The deadline passed or the client left: nothing was created. The
 			// middleware has already answered 504 (and drops this write); a
 			// client that is gone gets nothing.
+			if errors.Is(errBuild, indexing.ErrIndexLeftBehind) {
+				writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled, but a partly built index could not be removed (error id "+errID+", see the server log); delete the index before uploading again")
+				return
+			}
 			writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled; no index was created, you can upload again")
 			return
 		}
