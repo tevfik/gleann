@@ -786,7 +786,7 @@ plugin once more and waits again before answering `503`. The start timeout cover
 start only; the conversion itself keeps the plugin's own request timeout. The request deadline and the write
 timeout of the listener are extended by three start timeouts (the first wait, the upload's retry, and a restart after the plugin died mid-request; each capped at 30 minutes) so that this wait is never
 cut short by `GLEANN_TIMEOUT_BUILD_S`. A change of `plugin_start_timeout` applies to the next upload,
-and so does the write deadline: the upload handler sets it from the live value. The value is at most `30m`.
+and so does the write deadline: the upload handler sets it from the live value. A value above `30m` is used as `30m`.
 A start that failed is remembered for a minute: while an operation reads many files, the files after the first
 failure are read by the native reader at once instead of each waiting the start timeout (an upload skips this and
 starts the plugin once more).

@@ -836,13 +836,15 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 			Message: pluginMessage(string(respBody)), body: string(respBody)}
 	}
 
+	// Read the whole answer first: a read error is the connection failing (the
+	// plugin went away), while a complete body that does not parse, a
+	// truncated document included, is the plugin answering wrongly.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPluginResponseBody))
+	if err != nil {
+		return nil, fmt.Errorf("read plugin response: %w", pluginUnavailable(plugin, "dropped the connection: "+TransportReason(err), err))
+	}
 	var result map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		// A connection lost while the body streams is the plugin going away;
-		// a body that does not parse is the plugin answering wrongly.
-		if IsTransportError(err) {
-			return nil, fmt.Errorf("decode plugin response: %w", pluginUnavailable(plugin, "dropped the connection: "+TransportReason(err), err))
-		}
+	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("decode plugin response: %w", &PluginStatusError{Plugin: plugin.Name, StatusCode: http.StatusOK,
 			Message: "the plugin's answer could not be parsed", logic: true, cause: err})
 	}

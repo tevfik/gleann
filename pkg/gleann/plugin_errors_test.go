@@ -29,8 +29,8 @@ func TestParsePluginStartTimeout(t *testing.T) {
 		{"0s", 0, false},
 		{"-5s", 0, false},
 		{"30m", 30 * time.Minute, true},
-		{"31m", 0, false},
-		{"2h", 0, false},
+		{"31m", 31 * time.Minute, true}, // parses; clamped where used
+		{"2h", 2 * time.Hour, true},
 	} {
 		got, err := ParsePluginStartTimeout(c.in)
 		if (err == nil) != c.ok || got != c.want {
@@ -54,6 +54,9 @@ func TestResolvePluginStartTimeout(t *testing.T) {
 		{"negative env", "-1m", "", DefaultPluginStartTimeout},
 		{"zero config", "", "0s", DefaultPluginStartTimeout},
 		{"negative config", "", "-10s", DefaultPluginStartTimeout},
+		{"env above the cap is clamped", "2h", "", 30 * time.Minute},
+		{"config above the cap is clamped", "", "45m", 30 * time.Minute},
+		{"env above the cap beats config", "31m", "1m", 30 * time.Minute},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv(PluginStartTimeoutEnv, c.env)
@@ -228,13 +231,31 @@ func TestProcessStructuredDecodeFailures(t *testing.T) {
 	if _, err := m.ProcessStructured(&Plugin{Name: "docs", URL: cut.URL}, errTestFile(t)); !errors.Is(err, ErrPluginUnavailable) {
 		t.Fatalf("cut body: err = %v, want unavailable", err)
 	}
+	// A well-delimited but truncated JSON document over a healthy connection
+	// is the plugin answering wrongly, not the connection failing.
+	trunc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			_, _ = w.Write([]byte(`{"markdown":"# half`))
+		}
+	}))
+	defer trunc.Close()
+	_, err := m.ProcessStructured(&Plugin{Name: "docs", URL: trunc.URL}, errTestFile(t))
+	var tse *PluginStatusError
+	if errors.Is(err, ErrPluginUnavailable) || !errors.As(err, &tse) || tse.StatusCode != http.StatusOK {
+		t.Fatalf("truncated body over a healthy connection: err = %v, want a status error (422)", err)
+	}
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer empty.Close()
+	if _, err := m.ProcessStructured(&Plugin{Name: "docs", URL: empty.URL}, errTestFile(t)); errors.Is(err, ErrPluginUnavailable) || err == nil {
+		t.Fatalf("empty body: err = %v, want a status error", err)
+	}
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/health" {
 			_, _ = w.Write([]byte(`{not json`))
 		}
 	}))
 	defer bad.Close()
-	_, err := m.ProcessStructured(&Plugin{Name: "docs", URL: bad.URL}, errTestFile(t))
+	_, err = m.ProcessStructured(&Plugin{Name: "docs", URL: bad.URL}, errTestFile(t))
 	var se *PluginStatusError
 	if errors.Is(err, ErrPluginUnavailable) || !errors.As(err, &se) || se.StatusCode != http.StatusOK {
 		t.Fatalf("malformed body: err = %v, want a status error", err)

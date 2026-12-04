@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -92,46 +94,55 @@ func TestProcessStructuredWithoutRetryStartFailsOnFirstTimeout(t *testing.T) {
 	}
 }
 
+// countSpawns counts the plugin processes the manager starts, independent of
+// what the child process manages to do before it is killed.
+func countSpawns(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	var n atomic.Int32
+	pluginStartedHook = func(*exec.Cmd, <-chan struct{}) { n.Add(1) }
+	t.Cleanup(func() { pluginStartedHook = nil })
+	return &n
+}
+
 // A start that failed is remembered: the next files of the same operation fall
 // back at once instead of each waiting the start timeout, and an explicit retry
 // (an upload) still starts the plugin again.
 func TestFailedStartIsRememberedAndExplicitRetryBypassesIt(t *testing.T) {
 	requireUnixTools(t)
-	p, counter := fakeSecondStartPlugin(t)
+	p, _ := fakeSecondStartPlugin(t)
 	t.Setenv("GLEANN_FAKE_PLUGIN_NEVER", "1")
 	t.Setenv(PluginStartTimeoutEnv, "300ms")
+	spawns := countSpawns(t)
 	m := &PluginManager{Registry: &PluginRegistry{}}
 	defer m.Close()
 	file := errTestFile(t)
 
-	start := time.Now()
+	// Three files: only the first pays for a start (and its timeout).
 	for i := 0; i < 3; i++ {
 		_, err := m.ProcessStructured(p, file)
 		if !errors.Is(err, ErrPluginUnavailable) {
 			t.Fatalf("file %d: err = %v, want unavailable", i, err)
 		}
-	}
-	if el := time.Since(start); el > 1500*time.Millisecond {
-		t.Fatalf("3 files took %v: every file waited for the start timeout", el)
-	}
-	if data, _ := os.ReadFile(counter); len(data) != 1 {
-		t.Fatalf("plugin spawned %d times for 3 files, want 1", len(data))
+		if got := spawns.Load(); got != 1 {
+			t.Fatalf("after file %d the plugin was spawned %d times, want 1", i, got)
+		}
 	}
 
 	// The deliberate retry bypasses the memory: one more spawn.
 	if _, err := m.ProcessStructuredOpts(p, file, ProcessOptions{RetryStart: true}); !errors.Is(err, ErrPluginUnavailable) {
 		t.Fatalf("retry err = %v", err)
 	}
-	if data, _ := os.ReadFile(counter); len(data) != 2 {
-		t.Fatalf("plugin spawned %d times after the retry, want 2", len(data))
+	if got := spawns.Load(); got != 2 {
+		t.Fatalf("plugin spawned %d times after the retry, want 2", got)
 	}
 }
 
 func TestFailedStartMemoryExpires(t *testing.T) {
 	requireUnixTools(t)
-	p, counter := fakeSecondStartPlugin(t)
+	p, _ := fakeSecondStartPlugin(t)
 	t.Setenv("GLEANN_FAKE_PLUGIN_NEVER", "1")
 	t.Setenv(PluginStartTimeoutEnv, "300ms")
+	spawns := countSpawns(t)
 	old := startFailCooldown
 	startFailCooldown = time.Millisecond
 	defer func() { startFailCooldown = old }()
@@ -144,7 +155,7 @@ func TestFailedStartMemoryExpires(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if data, _ := os.ReadFile(counter); len(data) != 2 {
-		t.Fatalf("plugin spawned %d times, want 2 once the memory expired", len(data))
+	if got := spawns.Load(); got != 2 {
+		t.Fatalf("plugin spawned %d times, want 2 once the memory expired", got)
 	}
 }

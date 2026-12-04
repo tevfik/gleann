@@ -75,6 +75,9 @@ func IsTransportError(err error) bool {
 	return errors.As(err, &ne)
 }
 
+// maxPluginResponseBody bounds how much of a plugin's successful answer is read.
+const maxPluginResponseBody = 512 << 20
+
 // maxPluginErrorBody bounds how much of a plugin's error answer is read.
 const maxPluginErrorBody = 64 << 10
 
@@ -148,11 +151,17 @@ const PluginStartTimeoutEnv = "GLEANN_PLUGIN_START_TIMEOUT"
 // configuration sets one. A variable so tests can shorten it.
 var pluginStartTimeout = DefaultPluginStartTimeout
 
-// MaxPluginStartTimeout is the longest start timeout accepted.
+// MaxPluginStartTimeout is the longest start timeout in effect: a longer value
+// is used as this one (the request deadlines are sized for it).
 const MaxPluginStartTimeout = 30 * time.Minute
 
-// ParsePluginStartTimeout parses a start timeout: a positive Go duration of at
-// most MaxPluginStartTimeout.
+// clampStartTimeout limits d to MaxPluginStartTimeout.
+func clampStartTimeout(d time.Duration) time.Duration {
+	return min(d, MaxPluginStartTimeout)
+}
+
+// ParsePluginStartTimeout parses a start timeout: a positive Go duration. A
+// value above MaxPluginStartTimeout parses, and is clamped where it is used.
 func ParsePluginStartTimeout(s string) (time.Duration, error) {
 	d, err := time.ParseDuration(strings.TrimSpace(s))
 	if err != nil {
@@ -160,9 +169,6 @@ func ParsePluginStartTimeout(s string) (time.Duration, error) {
 	}
 	if d <= 0 {
 		return 0, fmt.Errorf("plugin start timeout must be positive, got %q", s)
-	}
-	if d > MaxPluginStartTimeout {
-		return 0, fmt.Errorf("plugin start timeout %q is longer than the %s maximum", s, MaxPluginStartTimeout)
 	}
 	return d, nil
 }
@@ -173,10 +179,10 @@ func ParsePluginStartTimeout(s string) (time.Duration, error) {
 // ignored, so the next source applies.
 func ResolvePluginStartTimeout(cfg string) time.Duration {
 	if d, err := ParsePluginStartTimeout(os.Getenv(PluginStartTimeoutEnv)); err == nil {
-		return d
+		return clampStartTimeout(d)
 	}
 	if d, err := ParsePluginStartTimeout(cfg); err == nil {
-		return d
+		return clampStartTimeout(d)
 	}
 	return pluginStartTimeout
 }
@@ -196,10 +202,10 @@ func (m *PluginManager) SetStartTimeout(cfg string) {
 // become healthy.
 func (m *PluginManager) StartTimeout() time.Duration {
 	if d, err := ParsePluginStartTimeout(os.Getenv(PluginStartTimeoutEnv)); err == nil {
-		return d
+		return clampStartTimeout(d)
 	}
 	if d := time.Duration(m.cfgStart.Load()); d > 0 {
-		return d
+		return clampStartTimeout(d)
 	}
 	return pluginStartTimeout
 }
