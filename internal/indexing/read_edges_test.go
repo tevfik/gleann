@@ -31,13 +31,13 @@ func TestOpenPluginManagerBrokenRegistry(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	writeFile(t, filepath.Join(home, ".gleann", "plugins.json"), "{not json")
-	pm, closeFn := openPluginManager(false, ModeAll)
+	pm, closeFn := openPluginManager(false, ModeAll, "")
 	if pm != nil {
 		t.Error("a broken plugin registry produced a manager")
 	}
 	closeFn() // must be safe to call
 
-	pm, closeFn = openPluginManager(true, ModeAll)
+	pm, closeFn = openPluginManager(true, ModeAll, "")
 	if pm != nil {
 		t.Error("NoPlugins produced a manager")
 	}

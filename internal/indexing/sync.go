@@ -208,7 +208,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		// every file indexed under it is gone too.
 		deletedFiles = expandVanishedDirs(cfg.IndexDir, name, absDocsDir, deletedFiles)
 	} else {
-		pluginManager, closePlugins := openPluginManager(opts.NoPlugins, mode)
+		pluginManager, closePlugins := openPluginManager(opts.NoPlugins, mode, cfg.PluginStartTimeout)
 		mmProcessor := NewMultimodalProcessor(cfg.OllamaHost, cfg.APIKeyForProvider("ollama"), opts.multimodalModel(), p.Printf)
 		eligibleEntries, walkErr := CollectEligibleFiles(ctx, absDocsDir, CollectOptions{
 			Mode:              mode,

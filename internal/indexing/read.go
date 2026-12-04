@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tevfik/gleann/internal/multimodal"
 	"github.com/tevfik/gleann/internal/vault"
@@ -37,6 +38,36 @@ type ReadOptions struct {
 	// Stdout / Stderr receive informational / warning lines (nil = discard).
 	Stdout io.Writer
 	Stderr io.Writer
+
+	// PluginStartTimeout is the plugin_start_timeout config value (a Go
+	// duration; empty = default). GLEANN_PLUGIN_START_TIMEOUT overrides it.
+	PluginStartTimeout string
+	// RetryPluginStart gives a plugin that does not start or become healthy
+	// one more start attempt before its file is reported as failed. For a
+	// read of one explicit file (an upload); a bulk read leaves it off.
+	RetryPluginStart bool
+	// Stats, when non-nil, receives what the read did (see ReadStats).
+	Stats *ReadStats
+}
+
+// ReadStats reports what a read did beyond its items.
+type ReadStats struct {
+	// NativeFallbacks counts files whose document plugin failed and that the
+	// native reader read instead (best-effort reads only: a strict read fails
+	// on the first plugin failure). The native reader may get less text, for
+	// example only the title of a scanned PDF.
+	NativeFallbacks int
+}
+
+// reportFallbacks prints how many files fell back to the native reader (the
+// build/sync summary) and records the count in stats.
+func reportFallbacks(p *printer, n int, stats *ReadStats) {
+	if stats != nil {
+		stats.NativeFallbacks = n
+	}
+	if n > 0 {
+		p.Printf("⚠️  %d file(s) were read by the native reader because the document plugin failed; their text may be incomplete (see the warnings above)\n", n)
+	}
 }
 
 // readOptionsFor derives ReadOptions from cfg chunking settings and opts.
@@ -50,6 +81,8 @@ func readOptionsFor(cfg gleann.Config, opts *Options, tracker *vault.Tracker, mm
 		Mode:              opts.mode(),
 		NoPlugins:         opts.NoPlugins,
 		IncludeSubmodules: opts.IncludeSubmodules,
+
+		PluginStartTimeout: cfg.PluginStartTimeout,
 	}
 }
 
@@ -90,7 +123,7 @@ func makeFileRecord(path string, info os.FileInfo, data []byte) *vault.FileRecor
 
 // openPluginManager loads extraction plugins unless disabled for the mode.
 // The returned close func is always non-nil.
-func openPluginManager(noPlugins bool, mode Mode) (*gleann.PluginManager, func()) {
+func openPluginManager(noPlugins bool, mode Mode, startTimeout string) (*gleann.PluginManager, func()) {
 	if noPlugins || mode == ModeCode {
 		return nil, func() {}
 	}
@@ -98,6 +131,7 @@ func openPluginManager(noPlugins bool, mode Mode) (*gleann.PluginManager, func()
 	if pm == nil {
 		return nil, func() {}
 	}
+	pm.SetStartTimeout(startTimeout)
 	pm.ResolveMultimodalPluginEnv()
 	return pm, func() { pm.Close() }
 }
@@ -161,8 +195,9 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	tracker, mmProcessor := ro.Tracker, ro.Multimodal
 
 	// Load plugins once and manage their lifecycles only when plugins are allowed
-	pluginManager, closePlugins := openPluginManager(ro.NoPlugins, ro.Mode)
+	pluginManager, closePlugins := openPluginManager(ro.NoPlugins, ro.Mode, ro.PluginStartTimeout)
 	defer closePlugins()
+	var nativeFallbacks atomic.Int64
 
 	// Native extractor: pure-Go fallback for PDF, DOCX, XLSX, PPTX, CSV, HTML.
 	nativeExtractor := gleann.NewNativeExtractor()
@@ -238,10 +273,19 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 				pluginSucceeded := false
 				if pluginManager != nil && !(((ext == ".pdf" && visionPDFEnabled(mmProcessor)) || multimodal.IsMultimodal(fe.Path)) && mmProcessor != nil) {
 					if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
-						pResult, perr := pluginManager.ProcessStructured(plugin, fe.Path)
+						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{RetryStart: ro.RetryPluginStart})
 						if perr != nil {
-							p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
 							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
+							if readErr != nil {
+								// A strict read fails on a plugin failure; the
+								// native reader would hand back less text
+								// (a scanned PDF: only its title).
+								p.Warnf("Warning: plugin %s failed to extract %s: %v\n", plugin.Name, filepath.Base(fe.Path), perr)
+								resCh <- result{err: readErr}
+								continue
+							}
+							nativeFallbacks.Add(1)
+							p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
 							// Fall through to native extractor
 						} else {
 							pluginSucceeded = true
@@ -514,6 +558,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 		_ = tracker.BatchUpsertRecords(ctx, records)
 	}
 
+	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
 	return allItems, pluginDocs, nil
 }
 
@@ -610,8 +655,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 	}
 	mode, mmProcessor := ro.Mode, ro.Multimodal
 
-	pluginManager, closePlugins := openPluginManager(ro.NoPlugins, mode)
+	pluginManager, closePlugins := openPluginManager(ro.NoPlugins, mode, ro.PluginStartTimeout)
 	defer closePlugins()
+	nativeFallbacks := 0
 	nativeExtractor := gleann.NewNativeExtractor()
 	ignoreMatcher := walker.NewMatcher(dir, ro.IncludeSubmodules, nil)
 
@@ -687,7 +733,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		// Plugin extraction.
 		if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) {
 			if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
-				pResult, perr := pluginManager.ProcessStructured(plugin, filePath)
+				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{RetryStart: ro.RetryPluginStart})
 				if perr == nil {
 					doc := PluginResultToDoc(pResult)
 					mdChunks := mdChunker.ChunkDocument(doc)
@@ -703,6 +749,10 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					continue
 				}
 				recordReadErr(filePath, "extracting", perr)
+				if !strict {
+					nativeFallbacks++
+					p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(filePath), perr)
+				}
 			}
 		}
 
@@ -854,6 +904,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		// read; report every failed file so the sync fails before mutating.
 		return nil, nil, nil, errors.Join(readErrs...)
 	}
+	reportFallbacks(p, nativeFallbacks, ro.Stats)
 	return allItems, pluginDocs, records, nil
 }
 

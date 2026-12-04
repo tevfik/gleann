@@ -53,6 +53,13 @@ type BuildOptions struct {
 	CodeModel string
 	DocModel  string
 
+	// StrictReads makes a source that cannot be read, including one whose
+	// document plugin failed, fail the build instead of being read by the
+	// native reader or skipped. For a build of one explicit file (a REST
+	// upload) whose caller can retry; it also gives a plugin that does not
+	// start one more start attempt. Directory builds leave it off.
+	StrictReads bool
+
 	// Estimate is an optional pre-computed job estimate (used to scale
 	// byte-based progress). It is computed when nil.
 	Estimate *gleann.JobEstimate
@@ -70,6 +77,9 @@ type BuildResult struct {
 	// CacheHits / CacheLookups report embedding cache effectiveness.
 	CacheHits    int
 	CacheLookups int
+	// NativeFallbacks counts files whose document plugin failed and that the
+	// native reader read instead (best-effort reads).
+	NativeFallbacks int
 	// GraphReportPath is set when a graph report was written.
 	GraphReportPath string
 	Estimate        *gleann.JobEstimate
@@ -150,6 +160,7 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 
 	res.Parts = []*BuildResult{codeRes, docsRes}
 	res.Chunks = codeRes.Chunks + docsRes.Chunks
+	res.NativeFallbacks = codeRes.NativeFallbacks + docsRes.NativeFallbacks
 	res.Elapsed = time.Since(start)
 	return res, nil
 }
@@ -221,7 +232,15 @@ func buildOne(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	// Read documents from directory.
 	prog.emit("read_documents", 0, est.FileCount, 0, est.TotalBytes, true)
 	p.Printf("📂 Reading documents from %s...\n", docsDir)
-	items, pluginDocs, err := readDocuments(ctx, docsDir, readOptionsFor(cfg, &opts.Options, tracker, mmProcessor), p)
+	var readStats ReadStats
+	ro := readOptionsFor(cfg, &opts.Options, tracker, mmProcessor)
+	ro.Stats = &readStats
+	ro.RetryPluginStart = opts.StrictReads
+	read := readDocuments
+	if opts.StrictReads {
+		read = readDocumentsStrict
+	}
+	items, pluginDocs, err := read(ctx, docsDir, ro, p)
 	if err != nil {
 		return nil, fmt.Errorf("reading documents: %w", err)
 	}
@@ -284,6 +303,8 @@ func buildOne(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 		PluginDocs: pluginDocs,
 		Elapsed:    time.Since(start),
 		Estimate:   est,
+
+		NativeFallbacks: readStats.NativeFallbacks,
 	}
 	p.Printf("✅ Vector Index %q built: %d passages in %s\n", name, len(items), res.Elapsed.Round(time.Millisecond))
 
