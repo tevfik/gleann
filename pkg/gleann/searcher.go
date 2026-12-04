@@ -1387,12 +1387,12 @@ func RemoveIndex(indexDir, name string) error {
 		return fmt.Errorf("removing index %q: %w", name, err)
 	}
 	rerr := removeIndex(indexDir, name, false)
-	if rerr != nil {
-		// Nothing was removed completely: keep the lock file with the index.
-		_ = lock.Release()
-		return rerr
+	// The lock file is a companion of the index and goes with it, also when
+	// part of the removal failed (as it always did).
+	if lerr := lock.ReleaseAndRemove(); rerr == nil {
+		return lerr
 	}
-	return lock.ReleaseAndRemove()
+	return rerr
 }
 
 // RemoveIndexKeepingLock is RemoveIndex for a caller that holds <name>.lock

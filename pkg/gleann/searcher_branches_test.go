@@ -105,8 +105,10 @@ func TestRemoveIndexReportsLeftoversItCannotDelete(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "idx"+leftover) {
 				t.Fatalf("err = %v, want it to name %q", err, "idx"+leftover)
 			}
-			// The index directory itself is already gone.
-			if _, statErr := os.Stat(filepath.Join(dir, "idx")); !os.IsNotExist(statErr) {
+			// The index directory itself is already gone, unless the lock file
+			// cannot even be opened: RemoveIndex takes the index lock first and
+			// then refuses to remove the index.
+			if _, statErr := os.Stat(filepath.Join(dir, "idx")); leftover != ".lock" && !os.IsNotExist(statErr) {
 				t.Errorf("index dir still there: %v", statErr)
 			}
 		})
