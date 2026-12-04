@@ -43,7 +43,7 @@ jobs:
   # "Select test packages" step); tags, schedule and workflow_dispatch run the
   # whole suite there. Windows is always the whole suite.
   test:
-    name: Test (${{ matrix.os }} / Go ${{ matrix.go-version }})
+    name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # macOS: the full suite took 35 minutes in run 46713436053 (queue time not
     # included); 55 leaves margin without letting a hung job sit for an hour.
@@ -52,7 +52,6 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(!(github.event_name == 'push' && github.ref == 'refs/heads/main') && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
-        go-version: ["1.25"]
 
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +61,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version-file: go.mod
 
       - name: Download dependencies
         run: go mod download
@@ -278,7 +277,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
 
       - name: Run tests with an empty HOME
         timeout-minutes: 25
@@ -302,7 +301,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
 
       - name: Test (unit, treesitter tag — pkg/gleann)
         run: GOTOOLCHAIN=auto CGO_ENABLED=1 go test -tags treesitter -race -timeout 25m ./pkg/gleann/...
@@ -328,7 +327,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
 
       - name: Build store
         run: GOTOOLCHAIN=auto go build ./internal/store/
@@ -375,7 +374,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
 
       - name: Set up Rust (for native tag)
         if: matrix.tags == 'native'
@@ -428,7 +427,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
 
       - name: go install (CGO_ENABLED=0) and lexical index smoke
         shell: bash
@@ -460,20 +459,21 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
+      # Both tools are compiled here by the job's Go 1.27.4 (setup-go, then the
+      # toolchain line of go.mod): a prebuilt binary made with an older Go cannot
+      # read Go 1.27 export data. staticcheck v0.8.2 is the first release that can;
+      # govulncheck at @latest for the same reason (its x/tools must be current).
+      # Keep STATICCHECK_VERSION in the Makefile equal to the staticcheck version.
       - name: staticcheck
-        uses: dominikh/staticcheck-action@v1
-        with:
-          # Pinned: 2026.2.1 is staticcheck v0.8.1 (prebuilt binary); keep it
-          # equal to STATICCHECK_VERSION in the Makefile.
-          version: "2026.2.1"
-          install-go: false
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          staticcheck ./...
       - name: govulncheck
         continue-on-error: true
         run: |
-          # Pinned: v1.8.0+ need Go 1.26, and this job builds with 1.25.
           # The vulnerability database itself is fetched at run time.
-          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
       - name: go mod tidy check
         run: |
