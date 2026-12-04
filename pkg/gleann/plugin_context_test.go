@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -115,6 +117,11 @@ func TestEnsurePluginRunningContextDoesNotSpawnForACancelledCaller(t *testing.T)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv(PluginStartTimeoutEnv, "1500ms")
 	counter := filepath.Join(home, "starts")
+	// Spawns are counted where the manager starts the process, not by what the
+	// process manages to write before it is stopped.
+	var spawns atomic.Int32
+	pluginStartedHook = func(*exec.Cmd, <-chan struct{}) { spawns.Add(1) }
+	t.Cleanup(func() { pluginStartedHook = nil })
 	m := &PluginManager{Registry: &PluginRegistry{}}
 	defer m.Close()
 	p := &Plugin{Name: "gleann-plugin-docs", URL: unusedURL(t),
@@ -126,7 +133,7 @@ func TestEnsurePluginRunningContextDoesNotSpawnForACancelledCaller(t *testing.T)
 	if err := m.EnsurePluginRunningContext(done, p); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
-	if n := countStarts(counter); n != 0 {
+	if n := spawns.Load(); n != 0 {
 		t.Fatalf("%d spawns for a cancelled caller", n)
 	}
 
@@ -151,7 +158,7 @@ func TestEnsurePluginRunningContextDoesNotSpawnForACancelledCaller(t *testing.T)
 	if err := <-first; err == nil {
 		t.Fatal("the hanging plugin became healthy")
 	}
-	if n := countStarts(counter); n != 1 {
+	if n := spawns.Load(); n != 1 {
 		t.Fatalf("%d spawns, want 1 (the queued callers had given up)", n)
 	}
 }
