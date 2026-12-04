@@ -101,7 +101,7 @@ a token, but they are deliberately outside the spec.
 | POST | `/api/indexes/{name}/update` | Remove the passages of some sources and/or add items |
 | POST | `/api/indexes/{name}/index-path` | Index a directory on the server (must be inside `allowed_roots`, default: home) |
 | POST | `/api/indexes/{name}/watch` | Watch and auto-sync the index on changes; body `{"enable": true|false, "dir": "..."}` (`enable` is required, 400 without it) |
-| POST | `/api/indexes/{name}/upload` | Upload a document into a new index. The build runs without the vault tracker and with a memory-only embedding cache, so the document lives only in its index (deleting the index removes it); at start the server removes vault records that older versions left for upload temp folders |
+| POST | `/api/indexes/{name}/upload` | Upload a document into a new index. The build runs without the vault tracker and with a memory-only embedding cache, so the document lives only in its index (deleting the index removes it); at start the server removes vault records that older versions left for upload temp folders. The file is read strictly: a failed document reader plugin fails the request (see [Upload a document](#upload-a-document)) and no index is left behind |
 | DELETE | `/api/indexes/{name}` | Delete an index. `403` access denied (client target or tag isolation), `404` unknown index (unrestricted clients) |
 
 
@@ -760,6 +760,38 @@ curl -X POST http://localhost:8080/api/indexes/test-index/build \
   }'
 ```
 
+### Upload a document
+
+```bash
+curl -X POST http://localhost:8080/api/indexes/scans/upload -F file=@report.pdf
+```
+
+The upload is one explicit file, so it is read strictly: if the document reader plugin that handles the file
+(for example `gleann-plugin-docs` for a PDF) fails, the request fails. gleann does not fall back to its native
+reader, which can return only the title of a scanned PDF, and it leaves no index behind (the name stays free,
+`GET /api/indexes` does not list it, and the next upload is not met with `409`).
+
+| Status | Meaning |
+|--------|---------|
+| 200 | Indexed: `{"status":"indexed","file":"report.pdf"}` |
+| 409 | The index already has passages; upload into a new name, or add the file to the index's source directory and run sync |
+| 422 | The plugin answered with an error other than 503 for this file. `error` carries the plugin's message. Retrying the same file will not help |
+| 500 | gleann's own failure: nothing to index, embedding, or writing the index |
+| 503 | The plugin is not available: it did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered 503 (the document reader does this when its remote inference server is down). `error` names the plugin and the reason, for example `plugin gleann-plugin-docs did not become healthy after 30s`. `Retry-After` (seconds) says when to try again: the plugin's own value when it sent one, else `5` |
+
+gleann does the waiting itself, so a `503` is the last resort. The upload waits for the plugin to start, up to the
+start timeout (`GLEANN_PLUGIN_START_TIMEOUT` or `plugin_start_timeout`, default `30s`; set it higher, for
+example `4m`, on a device whose reader starts slowly), and if the plugin still is not healthy it starts the
+plugin once more and waits again before answering `503`. The start timeout covers waiting for the plugin to
+start only; the conversion itself keeps the plugin's own request timeout. The request deadline and the write
+timeout of the listener are extended by two start timeouts (capped at 30 minutes each) so that this wait is never
+cut short by `GLEANN_TIMEOUT_BUILD_S`. A change of `plugin_start_timeout` applies to the next upload. The
+listener's write timeout is computed when the server starts (at least 30 minutes, else the build limit plus two
+start timeouts plus 5 minutes), so restart the server after raising the value far enough that this
+no longer fits in 30 minutes.
+
+Markdown and plain text files, and any file whose extension no plugin handles, are read without a plugin.
+
 ### Update Index
 
 Remove the passages that came from some sources and/or add new items:
@@ -1029,9 +1061,11 @@ Common HTTP status codes:
 | 400 | Bad request (missing required fields) |
 | 403 | Scope too low, or a client-supplied path (`index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`) is outside `allowed_roots` (see below) |
 | 404 | Index or graph not found. `GLEANN_TAGS` restricts every index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory, multi-index search, the OpenAI proxy); a missing (or unreadable) index looks like a forbidden one to a restricted client: the same `403`, so index names cannot be probed. Exception: with `GLEANN_TAGS` set, `build` creates a new index when its `tags` include an allowed tag (stored with the index); `upload` cannot carry tags and so cannot create one. Under `GLEANN_TAGS`, `build`, `PATCH` and `index-path` accept only tags inside the allowed set (`build` and `PATCH` also at least one of them; `403` otherwise); `index-path` cannot create an index under `GLEANN_TAGS` |
+| 409 | `upload` into an index that already has passages (uploading would replace them) |
+| 422 | `upload`: the document reader plugin answered with an error for the file (see [Upload a document](#upload-a-document)) |
 | 429 | Rate limit exceeded (per-IP token bucket; see `GLEANN_RATE_LIMIT`) — includes `Retry-After: 1` header |
 | 500 | Internal server error (also an index that exists but cannot be loaded: corrupt or unreadable) |
-| 503 | Feature unavailable |
+| 503 | Feature unavailable; for `upload`, the document reader plugin is not available (carries `Retry-After`, see [Upload a document](#upload-a-document)) |
 | 504 | Gateway timeout — request exceeded its deadline (see `GLEANN_TIMEOUT_*_S` env vars) |
 
 ## Allowed Paths
