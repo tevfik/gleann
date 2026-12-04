@@ -2721,6 +2721,13 @@ func (s *Server) uploadExtraTime(path string) time.Duration {
 	return uploadStartBudget(gleann.ResolvePluginStartTimeout(s.cfg().PluginStartTimeout))
 }
 
+// uploadWriteWindow is how long the response of an upload may take to be
+// written: the listener's rule (at least 30 minutes, else the build limit plus
+// the start budget plus 5 minutes) with the live start timeout.
+func (s *Server) uploadWriteWindow(path string) time.Duration {
+	return globalTimeouts.httpWriteTimeout(s.uploadExtraTime(path))
+}
+
 // uploadRetryAfter is the Retry-After (seconds) of a 503 that gleann itself
 // answers for an unavailable document plugin.
 const uploadRetryAfter = "5"
@@ -2793,7 +2800,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// fixed WriteTimeout (computed at start) must not cut the response of an
 	// upload that is allowed to wait for its plugin. Not every writer can
 	// (tests): then the listener's deadline stays.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pickTimeout(r.URL.Path) + s.uploadExtraTime(r.URL.Path) + 5*time.Minute))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.uploadWriteWindow(r.URL.Path)))
 
 	name := r.PathValue("name")
 	if err := gleann.ValidateName(name); err != nil {

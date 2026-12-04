@@ -502,7 +502,7 @@ Each request gets a context deadline based on its endpoint. Timed-out requests r
 |----------|---------|-----------|
 | `GLEANN_TIMEOUT_ASK_S` | `300` (5 min) | `/ask`, `/v1/chat/completions` |
 | `GLEANN_TIMEOUT_SEARCH_S` | `30` | `/search` |
-| `GLEANN_TIMEOUT_BUILD_S` | `600` (10 min) | `/build`, `/upload`, `/index-path`, `/update`. An upload gets two plugin start timeouts (`plugin_start_timeout`) on top, for the wait for its document reader to start |
+| `GLEANN_TIMEOUT_BUILD_S` | `600` (10 min) | `/build`, `/upload`, `/index-path`, `/update`. An upload gets three plugin start timeouts (`plugin_start_timeout`) on top, for the wait for its document reader to start |
 | `GLEANN_TIMEOUT_DEFAULT_S` | `60` | All other endpoints |
 
 ### Background Maintenance & Tasks

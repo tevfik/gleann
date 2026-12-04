@@ -59,8 +59,8 @@ func newTimeoutConfig() timeoutConfig {
 // httpWriteTimeout is the net/http write timeout for the listener. A handler that
 // builds an index writes its response only when the build is done, so the write
 // timeout must outlast the build limit: max(30 min, build limit + 5 min). An
-// upload may also wait for its document plugin to start, twice (see
-// uploadStartBudget), on top of the build limit; startBudget is that wait.
+// upload may also wait for its document plugin to start, up to three times
+// (see uploadStartBudget), on top of the build limit; startBudget is that wait.
 func (tc timeoutConfig) httpWriteTimeout(startBudget time.Duration) time.Duration {
 	const floor = 30 * time.Minute
 	if d := tc.build + startBudget + 5*time.Minute; d > floor {
@@ -70,15 +70,16 @@ func (tc timeoutConfig) httpWriteTimeout(startBudget time.Duration) time.Duratio
 }
 
 // uploadStartBudget is the time an upload may spend waiting for a document
-// plugin to start, on top of the build limit: the start timeout, twice (the
-// first wait and the one retry), capped so that a mistyped huge value cannot
-// switch the deadline off.
+// plugin to start, on top of the build limit: the start timeout three times
+// (the first wait, the upload's one retry, and the wait of a restart after the
+// plugin died mid-request), capped so that a mistyped huge value cannot switch
+// the deadline off.
 func uploadStartBudget(start time.Duration) time.Duration {
 	const maxStart = 30 * time.Minute
 	if start > maxStart {
 		start = maxStart
 	}
-	return 2 * start
+	return 3 * start
 }
 
 func envSeconds(key string) int {

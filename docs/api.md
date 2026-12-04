@@ -784,7 +784,7 @@ start timeout (`GLEANN_PLUGIN_START_TIMEOUT` or `plugin_start_timeout`, default 
 example `4m`, on a device whose reader starts slowly), and if the plugin still is not healthy it starts the
 plugin once more and waits again before answering `503`. The start timeout covers waiting for the plugin to
 start only; the conversion itself keeps the plugin's own request timeout. The request deadline and the write
-timeout of the listener are extended by two start timeouts (capped at 30 minutes each) so that this wait is never
+timeout of the listener are extended by three start timeouts (the first wait, the upload's retry, and a restart after the plugin died mid-request; each capped at 30 minutes) so that this wait is never
 cut short by `GLEANN_TIMEOUT_BUILD_S`. A change of `plugin_start_timeout` applies to the next upload,
 and so does the write deadline: the upload handler sets it from the live value. The value is at most `30m`.
 A start that failed is remembered for a minute: while an operation reads many files, the files after the first
