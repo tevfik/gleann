@@ -10,6 +10,7 @@ import (
 // falls back to $HOME/.gleann/cache/multimodal, so tests that process files
 // without setting a cache directory would otherwise write into the real one.
 func TestMain(m *testing.M) {
+	testenv.PinGoEnv() // before HOME changes: subprocess `go` keeps the module and build cache
 	home, err := os.MkdirTemp("", "gleann-multimodal-home-")
 	if err != nil {
 		panic(err)
@@ -39,3 +40,5 @@ func unsetGleannDirEnv() {
 }
 
 func TestOllamaHostPinned(t *testing.T) { testenv.AssertPinned(t) }
+
+func TestGoEnvPinned(t *testing.T) { testenv.AssertGoEnvPinned(t) }

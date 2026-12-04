@@ -3,8 +3,6 @@ package indexing
 import (
 	"github.com/tevfik/gleann/internal/testenv"
 	"os"
-	"os/exec"
-	"strings"
 	"testing"
 )
 
@@ -17,7 +15,7 @@ import (
 // The Go toolchain locations are pinned first so exact resolution (go list)
 // keeps using the real module and build caches.
 func TestMain(m *testing.M) {
-	pinGoEnv()
+	testenv.PinGoEnv()
 	testenv.PinOllamaHost() // tests never default to localhost:11434
 	home, err := os.MkdirTemp("", "gleann-indexing-home-")
 	if err != nil {
@@ -29,24 +27,6 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
-}
-
-// pinGoEnv exports the toolchain paths that default to locations under HOME.
-func pinGoEnv() {
-	names := []string{"GOCACHE", "GOMODCACHE", "GOPATH", "GOENV"}
-	out, err := exec.Command("go", append([]string{"env"}, names...)...).Output()
-	if err != nil {
-		return
-	}
-	vals := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
-	if len(vals) != len(names) {
-		return
-	}
-	for i, n := range names {
-		if v := strings.TrimSpace(vals[i]); v != "" && v != "off" {
-			os.Setenv(n, v)
-		}
-	}
 }
 
 // unsetGleannDirEnv removes the directory overrides the product code reads
@@ -65,3 +45,5 @@ func unsetGleannDirEnv() {
 }
 
 func TestOllamaHostPinned(t *testing.T) { testenv.AssertPinned(t) }
+
+func TestGoEnvPinned(t *testing.T) { testenv.AssertGoEnvPinned(t) }

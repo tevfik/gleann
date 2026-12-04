@@ -11,6 +11,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	testenv.PinGoEnv() // before HOME changes: subprocess `go` keeps the module and build cache
 	tmpDir, err := os.MkdirTemp("", "gleann_server_test_*")
 	if err != nil {
 		panic(err)
@@ -56,3 +57,5 @@ func TestMain(m *testing.M) {
 }
 
 func TestOllamaHostPinned(t *testing.T) { testenv.AssertPinned(t) }
+
+func TestGoEnvPinned(t *testing.T) { testenv.AssertGoEnvPinned(t) }

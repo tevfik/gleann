@@ -11,6 +11,7 @@ import (
 // read or write the developer's real ~/.gleann (indexes, config, memory) and
 // never talk to a running `gleann serve`.
 func TestMain(m *testing.M) {
+	testenv.PinGoEnv() // keep the module and build cache: subprocess `go build` must not start cold
 	home, err := os.MkdirTemp("", "gleann-cmd-test-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "creating test home: %v\n", err)
@@ -33,3 +34,5 @@ func TestMain(m *testing.M) {
 }
 
 func TestOllamaHostPinned(t *testing.T) { testenv.AssertPinned(t) }
+
+func TestGoEnvPinned(t *testing.T) { testenv.AssertGoEnvPinned(t) }

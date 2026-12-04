@@ -19,6 +19,7 @@ import (
 // still get their own per-test directory.
 func TestMain(m *testing.M) {
 	os.Setenv("GLEANN_TEST_MODE", "true")
+	testenv.PinGoEnv() // keep the module and build cache: subprocess `go` must not start cold
 	home, err := os.MkdirTemp("", "gleann-tui-test-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create temp HOME: %v\n", err)
@@ -34,3 +35,5 @@ func TestMain(m *testing.M) {
 }
 
 func TestOllamaHostPinned(t *testing.T) { testenv.AssertPinned(t) }
+
+func TestGoEnvPinned(t *testing.T) { testenv.AssertGoEnvPinned(t) }
