@@ -666,7 +666,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # No checkout here (the job installs from the module proxy, as a user
+          # would), so there is no go.mod to read: use the current stable Go.
+          # go.mod's toolchain line still applies through GOTOOLCHAIN=auto.
+          go-version: stable
 
       - name: Wait for the tag on GitHub, then on the module proxy
         shell: bash
