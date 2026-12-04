@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -2720,26 +2721,6 @@ func (s *Server) uploadExtraTime(path string) time.Duration {
 	return uploadStartBudget(gleann.ResolvePluginStartTimeout(s.cfg().PluginStartTimeout))
 }
 
-// discardFailedUpload removes what a failed upload build left of an index that
-// did not exist before it (under the index lock, like a delete).
-func (s *Server) discardFailedUpload(name string) {
-	lctx, cancel := context.WithTimeout(s.lifetime(), deleteLockTimeout)
-	release, err := indexing.LockIndex(lctx, s.cfg().IndexDir, name)
-	cancel()
-	if err != nil {
-		log.Printf("handleUpload: could not lock %q to discard it: %v", name, err)
-		return
-	}
-	s.invalidateSearcher(name)
-	rerr := s.removeIndexRetrying(name)
-	release()
-	if rerr != nil {
-		log.Printf("handleUpload: could not discard %q: %v", name, rerr)
-		return
-	}
-	_ = gleann.RemoveIndexLockFile(s.cfg().IndexDir, name)
-}
-
 // uploadRetryAfter is the Retry-After (seconds) of a 503 that gleann itself
 // answers for an unavailable document plugin.
 const uploadRetryAfter = "5"
@@ -2749,14 +2730,14 @@ const uploadRetryAfter = "5"
 // a plugin that rejects the file is 422; the rest (embedding, writing the
 // index) is 500. The kinds are told apart by error type, never by message.
 func writeUploadBuildError(w http.ResponseWriter, fileName string, err error) {
+	if errors.Is(err, indexing.ErrIndexExists) {
+		writeError(w, http.StatusConflict, "the index already has passages; uploading would replace them. Upload into a new index name, or add the file to the index's source directory and run sync")
+		return
+	}
 	var statusErr *gleann.PluginStatusError
 	if errors.As(err, &statusErr) {
-		if statusErr.StatusCode == http.StatusServiceUnavailable {
-			ra := uploadRetryAfter
-			if v := strings.TrimSpace(statusErr.RetryAfter); v != "" && len(v) <= 64 {
-				ra = v
-			}
-			w.Header().Set("Retry-After", ra)
+		if pluginStatusIsTransient(statusErr.StatusCode) {
+			w.Header().Set("Retry-After", uploadRetryAfterValue(statusErr.RetryAfter, time.Now()))
 			writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("plugin %s is unavailable: %s", statusErr.Plugin, statusErr.Message))
 			return
 		}
@@ -2776,8 +2757,44 @@ func writeUploadBuildError(w http.ResponseWriter, fileName string, err error) {
 	writeError(w, http.StatusInternalServerError, "failed to index file: "+err.Error())
 }
 
+// pluginStatusIsTransient reports whether a plugin's error status means "try
+// again later" (503, and the usual overload and gateway statuses) rather than
+// "this file cannot be read".
+func pluginStatusIsTransient(code int) bool {
+	switch code {
+	case http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// uploadRetryAfterValue returns the Retry-After to send for a plugin's own
+// value: delta-seconds clamped to 1..300, or an HTTP-date turned into
+// delta-seconds the same way; anything else (and a missing value) is the
+// default.
+func uploadRetryAfterValue(v string, now time.Time) string {
+	v = strings.TrimSpace(v)
+	if v == "" || len(v) > 64 {
+		return uploadRetryAfter
+	}
+	if n, err := strconv.Atoi(v); err == nil && !strings.HasPrefix(v, "+") {
+		return strconv.Itoa(min(max(n, 1), 300))
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		secs := int(t.Sub(now).Round(time.Second) / time.Second)
+		return strconv.Itoa(min(max(secs, 1), 300))
+	}
+	return uploadRetryAfter
+}
+
 // handleUpload handles binary and text file uploads via multipart form data.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	// The write deadline follows the live plugin_start_timeout: the listener's
+	// fixed WriteTimeout (computed at start) must not cut the response of an
+	// upload that is allowed to wait for its plugin. Not every writer can
+	// (tests): then the listener's deadline stays.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pickTimeout(r.URL.Path) + s.uploadExtraTime(r.URL.Path) + 5*time.Minute))
+
 	name := r.PathValue("name")
 	if err := gleann.ValidateName(name); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
@@ -2810,12 +2827,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid file name")
 		return
 	}
-
-	// An index that did not exist before this upload is removed again when the
-	// upload fails, so no partial index (passages without vectors) is left to
-	// answer the next upload with 409.
-	_, statErr := os.Lstat(filepath.Join(s.cfg().IndexDir, name))
-	fresh := indexMissing(statErr)
 
 	tmpDir, err := os.MkdirTemp("", uploadTempPrefix+"*")
 	if err != nil {
@@ -2851,11 +2862,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// One explicit file: a document plugin that fails must fail the request
 	// (503 or 422), not leave a title-only index behind with a 200.
 	opts.StrictReads = true
+	// The index is created by this upload only, and removed again if the
+	// upload fails: decided under the build's index lock, so an index another
+	// request built meanwhile is never replaced or deleted.
+	opts.NewIndexOnly = true
 	if errBuild := s.runBuild(s.lifetime(), opts); errBuild != nil {
 		log.Printf("handleUpload index build failed: %v", errBuild)
-		if fresh {
-			s.discardFailedUpload(name)
-		}
+		// A build that failed after creating the index removed it again (see
+		// BuildOptions.NewIndexOnly); drop anything cached meanwhile.
+		s.invalidateSearcher(name)
 		writeUploadBuildError(w, fileName, errBuild)
 		return
 	}

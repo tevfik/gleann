@@ -177,6 +177,9 @@ type timeoutWriter struct {
 
 func (tw *timeoutWriter) Header() http.Header { return tw.h }
 
+// Unwrap lets http.ResponseController reach the real writer (write deadline).
+func (tw *timeoutWriter) Unwrap() http.ResponseWriter { return tw.w }
+
 // timeout marks the request as timed out. It reports true when nothing has
 // been sent yet, i.e. the caller may write the 504.
 func (tw *timeoutWriter) timeout() bool {

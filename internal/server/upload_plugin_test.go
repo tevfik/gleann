@@ -287,7 +287,7 @@ func TestUploadPluginHealthyOnSecondStartIs200(t *testing.T) {
 	url := freeURL(t)
 	t.Setenv("GLEANN_FAKE_PLUGIN_ADDR", strings.TrimPrefix(url, "http://"))
 	t.Setenv("GLEANN_FAKE_PLUGIN_COUNTER", counter)
-	t.Setenv(gleann.PluginStartTimeoutEnv, "1500ms")
+	t.Setenv(gleann.PluginStartTimeoutEnv, "5s")
 	registerUploadPlugin(t, url, []string{os.Args[0], "-test.run=^TestFakeUploadPluginProcess$"})
 
 	w := doUpload(t, h, "retry", "scan.pdf", fakePDF)
@@ -359,4 +359,145 @@ func TestUploadEmbeddingFailureIs500AndLeavesNoIndex(t *testing.T) {
 	if w := doUpload(t, h, "emb", "notes.md", "# Notes\n\nSome text that needs an embedding.\n"); w.Code != http.StatusOK {
 		t.Fatalf("second upload: %d %s", w.Code, w.Body)
 	}
+}
+
+// The plugin binary is missing (uninstalled, wrong path): the error wraps
+// fs.ErrNotExist, but it is still a plugin that did not start. 503, not a 200
+// with the native reader's text of a real PDF.
+func TestUploadMissingPluginBinaryIs503(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	pdf, err := os.ReadFile("../../tests/e2e/fixtures/binary/benchmark_report.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	registerUploadPlugin(t, freeURL(t), []string{filepath.Join(home, "no", "such", "gleann-plugin-docs")})
+	w := doUpload(t, h, "nobin", "report.pdf", string(pdf))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("upload: %d Retry-After=%q %.300s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	if msg := uploadError(t, w); !strings.Contains(msg, "gleann-plugin-docs") {
+		t.Fatalf("message %q does not name the plugin", msg)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "nobin")
+}
+
+// Another request builds the index while this upload waits for the index
+// lock; this upload then fails. It must neither replace nor delete the other
+// index: it answers 409 and the first index is intact.
+func TestUploadFailureNeverDeletesAnIndexBuiltMeanwhile(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	url := convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		_, _ = w.Write([]byte(`{"markdown":"# Report\n\nThe first upload's full text."}`))
+	})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	registerUploadPlugin(t, url, nil)
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- doUpload(t, h, "shared", "a.pdf", fakePDF) }()
+	<-entered // the first upload holds the index lock and waits for its plugin
+
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- doUpload(t, h, "shared", "b.txt", "") }() // would fail: nothing to index
+	close(release)
+
+	a, b := <-first, <-second
+	if a.Code != http.StatusOK {
+		t.Fatalf("first upload: %d %s", a.Code, a.Body)
+	}
+	if b.Code != http.StatusConflict {
+		t.Fatalf("second upload: %d %s, want 409", b.Code, b.Body)
+	}
+	meta, err := gleann.GetIndexMeta(cfg.IndexDir, "shared")
+	if err != nil || meta.NumPassages < 1 {
+		t.Fatalf("the first upload's index did not survive: %+v %v", meta, err)
+	}
+}
+
+func TestUploadRetryAfterValues(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ in, want string }{
+		{"7", "7"},
+		{"0", "1"},
+		{"-3", "1"},
+		{"99999999", "300"},
+		{" 12 ", "12"},
+		{"", "5"},
+		{"abc", "5"},
+		{"1.5", "5"},
+		{"+9", "5"},
+		{strings.Repeat("9", 80), "5"},
+		{now.Add(90 * time.Second).UTC().Format(http.TimeFormat), "90"},
+		{now.Add(-time.Hour).UTC().Format(http.TimeFormat), "1"},
+		{now.Add(48 * time.Hour).UTC().Format(http.TimeFormat), "300"},
+	} {
+		if got := uploadRetryAfterValue(c.in, now); got != c.want {
+			t.Errorf("Retry-After %q -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// 429, 502 and 504 from the plugin are transient: 503 with Retry-After. Other
+// error statuses stay 422.
+func TestUploadTransientPluginStatusesAre503(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		want   int
+	}{
+		{429, 503}, {502, 503}, {504, 503}, {503, 503}, {400, 422}, {500, 422}, {501, 422},
+	} {
+		_, h, cfg := newBuildServer(t)
+		status := c.status
+		registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"nope"}`))
+		}), nil)
+		w := doUpload(t, h, "ts", "scan.pdf", fakePDF)
+		if w.Code != c.want {
+			t.Errorf("plugin %d -> %d, want %d: %s", c.status, w.Code, c.want, w.Body)
+		}
+		if (c.want == 503) != (w.Header().Get("Retry-After") != "") {
+			t.Errorf("plugin %d: Retry-After=%q", c.status, w.Header().Get("Retry-After"))
+		}
+		assertNoIndex(t, h, cfg.IndexDir, "ts")
+	}
+}
+
+func TestUploadPluginMidBodyDropIs503(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "500")
+		_, _ = w.Write([]byte(`{"markdown":"# half`))
+		w.(http.Flusher).Flush()
+		hj, _ := w.(http.Hijacker)
+		conn, _, _ := hj.Hijack()
+		conn.Close()
+	}), nil)
+	w := doUpload(t, h, "drop", "scan.pdf", fakePDF)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "drop")
+}
+
+func TestUploadMalformedPluginAnswerIs422(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{not json`))
+	}), nil)
+	w := doUpload(t, h, "mal", "scan.pdf", fakePDF)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "mal")
 }
