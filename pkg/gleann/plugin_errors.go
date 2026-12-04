@@ -1,0 +1,169 @@
+package gleann
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// ErrPluginUnavailable is matched (errors.Is) by every failure to reach a
+// plugin: it did not start, did not become healthy, its call timed out, or the
+// connection failed. A plugin that answered with an error status is a
+// *PluginStatusError instead.
+var ErrPluginUnavailable = errors.New("plugin unavailable")
+
+// PluginUnavailableError says which plugin could not be reached and why.
+type PluginUnavailableError struct {
+	// Plugin is the registered name of the plugin.
+	Plugin string
+	// Reason is a short sentence fragment safe to show to a client, for
+	// example "did not become healthy after 30s". It never names a local path.
+	Reason string
+	// Err is the underlying error (may be nil). Error returns its text when set.
+	Err error
+}
+
+func (e *PluginUnavailableError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return "plugin " + e.Plugin + " " + e.Reason
+}
+
+// Unwrap exposes the underlying error to errors.Is and errors.As.
+func (e *PluginUnavailableError) Unwrap() error { return e.Err }
+
+// Is reports a match with ErrPluginUnavailable.
+func (e *PluginUnavailableError) Is(target error) bool { return target == ErrPluginUnavailable }
+
+// Describe returns "plugin <name> <reason>", the form shown to API clients.
+func (e *PluginUnavailableError) Describe() string {
+	return "plugin " + e.Plugin + " " + e.Reason
+}
+
+func pluginUnavailable(p *Plugin, reason string, err error) error {
+	name := ""
+	if p != nil {
+		name = p.Name
+	}
+	return &PluginUnavailableError{Plugin: name, Reason: reason, Err: err}
+}
+
+// transportReason shortens an HTTP client error to its cause (without the URL).
+func transportReason(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		err = ue.Err
+	}
+	return err.Error()
+}
+
+// PluginStatusError is a plugin that answered with an error: an HTTP status
+// other than 200, or a 200 body that carries an "error" field.
+type PluginStatusError struct {
+	Plugin string
+	// StatusCode is the HTTP status the plugin answered with (200 for an
+	// error reported in the body).
+	StatusCode int
+	// Message is the plugin's own message (the "error", "detail" or "message"
+	// field of a JSON body, else the trimmed body), capped in length.
+	Message string
+	// RetryAfter is the plugin's Retry-After header, if any.
+	RetryAfter string
+
+	body  string // raw body, for Error
+	logic bool   // an error reported in a 200 body
+}
+
+func (e *PluginStatusError) Error() string {
+	if e.logic {
+		return "plugin logic error: " + e.Message
+	}
+	return fmt.Sprintf("plugin returned status %d: %s", e.StatusCode, e.body)
+}
+
+const maxPluginMessage = 500
+
+// pluginMessage extracts the human-readable message of a plugin error body.
+func pluginMessage(body string) string {
+	body = strings.TrimSpace(body)
+	var m map[string]any
+	if json.Unmarshal([]byte(body), &m) == nil {
+		for _, k := range []string{"error", "detail", "message"} {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				body = strings.TrimSpace(s)
+				break
+			}
+		}
+	}
+	if len(body) > maxPluginMessage {
+		body = strings.ToValidUTF8(body[:maxPluginMessage], "") + "..."
+	}
+	return body
+}
+
+// DefaultPluginStartTimeout is how long gleann waits for an auto-started
+// plugin to become healthy when nothing configures it.
+const DefaultPluginStartTimeout = 30 * time.Second
+
+// PluginStartTimeoutEnv names the environment variable that sets the start
+// timeout (a Go duration such as "4m"). It beats the plugin_start_timeout
+// config key.
+const PluginStartTimeoutEnv = "GLEANN_PLUGIN_START_TIMEOUT"
+
+// pluginStartTimeout is the start timeout when neither the environment nor the
+// configuration sets one. A variable so tests can shorten it.
+var pluginStartTimeout = DefaultPluginStartTimeout
+
+// ParsePluginStartTimeout parses a start timeout: a positive Go duration.
+func ParsePluginStartTimeout(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil {
+		return 0, fmt.Errorf("plugin start timeout %q is not a duration such as 30s or 4m", s)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("plugin start timeout must be positive, got %q", s)
+	}
+	return d, nil
+}
+
+// ResolvePluginStartTimeout returns the start timeout in effect:
+// GLEANN_PLUGIN_START_TIMEOUT, else cfg (the plugin_start_timeout config
+// value), else the default (30s). An invalid, zero or negative value is
+// ignored, so the next source applies.
+func ResolvePluginStartTimeout(cfg string) time.Duration {
+	if d, err := ParsePluginStartTimeout(os.Getenv(PluginStartTimeoutEnv)); err == nil {
+		return d
+	}
+	if d, err := ParsePluginStartTimeout(cfg); err == nil {
+		return d
+	}
+	return pluginStartTimeout
+}
+
+// SetStartTimeout sets the plugin_start_timeout config value this manager
+// uses (the environment variable still wins). An empty or invalid value
+// clears it.
+func (m *PluginManager) SetStartTimeout(cfg string) {
+	d, err := ParsePluginStartTimeout(cfg)
+	if err != nil {
+		d = 0
+	}
+	m.cfgStart.Store(int64(d))
+}
+
+// StartTimeout is how long this manager waits for a plugin it starts to
+// become healthy.
+func (m *PluginManager) StartTimeout() time.Duration {
+	if d, err := ParsePluginStartTimeout(os.Getenv(PluginStartTimeoutEnv)); err == nil {
+		return d
+	}
+	if d := time.Duration(m.cfgStart.Load()); d > 0 {
+		return d
+	}
+	return pluginStartTimeout
+}

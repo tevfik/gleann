@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -95,11 +96,11 @@ type PluginManager struct {
 	// launched, by plugin name. Separate lock: it is read while mu is held.
 	tokMu  sync.Mutex
 	tokens map[string]string
-}
 
-// pluginStartTimeout bounds how long EnsurePluginRunning waits for an
-// auto-started plugin to become healthy. Variable so tests can shorten it.
-var pluginStartTimeout = 10 * time.Second
+	// cfgStart is the plugin_start_timeout config value in nanoseconds (0 =
+	// unset); see StartTimeout.
+	cfgStart atomic.Int64
+}
 
 // defaultPluginStopGrace leaves a plugin time to finish an in-flight document
 // conversion after SIGINT; the old 2s cut large conversions short.
@@ -514,7 +515,8 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	}
 
 	if retry && m.closed {
-		return fmt.Errorf("plugin manager is closed, not restarting plugin %s", p.Name)
+		return pluginUnavailable(p, "is not restarted: the plugin manager is closed",
+			fmt.Errorf("plugin manager is closed, not restarting plugin %s", p.Name))
 	}
 	m.closed = false
 
@@ -540,7 +542,8 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	}
 
 	if len(p.Command) == 0 {
-		return fmt.Errorf("plugin %s is down and has no auto-start command defined", p.Name)
+		return pluginUnavailable(p, "is not running and has no auto-start command",
+			fmt.Errorf("plugin %s is down and has no auto-start command defined", p.Name))
 	}
 
 	if m.activeCmds == nil {
@@ -560,7 +563,7 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	cmd := exec.Command(p.Command[0], p.Command[1:]...)
 	token, err := m.launchToken(p)
 	if err != nil {
-		return fmt.Errorf("failed to auto-start plugin %s: %w", p.Name, err)
+		return pluginUnavailable(p, "could not be started", fmt.Errorf("failed to auto-start plugin %s: %w", p.Name, err))
 	}
 	cmd.Env = append(os.Environ(), PluginTokenEnv+"="+token)
 
@@ -580,7 +583,7 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 		if logFile != nil {
 			logFile.Close()
 		}
-		return fmt.Errorf("failed to auto-start plugin %s: %w", p.Name, err)
+		return pluginUnavailable(p, "could not be started", fmt.Errorf("failed to auto-start plugin %s: %w", p.Name, err))
 	}
 
 	// Reap the process whenever it exits so it never becomes a zombie.
@@ -601,12 +604,14 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 	}
 
 	// Poll until healthy (or the process exits early).
-	timeout := time.Now().Add(pluginStartTimeout)
+	startTimeout := m.StartTimeout()
+	timeout := time.Now().Add(startTimeout)
 	for time.Now().Before(timeout) {
 		select {
 		case <-done:
 			m.stopPluginLocked(p.Name)
-			return fmt.Errorf("plugin %s exited during startup. Check logs at %s", p.Name, filepath.Join(logDir, p.Name+".log"))
+			return pluginUnavailable(p, "exited during startup",
+				fmt.Errorf("plugin %s exited during startup. Check logs at %s", p.Name, filepath.Join(logDir, p.Name+".log")))
 		case <-time.After(500 * time.Millisecond):
 		}
 		resp, err := client.Get(healthURL)
@@ -618,7 +623,8 @@ func (m *PluginManager) ensurePluginRunning(p *Plugin, retry bool) error {
 
 	// Never became healthy: kill it and stop tracking it.
 	m.stopPluginLocked(p.Name)
-	return fmt.Errorf("plugin %s did not become healthy after %s. Check logs at %s", p.Name, pluginStartTimeout, filepath.Join(logDir, p.Name+".log"))
+	return pluginUnavailable(p, "did not become healthy after "+startTimeout.String(),
+		fmt.Errorf("plugin %s did not become healthy after %s. Check logs at %s", p.Name, startTimeout, filepath.Join(logDir, p.Name+".log")))
 }
 
 // PluginNode represents a graph node returned by a structured plugin.
@@ -643,14 +649,32 @@ type PluginResult struct {
 
 // ProcessStructured sends a file to a plugin's /convert endpoint and returns
 // graph-ready nodes and edges, following the same pattern as the AST code indexer.
+//
+// A plugin that cannot be reached gives an error matching ErrPluginUnavailable;
+// one that answered with an error gives a *PluginStatusError.
 func (m *PluginManager) ProcessStructured(plugin *Plugin, filePath string) (*PluginResult, error) {
-	raw, err := m.processRaw(plugin, filePath)
+	return m.ProcessStructuredOpts(plugin, filePath, ProcessOptions{})
+}
+
+// ProcessOptions tunes ProcessStructuredOpts.
+type ProcessOptions struct {
+	// RetryStart makes a plugin that did not start or become healthy get one
+	// more start attempt (another wait of up to the start timeout) before the
+	// call fails. For a caller that has one explicit file and no other way to
+	// retry; a bulk read leaves it off so that a plugin that is down does not
+	// double the wait for every file.
+	RetryStart bool
+}
+
+// ProcessStructuredOpts is ProcessStructured with options.
+func (m *PluginManager) ProcessStructuredOpts(plugin *Plugin, filePath string, opts ProcessOptions) (*PluginResult, error) {
+	raw, err := m.processRawOpts(plugin, filePath, opts)
 	if err != nil {
 		return nil, err
 	}
 
 	if errMsg, ok := raw["error"].(string); ok && errMsg != "" {
-		return nil, fmt.Errorf("plugin logic error: %s", errMsg)
+		return nil, &PluginStatusError{Plugin: plugin.Name, StatusCode: http.StatusOK, Message: errMsg, logic: true}
 	}
 
 	result := &PluginResult{}
@@ -705,8 +729,21 @@ func (m *PluginManager) ProcessStructured(plugin *Plugin, filePath string) (*Plu
 
 // processRaw is the internal HTTP logic for ProcessStructured.
 func (m *PluginManager) processRaw(plugin *Plugin, filePath string) (map[string]any, error) {
+	return m.processRawOpts(plugin, filePath, ProcessOptions{})
+}
+
+func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts ProcessOptions) (map[string]any, error) {
 	if err := m.EnsurePluginRunning(plugin); err != nil {
-		return nil, fmt.Errorf("ensure plugin %s running: %w", plugin.Name, err)
+		if opts.RetryStart && errors.Is(err, ErrPluginUnavailable) {
+			// One more start attempt, through the same restart path a plugin
+			// that went away mid-request takes.
+			ctx, cancel := context.WithTimeout(context.Background(), m.StartTimeout())
+			err = m.waitPluginHealthy(ctx, plugin)
+			cancel()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("ensure plugin %s running: %w", plugin.Name, err)
+		}
 	}
 
 	file, err := os.Open(filePath)
@@ -745,16 +782,24 @@ func (m *PluginManager) processRaw(plugin *Plugin, filePath string) (map[string]
 	client := &http.Client{Timeout: time.Duration(m.requestTimeout(plugin)) * time.Second}
 	resp, err := m.doRestartRetry(client, req, plugin)
 	if err != nil {
-		return nil, fmt.Errorf("plugin request failed: %w", err)
+		if errors.Is(err, ErrPluginUnavailable) {
+			return nil, fmt.Errorf("plugin request failed: %w", err)
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("plugin request failed: %w", err)
+		}
+		return nil, fmt.Errorf("plugin request failed: %w", pluginUnavailable(plugin, "did not answer: "+transportReason(err), err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
-			return nil, fmt.Errorf("plugin returned status %d (body unreadable: %v)", resp.StatusCode, readErr)
+			return nil, &PluginStatusError{Plugin: plugin.Name, StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"),
+				Message: fmt.Sprintf("body unreadable: %v", readErr), body: fmt.Sprintf("(body unreadable: %v)", readErr)}
 		}
-		return nil, fmt.Errorf("plugin returned status %d: %s", resp.StatusCode, string(respBody))
+		return nil, &PluginStatusError{Plugin: plugin.Name, StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"),
+			Message: pluginMessage(string(respBody)), body: string(respBody)}
 	}
 
 	var result map[string]any
@@ -801,7 +846,7 @@ func pluginWentAway(err error) bool {
 }
 
 // doRestartRetry sends req and, when the plugin process went away before it
-// answered, waits (bounded by pluginStartTimeout) until the plugin's /health
+// answered, waits (bounded by the start timeout) until the plugin's /health
 // answers again, letting EnsurePluginRunning restart it, and sends the request
 // once more. A second failure is returned as is. Requests whose body cannot be
 // replayed are never retried.
@@ -816,7 +861,7 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 	if err == nil || !pluginWentAway(err) || (req.Body != nil && req.Body != http.NoBody && req.GetBody == nil) {
 		return resp, err
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), pluginStartTimeout)
+	ctx, cancel := context.WithTimeout(req.Context(), m.StartTimeout())
 	defer cancel()
 	if werr := m.waitPluginHealthy(ctx, p); werr != nil {
 		return nil, fmt.Errorf("plugin went away (%w) and did not come back: %w", err, werr)
@@ -846,7 +891,8 @@ func (m *PluginManager) waitPluginHealthy(ctx context.Context, p *Plugin) error 
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for plugin %s health: %w", p.Name, ctx.Err())
+			return pluginUnavailable(p, "did not become healthy in time",
+				fmt.Errorf("waiting for plugin %s health: %w", p.Name, ctx.Err()))
 		case <-t.C:
 		}
 	}
