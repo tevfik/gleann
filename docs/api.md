@@ -778,7 +778,7 @@ reader, which can return only the title of a scanned PDF, and it leaves no index
 | 422 | The plugin answered with another error status, or with an answer gleann cannot parse, for this file. `error` carries the plugin's message. Retrying the same file will not help |
 | 500 | gleann's own failure: nothing to index, embedding, or writing the index. The body is short and never carries the build log, local paths or a command line: `{"error":"failed to index file (error id 3fa9c1b2): see the server log"}` (for an empty file: `failed to index file: no documents found (error id ...)`). The id is random (the server has no request id outside the OpenAI pass-through) and is printed with the full error in the server log, so an operator finds the detail by the id |
 | 503 | The plugin is not available: it did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered 503, 429, 502 or 504 (the document reader answers 503 when its remote inference server is down). `error` names the plugin and the reason, for example `plugin gleann-plugin-docs did not become healthy after 30s`. `Retry-After` (seconds) says when to try again: the plugin's own value when it sent one (delta-seconds clamped to 1-300, or an HTTP-date turned into seconds), else `5` |
-| 504 | The request deadline (`GLEANN_TIMEOUT_BUILD_S` plus the start budget below) passed before the build finished. **No index was created**: the build is cancelled (the call to the plugin, the embedding and the write), the half-built index and its `<name>.lock` are removed under the index lock, and the same upload can be sent again at once (it is not answered `409`). The same happens when the client closes the connection |
+| 504 | The request deadline (`GLEANN_TIMEOUT_BUILD_S` plus the start budget below) passed, or the client left, before the build finished. The build is cancelled (the plugin start wait, the call to the plugin and the embedding; see the limits below) and the half-built index and its `<name>.lock` are removed under the index lock, so the body says `no index was created` and the same upload can be sent again at once (not `409`). An index directory that already existed and was empty is put back empty. When something cannot be taken back (the directory holds files gleann did not write, or on Windows the removal gave up after 2 seconds because a search holds the index), the body says instead that a partly built index may remain and must be deleted before uploading again |
 
 gleann does the waiting itself, so a `503` is the last resort. The upload waits for the plugin to start, up to the
 start timeout (`GLEANN_PLUGIN_START_TIMEOUT` or `plugin_start_timeout`, default `30s`; set it higher, for
@@ -792,10 +792,23 @@ A start that failed is remembered for a minute: while an operation reads many fi
 failure are read by the native reader at once instead of each waiting the start timeout (an upload skips this and
 starts the plugin once more).
 
-A `504` is never "it may have worked": the answer is sent after the cancelled build has removed what it created,
-and a build that finishes in the same instant as the deadline is taken back too (the index is committed only if
-the response can still be sent as `200`). One limit: a PDF analysed by the vision model is cancelled between
-pages, so a page already sent to the model is awaited (up to its own 2 minute timeout) before the `504` goes out.
+A `504` is never "it may have worked" for the client that sent the upload: the answer is sent after the cancelled build
+has cleaned up, and a build that finishes in the same instant as the deadline is taken back too (the index is kept only
+if the response can still be sent as `200`). Limits:
+
+- Not everything is cancelled at once. The write of the passages and, for a PDF analysed by the vision model, the
+  marker pre-pass (up to 5 minutes), rendering the pages and the page that is being analysed (up to 2 minutes) run to
+  their end; the vision pass stops before the next page. With the default build limit (10 minutes) the write
+  window of 30 minutes leaves room for all of that. With `GLEANN_TIMEOUT_BUILD_S` above about 24 minutes the margin is
+  the fixed 5 minutes, and a PDF pass that long can end after the write deadline: the client then sees a closed
+  connection instead of the `504`, although the build is still cancelled and removed.
+- Other clients can see the index while it is built: after the passages are stored (before the embeddings) it is
+  listed and searchable, and a second upload of the same name in that time gets `409`, also when this one is then
+  cancelled and removed.
+- The lock file `<name>.lock` is removed only on a local file system (never on a network file system), and a
+  binary of an older gleann that runs against the same index directory does not re-check the lock file; the
+  window is a failed first upload racing an older binary's build of the same new name, and the effect is two
+  builders of one index.
 
 Markdown and plain text files, and any file whose extension no plugin handles, are read without a plugin.
 
