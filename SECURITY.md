@@ -72,7 +72,7 @@ Gleann is designed as a **local-first** tool. Key security notes:
 - **Dependency policy**: Pin minor versions in `go.mod`; require a fix or
   documented mitigation for any non-test CVE that govulncheck reports as
   reachable from the call graph.
-- **Go toolchain**: Track the latest patched 1.25.x release to inherit
+- **Go toolchain**: Track the latest patched 1.27.x release to inherit
   stdlib security fixes. Bump `go.mod`'s `go` directive whenever Google
   ships an `encoding/asn1` / `crypto/{tls,x509}` / `net/url` patch.
 

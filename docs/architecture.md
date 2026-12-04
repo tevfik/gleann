@@ -273,7 +273,7 @@ External Agent (e.g. Cursor, Claude)
 
 | Dimension | Python LEANN | gleann-go |
 |-----------|-------------|-----------|
-| Language | Python 3.10+ | Go 1.25+ |
+| Language | Python 3.10+ | Go 1.27+ |
 | Deployment | `pip install` + system deps | Single binary |
 | Embedding Server | ZMQ (external process) | Goroutine pool (in-process) |
 | Concurrency | asyncio / threading | Goroutines + channels |

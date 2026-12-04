@@ -127,7 +127,7 @@ $(BINARY): prepare-assets
 	@if command -v go >/dev/null 2>&1; then \
 		go build -ldflags "$(LDFLAGS)" -o $(BINARY) $(CMD); \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.25 sh -c "go build -buildvcs=false -ldflags '$(LDFLAGS)' -o $(BINARY) $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
+		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.27 sh -c "go build -buildvcs=false -ldflags '$(LDFLAGS)' -o $(BINARY) $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
 	else \
 		echo "❌ Neither 'go' nor 'docker' found!"; exit 1; \
 	fi
@@ -140,7 +140,7 @@ build-cgo: prepare-assets
 	@if command -v go >/dev/null 2>&1; then \
 		CGO_ENABLED=1 CGO_CFLAGS="-w" go build -tags "treesitter" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/gleann-cgo $(CMD); \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.25 sh -c "CGO_ENABLED=1 go build -buildvcs=false -tags 'treesitter' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/gleann-cgo $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
+		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.27 sh -c "CGO_ENABLED=1 go build -buildvcs=false -tags 'treesitter' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/gleann-cgo $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
 	fi
 	@echo "✅ Built $(BUILD_DIR)/gleann-cgo (with CGo and tree-sitter)"
 
@@ -165,7 +165,7 @@ build-eif: build-eif-lib prepare-assets
 	@if command -v go >/dev/null 2>&1; then \
 		CGO_ENABLED=1 go build -tags "eif" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/gleann-eif $(CMD); \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.25 sh -c "CGO_ENABLED=1 go build -buildvcs=false -tags 'eif' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/gleann-eif $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
+		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.27 sh -c "CGO_ENABLED=1 go build -buildvcs=false -tags 'eif' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/gleann-eif $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
 	fi
 	@echo "✅ Built $(BUILD_DIR)/gleann-eif (with EIF-Runtime in-process BERT)"
 
@@ -218,7 +218,7 @@ docker-build-arm64: prepare-assets
 	docker run --rm \
 		-v gleann-go-cache:/go/pkg/mod \
 		-v gleann-build-cache:/root/.cache/go-build \
-		-v $$(pwd):/app -w /app golang:1.25 \
+		-v $$(pwd):/app -w /app golang:1.27 \
 		sh -c "GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/gleann-linux-arm64 $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"
 	@echo "✅ Built $(BUILD_DIR)/gleann-linux-arm64 via Docker"
 
@@ -227,7 +227,7 @@ docker-builder-arm64:
 	@if command -v docker >/dev/null 2>&1; then \
 		if ! docker image inspect gleann-builder-arm64:latest >/dev/null 2>&1; then \
 			echo "📦 Creating gleann-builder-arm64:latest (Debian Bookworm + aarch64 cross-compiler)..."; \
-			printf 'FROM golang:1.25-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libgomp1-arm64-cross patchelf && rm -rf /var/lib/apt/lists/*\n' | docker build -t gleann-builder-arm64:latest -; \
+			printf 'FROM golang:1.27-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libgomp1-arm64-cross patchelf && rm -rf /var/lib/apt/lists/*\n' | docker build -t gleann-builder-arm64:latest -; \
 		fi; \
 	fi
 
@@ -317,7 +317,7 @@ builder-image:
 	@if command -v docker >/dev/null 2>&1; then \
 		if ! docker image inspect $(BUILDER_IMAGE) >/dev/null 2>&1; then \
 			echo "📦 Creating $(BUILDER_IMAGE) (one-time setup, eliminates apt-get on every build)..."; \
-			printf 'FROM golang:1.25\nRUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates libopenblas-dev libgomp1 pkg-config patchelf && rm -rf /var/lib/apt/lists/*\nRUN curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal\nENV PATH=/root/.cargo/bin:$$PATH\n' | docker build -t $(BUILDER_IMAGE) -; \
+			printf 'FROM golang:1.27\nRUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates libopenblas-dev libgomp1 pkg-config patchelf && rm -rf /var/lib/apt/lists/*\nRUN curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal\nENV PATH=/root/.cargo/bin:$$PATH\n' | docker build -t $(BUILDER_IMAGE) -; \
 		fi; \
 	fi
 
@@ -464,7 +464,7 @@ test:
 		mkdir -p /tmp/gleann-test-home; \
 		GLEANN_TEST_MODE=true GOPATH=$(ORIGINAL_GOPATH) HOME=/tmp/gleann-test-home go test -race -timeout 120s $$(go list ./... | grep -v /tests/benchmarks); \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm -v $$(pwd):/app -w /app golang:1.25-bookworm sh -c "go test -v -timeout 120s \$$(go list ./... | grep -v /tests/benchmarks)"; \
+		docker run --rm -v $$(pwd):/app -w /app golang:1.27-bookworm sh -c "go test -v -timeout 120s \$$(go list ./... | grep -v /tests/benchmarks)"; \
 	fi
 
 .PHONY: test-integration
@@ -473,7 +473,7 @@ test-integration:
 		mkdir -p /tmp/gleann-test-home; \
 		GLEANN_TEST_MODE=true GOPATH=$(ORIGINAL_GOPATH) HOME=/tmp/gleann-test-home go test -v -timeout 5m ./tests/integration/...; \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm --network host -v $$(pwd):/app -w /app golang:1.25-alpine sh -c "go test -v -timeout 5m ./tests/integration/..."; \
+		docker run --rm --network host -v $$(pwd):/app -w /app golang:1.27-alpine sh -c "go test -v -timeout 5m ./tests/integration/..."; \
 	fi
 
 .PHONY: test-e2e
@@ -482,7 +482,7 @@ test-e2e:
 		mkdir -p /tmp/gleann-test-home; \
 		GLEANN_TEST_MODE=true GOPATH=$(ORIGINAL_GOPATH) HOME=/tmp/gleann-test-home go test -v -timeout 5m ./tests/e2e/...; \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm --network host -v $$(pwd):/app -w /app golang:1.25-alpine sh -c "go test -v -timeout 5m ./tests/e2e/..."; \
+		docker run --rm --network host -v $$(pwd):/app -w /app golang:1.27-alpine sh -c "go test -v -timeout 5m ./tests/e2e/..."; \
 	fi
 
 # Total coverage of the root module as Codecov computes it (default-tag
@@ -508,18 +508,18 @@ vet:
 	@if command -v go >/dev/null 2>&1; then \
 		go vet ./...; \
 	elif command -v docker >/dev/null 2>&1; then \
-		docker run --rm -v $$(pwd):/app -w /app golang:1.25-alpine go vet ./...; \
+		docker run --rm -v $$(pwd):/app -w /app golang:1.27-alpine go vet ./...; \
 	fi
 	@echo "✅ go vet passed"
 
 # ── Lint / Vulnerability Scan ──────────────────────────────────────────────
 .PHONY: lint
 # staticcheck is pinned (STATICCHECK_VERSION, the same release CI uses); its
-# module needs go >= 1.26 to compile, so the install may fetch that toolchain.
-# It still analyses this go 1.25 module.
-STATICCHECK_VERSION ?= v0.8.1
+# must be built with go >= 1.27 to analyse this module, so the install may fetch that toolchain.
+# It still analyses this go 1.27 module.
+STATICCHECK_VERSION ?= v0.8.2
 lint:
-	@command -v staticcheck >/dev/null 2>&1 || { echo "installing staticcheck $(STATICCHECK_VERSION)..."; GOTOOLCHAIN=go1.26.0+auto go install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); }
+	@command -v staticcheck >/dev/null 2>&1 || { echo "installing staticcheck $(STATICCHECK_VERSION)..."; GOTOOLCHAIN=go1.27.0+auto go install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); }
 	@command -v govulncheck >/dev/null 2>&1 || { echo "installing govulncheck..."; go install golang.org/x/vuln/cmd/govulncheck@latest; }
 	@echo "── staticcheck ──"
 	staticcheck ./...

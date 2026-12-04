@@ -4,7 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-crate-type = ["cdylib", "staticlib"]
+# cdylib only. gleann always links the shared library (-lgleann_core_rs, see
+# internal/embedding/native.go). A staticlib bundles the precompiled std rlibs,
+# whose objects carry .llvmbc/.llvmcmd bitcode sections; Go >= 1.27 cmd/go
+# rejects any such archive found through #cgo LDFLAGS ("disallowed LTO
+# section"). No Cargo profile removes them (they come from the rustup std).
+crate-type = ["cdylib"]
 
 [dependencies]
 anyhow = "1.0.102"

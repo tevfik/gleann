@@ -34,7 +34,7 @@ For first-time setup or advanced configuration, continue with the steps below.
 
 | Requirement | Why | Install |
 |-------------|-----|---------|
-| **Go 1.25+** | Build gleann | [go.dev/dl](https://go.dev/dl/) |
+| **Go 1.27+** | Build gleann | [go.dev/dl](https://go.dev/dl/) |
 | **Ollama** | Local LLM + embeddings | [ollama.com/download](https://ollama.com/download) |
 
 ## Step 1: Install Gleann

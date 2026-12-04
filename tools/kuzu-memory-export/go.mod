@@ -1,6 +1,8 @@
 module github.com/tevfik/gleann/tools/kuzu-memory-export
 
-go 1.25.9
+go 1.27.0
+
+toolchain go1.27.4
 
 require github.com/kuzudb/go-kuzu v0.11.3
 
