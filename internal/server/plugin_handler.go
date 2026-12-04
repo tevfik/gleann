@@ -130,6 +130,7 @@ func (s *Server) pluginManager() (*gleann.PluginManager, error) {
 		}
 		s.pluginMgr = m
 	}
+	s.pluginMgr.SetStartTimeout(s.cfg().PluginStartTimeout)
 	return s.pluginMgr, nil
 }
 

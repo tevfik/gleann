@@ -465,9 +465,9 @@ func (s *Server) Start() error {
 	}
 	s.server = &http.Server{
 		Addr:         s.addr,
-		Handler:      securityMiddleware(s.sec, withMiddleware(mux)),
+		Handler:      securityMiddleware(s.sec, withMiddlewareFor(s.uploadExtraTime, mux)),
 		ReadTimeout:  30 * time.Minute,
-		WriteTimeout: globalTimeouts.httpWriteTimeout(),
+		WriteTimeout: globalTimeouts.httpWriteTimeout(uploadStartBudget(gleann.ResolvePluginStartTimeout(cfg.PluginStartTimeout))),
 		IdleTimeout:  60 * time.Second,
 	}
 
@@ -2179,8 +2179,14 @@ func (s *Server) denyIndexAccess(w http.ResponseWriter, r *http.Request, name st
 }
 
 func withMiddleware(next http.Handler) http.Handler {
+	return withMiddlewareFor(nil, next)
+}
+
+// withMiddlewareFor is withMiddleware with extra request time per path (see
+// timeoutMiddlewareFor).
+func withMiddlewareFor(extra func(path string) time.Duration, next http.Handler) http.Handler {
 	// Chain: body-limit → rate limiter → timeout → CORS/logging.
-	return bodyLimitMiddleware(rateLimitMiddleware(timeoutMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return bodyLimitMiddleware(rateLimitMiddleware(timeoutMiddlewareFor(extra)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// CORS headers are handled by securityMiddleware (allow-list only).
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
@@ -2383,6 +2389,12 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		newConfig.ProxyUpstreams = norm
+	}
+	if v := newConfig.PluginStartTimeout; v != "" && v != prev.PluginStartTimeout {
+		if _, err := gleann.ParsePluginStartTimeout(v); err != nil {
+			writeError(w, http.StatusBadRequest, "plugin_start_timeout: "+err.Error())
+			return
+		}
 	}
 	if newConfig.MultimodalModel != "" && newConfig.MultimodalModel != prev.MultimodalModel {
 		caps := multimodal.DetectCapabilities(newConfig.OllamaHost, newConfig.MultimodalModel)
@@ -2698,6 +2710,72 @@ func lastLines(s string, n int) string {
 // uploadTempPrefix names the temporary folder of each upload build.
 const uploadTempPrefix = "gleann_upload_"
 
+// uploadExtraTime is how much longer than the build limit an upload may run:
+// it can wait for its document plugin to start (see uploadStartBudget). The
+// start timeout is read per request, so a change applies to the next upload.
+func (s *Server) uploadExtraTime(path string) time.Duration {
+	if !strings.HasSuffix(path, "/upload") {
+		return 0
+	}
+	return uploadStartBudget(gleann.ResolvePluginStartTimeout(s.cfg().PluginStartTimeout))
+}
+
+// discardFailedUpload removes what a failed upload build left of an index that
+// did not exist before it (under the index lock, like a delete).
+func (s *Server) discardFailedUpload(name string) {
+	lctx, cancel := context.WithTimeout(s.lifetime(), deleteLockTimeout)
+	release, err := indexing.LockIndex(lctx, s.cfg().IndexDir, name)
+	cancel()
+	if err != nil {
+		log.Printf("handleUpload: could not lock %q to discard it: %v", name, err)
+		return
+	}
+	s.invalidateSearcher(name)
+	rerr := s.removeIndexRetrying(name)
+	release()
+	if rerr != nil {
+		log.Printf("handleUpload: could not discard %q: %v", name, rerr)
+		return
+	}
+	_ = gleann.RemoveIndexLockFile(s.cfg().IndexDir, name)
+}
+
+// uploadRetryAfter is the Retry-After (seconds) of a 503 that gleann itself
+// answers for an unavailable document plugin.
+const uploadRetryAfter = "5"
+
+// writeUploadBuildError answers a failed upload build. A document plugin that
+// cannot be reached, or that is itself unavailable, is 503 with Retry-After;
+// a plugin that rejects the file is 422; the rest (embedding, writing the
+// index) is 500. The kinds are told apart by error type, never by message.
+func writeUploadBuildError(w http.ResponseWriter, fileName string, err error) {
+	var statusErr *gleann.PluginStatusError
+	if errors.As(err, &statusErr) {
+		if statusErr.StatusCode == http.StatusServiceUnavailable {
+			ra := uploadRetryAfter
+			if v := strings.TrimSpace(statusErr.RetryAfter); v != "" && len(v) <= 64 {
+				ra = v
+			}
+			w.Header().Set("Retry-After", ra)
+			writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("plugin %s is unavailable: %s", statusErr.Plugin, statusErr.Message))
+			return
+		}
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("plugin %s could not read %s: %s", statusErr.Plugin, fileName, statusErr.Message))
+		return
+	}
+	if errors.Is(err, gleann.ErrPluginUnavailable) {
+		msg := "document plugin unavailable"
+		var un *gleann.PluginUnavailableError
+		if errors.As(err, &un) {
+			msg = un.Describe()
+		}
+		w.Header().Set("Retry-After", uploadRetryAfter)
+		writeError(w, http.StatusServiceUnavailable, msg)
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "failed to index file: "+err.Error())
+}
+
 // handleUpload handles binary and text file uploads via multipart form data.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -2733,6 +2811,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An index that did not exist before this upload is removed again when the
+	// upload fails, so no partial index (passages without vectors) is left to
+	// answer the next upload with 409.
+	_, statErr := os.Lstat(filepath.Join(s.cfg().IndexDir, name))
+	fresh := indexMissing(statErr)
+
 	tmpDir, err := os.MkdirTemp("", uploadTempPrefix+"*")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create temp dir")
@@ -2764,9 +2848,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	opts := s.buildOptions(name, tmpDir)
 	opts.NoTracker = true
 	opts.NoEmbeddingDiskCache = true
+	// One explicit file: a document plugin that fails must fail the request
+	// (503 or 422), not leave a title-only index behind with a 200.
+	opts.StrictReads = true
 	if errBuild := s.runBuild(s.lifetime(), opts); errBuild != nil {
 		log.Printf("handleUpload index build failed: %v", errBuild)
-		writeError(w, http.StatusInternalServerError, "failed to index file: "+errBuild.Error())
+		if fresh {
+			s.discardFailedUpload(name)
+		}
+		writeUploadBuildError(w, fileName, errBuild)
 		return
 	}
 

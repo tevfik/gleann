@@ -58,13 +58,27 @@ func newTimeoutConfig() timeoutConfig {
 
 // httpWriteTimeout is the net/http write timeout for the listener. A handler that
 // builds an index writes its response only when the build is done, so the write
-// timeout must outlast the build limit: max(30 min, build limit + 5 min).
-func (tc timeoutConfig) httpWriteTimeout() time.Duration {
+// timeout must outlast the build limit: max(30 min, build limit + 5 min). An
+// upload may also wait for its document plugin to start, twice (see
+// uploadStartBudget), on top of the build limit; startBudget is that wait.
+func (tc timeoutConfig) httpWriteTimeout(startBudget time.Duration) time.Duration {
 	const floor = 30 * time.Minute
-	if d := tc.build + 5*time.Minute; d > floor {
+	if d := tc.build + startBudget + 5*time.Minute; d > floor {
 		return d
 	}
 	return floor
+}
+
+// uploadStartBudget is the time an upload may spend waiting for a document
+// plugin to start, on top of the build limit: the start timeout, twice (the
+// first wait and the one retry), capped so that a mistyped huge value cannot
+// switch the deadline off.
+func uploadStartBudget(start time.Duration) time.Duration {
+	const maxStart = 30 * time.Minute
+	if start > maxStart {
+		start = maxStart
+	}
+	return 2 * start
 }
 
 func envSeconds(key string) int {
@@ -99,6 +113,19 @@ func pickTimeout(path string) time.Duration {
 // SSE streaming endpoints (/ask?stream=true) are excluded — their read
 // loop is controlled by the client disconnect signal instead.
 func timeoutMiddleware(next http.Handler) http.Handler {
+	return timeoutMiddlewareFor(nil)(next)
+}
+
+// timeoutMiddlewareFor is timeoutMiddleware with extra: how much longer than
+// pickTimeout a request on this path may run (nil = none). The upload route
+// uses it for the time its document plugin may take to start.
+func timeoutMiddlewareFor(extra func(path string) time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return timeoutHandler(next, extra)
+	}
+}
+
+func timeoutHandler(next http.Handler, extra func(path string) time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Skip timeout for SSE streams; the client disconnect context handles those.
 		if r.URL.Query().Get("stream") == "true" ||
@@ -108,6 +135,9 @@ func timeoutMiddleware(next http.Handler) http.Handler {
 		}
 
 		d := pickTimeout(r.URL.Path)
+		if extra != nil {
+			d += extra(r.URL.Path)
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), d)
 		defer cancel()
 

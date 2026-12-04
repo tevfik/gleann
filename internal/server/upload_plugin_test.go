@@ -1,0 +1,362 @@
+package server
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
+)
+
+// TestFakeUploadPluginProcess is not a test: the tests below start the test
+// binary as a document plugin that only becomes healthy on its second start.
+func TestFakeUploadPluginProcess(t *testing.T) {
+	addr := os.Getenv("GLEANN_FAKE_PLUGIN_ADDR")
+	counter := os.Getenv("GLEANN_FAKE_PLUGIN_COUNTER")
+	if addr == "" || counter == "" {
+		t.Skip("helper process")
+	}
+	f, err := os.OpenFile(counter, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		os.Exit(2)
+	}
+	_, _ = f.WriteString("x")
+	f.Close()
+	data, _ := os.ReadFile(counter)
+	if len(data) < 2 {
+		time.Sleep(time.Minute) // first start: never becomes healthy
+		os.Exit(0)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {})
+	mux.HandleFunc("/convert", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"markdown":"# Scanned report\n\nThe plugin read the whole page."}`))
+	})
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		os.Exit(3)
+	}
+	_ = http.Serve(ln, mux)
+	os.Exit(0)
+}
+
+func freeURL(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return "http://" + addr
+}
+
+func skipWithoutUnix(t *testing.T, tools ...string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires unix tools")
+	}
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available", tool)
+		}
+	}
+}
+
+// registerUploadPlugin writes the plugin registry of the test HOME with one
+// document plugin for .pdf.
+func registerUploadPlugin(t *testing.T, url string, command []string) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := map[string]any{"plugins": []map[string]any{{
+		"name": "gleann-plugin-docs", "url": url, "priority": 10, "command": command, "timeout": 2,
+		"capabilities": []string{"document-extraction"}, "extensions": []string{".pdf"},
+	}}}
+	data, _ := json.Marshal(reg)
+	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func convertServer(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func doUpload(t *testing.T, h http.Handler, index, file, content string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, ct := multipartUpload(t, "file", file, content)
+	req := httptest.NewRequest(http.MethodPost, "/api/indexes/"+index+"/upload", body)
+	req.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+// assertNoIndex checks that a failed upload left nothing: no metadata, no
+// directory, nothing in GET /api/indexes.
+func assertNoIndex(t *testing.T, h http.Handler, indexDir, name string) {
+	t.Helper()
+	if _, err := gleann.GetIndexMeta(indexDir, name); err == nil {
+		t.Fatalf("index %q has metadata after a failed upload", name)
+	}
+	if _, err := os.Stat(filepath.Join(indexDir, name)); err == nil {
+		entries, _ := os.ReadDir(filepath.Join(indexDir, name))
+		for _, e := range entries {
+			t.Errorf("failed upload left %s in the index directory", e.Name())
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/indexes", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list indexes: %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), `"`+name+`"`) {
+		t.Fatalf("GET /api/indexes lists %q after a failed upload: %s", name, w.Body)
+	}
+}
+
+func uploadError(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var resp map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("not JSON: %s", w.Body)
+	}
+	return resp["error"]
+}
+
+const fakePDF = "%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"
+
+func TestUploadHealthyPluginIs200(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"markdown":"# Scanned report\n\nThe plugin read the whole page."}`))
+	}), nil)
+	w := doUpload(t, h, "ok", "scan.pdf", fakePDF)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"indexed"`) {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	meta, err := gleann.GetIndexMeta(cfg.IndexDir, "ok")
+	if err != nil || meta.NumPassages < 1 {
+		t.Fatalf("meta = %+v, %v", meta, err)
+	}
+	// The plugin's text is searchable, not just the title.
+	s := httptest.NewRecorder()
+	h.ServeHTTP(s, httptest.NewRequest(http.MethodPost, "/api/indexes/ok/search", strings.NewReader(`{"query":"whole page","top_k":3}`)))
+	if s.Code != http.StatusOK || !strings.Contains(s.Body.String(), "whole page") {
+		t.Fatalf("search: %d %s", s.Code, s.Body)
+	}
+}
+
+func TestUploadPluginErrorIs422AndLeavesNoIndex(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"page 3 cannot be rendered"}`))
+	}), nil)
+	w := doUpload(t, h, "bad", "scan.pdf", fakePDF)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("upload: %d %s, want 422", w.Code, w.Body)
+	}
+	msg := uploadError(t, w)
+	if !strings.Contains(msg, "page 3 cannot be rendered") || !strings.Contains(msg, "gleann-plugin-docs") {
+		t.Fatalf("message %q lacks the plugin or its message", msg)
+	}
+	if w.Header().Get("Retry-After") != "" {
+		t.Fatal("a 422 must not carry Retry-After")
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "bad")
+}
+
+func TestUploadPlugin503IsPassedOnWithRetryAfter(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"detail":"inference server is down"}`))
+	}), nil)
+	w := doUpload(t, h, "down", "scan.pdf", fakePDF)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "7" {
+		t.Fatalf("upload: %d Retry-After=%q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	if msg := uploadError(t, w); !strings.Contains(msg, "inference server is down") {
+		t.Fatalf("message %q", msg)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "down")
+}
+
+func TestUploadPlugin503WithoutRetryAfterGetsDefault(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}), nil)
+	w := doUpload(t, h, "down2", "scan.pdf", fakePDF)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "5" {
+		t.Fatalf("upload: %d Retry-After=%q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "down2")
+}
+
+func TestUploadPluginCallTimeoutIs503(t *testing.T) {
+	_, h, cfg := newBuildServer(t)
+	release := make(chan struct{})
+	url := convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	// Registered after the server's Close, so it runs first (LIFO): the
+	// handler never reads the body, so only this releases it.
+	t.Cleanup(func() { close(release) })
+	registerUploadPlugin(t, url, nil)
+	home, _ := os.UserHomeDir()
+	// A 1 second call timeout for the plugin.
+	data, _ := os.ReadFile(filepath.Join(home, ".gleann", "plugins.json"))
+	data = []byte(strings.Replace(string(data), `"timeout":2`, `"timeout":1`, 1))
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := doUpload(t, h, "slow", "scan.pdf", fakePDF)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("upload: %d Retry-After=%q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "slow")
+}
+
+func TestUploadPluginNeverHealthyIs503AndNextUploadWorks(t *testing.T) {
+	skipWithoutUnix(t, "sleep")
+	_, h, cfg := newBuildServer(t)
+	t.Setenv(gleann.PluginStartTimeoutEnv, "400ms")
+	registerUploadPlugin(t, freeURL(t), []string{"sleep", "30"})
+
+	start := time.Now()
+	w := doUpload(t, h, "never", "scan.pdf", fakePDF)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "5" {
+		t.Fatalf("upload: %d Retry-After=%q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	msg := uploadError(t, w)
+	if !strings.Contains(msg, "plugin gleann-plugin-docs did not become healthy after 400ms") {
+		t.Fatalf("message %q", msg)
+	}
+	if home, _ := os.UserHomeDir(); strings.Contains(msg, home) {
+		t.Fatalf("message names a local path: %q", msg)
+	}
+	// Two start attempts, each bounded by the (shortened) timeout.
+	if el := time.Since(start); el < 700*time.Millisecond {
+		t.Fatalf("answered after %v: the retry did not wait for a second start", el)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "never")
+
+	// A following upload to the same name is not blocked by a 409 and works
+	// once the plugin is healthy.
+	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"markdown":"# Scanned report\n\nThe plugin read the whole page."}`))
+	}), nil)
+	if w := doUpload(t, h, "never", "scan.pdf", fakePDF); w.Code != http.StatusOK {
+		t.Fatalf("second upload: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestUploadPluginHealthyOnSecondStartIs200(t *testing.T) {
+	skipWithoutUnix(t)
+	_, h, cfg := newBuildServer(t)
+	home, _ := os.UserHomeDir()
+	counter := filepath.Join(home, "starts")
+	url := freeURL(t)
+	t.Setenv("GLEANN_FAKE_PLUGIN_ADDR", strings.TrimPrefix(url, "http://"))
+	t.Setenv("GLEANN_FAKE_PLUGIN_COUNTER", counter)
+	t.Setenv(gleann.PluginStartTimeoutEnv, "1500ms")
+	registerUploadPlugin(t, url, []string{os.Args[0], "-test.run=^TestFakeUploadPluginProcess$"})
+
+	w := doUpload(t, h, "retry", "scan.pdf", fakePDF)
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	if data, _ := os.ReadFile(counter); len(data) != 2 {
+		t.Fatalf("plugin started %d times, want 2", len(data))
+	}
+	if meta, err := gleann.GetIndexMeta(cfg.IndexDir, "retry"); err != nil || meta.NumPassages < 1 {
+		t.Fatalf("meta = %+v, %v", meta, err)
+	}
+}
+
+func TestUploadTextAndMarkdownWithoutPlugin(t *testing.T) {
+	_, h, cfg := newBuildServer(t) // empty plugin registry
+	for _, c := range []struct{ index, file, content string }{
+		{"md", "notes.md", "# Notes\n\nPlain markdown without any plugin.\n"},
+		{"txt", "notes.txt", "Plain text without any plugin, long enough to index.\n"},
+	} {
+		w := doUpload(t, h, c.index, c.file, c.content)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.file, w.Code, w.Body)
+		}
+		if meta, err := gleann.GetIndexMeta(cfg.IndexDir, c.index); err != nil || meta.NumPassages < 1 {
+			t.Fatalf("%s: meta = %+v, %v", c.file, meta, err)
+		}
+	}
+}
+
+// A registered plugin only handles its own extensions: a Markdown upload is
+// unaffected by a plugin that is down.
+func TestUploadMarkdownIgnoresDownPlugin(t *testing.T) {
+	_, h, _ := newBuildServer(t)
+	registerUploadPlugin(t, freeURL(t), nil)
+	if w := doUpload(t, h, "mdok", "notes.md", "# Notes\n\nStill indexed.\n"); w.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+}
+
+// Failures of gleann's own (here: an empty file, nothing to index) stay 500.
+func TestUploadOwnFailureStaysInternalError(t *testing.T) {
+	_, h, _ := newBuildServer(t)
+	w := doUpload(t, h, "empty", "empty.txt", "")
+	if w.Code != http.StatusInternalServerError || w.Header().Get("Retry-After") != "" {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+}
+
+// An embedding failure is gleann's own: 500, and the passages that were
+// already stored are not left behind as a half-built index.
+func TestUploadEmbeddingFailureIs500AndLeavesNoIndex(t *testing.T) {
+	s, h, cfg := newBuildServer(t)
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "embedding backend down", http.StatusInternalServerError)
+	}))
+	t.Cleanup(bad.Close)
+	cfg.OllamaHost = bad.URL
+	s.ApplyConfig(cfg)
+
+	w := doUpload(t, h, "emb", "notes.md", "# Notes\n\nSome text that needs an embedding.\n")
+	if w.Code != http.StatusInternalServerError || w.Header().Get("Retry-After") != "" {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	assertNoIndex(t, h, cfg.IndexDir, "emb")
+
+	cfg.OllamaHost = newFakeOllama(t).URL
+	s.ApplyConfig(cfg)
+	if w := doUpload(t, h, "emb", "notes.md", "# Notes\n\nSome text that needs an embedding.\n"); w.Code != http.StatusOK {
+		t.Fatalf("second upload: %d %s", w.Code, w.Body)
+	}
+}
