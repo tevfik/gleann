@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.24.0] — 2026-12-05
+
 ### Changed
 - **`POST /api/indexes/{name}/upload` no longer answers `200` when the document reader plugin failed.** The upload is one explicit file, so it is read strictly: a plugin failure fails the request and no index is left behind (the name stays free; no `409` on the next upload). Before, gleann fell back to its native reader, which got only the title of a scanned PDF, and answered `200 {"status":"indexed"}` for an index with one passage. Clients now see: `503` with `Retry-After` when the plugin did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered `503` (its own `Retry-After` is passed on, else `5`); `422` with the plugin's message for any other plugin error status; `500` for gleann's own failures. The upload waits for the plugin to start (up to the start timeout) and starts it once more before answering `503`, so a plugin that is slow after boot usually succeeds. The request deadline and the listener's write timeout are extended by the start wait. See `docs/api.md`.
 - **A plugin that failed to start is not started again for every file.** The start failure is remembered for a minute, so the rest of a build, sync or watch batch falls back to the native reader at once instead of waiting the start timeout for each file (an upload still retries once). A plugin answering `429`, `502` or `504` is `503` for an upload, and a plugin connection lost mid-answer is `503`.
