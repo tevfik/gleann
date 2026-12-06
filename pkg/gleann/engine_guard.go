@@ -7,7 +7,7 @@ import (
 )
 
 // GemmaDenseRev is the engine revision of eif vectors of EmbeddingGemma-300m computed with the model's Dense
-// layers (bitllm.c 6b7e9f0 and later); eif releases up to v1.24.0 left them out.
+// layers (bitllm.c since its Dense-head fix); eif releases up to v1.24.0 left them out.
 const GemmaDenseRev = "gemma-dense=1"
 
 // EngineNamer is implemented by embedding computers that know which engine (provider) computes their vectors.
