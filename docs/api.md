@@ -1094,6 +1094,25 @@ The server binds `127.0.0.1:8081` by default; `--port N` also binds loopback. Us
 to listen on all interfaces. On a loopback bind the `Host` header must be a loopback name
 (add others with `GLEANN_ALLOWED_HOSTS`).
 
+## Cross-site request protection
+
+A web page open in your browser can send a request to `127.0.0.1` without any preflight (for example a `POST`
+with `Content-Type: text/plain`). With `auth: "off"` every caller is admin, so gleann refuses such requests.
+For every `POST`, `PUT`, `PATCH` and `DELETE`, in every auth mode:
+
+- If the request has an `Origin` header, it must be the server's own origin (same host and port as the `Host`
+  header) or be listed in `cors_origins` / `GLEANN_CORS_ORIGINS`. Anything else, including `Origin: null`, is `403`.
+  A page on another local port (for example a dev server on `localhost:3000`) is another origin: list it in
+  `cors_origins`.
+- A body declared as `text/plain` or `multipart/form-data` is `415`. The one exception is
+  `POST /api/indexes/{name}/upload`, which needs `multipart/form-data` and is protected by the `Origin` rule.
+  A request with no `Content-Type` is accepted.
+- On a loopback bind, a `Host` header that is not a loopback name (or in `GLEANN_ALLOWED_HOSTS`) is `403`
+  (DNS rebinding).
+
+Clients that send no `Origin` header (the CLI, MCP, curl, agents, the TUI) are not affected. The bundled web UI
+is same-origin and sends JSON.
+
 ## CORS
 
 No CORS headers are sent by default (the web UI is same-origin). To allow a browser app on another origin, list it in

@@ -69,7 +69,7 @@ func TestAuth_RequiredAndScopes(t *testing.T) {
 func TestAuth_CrossOriginNoWildcardAndNoAccess(t *testing.T) {
 	h, _, _ := authFixture(t, "127.0.0.1:8081", nil)
 	w := do(h, "POST", "/api/indexes/x/index-path", "127.0.0.1:8081", map[string]string{"Origin": "http://evil.example", "Content-Type": "text/plain"})
-	if w.Code != 401 {
+	if w.Code != 403 { // the Origin guard refuses it before authentication
 		t.Fatalf("cross-origin without token: %d", w.Code)
 	}
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {

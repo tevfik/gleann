@@ -4,6 +4,7 @@ package server
 
 import (
 	"crypto/subtle"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -119,6 +120,50 @@ func sameOrigin(r *http.Request) bool {
 	return err == nil && strings.EqualFold(u.Host, r.Host)
 }
 
+func isUnsafeMethod(m string) bool {
+	switch m {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	}
+	return false
+}
+
+// browserGuard is the CSRF defence for state-changing requests, in every
+// auth mode (with auth off every caller is admin, so a web page in the
+// user's browser could otherwise drive the API with a "simple" cross-origin
+// POST that needs no preflight):
+//   - an Origin header (browsers send it on cross-origin POST) must be the
+//     request's own origin or listed in cors_origins; "null" never passes;
+//   - the body may not claim text/plain or multipart/form-data, except
+//     multipart on the upload route (which must send multipart).
+//
+// Requests without an Origin (CLI, MCP, curl, agents) are unaffected. It
+// writes the rejection and returns false when the request must stop.
+func (sc *securityConfig) browserGuard(w http.ResponseWriter, r *http.Request) bool {
+	if !isUnsafeMethod(r.Method) {
+		return true
+	}
+	if o := r.Header.Get("Origin"); o != "" && !sameOrigin(r) && !sc.corsOrigins[strings.TrimRight(o, "/")] {
+		deny(w, http.StatusForbidden, "cross-origin request rejected (add the origin to cors_origins or GLEANN_CORS_ORIGINS to allow it)")
+		return false
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		mt, _, err := mime.ParseMediaType(ct)
+		isUpload := strings.HasPrefix(r.URL.Path, "/api/indexes/") && strings.HasSuffix(r.URL.Path, "/upload")
+		bad := err != nil || mt == "text/plain"
+		if isUpload {
+			bad = bad || mt != "multipart/form-data"
+		} else {
+			bad = bad || mt == "multipart/form-data"
+		}
+		if bad {
+			deny(w, http.StatusUnsupportedMediaType, "unsupported Content-Type: send application/json (multipart only to the upload route)")
+			return false
+		}
+	}
+	return true
+}
+
 func deny(w http.ResponseWriter, code int, msg string) {
 	writeError(w, code, msg)
 }
@@ -149,6 +194,10 @@ func securityMiddleware(sc *securityConfig, h http.Handler) http.Handler {
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		if !sc.browserGuard(w, r) {
 			return
 		}
 
