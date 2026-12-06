@@ -72,6 +72,11 @@ func transcribeViaPlugin(pluginURL, path, language string) (string, error) {
 
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusBadRequest && language != "" {
+			// A plugin that does not know a language answers 400: name the
+			// setting that was sent, the plugin's own message says which code.
+			return "", fmt.Errorf("plugin rejected audio_language %q (400): %s", language, strings.TrimSpace(string(respBody)))
+		}
 		return "", fmt.Errorf("plugin returned %d: %s", resp.StatusCode, string(respBody))
 	}
 

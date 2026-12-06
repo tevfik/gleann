@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -85,11 +86,6 @@ func TestAudioLanguageIsPartOfTheCacheKey(t *testing.T) {
 	if len(langs) != 3 || langs[2] != "tr,en" {
 		t.Errorf("a candidate list is its own cache key and goes to the plugin as is: %v", langs)
 	}
-	// auto (twice), tr (twice) and the list (twice) each reached the plugin
-	// once: the repeats came from the cache.
-	if len(langs) != 3 {
-		t.Errorf("the plugin was called %d times (%v), want 3", len(langs), langs)
-	}
 }
 
 // With no language set the cache key is the one v1.24.0 used, so existing
@@ -136,5 +132,26 @@ func TestAudioLanguageNotInKeyWithoutPlugin(t *testing.T) {
 	// under. Check the fingerprint the processor computes.
 	if key := p.audioCacheModel(f); key != "gemma4" {
 		t.Errorf("model part of the key = %q, want it unchanged", key)
+	}
+}
+
+// A plugin that refuses the language (400) is reported with the language that
+// was sent, so the user sees which setting to fix.
+func TestPluginRejectingLanguageNamesIt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"unknown language \"xx\""}`, http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	f := filepath.Join(t.TempDir(), "a.wav")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := transcribeViaPlugin(srv.URL, f, "tr,xx")
+	if err == nil || !strings.Contains(err.Error(), `audio_language "tr,xx"`) || !strings.Contains(err.Error(), `unknown language`) {
+		t.Fatalf("error = %v", err)
+	}
+	// Without a language a 400 is reported as before.
+	if _, err := transcribeViaPlugin(srv.URL, f, ""); err == nil || strings.Contains(err.Error(), "audio_language") {
+		t.Fatalf("error = %v", err)
 	}
 }
