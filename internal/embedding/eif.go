@@ -153,7 +153,7 @@ func GetOrLoadEIF(model string) (*EIFComputer, error) {
 		bert:      (*C.eif_bert_t)(C.calloc(1, C.sizeof_eif_bert_t)),
 	}
 
-	rc := C.eif_bert_load(inst.bert, cPath)
+	rc := bertLoad(inst.bert, cPath)
 	if rc != 0 {
 		C.free(unsafe.Pointer(inst.bert))
 		return nil, fmt.Errorf("failed to load EIF model %q (code %d)", resolved, int(rc))
@@ -173,7 +173,7 @@ func (e *EIFComputer) Close() {
 	e.qmu.Lock()
 	e.qclosed.Store(true)
 	if e.query != nil {
-		C.eif_bert_free(e.query)
+		bertFree(e.query)
 		C.free(unsafe.Pointer(e.query))
 		e.query = nil
 	}
@@ -183,11 +183,11 @@ func (e *EIFComputer) Close() {
 	defer e.mu.Unlock()
 	if !e.closed {
 		for _, b := range e.extra {
-			C.eif_bert_free(b)
+			bertFree(b)
 			C.free(unsafe.Pointer(b))
 		}
 		e.extra = nil
-		C.eif_bert_free(e.bert)
+		bertFree(e.bert)
 		C.free(unsafe.Pointer(e.bert))
 		e.closed = true
 	}
@@ -202,7 +202,7 @@ func (e *EIFComputer) growWorkers(n int) []*C.eif_bert_t {
 		// C memory: the struct points into itself, which cgo rejects for
 		// a whole Go-allocated struct.
 		b := (*C.eif_bert_t)(C.calloc(1, C.sizeof_eif_bert_t))
-		if C.eif_bert_load(b, cPath) != 0 {
+		if bertLoad(b, cPath) != 0 {
 			C.free(unsafe.Pointer(b))
 			break // run with what we have
 		}
@@ -217,11 +217,35 @@ func (e *EIFComputer) growWorkers(n int) []*C.eif_bert_t {
 	return workers
 }
 
+// gpuGuard takes gpuSerial while the Vulkan encoder is requested (see
+// threads.go) and returns the function that releases it; use it as
+// defer gpuGuard()(). Every call into bitllm.c that can touch the GPU context
+// goes through it: embedding, ranking, and loading or freeing a model (which
+// attach to and detach from the shared GPU buffers).
+func gpuGuard() func() {
+	if bertGPUEnabled() {
+		gpuSerial.Lock()
+		return gpuSerial.Unlock
+	}
+	return func() {}
+}
+
+func bertLoad(b *C.eif_bert_t, path *C.char) C.int {
+	defer gpuGuard()()
+	return C.eif_bert_load(b, path)
+}
+
+func bertFree(b *C.eif_bert_t) {
+	defer gpuGuard()()
+	C.eif_bert_free(b)
+}
+
 // embedOne embeds one text on a single OpenMP thread.
 func embedOne(b *C.eif_bert_t, txt string, dim int) ([]float32, C.int) {
 	cText := C.CString(txt)
 	defer C.free(unsafe.Pointer(cText))
 	vec := make([]float32, dim)
+	defer gpuGuard()()
 	rc := C.eif_embed_with_threads(b, cText, (*C.float)(unsafe.Pointer(&vec[0])), 1)
 	return vec, rc
 }
@@ -281,7 +305,7 @@ func (e *EIFComputer) loadInstance() (*C.eif_bert_t, error) {
 	cPath := C.CString(e.modelPath)
 	defer C.free(unsafe.Pointer(cPath))
 	b := (*C.eif_bert_t)(C.calloc(1, C.sizeof_eif_bert_t))
-	if rc := C.eif_bert_load(b, cPath); rc != 0 {
+	if rc := bertLoad(b, cPath); rc != 0 {
 		C.free(unsafe.Pointer(b))
 		return nil, fmt.Errorf("failed to load EIF model %q (code %d)", e.modelPath, int(rc))
 	}

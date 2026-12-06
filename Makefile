@@ -153,7 +153,7 @@ build-eif-lib:
 	@if [ -f ext/bitllm.c/CMakeLists.txt ] && command -v cmake >/dev/null 2>&1; then \
 		echo "🔧 Building bitllm.c static library..."; \
 		mkdir -p ext/bitllm.c/build && \
-		cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release && \
+		cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF && \
 		cmake --build ext/bitllm.c/build --target bitllm_static; \
 	elif ! command -v cmake >/dev/null 2>&1; then \
 		echo "⚠️ Warning: cmake not found. Please install cmake to build bitllm.c."; \
@@ -191,7 +191,7 @@ build-eif-lib-arm64:
 			-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
 			-DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
 			-DCMAKE_BUILD_TYPE=Release \
-			-DEIF_ENABLE_VULKAN=OFF \
+			-DBITLLM_ENABLE_VULKAN=OFF \
 			-DCMAKE_C_FLAGS="-fno-tree-vectorize -fmath-errno" && \
 		cmake --build ext/bitllm.c/build-arm64 --target bitllm_static; \
 	else \
@@ -246,7 +246,7 @@ docker-build-eif-arm64: docker-builder-arm64 prepare-assets
 				-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
 				-DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
 				-DCMAKE_BUILD_TYPE=Release \
-				-DEIF_ENABLE_VULKAN=OFF \
+				-DBITLLM_ENABLE_VULKAN=OFF \
 				-DCMAKE_C_FLAGS='-fno-tree-vectorize -fmath-errno $(ARM64_CFLAGS)' && \
 			cmake --build ext/bitllm.c/build-arm64 --target bitllm_static && \
 			mkdir -p ext/bitllm.c/build && \
@@ -349,7 +349,7 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 				exit 1; \
 			fi; \
 			mkdir -p $(BUILD_DIR)/stage ext/bitllm.c/build; \
-			cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DEIF_ENABLE_VULKAN=OFF; \
+			cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF; \
 			cmake --build ext/bitllm.c/build --target bitllm_static; \
 			cargo build --release --manifest-path ext/gleann-core-rs/Cargo.toml; \
 			cp -L ext/gleann-core-rs/target/release/libgleann_core_rs.so $(BUILD_DIR)/stage/; \

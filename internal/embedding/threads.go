@@ -3,6 +3,7 @@
 package embedding
 
 import (
+	"log"
 	"os"
 	"runtime"
 	"strconv"
@@ -27,6 +28,9 @@ var (
 // The load is sampled at most every few seconds, so the team size follows the
 // machine without reading /proc for every chunk.
 func embedThreads() int {
+	if bertGPUEnabled() {
+		return 1 // one instance at a time, see gpuSerial
+	}
 	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("OMP_NUM_THREADS"))); err == nil && v > 0 {
 		return v
 	}
@@ -74,4 +78,40 @@ func readLoad1() float64 {
 		return -1
 	}
 	return v
+}
+
+// gpuSerial serialises every call into bitllm.c that can touch the GPU
+// context (embedding, ranking, loading and freeing a model) while the optional
+// Vulkan encoder (BITLLM_BERT_GPU) is requested. That path keeps one
+// process-wide GPU context in bitllm.c and is not thread-safe, while gleann
+// runs several model instances in parallel threads (batch workers, the query
+// lane, the reranker): used from two threads at once it crashes with SIGSEGV.
+// With the lock only one call is in bitllm.c at any time, and embedThreads
+// reports one worker. This keeps the process alive; it does not make the GPU
+// path faster, and it is experimental. gleann cannot tell whether the linked
+// bitllm.c was built with Vulkan, so the variable always has this effect, also
+// in the release builds (which have no Vulkan code and ignore the variable
+// themselves, but run on one worker here).
+var (
+	gpuSerial   sync.Mutex
+	gpuWarnOnce sync.Once
+)
+
+// bertGPUEnabled reports whether BITLLM_BERT_GPU asks for the Vulkan encoder
+// (the same test bitllm.c makes: set, not empty, not starting with 0). It
+// logs a warning once.
+func bertGPUEnabled() bool {
+	v := os.Getenv("BITLLM_BERT_GPU")
+	if !gpuEnvOn(v) {
+		return false
+	}
+	gpuWarnOnce.Do(func() {
+		log.Printf("⚠  BITLLM_BERT_GPU is set: the Vulkan encoder is experimental and not thread-safe, so gleann runs one embedding and reranking instance at a time (no parallel speed-up). This holds even for a build without Vulkan code, which ignores the variable otherwise; unset it to get the parallel CPU workers back.")
+	})
+	return true
+}
+
+// gpuEnvOn is bitllm.c's test of the BITLLM_BERT_GPU value.
+func gpuEnvOn(v string) bool {
+	return v != "" && v[0] != '0'
 }

@@ -214,7 +214,7 @@ jobs:
             export CMAKE_C_FLAGS="-fno-tree-vectorize -fmath-errno"
           fi
           mkdir -p ext/bitllm.c/build
-          cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DEIF_ENABLE_VULKAN=OFF -DCMAKE_C_FLAGS="-D_DARWIN_C_SOURCE=1 -D_POSIX_C_SOURCE=200809L $CMAKE_C_FLAGS"
+          cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF -DCMAKE_C_FLAGS="-D_DARWIN_C_SOURCE=1 -D_POSIX_C_SOURCE=200809L $CMAKE_C_FLAGS"
           cmake --build ext/bitllm.c/build --target bitllm_static
           mkdir -p build
           go build -tags "eif" -ldflags "-s -w -X main.version=${VERSION}" -o build/gleann-eif ./cmd/gleann

@@ -169,6 +169,25 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_LAUNCHER` | — | Set by the self-extracting launcher of the full build to its own path; `gleann update` replaces that file and `gleann install` installs it. Do not set it by hand |
 | `GLEANN_PLUGIN_TOKEN` | generated per plugin | Set by gleann in the environment of every plugin process it launches: the plugin's bearer token (the `token` configured in plugins.json, else the per-plugin token stored in `<gleann home>/auth/plugins/<name>.token`, created on first launch and shared by all gleann processes). The plugin must require `Authorization: Bearer <token>` on every route except `/health`. Do not set it by hand |
 
+### Vulkan encoder (`BITLLM_BERT_GPU`) - experimental, unsupported
+
+`BITLLM_BERT_GPU=1` asks the embedded `eif` runtime to run the BERT encoder on
+a Vulkan GPU. It only has an effect in an `eif` build whose bitllm.c was built
+with Vulkan (`-DBITLLM_ENABLE_VULKAN=ON`; bitllm.c defaults to ON on Linux,
+Windows, macOS and Android). The release assets and the Makefile and Taskfile
+builds pass `-DBITLLM_ENABLE_VULKAN=OFF`, so the variable does nothing there.
+
+The GPU path keeps one process-wide GPU context and is not thread-safe, while
+gleann runs several model instances in parallel threads, so it crashed with
+SIGSEGV. When the variable is set, gleann now logs a warning and lets only one
+call into bitllm.c run at a time (embedding, reranking, and loading or freeing
+a model share one lock) with a single embedding worker. That keeps the process
+alive but gives no speed-up, and it is not tested on real GPUs. gleann cannot
+tell whether the linked bitllm.c has Vulkan code, so the one-at-a-time mode
+applies to every `eif` build while the variable is set, also to those that
+ignore it otherwise: unset it to get the parallel CPU workers back. Treat the
+GPU encoder as unsupported.
+
 ## Benchmarks
 
 Read by `gleann benchmark` and the benchmark runner; they only add retrieval strategies or output.

@@ -111,12 +111,12 @@ func loadRankEngine(path string) (*C.eif_bert_t, error) {
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
 	b := (*C.eif_bert_t)(C.calloc(1, C.sizeof_eif_bert_t))
-	if rc := C.eif_bert_load(b, cPath); rc != 0 {
+	if rc := bertLoad(b, cPath); rc != 0 {
 		C.free(unsafe.Pointer(b))
 		return nil, fmt.Errorf("failed to load reranker %q (code %d; F16 and K-quant files are not supported, use Q8_0)", path, int(rc))
 	}
 	if C.eif_bert_is_ranker(b) == 0 {
-		C.eif_bert_free(b)
+		bertFree(b)
 		C.free(unsafe.Pointer(b))
 		return nil, fmt.Errorf("%q has no cross-encoder head: it is an embedding model, not a reranker", path)
 	}
@@ -193,7 +193,7 @@ func (r *EIFRanker) Rank(ctx context.Context, query string, docs []string) ([]fl
 				}
 				cDoc := C.CString(docs[i])
 				var s C.float
-				rc := C.eif_rank_one_thread(b, cQuery, cDoc, &s)
+				rc := rankOne(b, cQuery, cDoc, &s)
 				C.free(unsafe.Pointer(cDoc))
 				if rc != 0 {
 					errOnce.Do(func() {
@@ -211,4 +211,10 @@ func (r *EIFRanker) Rank(ctx context.Context, query string, docs []string) ([]fl
 		return nil, firstErr
 	}
 	return scores, nil
+}
+
+// rankOne scores one pair on one instance, under the Vulkan guard (see gpuGuard).
+func rankOne(b *C.eif_bert_t, q, d *C.char, score *C.float) C.int {
+	defer gpuGuard()()
+	return C.eif_rank_one_thread(b, q, d, score)
 }

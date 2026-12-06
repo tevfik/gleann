@@ -24,3 +24,25 @@ func TestThreadsFor(t *testing.T) {
 		}
 	}
 }
+
+func TestGPUEnvOn(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "1": true, "yes": true, "00": false} {
+		if got := gpuEnvOn(v); got != want {
+			t.Errorf("gpuEnvOn(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// With the Vulkan encoder requested, the batch path uses one worker so the
+// non-thread-safe GPU context is never entered from two threads.
+func TestEmbedThreads_GPUEnvSerialises(t *testing.T) {
+	t.Setenv("OMP_NUM_THREADS", "8")
+	t.Setenv("BITLLM_BERT_GPU", "1")
+	if n := embedThreads(); n != 1 {
+		t.Fatalf("embedThreads with BITLLM_BERT_GPU=1 = %d, want 1", n)
+	}
+	t.Setenv("BITLLM_BERT_GPU", "")
+	if n := embedThreads(); n != 8 {
+		t.Fatalf("embedThreads without it = %d, want 8", n)
+	}
+}

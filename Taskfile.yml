@@ -109,7 +109,7 @@ tasks:
         if [ -f ext/bitllm.c/CMakeLists.txt ]; then
           echo "🔧 Building bitllm.c static library..."
           mkdir -p ext/bitllm.c/build
-          cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DEIF_ENABLE_VULKAN=OFF -DCMAKE_C_FLAGS="-D_DARWIN_C_SOURCE=1 -D_POSIX_C_SOURCE=200809L $CMAKE_C_FLAGS"
+          cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF -DCMAKE_C_FLAGS="-D_DARWIN_C_SOURCE=1 -D_POSIX_C_SOURCE=200809L $CMAKE_C_FLAGS"
           cmake --build ext/bitllm.c/build --target bitllm_static
         fi
 
