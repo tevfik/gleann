@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -431,6 +432,14 @@ func (c *Computer) ModelName() string {
 	return c.model
 }
 
+// EngineName is the provider that computes the vectors ("eif", "llamacpp", ...); the index meta records it.
+func (c *Computer) EngineName() string {
+	if c == nil { // a nil *Computer held in an interface (a server without an embedder) must not panic a search
+		return ""
+	}
+	return string(c.provider)
+}
+
 // SetPromptTemplate updates the prompt template (e.g., switch between build/query templates).
 func (c *Computer) SetPromptTemplate(template string) {
 	c.mu.Lock()
@@ -492,14 +501,26 @@ func (c *Computer) cutText(t string, shrink int) string {
 // entries stay valid; any other policy yields different vectors for long texts
 // and gets its own keys.
 func (c *Computer) cacheSalt() string {
+	salt := ""
 	capChars, none := c.cutPolicy()
 	switch {
 	case none:
-		return "cut=none"
+		salt = "cut=none"
 	case capChars > 0:
-		return fmt.Sprintf("cut=%d", capChars)
+		salt = fmt.Sprintf("cut=%d", capChars)
 	}
-	return ""
+	// eif before bitllm.c 6b7e9f0 left the EmbeddingGemma-300m Dense head out of its vectors; cached ones from
+	// those releases are in the wrong space, so the fixed engine gets its own keys.
+	if c.provider == ProviderEIF && isEmbeddingGemma300(c.model) {
+		salt += ";gemma-dense=1"
+	}
+	return salt
+}
+
+// isEmbeddingGemma300 reports whether model names EmbeddingGemma-300m (not the 2 family).
+func isEmbeddingGemma300(model string) bool {
+	m := strings.ToLower(filepath.Base(model))
+	return strings.Contains(m, "embeddinggemma") && !strings.Contains(m, "embeddinggemma-2")
 }
 
 // capText cuts t to at most n bytes without splitting a UTF-8 sequence.

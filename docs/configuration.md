@@ -462,6 +462,10 @@ HNSW parameters can be tuned in the config file under `hnsw_config`:
 | `mxbai-embed-large` | 1024 | Excellent | Moderate |
 | `embeddinggemma-2` (catalogue, `eif` only) | 768 | Excellent | Slow on CPU |
 
+#### EmbeddingGemma 300m and engine consistency
+
+`embeddinggemma-300m` runs on every provider (`eif`, `llamacpp`, `ollama`, `openai`), and since this release its `eif` vectors match llama.cpp's (cosine above 0.999 per text), including the Dense layers the GGUF carries after pooling. An index built by one engine can therefore be queried by another. The index meta records the building engine (`embedding_engine`); a search whose engine is of another family (`eif` against llama.cpp/Ollama/OpenAI-compatible) logs a warning, because that is exactly the situation in which two engines of one model can differ. Indexes built with `eif` by gleann v1.24.0 or earlier hold vectors without the Dense layers and must be rebuilt (`gleann index rebuild <name> --docs <dir>`).
+
 #### EmbeddingGemma 2 (opt-in, `eif` provider only)
 
 `gleann models download embeddinggemma-2` fetches the Q8_0 GGUF (310 MB, 768 dimensions, multilingual, code, 8k context). Use it with `"embedding_provider": "eif"` and `"embedding_model": "embeddinggemma-2"` in a build with `-tags eif` (the `gleann-full` and `gleann-eif` builds). The `llamacpp` provider refuses it with a clear error, because the bundled llama-server cannot load the gemma-embedding2 architecture, and the built-in engine reads only F32 and Q8_0 weights (not F16, BF16 or the K-quants). It is never a default.

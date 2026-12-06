@@ -414,3 +414,31 @@ func TestRetryCutOfOneByteCapIsNotWholeText(t *testing.T) {
 		t.Fatalf("retry cut gave %d bytes, want 1", len(got))
 	}
 }
+
+// The computer names its provider as the engine, the cache wrapper passes it on, and eif keys for the
+// EmbeddingGemma-300m Dense-head fix differ from the old ones (other models and providers keep theirs).
+func TestEngineNameAndGemmaSalt(t *testing.T) {
+	var nilC *Computer
+	if got := gleann.EmbedderEngine(nilC); got != "" {
+		t.Fatalf("nil computer EngineName = %q", got)
+	}
+	c := &Computer{provider: ProviderEIF, model: "embeddinggemma-300M-Q8_0.gguf"}
+	if c.EngineName() != "eif" {
+		t.Fatalf("EngineName = %q", c.EngineName())
+	}
+	if got := gleann.EmbedderEngine(NewCachedComputer(c, CacheOptions{MemoryOnly: true})); got != "eif" {
+		t.Fatalf("cached EngineName = %q", got)
+	}
+	if !strings.Contains(c.cacheSalt(), "gemma-dense") {
+		t.Errorf("eif gemma-300m salt = %q", c.cacheSalt())
+	}
+	for _, o := range []*Computer{
+		{provider: ProviderEIF, model: "embeddinggemma-2-Q8_0.gguf"},
+		{provider: ProviderEIF, model: "multilingual-e5-small"},
+		{provider: ProviderOpenAI, model: "embeddinggemma-300m"},
+	} {
+		if strings.Contains(o.cacheSalt(), "gemma-dense") {
+			t.Errorf("%s/%s must keep its cache keys, salt %q", o.provider, o.model, o.cacheSalt())
+		}
+	}
+}

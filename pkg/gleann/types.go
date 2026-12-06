@@ -109,6 +109,11 @@ type IndexMeta struct {
 	PassagePrefix string `json:"passage_prefix,omitempty"`
 	QueryPrefix   string `json:"query_prefix,omitempty"`
 
+	// EmbeddingEngine is the embedding provider that computed the vectors ("eif", "llamacpp", "openai", "ollama",
+	// ...). Two engines running the same model do not always produce the same vector space, so a search whose
+	// engine is of another family warns (EngineFamily). Empty for indexes built before it was recorded: no warning.
+	EmbeddingEngine string `json:"embedding_engine,omitempty"`
+
 	// Staged / Two-phase indexing status
 	LexicalOnly    bool `json:"lexical_only,omitempty"`
 	VectorReady    bool `json:"vector_ready,omitempty"`

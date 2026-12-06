@@ -251,6 +251,11 @@ func (c *CachedComputer) ModelName() string {
 	return c.inner.ModelName()
 }
 
+// EngineName returns the engine of the inner computer ("" when it does not name one).
+func (c *CachedComputer) EngineName() string {
+	return gleann.EmbedderEngine(c.inner)
+}
+
 // Stats returns cache hit statistics.
 func (c *CachedComputer) Stats() (hits, total int) {
 	c.mu.RLock()

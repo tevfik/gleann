@@ -104,6 +104,8 @@ func (c *NativeComputer) Dimensions() int {
 	return 384 // all-MiniLM-L6-v2 size
 }
 
+func (c *NativeComputer) EngineName() string { return string(ProviderNative) }
+
 func (c *NativeComputer) ModelName() string {
 	return c.model
 }

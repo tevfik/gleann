@@ -216,6 +216,15 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 		}
 	}
 
+	// The same model on another engine family can be another vector space (an index built by llama.cpp and queried
+	// by eif once ranked near zero without any error), so say it.
+	if s.embedder != nil && !s.meta.LexicalOnly && engineMismatch(s.meta.EmbeddingEngine, EmbedderEngine(s.embedder)) {
+		log.Printf("⚠  WARNING: Index %q was built with the %q embedding engine but is queried with %q. "+
+			"Vectors of the same model from different engines can differ, and some models land in unrelated vector spaces, "+
+			"so vector results may be wrong. Query with the engine that built the index, or rebuild: gleann index rebuild %s --docs <dir>",
+			name, s.meta.EmbeddingEngine, EmbedderEngine(s.embedder), name)
+	}
+
 	// Strictly validate embedding dimensions to prevent backend crashes or corruption.
 	if !s.meta.LexicalOnly && s.embedder != nil && s.meta.Dimensions > 0 && s.embedder.Dimensions() > 0 && s.embedder.Dimensions() != s.meta.Dimensions {
 		return fmt.Errorf("embedding dimension mismatch: index %q expects %d dims (%s), but embedder provides %d dims (%s). Rebuild index: gleann index rebuild %s --docs <dir>",
