@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/tui"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -273,6 +274,13 @@ func rerankerUnusable(cfg *tui.OnboardResult) string {
 	}
 	if provider == gleann.RerankerOllama {
 		return "Reranker is enabled with provider ollama, which has no rerank API: every search falls back to unreranked results — set rerank_provider to \"eif\" or \"llamacpp\" (with rerank_url), or disable rerank"
+	}
+	if provider == gleann.RerankerEIF {
+		// The built-in engine loads a file: a name that matches none fails
+		// every search (the results then stay in first-stage order).
+		if _, err := embedding.ResolveRerankModelPath(cfg.RerankModel); err != nil {
+			return fmt.Sprintf("Reranker model cannot be loaded, so every search keeps the first-stage order: %v", err)
+		}
 	}
 	return ""
 }

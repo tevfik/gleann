@@ -51,7 +51,7 @@ func TestEIFRanker_RelevantFirst(t *testing.T) {
 }
 
 func TestEIFRanker_RejectsEmbeddingModelAndMissing(t *testing.T) {
-	if _, err := resolveRerankModelPath(filepath.Join(t.TempDir(), "nope")); err == nil {
+	if _, err := ResolveRerankModelPath(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Error("missing reranker must not resolve (no fallback to an embedding model)")
 	}
 	emb := os.Getenv("GLEANN_TEST_EMBED_MODEL")
@@ -67,7 +67,7 @@ func TestResolveRerankModelPath_CatalogID(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	// Not downloaded: the error names the download command.
-	_, err := resolveRerankModelPath("ms-marco-minilm-l6")
+	_, err := ResolveRerankModelPath("ms-marco-minilm-l6")
 	if err == nil || !strings.Contains(err.Error(), "gleann models download ms-marco-minilm-l6") {
 		t.Fatalf("want a download hint, got %v", err)
 	}
@@ -82,7 +82,7 @@ func TestResolveRerankModelPath_CatalogID(t *testing.T) {
 	if err := os.WriteFile(e.Path(), make([]byte, e.Pooler.Bytes), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveRerankModelPath("ms-marco-minilm-l6")
+	got, err := ResolveRerankModelPath("ms-marco-minilm-l6")
 	if err != nil || got != e.Path() {
 		t.Fatalf("got %q, %v; want %q", got, err, e.Path())
 	}

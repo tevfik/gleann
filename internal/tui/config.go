@@ -116,6 +116,12 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	if incoming.EmbeddingMaxChars != nil { // 0 is a value: no character cut
 		merged.EmbeddingMaxChars = incoming.EmbeddingMaxChars
 	}
+	if incoming.RerankURL != "" {
+		merged.RerankURL = incoming.RerankURL
+	}
+	if incoming.RerankMaxChars != 0 {
+		merged.RerankMaxChars = incoming.RerankMaxChars
+	}
 	if incoming.LLMProvider != "" {
 		merged.LLMProvider = incoming.LLMProvider
 	}
@@ -422,6 +428,58 @@ func LoadSavedConfig() *OnboardResult {
 		return nil
 	}
 	return r
+}
+
+// UnmarshalJSON reads config.json. Besides the flat keys it accepts the
+// reranker values under their gleann.Config names,
+// search_config.reranker_config.{max_doc_chars,base_url}; a flat key wins.
+func (r *OnboardResult) UnmarshalJSON(data []byte) error {
+	type plain OnboardResult
+	if err := json.Unmarshal(data, (*plain)(r)); err != nil {
+		return err
+	}
+	var nested struct {
+		SearchConfig struct {
+			RerankerConfig struct {
+				MaxDocChars int    `json:"max_doc_chars"`
+				BaseURL     string `json:"base_url"`
+			} `json:"reranker_config"`
+		} `json:"search_config"`
+	}
+	if json.Unmarshal(data, &nested) != nil {
+		return nil // a search_config of another shape is not ours to judge
+	}
+	rc := nested.SearchConfig.RerankerConfig
+	if r.RerankMaxChars == 0 {
+		r.RerankMaxChars = rc.MaxDocChars
+	}
+	if r.RerankURL == "" {
+		r.RerankURL = rc.BaseURL
+	}
+	return nil
+}
+
+// ApplyRerankerTo copies the saved reranker settings into cfg: the model, the
+// engine, the URL and the character cut. A value already in cfg wins for the
+// URL and the cut (a flag or request sets them before this runs).
+func (r *OnboardResult) ApplyRerankerTo(cfg *gleann.Config) {
+	if r == nil {
+		return
+	}
+	cfg.SearchConfig.UseReranker = r.RerankEnabled
+	rc := &cfg.SearchConfig.RerankerConfig
+	if r.RerankModel != "" {
+		rc.Model = r.RerankModel
+	}
+	if r.RerankProvider != "" {
+		rc.Provider = gleann.RerankerProvider(r.RerankProvider)
+	}
+	if r.RerankURL != "" && rc.BaseURL == "" {
+		rc.BaseURL = strings.TrimRight(r.RerankURL, "/")
+	}
+	if r.RerankMaxChars != 0 && rc.MaxDocChars == 0 {
+		rc.MaxDocChars = r.RerankMaxChars
+	}
 }
 
 // ApplyEmbeddingTo copies the saved embedding settings (separate server and

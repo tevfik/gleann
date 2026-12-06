@@ -806,6 +806,7 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")
 	fmt.Fprintln(os.Stderr, "  --rerank-model M     Reranker model (default: saved reranker settings)")
 	fmt.Fprintln(os.Stderr, "  --rerank-url URL     Rerank through a /v1/rerank server")
+	fmt.Fprintln(os.Stderr, "  --rerank-chars N     Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)")
 	fmt.Fprintln(os.Stderr, "  --rerank-pool N      Candidates sent to the reranker")
 	fmt.Fprintln(os.Stderr, "  --rerank-provider P  Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage")
 	fmt.Fprintln(os.Stderr, "  --no-expand          Do not expand the query, even when the saved settings enable it")

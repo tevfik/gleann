@@ -489,19 +489,12 @@ func applySavedLlamaCPP(config *gleann.Config, saved gleann.LlamaCPPConfig) {
 }
 
 // applySavedReranker copies the saved reranker settings into config. A
-// --rerank-model or --rerank-provider flag still wins (rerankerConfigFromFlags).
+// --rerank-model, --rerank-provider, --rerank-url or --rerank-chars flag still wins (rerankerConfigFromFlags).
 func applySavedReranker(config *gleann.Config, saved *tui.OnboardResult) {
 	if saved == nil {
 		return
 	}
-	config.SearchConfig.UseReranker = saved.RerankEnabled
-	rc := &config.SearchConfig.RerankerConfig
-	if saved.RerankModel != "" {
-		rc.Model = saved.RerankModel
-	}
-	if saved.RerankProvider != "" {
-		rc.Provider = gleann.RerankerProvider(saved.RerankProvider)
-	}
+	saved.ApplyRerankerTo(config)
 	config.SearchConfig.Expand = saved.QueryExpand
 	config.SearchConfig.ExpandModel = saved.ExpandModel
 }

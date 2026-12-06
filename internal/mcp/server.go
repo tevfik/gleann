@@ -1001,8 +1001,10 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	if opf, ok := args["one_per_file"].(bool); ok && opf {
 		searchOpts = append(searchOpts, gleann.WithOnePerFile(true))
 	}
+	var rerankWarn []string // set by the search itself: the reranker failed or skipped candidates
 	if rerank, ok := args["rerank"].(bool); ok && rerank {
-		searchOpts = append(searchOpts, gleann.WithReranker(true))
+		searchOpts = append(searchOpts, gleann.WithReranker(true),
+			gleann.WithRerankWarnings(func(m string) { rerankWarn = append(rerankWarn, "rerank: "+m) }))
 	}
 	if expand, ok := args["expand"].(bool); ok && expand {
 		searchOpts = append(searchOpts, gleann.WithQueryExpander(s.queryExpander()))
@@ -1148,6 +1150,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 
 	// An agent reading this cannot see the server's log: tell it here when the
 	// index is known to be damaged, so it does not trust the results blindly.
+	warnings = append(warnings, rerankWarn...)
 	if len(warnings) > 0 {
 		output = "⚠ " + strings.Join(dedupStrings(warnings), "\n⚠ ") + "\n\n" + output
 	}

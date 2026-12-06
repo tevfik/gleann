@@ -15,6 +15,7 @@ func openAPISchemasSearch() map[string]any {
 				"recompute_embeddings": map[string]any{"type": "boolean", "default": false},
 				"rerank":               map[string]any{"type": "boolean", "default": false, "description": "Enable reranking of results"},
 				"rerank_model":         map[string]any{"type": "string", "description": "Reranker model name (default: bge-reranker-v2-m3)"},
+				"reranker_config":      map[string]any{"type": "object", "description": "Reranker settings for this request only: base_url (a /v1/rerank server such as llama-server --reranking; selects the llamacpp engine unless a server engine is configured) and max_doc_chars (cut each candidate to this many characters; 0 = default, -1 = no cut)", "properties": map[string]any{"base_url": map[string]any{"type": "string"}, "max_doc_chars": map[string]any{"type": "integer"}}},
 				"expand":               map[string]any{"type": "boolean", "default": false, "description": "HyDE query expansion: an LLM sketches code for the question and the search uses it too (+1-3 s, better for natural-language questions)"},
 				"graph_context":        map[string]any{"type": "boolean", "default": false, "description": "Include code graph context (callers/callees) in results"},
 				"metadata_filters": map[string]any{
@@ -105,6 +106,7 @@ func openAPISchemasSearch() map[string]any {
 				"min_score":        map[string]any{"type": "number", "format": "float"},
 				"rerank":           map[string]any{"type": "boolean", "default": false},
 				"rerank_model":     map[string]any{"type": "string"},
+				"reranker_config":  map[string]any{"type": "object", "description": "Reranker settings for this request only: base_url (a /v1/rerank server such as llama-server --reranking; selects the llamacpp engine unless a server engine is configured) and max_doc_chars (cut each candidate to this many characters; 0 = default, -1 = no cut)", "properties": map[string]any{"base_url": map[string]any{"type": "string"}, "max_doc_chars": map[string]any{"type": "integer"}}},
 				"metadata_filters": map[string]any{"type": "array", "items": metadataFilterSchema()},
 				"filter_logic":     map[string]any{"type": "string", "enum": []string{"and", "or"}, "default": "and"},
 				"one_per_file":     map[string]any{"type": "boolean", "default": false, "description": "Return at most one result per source file (widens retrieval first to keep the survivors relevant)"},

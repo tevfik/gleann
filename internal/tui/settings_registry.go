@@ -233,6 +233,7 @@ const (
 	EmbeddingBatchSizeMax   = 4096
 	EmbeddingConcurrencyMax = 256
 	EmbeddingMaxCharsMax    = 1000000
+	RerankMaxCharsMax       = 1000000
 )
 
 const (
@@ -342,6 +343,19 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Bind:        func(c *OnboardResult) any { return &c.RerankModel },
 			OptionsFrom: rerankModelOptions,
 			Placeholder: func(c *OnboardResult) string { return resolvedReranker(c).Model }},
+		{Key: "rerank_url", Label: "Reranker server URL", Type: settings.Text, Group: groupReranker,
+			Help: "A llama-server started with --reranking, e.g. http://127.0.0.1:8791. Setting it selects the llamacpp engine " +
+				"when the engine is auto. Empty = http://localhost:8787 for the llamacpp engine.",
+			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
+			Bind:      func(c *OnboardResult) any { return &c.RerankURL },
+			Check:     checkHTTPURL},
+		{Key: "rerank_max_chars", Label: "Reranker character cut", Type: settings.Number, Group: groupReranker,
+			Help: "Each candidate is cut to this many characters before the reranker reads it. 0 = the default for the engine " +
+				"(the built-in engine: see docs/configuration.md; a server: no cut, but never more than the server's context). " +
+				"-1 = never cut. Longer is more accurate and slower.",
+			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
+			Min:       settings.F(-1), Max: settings.F(RerankMaxCharsMax), Step: settings.F(100),
+			Bind: func(c *OnboardResult) any { return &c.RerankMaxChars }},
 		{Key: "expand", Label: "Expand questions (HyDE)", Type: settings.Bool, Group: groupReranker,
 			Help: "Before searching, the language model sketches the code that would answer a natural-language question, " +
 				"and the search uses it too. On gleann's code benchmark question MRR rose by 0.14 with a 9B model; costs one LLM call " +
@@ -695,6 +709,8 @@ func resolvedReranker(c *OnboardResult) gleann.RerankerConfig {
 	cfg.OllamaHost = c.OllamaHost
 	cfg.OllamaAPIKey = c.OllamaAPIKey
 	cfg.SearchConfig.RerankerConfig.Provider = gleann.RerankerProvider(c.RerankProvider)
+	cfg.SearchConfig.RerankerConfig.BaseURL = strings.TrimRight(c.RerankURL, "/")
+	cfg.SearchConfig.RerankerConfig.MaxDocChars = c.RerankMaxChars
 	return gleann.ResolveRerankerConfig(cfg, c.RerankModel)
 }
 

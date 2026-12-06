@@ -92,6 +92,12 @@ type OnboardResult struct {
 	// RerankProvider: "" or "auto" (bitllm.c in process when available, else
 	// the embedding provider), "eif", "ollama", "llamacpp", "jina", "cohere", "voyage".
 	RerankProvider string `json:"rerank_provider,omitempty"`
+	// RerankURL is a /v1/rerank server (llama-server --reranking); with the
+	// auto engine it selects the llamacpp one. Empty = http://localhost:8787
+	// for llamacpp. RerankMaxChars cuts each candidate to that many
+	// characters: 0 = the engine's default, -1 = no cut.
+	RerankURL      string `json:"rerank_url,omitempty"`
+	RerankMaxChars int    `json:"rerank_max_chars,omitempty"`
 	// QueryExpand turns on HyDE query expansion for searches (--expand);
 	// ExpandModel is its LLM ("" = the chat model).
 	QueryExpand bool   `json:"expand,omitempty"`

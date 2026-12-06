@@ -56,6 +56,7 @@ Reranking:
   --no-rerank             Do not rerank, even when the saved settings enable it
   --rerank-model <m>      Reranker model (default: saved reranker settings)
   --rerank-url <url>      Rerank through a /v1/rerank server (e.g. llama-server --reranking)
+  --rerank-chars <N>      Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)
   --rerank-provider <p>   Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage
   --rerank-pool <N>       Candidates sent to the reranker (default: 20 for the built-in
                           reranker, max(4*top-k, 50) for a server)
@@ -398,21 +399,35 @@ func wantRerank(config gleann.Config, args []string) bool {
 	return hasFlag(args, "--rerank") || config.SearchConfig.UseReranker
 }
 
-// rerankerConfigFromFlags builds the reranker config for --rerank. With
-// --rerank-url the reranker is any server speaking /v1/rerank (llama-server
-// --reranking, Jina-compatible); otherwise the saved reranker settings apply
-// (gleann.ResolveRerankerConfig), with --rerank-model and --rerank-provider
-// overriding them.
+// rerankerConfigFromFlags builds the reranker config for --rerank: the saved
+// reranker settings (gleann.ResolveRerankerConfig) with the flags on top.
+// --rerank-model and --rerank-provider override the model and the engine.
+// --rerank-url names a /v1/rerank server (llama-server --reranking,
+// Jina-compatible): unless --rerank-provider says otherwise it is the llamacpp
+// engine (the saved engine stays when it is already a server one).
+// --rerank-chars cuts each candidate to that many characters (-1 = no cut).
 func rerankerConfigFromFlags(config gleann.Config, args []string) gleann.RerankerConfig {
 	model := getFlag(args, "--rerank-model")
-	if url := getFlag(args, "--rerank-url"); url != "" {
-		if model == "" {
-			model = gleann.DefaultServerRerankModel
-		}
-		return gleann.RerankerConfig{Provider: gleann.RerankerJina, Model: model, BaseURL: url}
-	}
+	rc := &config.SearchConfig.RerankerConfig
 	if p := getFlag(args, "--rerank-provider"); p != "" {
-		config.SearchConfig.RerankerConfig.Provider = gleann.RerankerProvider(p)
+		rc.Provider = gleann.RerankerProvider(p)
+	}
+	if url := getFlag(args, "--rerank-url"); url != "" {
+		rc.BaseURL = strings.TrimRight(url, "/")
+		if getFlag(args, "--rerank-provider") == "" {
+			switch rc.Provider {
+			case gleann.RerankerLlamacpp, gleann.RerankerJina:
+			default:
+				rc.Provider = gleann.RerankerLlamacpp
+			}
+		}
+	}
+	if v := getFlag(args, "--rerank-chars"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= -1 {
+			rc.MaxDocChars = n
+		} else {
+			fmt.Fprintf(os.Stderr, "warning: --rerank-chars %q is not a whole number >= -1; ignored\n", v)
+		}
 	}
 	return gleann.ResolveRerankerConfig(config, model)
 }

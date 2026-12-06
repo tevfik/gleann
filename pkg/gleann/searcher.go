@@ -1025,6 +1025,16 @@ func WithRerankSkipIdentifiers(skip bool) SearchOption {
 	}
 }
 
+// WithRerankWarnings calls fn with a message when the reranker of this search
+// failed or could not score every candidate, so the caller can tell its user
+// (the REST server adds them to the response's warnings). fn may run more
+// than once per search (one call per index of a multi-index search).
+func WithRerankWarnings(fn func(string)) SearchOption {
+	return func(c *SearchConfig) {
+		c.OnRerankWarning = fn
+	}
+}
+
 // WithRerankPool sets how many stage-1 candidates the reranker scores. The
 // default is the reranker's preferred pool (20 for the built-in engine), else
 // everything the first stage retrieved (max(4*top-k, 50)).

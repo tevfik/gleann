@@ -955,18 +955,20 @@ type searchRequest struct {
 	TopK  int    `json:"top_k,omitempty"`
 	// HybridAlpha is a pointer so that 0 (lexical only) differs from absent
 	// (the configured weight).
-	HybridAlpha         *float32                `json:"hybrid_alpha,omitempty"`
-	MinScore            float32                 `json:"min_score,omitempty"`
-	EfSearch            int                     `json:"ef_search,omitempty"`
-	RecomputeEmbeddings bool                    `json:"recompute_embeddings,omitempty"`
-	Rerank              bool                    `json:"rerank,omitempty"`
-	RerankModel         string                  `json:"rerank_model,omitempty"`
-	RerankPool          int                     `json:"rerank_pool,omitempty"` // candidates sent to the reranker (default 20 built-in, max(4*top_k, 50) for a server)
-	MetadataFilters     []gleann.MetadataFilter `json:"metadata_filters,omitempty"`
-	FilterLogic         string                  `json:"filter_logic,omitempty"`
-	GraphContext        bool                    `json:"graph_context,omitempty"`
-	IncludeTests        bool                    `json:"include_tests,omitempty"`
-	Kind                string                  `json:"kind,omitempty"`
+	HybridAlpha         *float32 `json:"hybrid_alpha,omitempty"`
+	MinScore            float32  `json:"min_score,omitempty"`
+	EfSearch            int      `json:"ef_search,omitempty"`
+	RecomputeEmbeddings bool     `json:"recompute_embeddings,omitempty"`
+	Rerank              bool     `json:"rerank,omitempty"`
+	RerankModel         string   `json:"rerank_model,omitempty"`
+	RerankPool          int      `json:"rerank_pool,omitempty"` // candidates sent to the reranker (default 20 built-in, max(4*top_k, 50) for a server)
+	// RerankerConfig overrides the saved reranker settings (base_url, max_doc_chars) for this request.
+	RerankerConfig  *rerankerRequest        `json:"reranker_config,omitempty"`
+	MetadataFilters []gleann.MetadataFilter `json:"metadata_filters,omitempty"`
+	FilterLogic     string                  `json:"filter_logic,omitempty"`
+	GraphContext    bool                    `json:"graph_context,omitempty"`
+	IncludeTests    bool                    `json:"include_tests,omitempty"`
+	Kind            string                  `json:"kind,omitempty"`
 	// OnePerFile keeps at most one result per source file, widening retrieval
 	// first so the surviving hits stay relevant (parity with the CLI's
 	// --one-per-file).
@@ -1074,9 +1076,14 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set up per-request reranker if requested.
+	notes := &rerankNotes{}
 	if cfg := s.cfg(); req.Rerank || cfg.SearchConfig.UseReranker {
+		if err := req.RerankerConfig.apply(&cfg); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		rerankerCfg := gleann.ResolveRerankerConfig(cfg, req.RerankModel)
-		opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(rerankerCfg)))
+		opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(rerankerCfg)), gleann.WithRerankWarnings(notes.add))
 		if req.RerankPool > 0 {
 			opts = append(opts, gleann.WithRerankPool(req.RerankPool))
 		}
@@ -1121,6 +1128,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if lw := status.LexicalWarning(); lw != "" {
 		warnings = append(warnings, lw)
 	}
+	warnings = append(warnings, notes.all()...)
 	writeJSON(w, http.StatusOK, searchResponse{
 		Results:  results,
 		Count:    len(results),
@@ -2516,6 +2524,12 @@ func serverConfigMap(cfg gleann.Config) (map[string]any, error) {
 	}
 	if v := cfg.SearchConfig.RerankerConfig.Provider; v != "" {
 		m["rerank_provider"] = string(v)
+	}
+	if v := cfg.SearchConfig.RerankerConfig.BaseURL; v != "" {
+		m["rerank_url"] = v
+	}
+	if v := cfg.SearchConfig.RerankerConfig.MaxDocChars; v != 0 {
+		m["rerank_max_chars"] = v
 	}
 	return m, nil
 }

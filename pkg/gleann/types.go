@@ -597,6 +597,10 @@ type SearchConfig struct {
 	// CustomReranker provides a per-request reranker instance without mutating shared searchers.
 	CustomReranker Reranker `json:"-"`
 
+	// OnRerankWarning receives a message when the reranker of this search
+	// failed or could not score every candidate (see WithRerankWarnings).
+	OnRerankWarning func(string) `json:"-"`
+
 	// HybridAlpha is the weight for vector vs BM25 (0.0 = BM25 only, 1.0 = vector only).
 	HybridAlpha float32 `json:"hybrid_alpha"`
 

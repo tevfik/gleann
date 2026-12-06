@@ -223,6 +223,12 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"RerankModel": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "RerankModel→SearchConfig.RerankerConfig.Model", c.SearchConfig.RerankerConfig.Model, s.RerankModel)
 		},
+		"RerankURL": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "RerankURL→SearchConfig.RerankerConfig.BaseURL", c.SearchConfig.RerankerConfig.BaseURL, strings.TrimRight(s.RerankURL, "/"))
+		},
+		"RerankMaxChars": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "RerankMaxChars→SearchConfig.RerankerConfig.MaxDocChars", c.SearchConfig.RerankerConfig.MaxDocChars, s.RerankMaxChars)
+		},
 		"RerankProvider": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "RerankProvider→SearchConfig.RerankerConfig.Provider", string(c.SearchConfig.RerankerConfig.Provider), s.RerankProvider)
 		},

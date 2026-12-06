@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,9 +277,14 @@ func embeddingKeyToClear(key, val string) string {
 		if val == "" {
 			return strings.ReplaceAll(key, "-", "_")
 		}
-	case "embedding_batch_size", "embedding-batch-size", "embedding_concurrency", "embedding-concurrency":
+	case "embedding_batch_size", "embedding-batch-size", "embedding_concurrency", "embedding-concurrency",
+		"rerank_max_chars", "rerank-max-chars":
 		if n, err := strconv.Atoi(val); err == nil && n == 0 {
 			return strings.ReplaceAll(key, "-", "_")
+		}
+	case "rerank_url", "rerank-url":
+		if val == "" {
+			return "rerank_url"
 		}
 	}
 	return ""
@@ -342,6 +348,21 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 			return "", fmt.Errorf("embedding_max_chars must be a whole number from -1 to %d (-1 = provider default, 0 = no cut), got %q", tui.EmbeddingMaxCharsMax, val)
 		}
 		cfg.EmbeddingMaxChars = &n
+	case "rerank_url", "rerank-url":
+		v := strings.TrimRight(strings.TrimSpace(val), "/")
+		if v != "" {
+			if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return "", fmt.Errorf("rerank_url must be an http(s) URL such as http://127.0.0.1:8791, got %q", val)
+			}
+		}
+		cfg.RerankURL = v
+		display = v
+	case "rerank_max_chars", "rerank-max-chars":
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil || n < -1 || n > tui.RerankMaxCharsMax {
+			return "", fmt.Errorf("rerank_max_chars must be a whole number from -1 to %d (0 = the engine's default, -1 = no cut), got %q", tui.RerankMaxCharsMax, val)
+		}
+		cfg.RerankMaxChars = n
 	case "anthropic_api_key", "anthropic_key":
 		cfg.AnthropicKey = val
 		display = gleann.MaskSecret(val)

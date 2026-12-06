@@ -13,22 +13,24 @@ import (
 
 // multiSearchRequest is the request body for POST /api/search.
 type multiSearchRequest struct {
-	Target       any                     `json:"target,omitempty"`  // single string or []string
-	Targets      []string                `json:"targets,omitempty"` // list of targets
-	Index        string                  `json:"index,omitempty"`   // single index
-	Indexes      []string                `json:"indexes,omitempty"` // list of indexes
-	Project      string                  `json:"project,omitempty"` // project target shorthand
-	Query        string                  `json:"query"`
-	TopK         int                     `json:"top_k,omitempty"`
-	HybridAlpha  *float32                `json:"hybrid_alpha,omitempty"` // nil: configured weight; 0: lexical only
-	MinScore     float32                 `json:"min_score,omitempty"`
-	Rerank       bool                    `json:"rerank,omitempty"`
-	RerankModel  string                  `json:"rerank_model,omitempty"`
-	Filters      []gleann.MetadataFilter `json:"metadata_filters,omitempty"`
-	FilterLogic  string                  `json:"filter_logic,omitempty"`
-	IncludeTests bool                    `json:"include_tests,omitempty"`
-	Kind         string                  `json:"kind,omitempty"`
-	OnePerFile   bool                    `json:"one_per_file,omitempty"`
+	Target      any      `json:"target,omitempty"`  // single string or []string
+	Targets     []string `json:"targets,omitempty"` // list of targets
+	Index       string   `json:"index,omitempty"`   // single index
+	Indexes     []string `json:"indexes,omitempty"` // list of indexes
+	Project     string   `json:"project,omitempty"` // project target shorthand
+	Query       string   `json:"query"`
+	TopK        int      `json:"top_k,omitempty"`
+	HybridAlpha *float32 `json:"hybrid_alpha,omitempty"` // nil: configured weight; 0: lexical only
+	MinScore    float32  `json:"min_score,omitempty"`
+	Rerank      bool     `json:"rerank,omitempty"`
+	RerankModel string   `json:"rerank_model,omitempty"`
+	// RerankerConfig overrides the saved reranker settings (base_url, max_doc_chars) for this request.
+	RerankerConfig *rerankerRequest        `json:"reranker_config,omitempty"`
+	Filters        []gleann.MetadataFilter `json:"metadata_filters,omitempty"`
+	FilterLogic    string                  `json:"filter_logic,omitempty"`
+	IncludeTests   bool                    `json:"include_tests,omitempty"`
+	Kind           string                  `json:"kind,omitempty"`
+	OnePerFile     bool                    `json:"one_per_file,omitempty"`
 }
 
 // multiSearchResponse is the response for POST /api/search.
@@ -36,6 +38,8 @@ type multiSearchResponse struct {
 	Results []gleann.MultiSearchResult `json:"results"`
 	Count   int                        `json:"count"`
 	QueryMs int64                      `json:"query_ms"`
+	// Warnings says when the reranker failed or skipped candidates.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // handleMultiSearch searches across multiple indexes concurrently.
@@ -234,8 +238,14 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	if req.FilterLogic != "" {
 		opts = append(opts, gleann.WithFilterLogic(req.FilterLogic))
 	}
-	if req.Rerank {
-		opts = append(opts, gleann.WithReranker(true))
+	notes := &rerankNotes{}
+	if cfg := s.cfg(); req.Rerank {
+		if err := req.RerankerConfig.apply(&cfg); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		rerankerCfg := gleann.ResolveRerankerConfig(cfg, req.RerankModel)
+		opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(rerankerCfg)), gleann.WithRerankWarnings(notes.add))
 	}
 	if req.IncludeTests {
 		opts = append(opts, gleann.WithIncludeTests(true))
@@ -258,8 +268,9 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	serverMetrics.RecordMultiSearch()
 
 	writeJSON(w, http.StatusOK, multiSearchResponse{
-		Results: results,
-		Count:   len(results),
-		QueryMs: time.Since(start).Milliseconds(),
+		Results:  results,
+		Count:    len(results),
+		QueryMs:  time.Since(start).Milliseconds(),
+		Warnings: notes.all(),
 	})
 }

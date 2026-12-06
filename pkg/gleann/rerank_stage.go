@@ -37,6 +37,13 @@ func (w *rerankWarner) warn(err error) {
 	fmt.Fprintf(w.out, "reranker warning: %v (using the original ranking; shown once)\n", err)
 }
 
+// line prints one warning for one search; unlike warn it is not remembered.
+func (w *rerankWarner) line(msg string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	fmt.Fprintf(w.out, "reranker warning: %s\n", msg)
+}
+
 // rerankStage applies the reranker to the first-stage results according to
 // opts (pool size, identifier gate) and returns the top-k in reranker order.
 // On a reranker error the first-stage order is kept. (Fusing the reranker
@@ -63,15 +70,41 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 	if p > 0 && len(pool) > max(p, topK) {
 		pool = pool[:max(p, topK)]
 	}
-	reranked, err := rr.Rerank(ctx, query, pool, len(pool))
+	var (
+		reranked []SearchResult
+		rep      RerankReport
+		err      error
+	)
+	if rw, ok := rr.(interface {
+		RerankWithReport(context.Context, string, []SearchResult, int) ([]SearchResult, RerankReport, error)
+	}); ok {
+		reranked, rep, err = rw.RerankWithReport(ctx, query, pool, len(pool))
+	} else {
+		reranked, err = rr.Rerank(ctx, query, pool, len(pool))
+	}
 	if err != nil {
 		rerankWarnings.warn(err)
+		opts.warnRerank(fmt.Sprintf("the reranker failed, results are in first-stage order: %v", err))
 		return cut(results)
 	}
-	for i := range reranked {
-		reranked[i].Reranked = true
+	if rep.Skipped == 0 {
+		for i := range reranked {
+			reranked[i].Reranked = true
+		}
+	} else {
+		// The reranker marked the candidates it scored; the rest follow in first-stage order.
+		msg := fmt.Sprintf("the reranker could not score %d of %d candidates (%s); they follow the scored ones in first-stage order", rep.Skipped, rep.Total, rep.Cause)
+		rerankWarnings.line(msg)
+		opts.warnRerank(msg)
 	}
 	return cut(reranked)
+}
+
+// warnRerank passes a per-search reranker warning to the caller's callback.
+func (c SearchConfig) warnRerank(msg string) {
+	if c.OnRerankWarning != nil {
+		c.OnRerankWarning(msg)
+	}
 }
 
 // IsIdentifierQuery reports whether query looks like a code identifier

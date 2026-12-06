@@ -47,6 +47,8 @@ func TestCLIBootstrapHonoursFlagsAndRefusesOverwrite(t *testing.T) {
 // doctor warns about an enabled reranker that cannot rerank (Ollama has no
 // rerank API) instead of calling it healthy.
 func TestRerankerUnusable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	for _, tc := range []struct {
 		name    string
 		cfg     *tui.OnboardResult
@@ -57,6 +59,8 @@ func TestRerankerUnusable(t *testing.T) {
 		{"ollama explicit", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "ollama", RerankModel: "bge-reranker"}, true},
 		{"auto over ollama", &tui.OnboardResult{RerankEnabled: true, EmbeddingProvider: "ollama", RerankModel: "bge-reranker"}, true},
 		{"llamacpp", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "llamacpp", RerankModel: "bge-reranker"}, false},
+		{"eif model file missing", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "eif", RerankModel: "nothere-Q8_0.gguf"}, true},
+		{"eif default model not downloaded", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "eif"}, true},
 	} {
 		if got := rerankerUnusable(tc.cfg) != ""; got != tc.warning {
 			t.Errorf("%s: warning=%v, want %v", tc.name, got, tc.warning)

@@ -81,7 +81,7 @@ func TestRerankTruncatedPropagatesError(t *testing.T) {
 	}
 }
 
-func TestRerankTruncatedDuplicateIDsScoresFullTexts(t *testing.T) {
+func TestRerankTruncatedDuplicateIDsKeepsFullTexts(t *testing.T) {
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req jinaRerankRequest
@@ -97,8 +97,8 @@ func TestRerankTruncatedDuplicateIDsScoresFullTexts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) != 2 || seen[0] != "first document" || seen[1] != "second document" {
-		t.Errorf("colliding IDs must send untruncated texts, got %q", seen)
+	if len(seen) != 2 || seen[0] != "fi" || seen[1] != "se" {
+		t.Errorf("colliding IDs must be cut like the rest, got %q", seen)
 	}
 	if out[0].Text != "second document" {
 		t.Errorf("order = %+v", out)

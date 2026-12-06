@@ -8,8 +8,8 @@ import (
 )
 
 // Reranker defaults. The in-process (eif) default is the model the RAG
-// benchmark (gleann-rag-test) recommends for CPUs: multilingual, about 0.4 s
-// per query for 20 candidates. Server providers keep their usual model name.
+// benchmark (gleann-rag-test) recommends for CPUs: multilingual, 0.4 to 1.3 s
+// per query for 20 candidates (see DefaultEIFRerankChars). Server providers keep their usual model name.
 const (
 	DefaultEIFRerankModel    = "mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf"
 	DefaultServerRerankModel = "bge-reranker-v2-m3"
@@ -19,11 +19,21 @@ const (
 	// code questions it raised MRR by 0.07, mMiniLMv2 by 0.01.
 	DefaultEIFCodeRerankModel = "ms-marco-minilm-l6"
 
-	// In-process defaults: 20 candidates of 500 characters. On a CPU the
+	// In-process defaults: 20 candidates of 2000 characters. On a CPU the
 	// cost is about linear in both; 50 full candidates cost ~2.5x as much
-	// and ranked no better on the gleann benchmark.
+	// and ranked no better on the gleann benchmark. The cut is about what the
+	// default model reads anyway (mMiniLMv2 takes 512 tokens): on XQuAD and
+	// TurHistQuad (e5 hybrid, mmarco, 300 questions each) 2000 characters
+	// ranked within 0.001 of no cut, 1000 lost up to 0.02 nDCG@10 and the
+	// 500 used up to v1.24.0 lost 0.04-0.09 (docs/retrieval-experiments.md).
+	// rerank_max_chars 500 gives the faster old behaviour.
 	DefaultEIFRerankPool  = 20
-	DefaultEIFRerankChars = 500
+	DefaultEIFRerankChars = 2000
+
+	// DefaultEIFCodeRerankChars is the cut for the code reranker when none
+	// is configured: it was measured with 500 characters on source code
+	// (docs/retrieval-experiments.md); the document default was not.
+	DefaultEIFCodeRerankChars = 500
 )
 
 // RerankerAuto lets gleann pick the reranker provider (see AutoRerankerProvider).
@@ -81,6 +91,10 @@ func ResolveRerankerConfig(cfg Config, model string) RerankerConfig {
 	}
 	if rc.Provider == "" || rc.Provider == RerankerAuto {
 		rc.Provider = AutoRerankerProvider(cfg.EmbeddingProvider, rc.Model)
+		if rc.BaseURL != "" {
+			// A reranker URL names a server: auto would otherwise ignore it.
+			rc.Provider = RerankerLlamacpp
+		}
 	}
 	if rc.Model == "" {
 		rc.Model = DefaultServerRerankModel
@@ -94,7 +108,8 @@ func ResolveRerankerConfig(cfg Config, model string) RerankerConfig {
 			rc.Pool = DefaultEIFRerankPool
 		}
 		if rc.MaxDocChars == 0 {
-			rc.MaxDocChars = DefaultEIFRerankChars
+			rc.MaxDocChars = DefaultEIFRerankChars // -1 stays: no cut
+			rc.autoChars = true
 		}
 	}
 	switch rc.Provider {

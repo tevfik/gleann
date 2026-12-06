@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -87,10 +88,11 @@ type RerankerConfig struct {
 	// TopN is how many results to keep after reranking (0 = keep all).
 	TopN int `json:"top_n,omitempty"`
 
-	// MaxDocChars truncates each candidate's text before scoring (0 = no
-	// limit). Cross-encoders cost grows with input length, and on the
-	// gleann benchmark the first ~128 tokens of a chunk ranked as well as
-	// the whole chunk (see docs/retrieval-experiments.md).
+	// MaxDocChars cuts each candidate's text to this many characters before
+	// scoring. 0 = the provider's default (see ResolveRerankerConfig),
+	// -1 = no cut. The cost of a cross-encoder grows with the input length,
+	// and a cut that is too short ranks worse: see DefaultEIFRerankChars.
+	// The llamacpp provider also cuts to the server's context.
 	MaxDocChars int `json:"max_doc_chars,omitempty"`
 
 	// Pool is how many first-stage candidates this reranker scores when the
@@ -101,6 +103,10 @@ type RerankerConfig struct {
 	// in-process engine then reranks mostly-code candidates with
 	// DefaultEIFCodeRerankModel when that model is installed.
 	autoCodeModel bool
+
+	// autoChars is set when MaxDocChars is the built-in default, not the
+	// user's: the code reranker then uses DefaultEIFCodeRerankChars.
+	autoChars bool
 }
 
 // DefaultRerankerConfig returns a default config using Ollama with bge-reranker.
@@ -120,6 +126,11 @@ func DefaultRerankerConfig() RerankerConfig {
 type CrossEncoderReranker struct {
 	config RerankerConfig
 	client *http.Client
+
+	// The llamacpp provider reads the server's context size once.
+	mu       sync.Mutex
+	ctxKnown bool
+	nCtx     int
 }
 
 // NewReranker creates a Reranker from the given config.
@@ -166,8 +177,15 @@ func NewReranker(cfg RerankerConfig) *CrossEncoderReranker {
 
 // Rerank implements the Reranker interface.
 func (r *CrossEncoderReranker) Rerank(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
+	out, _, err := r.RerankWithReport(ctx, query, results, topN)
+	return out, err
+}
+
+// RerankWithReport is Rerank that also says how many candidates the reranker
+// could not score (see RerankReport). rerankStage uses it to warn.
+func (r *CrossEncoderReranker) RerankWithReport(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, RerankReport, error) {
 	if len(results) == 0 {
-		return results, nil
+		return results, RerankReport{}, nil
 	}
 
 	if topN <= 0 {
@@ -178,52 +196,40 @@ func (r *CrossEncoderReranker) Rerank(ctx context.Context, query string, results
 		}
 	}
 
-	if n := r.config.MaxDocChars; n > 0 {
-		return r.rerankTruncated(ctx, query, results, topN, n)
-	}
-
+	var (
+		out []SearchResult
+		rep RerankReport
+		err error
+	)
 	switch r.config.Provider {
 	case RerankerOllama:
-		return nil, errOllamaNoRerank
-	case RerankerLlamacpp, RerankerJina:
-		return r.rerankJina(ctx, query, results, topN)
+		err = errOllamaNoRerank
+	case RerankerLlamacpp:
+		out, rep, err = r.rerankLlamacpp(ctx, query, results, topN)
+	case RerankerJina:
+		out, err = r.rerankJina(ctx, query, results, topN)
 	case RerankerCohere:
-		return r.rerankCohere(ctx, query, results, topN)
+		out, err = r.rerankCohere(ctx, query, results, topN)
 	case RerankerVoyage:
-		return r.rerankVoyage(ctx, query, results, topN)
+		out, err = r.rerankVoyage(ctx, query, results, topN)
 	case RerankerEIF:
-		return r.rerankEIF(ctx, query, results, topN)
+		out, err = r.rerankEIF(ctx, query, results, topN)
 	default:
-		return nil, fmt.Errorf("unsupported reranker provider: %s", r.config.Provider)
+		err = fmt.Errorf("unsupported reranker provider: %s", r.config.Provider)
 	}
+	if err != nil {
+		return nil, RerankReport{}, err
+	}
+	return out, rep, nil
 }
 
-// rerankTruncated scores truncated copies of the candidates and returns the
-// reranked results with their full text restored.
-func (r *CrossEncoderReranker) rerankTruncated(ctx context.Context, query string, results []SearchResult, topN, maxChars int) ([]SearchResult, error) {
-	full := make(map[int64]string, len(results))
-	short := make([]SearchResult, len(results))
-	for i, res := range results {
-		if _, dup := full[res.ID]; dup {
-			// IDs collide (e.g. results from several indexes): score full texts.
-			cfg := r.config
-			cfg.MaxDocChars = 0
-			return (&CrossEncoderReranker{config: cfg, client: r.client}).Rerank(ctx, query, results, topN)
-		}
-		full[res.ID] = res.Text
-		short[i] = res
-		short[i].Text = truncateRunes(res.Text, maxChars)
+// docText is the text of a candidate as the reranker scores it: cut to
+// MaxDocChars characters when that is set. The results keep their full text.
+func (r *CrossEncoderReranker) docText(text string) string {
+	if n := r.config.MaxDocChars; n > 0 {
+		return truncateRunes(text, n)
 	}
-	cfg := r.config
-	cfg.MaxDocChars = 0
-	out, err := (&CrossEncoderReranker{config: cfg, client: r.client}).Rerank(ctx, query, short, topN)
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].Text = full[out[i].ID]
-	}
-	return out, nil
+	return text
 }
 
 // truncateRunes returns at most n runes of s.
@@ -248,16 +254,23 @@ var errOllamaNoRerank = errors.New("ollama has no rerank API; set rerank_provide
 
 func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	if eifRank == nil {
-		return nil, fmt.Errorf("eif reranker: this gleann build has no in-process engine (build with -tags eif), or use --rerank-url")
+		return nil, fmt.Errorf("eif reranker: this gleann build has no in-process engine (build with -tags eif), or use --rerank-url (or rerank_url) with a llama-server --reranking")
+	}
+	model := r.config.Model
+	cut := r.config.MaxDocChars
+	if r.config.autoCodeModel && mostlyCode(results) && eifRerankModelInstalled != nil &&
+		eifRerankModelInstalled(DefaultEIFCodeRerankModel) {
+		model = DefaultEIFCodeRerankModel
+		if r.config.autoChars {
+			cut = DefaultEIFCodeRerankChars
+		}
 	}
 	docs := make([]string, len(results))
 	for i, res := range results {
 		docs[i] = res.Text
-	}
-	model := r.config.Model
-	if r.config.autoCodeModel && mostlyCode(results) && eifRerankModelInstalled != nil &&
-		eifRerankModelInstalled(DefaultEIFCodeRerankModel) {
-		model = DefaultEIFCodeRerankModel
+		if cut > 0 {
+			docs[i] = truncateRunes(res.Text, cut)
+		}
 	}
 	scores, err := eifRank(ctx, model, query, docs)
 	if err != nil {
@@ -296,12 +309,20 @@ type jinaResult struct {
 	RelevanceScore float64 `json:"relevance_score"`
 }
 
-func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
-	docs := make([]string, len(results))
-	for i, res := range results {
-		docs[i] = res.Text
-	}
+// rerankHTTPError is a non-200 answer of a /v1/rerank server.
+type rerankHTTPError struct {
+	Provider string
+	Status   int
+	Body     string
+}
 
+func (e *rerankHTTPError) Error() string {
+	return fmt.Sprintf("%s error %d: %s", e.Provider, e.Status, e.Body)
+}
+
+// postJinaRerank sends one /v1/rerank request (Jina's API, also spoken by
+// llama-server --reranking) and returns the scores it answers with.
+func (r *CrossEncoderReranker) postJinaRerank(ctx context.Context, query string, docs []string, topN int) ([]jinaResult, error) {
 	reqBody := jinaRerankRequest{
 		Model:     r.config.Model,
 		Query:     query,
@@ -328,21 +349,37 @@ func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, res
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, readErr := io.ReadAll(resp.Body)
+		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if readErr != nil {
 			errBody = []byte("(body unreadable)")
 		}
-		return nil, fmt.Errorf("jina error %d: %s", resp.StatusCode, string(errBody))
+		return nil, &rerankHTTPError{Provider: "jina", Status: resp.StatusCode, Body: string(errBody)}
 	}
 
 	var jinaResp jinaRerankResponse
 	if err := json.NewDecoder(resp.Body).Decode(&jinaResp); err != nil {
 		return nil, fmt.Errorf("decode jina response: %w", err)
 	}
+	return jinaResp.Results, nil
+}
 
-	reranked := make([]SearchResult, 0, len(jinaResp.Results))
-	for _, jr := range jinaResp.Results {
-		if jr.Index < len(results) {
+func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
+	docs := make([]string, len(results))
+	for i, res := range results {
+		docs[i] = r.docText(res.Text)
+	}
+	scored, err := r.postJinaRerank(ctx, query, docs, topN)
+	if err != nil {
+		return nil, err
+	}
+	return applyJinaScores(results, scored, topN), nil
+}
+
+// applyJinaScores returns the scored candidates, best first, cut to topN.
+func applyJinaScores(results []SearchResult, scored []jinaResult, topN int) []SearchResult {
+	reranked := make([]SearchResult, 0, len(scored))
+	for _, jr := range scored {
+		if jr.Index >= 0 && jr.Index < len(results) {
 			res := results[jr.Index]
 			res.Score = float32(jr.RelevanceScore)
 			reranked = append(reranked, res)
@@ -357,7 +394,7 @@ func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, res
 	if topN > 0 && len(reranked) > topN {
 		reranked = reranked[:topN]
 	}
-	return reranked, nil
+	return reranked
 }
 
 // ── Cohere Reranker API ────────────────────────────────────────
@@ -381,7 +418,7 @@ type cohereResult struct {
 func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = res.Text
+		docs[i] = r.docText(res.Text)
 	}
 
 	reqBody := cohereRerankRequest{
@@ -459,7 +496,7 @@ type voyageResult struct {
 func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = res.Text
+		docs[i] = r.docText(res.Text)
 	}
 
 	reqBody := voyageRerankRequest{

@@ -93,7 +93,7 @@ func TestCLIERerankerConfigFromFlags(t *testing.T) {
 		t.Errorf("--rerank-provider/--rerank-model: %+v", got)
 	}
 	got = rerankerConfigFromFlags(cfg, []string{"--rerank-url", "http://127.0.0.1:1"})
-	if got.Provider != gleann.RerankerJina || got.BaseURL != "http://127.0.0.1:1" || got.Model != gleann.DefaultServerRerankModel {
+	if got.Provider != gleann.RerankerLlamacpp || got.BaseURL != "http://127.0.0.1:1" || got.Model != gleann.DefaultServerRerankModel {
 		t.Errorf("--rerank-url: %+v", got)
 	}
 }

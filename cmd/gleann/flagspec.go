@@ -46,7 +46,7 @@ var configFlags = flagSet{
 // rerankerConfigFromFlags, wantExpand, newQueryExpander).
 var rerankExpandFlags = flagSet{
 	"--rerank": false, "--no-rerank": false, "--rerank-model": true,
-	"--rerank-url": true, "--rerank-pool": true, "--rerank-provider": true,
+	"--rerank-url": true, "--rerank-chars": true, "--rerank-pool": true, "--rerank-provider": true,
 	"--expand": false, "--no-expand": false, "--expand-model": true,
 }
 
