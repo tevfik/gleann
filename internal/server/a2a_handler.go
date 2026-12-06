@@ -466,6 +466,7 @@ func (s *Server) a2aMultimodalHandler(ctx a2a.SkillContext) (string, error) {
 	if k := s.cfg().APIKeyForProvider("ollama"); k != "" {
 		proc.APIKey = k
 	}
+	proc.AudioLanguage = gleann.ResolveAudioLanguage(s.cfg().AudioLanguage, nil)
 
 	if strings.ToLower(filepath.Ext(filePath)) == ".pdf" {
 		analysis, err := proc.AnalyzePDF(filePath, multimodal.DefaultPDFConfig())

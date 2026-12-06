@@ -85,8 +85,56 @@ func TestAudioLanguageIsPartOfTheCacheKey(t *testing.T) {
 	if len(langs) != 3 || langs[2] != "tr,en" {
 		t.Errorf("a candidate list is its own cache key and goes to the plugin as is: %v", langs)
 	}
-	langs = langs[:2]
-	if len(langs) != 2 {
-		t.Errorf("the plugin was called %d times (%v), want 2: the repeats come from the cache", len(langs), langs)
+	// auto (twice), tr (twice) and the list (twice) each reached the plugin
+	// once: the repeats came from the cache.
+	if len(langs) != 3 {
+		t.Errorf("the plugin was called %d times (%v), want 3", len(langs), langs)
+	}
+}
+
+// With no language set the cache key is the one v1.24.0 used, so existing
+// cache entries still hit; a language only changes the key for audio that goes
+// to the transcription plugin.
+func TestUnsetAudioLanguageKeepsTheOldCacheKey(t *testing.T) {
+	t.Setenv("GLEANN_MULTIMODAL_CACHE_DIR", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"markdown":"hello"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("GLEANN_AUDIO_PLUGIN_URL", srv.URL)
+	f := filepath.Join(t.TempDir(), "clip.mp3")
+	if err := os.WriteFile(f, []byte("ID3 audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPluginProcessor()
+	if r := p.ProcessFile(f); r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	// The v1.24.0 key: model "audio-plugin:<url>", prompt language p.Lang.
+	old, _ := fileFingerprint(f, "audio-plugin:"+srv.URL, p.Lang)
+	if _, ok := loadCached(old); !ok {
+		t.Fatal("the unset language no longer uses the v1.24.0 cache key")
+	}
+	withLang, _ := fileFingerprint(f, "audio-plugin:"+srv.URL+"|audio-language:tr", p.Lang)
+	if _, ok := loadCached(withLang); ok {
+		t.Fatal("an entry exists under the language key before any language was used")
+	}
+}
+
+// Audio that is not sent to the transcription plugin (no plugin URL: a
+// model-native path) keeps its cache key whatever the language setting says.
+func TestAudioLanguageNotInKeyWithoutPlugin(t *testing.T) {
+	t.Setenv("GLEANN_AUDIO_PLUGIN_URL", "")
+	t.Setenv("GLEANN_MULTIMODAL_CACHE_DIR", t.TempDir())
+	f := filepath.Join(t.TempDir(), "clip.mp3")
+	if err := os.WriteFile(f, []byte("ID3 audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Processor{Model: "gemma4", Lang: "en", AudioLanguage: "tr"}
+	// The model call fails (no server), which must not matter: only the key
+	// is of interest, through what a successful call would have been stored
+	// under. Check the fingerprint the processor computes.
+	if key := p.audioCacheModel(f); key != "gemma4" {
+		t.Errorf("model part of the key = %q, want it unchanged", key)
 	}
 }

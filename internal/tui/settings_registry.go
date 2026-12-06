@@ -525,12 +525,12 @@ func settingsFields() []settings.Field[OnboardResult] {
 				return s, nil
 			}},
 		{Key: "audio_language", Label: "Audio language", Type: settings.Text, Group: groupIndex,
-			Help: "Language of the speech in audio files, as a code such as tr or en, or a list such as tr,en (the plugin picks the most probable one), sent to the transcription plugin with every " +
+			Help: "Language of the speech in audio files, as a two or three letter code such as tr or en, or a list such as tr,en (the plugin picks the most probable one), sent to the transcription plugin with every " +
 				"file. Leave it empty to let the plugin detect the language, which can go wrong for short clips (Turkish heard as " +
 				"Hungarian). Applies to the next build, sync or upload, no restart needed. GLEANN_AUDIO_LANGUAGE overrides it. " +
-				"Needs a gleann-plugin-sound that accepts the field (newer than 1.3.4); an older one ignores it.",
+				"Needs a gleann-plugin-sound that accepts the field (gleann-plugin-sound 1.3.5 or newer); an older one ignores it.",
 			Placeholder: func(*OnboardResult) string {
-				if os.Getenv(gleann.AudioLanguageEnv) != "" {
+				if gleann.AudioLanguageEnvActive() {
 					return "overridden by " + gleann.AudioLanguageEnv
 				}
 				return "auto"

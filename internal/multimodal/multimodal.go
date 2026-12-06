@@ -217,6 +217,22 @@ type ProcessResult struct {
 	Error       error
 }
 
+// audioCacheModel is the model part of the cache key of path. Audio sent to
+// the transcription plugin carries the audio language (a transcript made with
+// another language must not be served from the cache); with no language set the
+// key is what it always was, so existing entries still hit.
+func (p *Processor) audioCacheModel(path string) string {
+	fpModel := p.Model
+	url := os.Getenv("GLEANN_AUDIO_PLUGIN_URL")
+	if p.Model == "" {
+		fpModel = "audio-plugin:" + url
+	}
+	if p.AudioLanguage != "" && url != "" && DetectMediaType(path) == MediaTypeAudio {
+		fpModel += "|audio-language:" + p.AudioLanguage
+	}
+	return fpModel
+}
+
 // ProcessFile sends a file to the multimodal model and returns a text description.
 func (p *Processor) ProcessFile(path string) ProcessResult {
 	result := ProcessResult{
@@ -233,15 +249,7 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 	// + model + prompt-version + lang) and short-circuit on hit. Videos and
 	// GIFs are intentionally fingerprinted on the source path so that the
 	// derived frames re-use the same cache slot across runs.
-	fpModel := p.Model
-	if p.Model == "" {
-		fpModel = "audio-plugin:" + os.Getenv("GLEANN_AUDIO_PLUGIN_URL")
-	}
-	if p.AudioLanguage != "" && DetectMediaType(path) == MediaTypeAudio {
-		// A transcript made with another language must not be served from
-		// the cache. No language keeps the old key, so existing entries hold.
-		fpModel += "|audio-language:" + p.AudioLanguage
-	}
+	fpModel := p.audioCacheModel(path)
 	fp, _ := fileFingerprint(path, fpModel, p.Lang)
 	if cd, ok := loadCached(fp); ok {
 		result.Description = cd.Description

@@ -81,6 +81,7 @@ func cmdMultimodalAnalyze(args []string) {
 	if ollamaKey != "" {
 		proc.APIKey = ollamaKey
 	}
+	proc.AudioLanguage = gleann.ResolveAudioLanguage(config.AudioLanguage, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f, a...) })
 
 	info, err := os.Stat(target)
 	if err != nil {

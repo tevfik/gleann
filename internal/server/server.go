@@ -2404,10 +2404,12 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if v := newConfig.AudioLanguage; v != "" && v != prev.AudioLanguage {
-		if _, err := gleann.ParseAudioLanguage(v); err != nil {
+		norm, err := gleann.ParseAudioLanguage(v)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, "audio_language: "+err.Error())
 			return
 		}
+		newConfig.AudioLanguage = norm
 	}
 	if newConfig.MultimodalModel != "" && newConfig.MultimodalModel != prev.MultimodalModel {
 		caps := multimodal.DetectCapabilities(newConfig.OllamaHost, newConfig.MultimodalModel)

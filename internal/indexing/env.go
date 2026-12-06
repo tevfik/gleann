@@ -97,7 +97,7 @@ func resolveEmbedder(ctx context.Context, opts *Options, cfg *gleann.Config, p *
 func newMultimodalProcessorFor(cfg gleann.Config, opts *Options, out func(format string, a ...any)) *multimodal.Processor {
 	p := NewMultimodalProcessor(cfg.OllamaHost, cfg.APIKeyForProvider("ollama"), opts.multimodalModel(), out)
 	if p != nil {
-		p.AudioLanguage = gleann.ResolveAudioLanguage(cfg.AudioLanguage)
+		p.AudioLanguage = gleann.ResolveAudioLanguage(cfg.AudioLanguage, out)
 	}
 	return p
 }
