@@ -1104,11 +1104,17 @@ For every `POST`, `PUT`, `PATCH` and `DELETE`, in every auth mode:
   header) or be listed in `cors_origins` / `GLEANN_CORS_ORIGINS`. Anything else, including `Origin: null`, is `403`.
   A page on another local port (for example a dev server on `localhost:3000`) is another origin: list it in
   `cors_origins`.
-- A body declared as `text/plain` or `multipart/form-data` is `415`. The one exception is
-  `POST /api/indexes/{name}/upload`, which needs `multipart/form-data` and is protected by the `Origin` rule.
-  A request with no `Content-Type` is accepted.
+- Without an `Origin` (old browsers omit it on form posts), a `Referer` naming another host and port is `403`.
+  The CLI, curl and agents send neither header.
+- The `Content-Type` must be `application/json`, `application/x-www-form-urlencoded` (what `curl -d` sends) or
+  absent. Anything else, including `text/plain`, a malformed value, or `multipart/form-data` on a JSON route, is `415`.
+  `POST /api/indexes/{name}/upload` is the reverse: it needs `multipart/form-data`.
 - On a loopback bind, a `Host` header that is not a loopback name (or in `GLEANN_ALLOWED_HOSTS`) is `403`
   (DNS rebinding).
+
+Behind a reverse proxy, pass the original `Host` header through (nginx: `proxy_set_header Host $host;`), or list
+the public origin (for example `https://gleann.example.com`) in `cors_origins`; otherwise the browser's `Origin`
+does not match the `Host` gleann sees and the web UI's writes get `403`.
 
 Clients that send no `Origin` header (the CLI, MCP, curl, agents, the TUI) are not affected. The bundled web UI
 is same-origin and sends JSON.

@@ -62,7 +62,9 @@ func newSecurityConfig(addr string, store *auth.Store, extraCORS []string) *secu
 		sc.allowedHosts[strings.ToLower(h)] = true
 	}
 	for _, o := range append(splitList(os.Getenv("GLEANN_CORS_ORIGINS")), extraCORS...) {
-		sc.corsOrigins[strings.TrimRight(o, "/")] = true
+		if o = strings.TrimRight(o, "/"); o != "" && !strings.EqualFold(o, "null") {
+			sc.corsOrigins[o] = true // "null" (sandboxed iframes, data: pages) is never allowed
+		}
 	}
 	return sc
 }
@@ -134,8 +136,10 @@ func isUnsafeMethod(m string) bool {
 // POST that needs no preflight):
 //   - an Origin header (browsers send it on cross-origin POST) must be the
 //     request's own origin or listed in cors_origins; "null" never passes;
-//   - the body may not claim text/plain or multipart/form-data, except
-//     multipart on the upload route (which must send multipart).
+//   - without Origin, a Referer naming another host:port is refused;
+//   - the Content-Type must be application/json, urlencoded or absent
+//     (anything else, or unparsable, is 415); the upload route needs
+//     multipart/form-data instead.
 //
 // Requests without an Origin (CLI, MCP, curl, agents) are unaffected. It
 // writes the rejection and returns false when the request must stop.
@@ -143,20 +147,27 @@ func (sc *securityConfig) browserGuard(w http.ResponseWriter, r *http.Request) b
 	if !isUnsafeMethod(r.Method) {
 		return true
 	}
-	if o := r.Header.Get("Origin"); o != "" && !sameOrigin(r) && !sc.corsOrigins[strings.TrimRight(o, "/")] {
-		deny(w, http.StatusForbidden, "cross-origin request rejected (add the origin to cors_origins or GLEANN_CORS_ORIGINS to allow it)")
-		return false
+	if o := r.Header.Get("Origin"); o != "" {
+		if strings.EqualFold(strings.TrimSpace(o), "null") || (!sameOrigin(r) && !sc.corsOrigins[strings.TrimRight(o, "/")]) {
+			deny(w, http.StatusForbidden, "cross-origin request rejected (add the origin to cors_origins or GLEANN_CORS_ORIGINS to allow it)")
+			return false
+		}
+	} else if ref := r.Header.Get("Referer"); ref != "" {
+		// Old browsers omit Origin on form posts but send Referer; CLI/curl/agents send neither.
+		if u, err := url.Parse(ref); err != nil || !strings.EqualFold(u.Host, r.Host) {
+			deny(w, http.StatusForbidden, "cross-origin request rejected (Referer is another site)")
+			return false
+		}
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mt, _, err := mime.ParseMediaType(ct)
 		isUpload := strings.HasPrefix(r.URL.Path, "/api/indexes/") && strings.HasSuffix(r.URL.Path, "/upload")
-		bad := err != nil || mt == "text/plain"
-		if isUpload {
-			bad = bad || mt != "multipart/form-data"
-		} else {
-			bad = bad || mt == "multipart/form-data"
+		ok := err == nil && (mt == "application/json" || mt == "application/x-www-form-urlencoded" ||
+			(isUpload && mt == "multipart/form-data"))
+		if isUpload && mt != "multipart/form-data" {
+			ok = false
 		}
-		if bad {
+		if !ok {
 			deny(w, http.StatusUnsupportedMediaType, "unsupported Content-Type: send application/json (multipart only to the upload route)")
 			return false
 		}

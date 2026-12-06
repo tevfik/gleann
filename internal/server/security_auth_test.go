@@ -75,6 +75,11 @@ func TestAuth_CrossOriginNoWildcardAndNoAccess(t *testing.T) {
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal("ACAO leaked to foreign origin")
 	}
+	// A same-origin request still reaches authentication and needs a token.
+	w = do(h, "POST", "/api/indexes/x/index-path", "127.0.0.1:8081", map[string]string{"Origin": "http://127.0.0.1:8081", "Content-Type": "application/json"})
+	if w.Code != 401 {
+		t.Fatalf("same-origin without token: %d", w.Code)
+	}
 }
 
 func TestAuth_CORSAllowList(t *testing.T) {

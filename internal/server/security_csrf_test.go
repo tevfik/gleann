@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // csrfFixture is the auth-off (loopback admin) handler with a counter of
@@ -64,6 +66,8 @@ func TestCSRF_OriginRules(t *testing.T) {
 		{"other loopback port", "application/json", "127.0.0.1:8081", map[string]string{"Origin": "http://127.0.0.1:3000"}, 403},
 		{"localhost vs 127.0.0.1", "application/json", "127.0.0.1:8081", map[string]string{"Origin": "http://localhost:8081"}, 403},
 		{"null origin", "application/json", "127.0.0.1:8081", map[string]string{"Origin": "null"}, 403},
+		{"referer other site, no origin", "application/x-www-form-urlencoded", "127.0.0.1:8081", map[string]string{"Referer": "https://evil.example/page"}, 403},
+		{"referer same host, no origin", "application/json", "127.0.0.1:8081", map[string]string{"Referer": "http://127.0.0.1:8081/ui"}, 200},
 		{"garbage origin", "application/json", "127.0.0.1:8081", map[string]string{"Origin": "://%"}, 403},
 		{"rebinding host", "application/json", "evil.example:8081", nil, 403},
 		{"rebinding host with same-origin origin", "application/json", "evil.example:8081", map[string]string{"Origin": "http://evil.example:8081"}, 403},
@@ -72,6 +76,45 @@ func TestCSRF_OriginRules(t *testing.T) {
 		if got := post(h, "POST", "/api/config", c.host, c.ctype, c.hdr); got != c.want {
 			t.Errorf("%s: got %d want %d", c.name, got, c.want)
 		}
+	}
+}
+
+func TestCSRF_NullNeverAllowListed(t *testing.T) {
+	h, _ := csrfFixture(t, []string{"null", "https://app.example.com"})
+	if got := post(h, "POST", "/api/config", "127.0.0.1:8081", "application/json", map[string]string{"Origin": "null"}); got != 403 {
+		t.Errorf("null origin allow-listed: got %d", got)
+	}
+}
+
+// A non-loopback bind has no Host check; a rebinding page whose Origin matches
+// its own Host passes the guard and must be stopped by authentication.
+func TestCSRF_NonLoopbackRebindingNeedsToken(t *testing.T) {
+	h, _, _ := authFixture(t, "0.0.0.0:8081", nil)
+	hdr := map[string]string{"Origin": "http://evil.example:8081"}
+	if got := post(h, "POST", "/api/config", "evil.example:8081", "application/json", hdr); got != 401 {
+		t.Errorf("got %d want 401", got)
+	}
+}
+
+// The same rules through the real mux and middleware chain, not a stub.
+func TestCSRF_RealMux(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg := gleann.DefaultConfig()
+	cfg.IndexDir = t.TempDir()
+	s := &Server{config: cfg, searchers: make(map[string]*gleann.LeannSearcher)}
+	h := securityMiddleware(newSecurityConfig("127.0.0.1:8081", nil, nil), withMiddleware(s.buildMux()))
+	evil := map[string]string{"Origin": "https://evil.example"}
+	if got := post(h, "POST", "/api/indexes/x/search", "127.0.0.1:8081", "text/plain", evil); got != 403 {
+		t.Errorf("search: got %d want 403", got)
+	}
+	if got := post(h, "POST", "/api/config", "127.0.0.1:8081", "text/plain", nil); got != 415 {
+		t.Errorf("config text/plain: got %d want 415", got)
+	}
+	// Legitimate request reaches the real handler (a missing index, not a guard error).
+	if got := post(h, "POST", "/api/indexes/nope/search", "127.0.0.1:8081", "application/json", nil); got == 403 || got == 415 {
+		t.Errorf("legit request blocked: %d", got)
 	}
 }
 
@@ -89,6 +132,9 @@ func TestCSRF_ContentTypeRules(t *testing.T) {
 		{"form", "/api/config", "application/x-www-form-urlencoded", 200}, // curl -d without a header; Origin check covers browsers
 		{"multipart on JSON route", "/api/config", "multipart/form-data; boundary=x", 415},
 		{"multipart on upload", "/api/indexes/x/upload", "multipart/form-data; boundary=x", 200},
+		{"text/ping", "/api/config", "text/ping", 415},
+		{"csp report", "/api/config", "application/csp-report", 415},
+		{"unparsable", "/api/config", "application/json; charset", 415},
 		{"text/plain on upload", "/api/indexes/x/upload", "text/plain", 415},
 	}
 	for _, c := range cases {
