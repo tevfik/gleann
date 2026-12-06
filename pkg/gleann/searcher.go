@@ -1073,6 +1073,9 @@ func (st *SearchStatus) Reason() string {
 
 // Reset clears the status, for a search that is run again.
 func (st *SearchStatus) Reset() {
+	if st == nil {
+		return
+	}
 	st.mu.Lock()
 	st.reasons = nil
 	st.mu.Unlock()
@@ -1087,6 +1090,10 @@ func (st *SearchStatus) LexicalWarning() string {
 	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason()
 }
 
+// The embedder circuit breaker lives in a loaded searcher, so it does not apply
+// to MultiSearch and the multi-search REST route, which build fresh searchers
+// per request: there each request pays the embedding deadline itself.
+//
 // WithSearchStatus makes Search record in st whether it fell back to lexical
 // retrieval because the query embedder was down. It describes this call only,
 // not the searcher's shared state, so concurrent searches do not mix up.

@@ -41,11 +41,13 @@ type Config struct {
 	EmbeddingBatchSize   int
 	EmbeddingConcurrency int
 	EmbeddingMaxChars    *int
-	LLMProvider          string
-	LLMModel             string
-	Version              string
-	CleanToolNames       bool
-	ToolsProfile         string // "core" (default), "full", or comma-separated list of tool names
+	// EmbeddingQueryTimeout is the embedding_query_timeout config value (a Go duration).
+	EmbeddingQueryTimeout string
+	LLMProvider           string
+	LLMModel              string
+	Version               string
+	CleanToolNames        bool
+	ToolsProfile          string // "core" (default), "full", or comma-separated list of tool names
 	// BuildConfig optionally supplies the full gleann configuration used
 	// when gleann_sync builds or syncs an index in-process (backend,
 	// chunking, multimodal model, ...). IndexDir is always taken from
@@ -171,6 +173,7 @@ func NewServer(cfg Config) *Server {
 	glCfg.EmbeddingBatchSize = cfg.EmbeddingBatchSize
 	glCfg.EmbeddingConcurrency = cfg.EmbeddingConcurrency
 	glCfg.EmbeddingMaxChars = cfg.EmbeddingMaxChars
+	glCfg.EmbeddingQueryTimeout = cfg.EmbeddingQueryTimeout
 	glCfg.LLMProvider = cfg.LLMProvider
 	glCfg.LLMModel = cfg.LLMModel
 	if cfg.SearcherCacheBudget > 0 {

@@ -447,6 +447,9 @@ func (r *OnboardResult) ApplyEmbeddingTo(cfg *gleann.Config) {
 		v := *r.EmbeddingMaxChars
 		cfg.EmbeddingMaxChars = &v
 	}
+	if r.EmbeddingQueryTimeout != "" && cfg.EmbeddingQueryTimeout == "" {
+		cfg.EmbeddingQueryTimeout = r.EmbeddingQueryTimeout
+	}
 }
 
 // ClearSavedKeys removes keys from config.json (SaveConfig merges, so an empty

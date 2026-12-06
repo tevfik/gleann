@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 func TestSettingsEmbeddingQueryTimeout(t *testing.T) {
@@ -37,5 +39,20 @@ func TestSettingsEmbeddingQueryTimeout(t *testing.T) {
 	t.Setenv("GLEANN_EMBEDDING_QUERY_TIMEOUT", "5s")
 	if p := f.Placeholder(c); !strings.Contains(p, "overridden by") {
 		t.Fatalf("placeholder %q does not show the override", p)
+	}
+}
+
+// The saved key reaches the config the TUI chat and MCP searchers are built from.
+func TestApplyEmbeddingToCarriesQueryTimeout(t *testing.T) {
+	saved := &OnboardResult{EmbeddingQueryTimeout: "45s"}
+	var cfg gleann.Config
+	saved.ApplyEmbeddingTo(&cfg)
+	if cfg.EmbeddingQueryTimeout != "45s" {
+		t.Fatalf("EmbeddingQueryTimeout = %q", cfg.EmbeddingQueryTimeout)
+	}
+	cfg.EmbeddingQueryTimeout = "5s"
+	saved.ApplyEmbeddingTo(&cfg)
+	if cfg.EmbeddingQueryTimeout != "5s" {
+		t.Fatalf("an existing value was replaced: %q", cfg.EmbeddingQueryTimeout)
 	}
 }
