@@ -122,6 +122,12 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	if incoming.RerankMaxChars != 0 {
 		merged.RerankMaxChars = incoming.RerankMaxChars
 	}
+	if incoming.BuildPromptTemplate != "" {
+		merged.BuildPromptTemplate = incoming.BuildPromptTemplate
+	}
+	if incoming.QueryPromptTemplate != "" {
+		merged.QueryPromptTemplate = incoming.QueryPromptTemplate
+	}
 	if incoming.LLMProvider != "" {
 		merged.LLMProvider = incoming.LLMProvider
 	}
@@ -507,6 +513,10 @@ func (r *OnboardResult) ApplyEmbeddingTo(cfg *gleann.Config) {
 	}
 	if r.EmbeddingQueryTimeout != "" && cfg.EmbeddingQueryTimeout == "" {
 		cfg.EmbeddingQueryTimeout = r.EmbeddingQueryTimeout
+	}
+	// The pair is one setting: when cfg already has either template, the saved ones do not fill in the other.
+	if cfg.BuildPromptTemplate == "" && cfg.QueryPromptTemplate == "" {
+		cfg.BuildPromptTemplate, cfg.QueryPromptTemplate = r.BuildPromptTemplate, r.QueryPromptTemplate
 	}
 }
 

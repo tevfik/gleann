@@ -167,6 +167,10 @@ type OnboardResult struct {
 	AudioLanguage string `json:"audio_language,omitempty"`
 	// EmbeddingQueryTimeout: how long a search waits for its query embedding (a Go duration).
 	EmbeddingQueryTimeout string `json:"embedding_query_timeout,omitempty"`
+	// BuildPromptTemplate and QueryPromptTemplate are the text put before every passage and before every query when
+	// an index is built (see gleann.EmbeddingPrefixes). A plain prefix, no placeholder.
+	BuildPromptTemplate string `json:"build_prompt_template,omitempty"`
+	QueryPromptTemplate string `json:"query_prompt_template,omitempty"`
 	// ProxyCover* configure cover for multi-index pass-through answers (see gleann.Config).
 	ProxyCover       bool    `json:"proxy_cover,omitempty"`
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`

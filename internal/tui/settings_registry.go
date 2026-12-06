@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,31 @@ func Settings() *settings.Registry[OnboardResult] {
 		// first-run no-Ollama guidance (written by auto-setup/bootstrap).
 		Internal: []string{"completed", "llamacpp_config", "install_path", "install_completions", "roles", "format_text", "setup_notice"},
 		Fields:   fields,
+	}
+}
+
+// ParsePromptTemplate returns the prefix a prompt template setting stands for. The settings layer cuts surrounding
+// whitespace, so a value in double quotes is read as a Go string literal: "query: " keeps its space and "Q:\n"
+// its line break. Anything else is the text itself.
+func ParsePromptTemplate(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		u, err := strconv.Unquote(s)
+		if err != nil {
+			return "", fmt.Errorf("a quoted prefix must be a valid Go string literal: %w", err)
+		}
+		return u, nil
+	}
+	return s, nil
+}
+
+func checkPromptTemplate(key string) func(*OnboardResult, any) (any, error) {
+	return func(_ *OnboardResult, v any) (any, error) {
+		s, err := ParsePromptTemplate(fmt.Sprint(v))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		return s, nil
 	}
 }
 
@@ -575,6 +601,22 @@ func settingsFields() []settings.Field[OnboardResult] {
 				}
 				return s, nil
 			}},
+		{Key: "build_prompt_template", Label: "Passage prefix", Type: settings.Text, Group: groupEmbedding,
+			Help: "Text put before every passage when an index is built, for an embedding model trained with an instruction " +
+				"or a prefix (e5: \"passage: \"). A plain prefix, not a template: there is no placeholder. Setting either this or " +
+				"the query prefix replaces the automatic prefixes of the E5 and EmbeddingGemma families; leave the other empty " +
+				"to send plain text on that side. Surrounding spaces are cut: write the value in double quotes to keep them " +
+				"(\"passage: \", \"Instruct: ...\\nQuery: \"). The prefix is recorded in each index when it is built " +
+				"and searches use the recorded one, so an existing index needs a rebuild to change it.",
+			Placeholder: func(*OnboardResult) string { return "automatic for e5 and EmbeddingGemma, else none" },
+			Bind:        func(c *OnboardResult) any { return &c.BuildPromptTemplate },
+			Check:       checkPromptTemplate("build_prompt_template")},
+		{Key: "query_prompt_template", Label: "Query prefix", Type: settings.Text, Group: groupEmbedding,
+			Help: "Text put before every search query, as recorded by the index build (see the passage prefix). Instruction " +
+				"models such as harrier or Qwen3-Embedding want an instruction here and plain passages: set only this one.",
+			Placeholder: func(*OnboardResult) string { return "automatic for e5 and EmbeddingGemma, else none" },
+			Bind:        func(c *OnboardResult) any { return &c.QueryPromptTemplate },
+			Check:       checkPromptTemplate("query_prompt_template")},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",

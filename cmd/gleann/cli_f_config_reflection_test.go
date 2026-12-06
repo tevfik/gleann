@@ -290,6 +290,12 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"EmbeddingQueryTimeout": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "EmbeddingQueryTimeout", c.EmbeddingQueryTimeout, s.EmbeddingQueryTimeout)
 		},
+		"BuildPromptTemplate": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "BuildPromptTemplate", c.BuildPromptTemplate, s.BuildPromptTemplate)
+		},
+		"QueryPromptTemplate": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "QueryPromptTemplate", c.QueryPromptTemplate, s.QueryPromptTemplate)
+		},
 		"PluginStartTimeout": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "PluginStartTimeout", c.PluginStartTimeout, s.PluginStartTimeout)
 		},

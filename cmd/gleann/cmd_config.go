@@ -287,6 +287,10 @@ func embeddingKeyToClear(key, val string) string {
 		if val == "" {
 			return strings.ReplaceAll(key, "-", "_")
 		}
+	case "build_prompt_template", "build-prompt-template", "query_prompt_template", "query-prompt-template":
+		if p, err := tui.ParsePromptTemplate(val); err == nil && p == "" {
+			return strings.ReplaceAll(key, "-", "_")
+		}
 	case "embedding_batch_size", "embedding-batch-size", "embedding_concurrency", "embedding-concurrency",
 		"rerank_max_chars", "rerank-max-chars":
 		if n, err := strconv.Atoi(val); err == nil && n == 0 {
@@ -423,6 +427,17 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		}
 		cfg.EmbeddingQueryTimeout = val
 		display = val
+	case "build_prompt_template", "build-prompt-template", "query_prompt_template", "query-prompt-template":
+		p, err := tui.ParsePromptTemplate(val)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", strings.ReplaceAll(key, "-", "_"), err)
+		}
+		if strings.HasPrefix(key, "build") {
+			cfg.BuildPromptTemplate = p
+		} else {
+			cfg.QueryPromptTemplate = p
+		}
+		display = strconv.Quote(p)
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}
