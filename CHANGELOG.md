@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **In-process embedding on arm64 is about 20% faster again.** bitllm.c 708e4f3 (the GCC 11 build of the SDOT kernels in their own translation unit) made the int8 GEMM row kernel take its four accumulators by pointer, so the compiler stored and reloaded them on every 32-value block. The kernel now accumulates in registers (bitllm.c 698cdf7). Measured on a Cortex-X925, multilingual-e5-small, same text: v1.24.0 took 45.5 / 11.9 / 5.4 s for 1 / 4 / 10 threads, now 36.2 / 9.6 / 4.5 s (the November build: 38.7 / 10.2 / 4.7 s). x86 object code is unchanged.
+
+### Notes
+- Index builds since v1.23.0 embed whole passages; until v1.22 the eif provider cut every text at 800 bytes. On text-heavy corpora that is more work per passage (20% more tokens on the XQuAD-tr benchmark corpus), so passages per second are lower than before even with identical code speed. Set `embedding_max_chars` to 800 to get the old cut.
+
 ## [v1.24.0] — 2026-12-05
 
 ### Changed
