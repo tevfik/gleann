@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
@@ -18,10 +19,15 @@ type rerankWarner struct {
 	mu   sync.Mutex
 	out  io.Writer
 	seen map[string]bool
+
+	// line prints at most one message per interval, so a server whose
+	// reranker misfits does not write a line for every search (0 = every one).
+	interval time.Duration
+	last     time.Time
 }
 
 // rerankWarnings is the process-wide warner of rerankStage.
-var rerankWarnings = &rerankWarner{out: os.Stderr}
+var rerankWarnings = &rerankWarner{out: os.Stderr, interval: 30 * time.Second}
 
 func (w *rerankWarner) warn(err error) {
 	msg := err.Error()
@@ -37,10 +43,14 @@ func (w *rerankWarner) warn(err error) {
 	fmt.Fprintf(w.out, "reranker warning: %v (using the original ranking; shown once)\n", err)
 }
 
-// line prints one warning for one search; unlike warn it is not remembered.
+// line prints a warning for a search; unlike warn it is not remembered, but it is rate limited.
 func (w *rerankWarner) line(msg string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.interval > 0 && !w.last.IsZero() && time.Since(w.last) < w.interval {
+		return
+	}
+	w.last = time.Now()
 	fmt.Fprintf(w.out, "reranker warning: %s\n", msg)
 }
 
@@ -84,7 +94,7 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 	}
 	if err != nil {
 		rerankWarnings.warn(err)
-		opts.warnRerank(fmt.Sprintf("the reranker failed, results are in first-stage order: %v", err))
+		opts.warnRerank(fmt.Sprintf("the reranker failed, results are in first-stage order: %s", PublicRerankError(err)))
 		return cut(results)
 	}
 	if rep.Skipped == 0 {
@@ -94,7 +104,7 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 	} else {
 		// The reranker marked the candidates it scored; the rest follow in first-stage order.
 		msg := fmt.Sprintf("the reranker could not score %d of %d candidates (%s); they follow the scored ones in first-stage order", rep.Skipped, rep.Total, rep.Cause)
-		rerankWarnings.line(msg)
+		rerankWarnings.line(msg + ": " + rep.Detail)
 		opts.warnRerank(msg)
 	}
 	return cut(reranked)

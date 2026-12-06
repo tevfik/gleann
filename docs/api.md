@@ -518,20 +518,25 @@ holds for `POST /api/search`.
 fields of `reranker_config` change it for one request: `max_doc_chars` cuts each
 candidate to that many characters before the reranker reads it (`0` or absent:
 the configured value, else the engine's default; `-1`: no cut; below `-1` is
-`400`), and `base_url` names a `/v1/rerank` server (an `http(s)` URL; anything
-else is `400`) and selects the llamacpp engine unless a server engine is
-configured. The same object is accepted by `POST /api/search`, which now
-reranks when `rerank` is true (before, the flag had no effect there). The body
-is sent to the server named by `base_url`, so a client that may set it can make
-gleann send passage text to any host it can reach; leave the API closed to
-clients you do not trust (see Authentication).
+`400`), and `base_url` names a `/v1/rerank` server (an `http(s)` URL; anything else is
+`400`). A token with query scope may only give the `rerank_url` that is
+configured; any other URL needs the admin scope (a server on loopback with auth
+off counts as admin) and is `400` otherwise, because the server sends passage
+text to that host. A URL from a request always uses the llamacpp engine, is
+sent no API key, and is not followed through redirects. The same object is
+accepted by `POST /api/search`, which now reranks when `rerank` is true or
+`rerank_enabled` is saved (before, the flag had no effect there); it reranks
+each index on its own, so the cost grows with the number of indexes.
 
 The response carries `results`, `count` and `query_ms`. When a reranker server
 refuses some candidates (for example a passage longer than its context), the
 search still returns, the unscored candidates follow the scored ones in
 first-stage order, and `warnings` says how many (`rerank: the reranker could not
 score 3 of 20 candidates ...`); if it refuses all of them or cannot be reached,
-the results are in first-stage order and `warnings` says so. When the index is known
+the results are in first-stage order and `warnings` says so. The warning names
+the HTTP status or a short cause, not the server's text. Candidates the
+reranker could not score get a `score` below every reranked one, with
+`reranked: false`. When the index is known
 to be damaged (passage IDs with gaps, left by versions before v1.8.6), it also
 carries `warnings`, a list of messages that name the problem and the fix
 (`gleann index repair <name>`); results from such an index may be wrong or

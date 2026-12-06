@@ -1,11 +1,15 @@
 package server
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 
+	"github.com/tevfik/gleann/internal/a2a"
+	"github.com/tevfik/gleann/internal/auth"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -20,9 +24,28 @@ type rerankerRequest struct {
 	MaxDocChars int `json:"max_doc_chars,omitempty"`
 }
 
-// apply puts the request's values over cfg's reranker config. It returns an
-// error (a 400) for a value that cannot work.
-func (q *rerankerRequest) apply(cfg *gleann.Config) error {
+// normURL is a base URL as compared: no trailing slash, scheme and host in
+// lower case.
+func normURL(v string) string {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	if u, err := url.Parse(v); err == nil && u.Host != "" {
+		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+		return u.String()
+	}
+	return v
+}
+
+// apply puts the request's values over cfg's reranker config. admin says
+// whether the caller holds the admin scope (the server on a loopback address
+// with auth off counts as admin). It returns an error (a 400) for a value that
+// cannot work or that the caller may not set.
+//
+// A base_url that differs from the configured rerank_url makes the server send
+// passage text to a host the caller names, so only an admin may do that. Then
+// the llamacpp engine is forced and no API key is attached: a key saved or
+// taken from the environment is for the configured service, not for a URL
+// from a request.
+func (q *rerankerRequest) apply(cfg *gleann.Config, admin bool) error {
 	if q == nil {
 		return nil
 	}
@@ -33,19 +56,23 @@ func (q *rerankerRequest) apply(cfg *gleann.Config) error {
 	if q.MaxDocChars != 0 {
 		rc.MaxDocChars = q.MaxDocChars
 	}
-	if v := strings.TrimRight(strings.TrimSpace(q.BaseURL), "/"); v != "" {
-		u, err := url.Parse(v)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("reranker_config.base_url must be an http(s) URL, got %q", q.BaseURL)
-		}
-		rc.BaseURL = v
-		switch rc.Provider {
-		case gleann.RerankerLlamacpp, gleann.RerankerJina, gleann.RerankerCohere, gleann.RerankerVoyage:
-		default:
-			// A URL names a server: eif, ollama and auto would ignore it.
-			rc.Provider = gleann.RerankerLlamacpp
-		}
+	v := normURL(q.BaseURL)
+	if v == "" {
+		return nil
 	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("reranker_config.base_url must be an http(s) URL, got %q", q.BaseURL)
+	}
+	if rc.BaseURL != "" && normURL(rc.BaseURL) == v {
+		return nil // the configured server: nothing to override
+	}
+	if !admin {
+		return errors.New("reranker_config.base_url must be the configured rerank_url unless the token has admin scope")
+	}
+	rc.BaseURL = v
+	rc.Provider = gleann.RerankerLlamacpp
+	rc.APIKey = ""
 	return nil
 }
 
@@ -73,4 +100,10 @@ func (n *rerankNotes) all() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return append([]string(nil), n.list...)
+}
+
+// callerIsAdmin reports whether the request carries the admin scope (set by
+// the security middleware; an unknown scope is not admin).
+func callerIsAdmin(r *http.Request) bool {
+	return a2a.ScopeFromContext(r.Context()) == string(auth.ScopeAdmin)
 }

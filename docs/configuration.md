@@ -120,7 +120,7 @@ Location: `~/.gleann/config.json`
 | `rerank_enabled` | `false` | Rerank search results (CLI `search`/`ask`, REST, MCP, chat). `--rerank` turns it on for one command, `--no-rerank` off |
 | `rerank_provider` | `auto` | Reranker engine: `auto`, `eif` (built-in bitllm.c cross-encoder), `ollama`, `llamacpp`, `jina`, `cohere`, `voyage`. `auto` uses the built-in engine when the build has it and the model is a local GGUF, otherwise the embedding provider |
 | `rerank_model` | built-in: `ms-marco-minilm-l6` for mostly-code results when downloaded, else `mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf`; server: `bge-reranker-v2-m3` | Reranker model: a catalog id, a GGUF in `~/.gleann/models` or a path for the built-in engine, a model name for a server |
-| `rerank_url` | — | A `/v1/rerank` server (`llama-server --reranking`), for example `http://127.0.0.1:8791`. Setting it selects the `llamacpp` engine when `rerank_provider` is `auto`; an explicit `rerank_provider` stays. With `llamacpp` and no URL gleann uses `http://localhost:8787`. CLI: `--rerank-url`; REST: `reranker_config.base_url` |
+| `rerank_url` | — | A `/v1/rerank` server (`llama-server --reranking`), for example `http://127.0.0.1:8791`. Setting it selects the `llamacpp` engine when `rerank_provider` is `auto`; an explicit `rerank_provider` stays. With `llamacpp` and no URL gleann uses `http://localhost:8787`. CLI: `--rerank-url`; REST: `reranker_config.base_url` (only this URL for a query-scope token; another one needs admin) |
 | `rerank_max_chars` | `2000` for the built-in engine; no cut for a server | Each candidate is cut to this many characters before the reranker reads it. `0` = the default for the engine, `-1` = never cut. The same value is accepted as `search_config.reranker_config.max_doc_chars` in `config.json` (the flat key wins). The `llamacpp` engine also cuts to what the server's context holds. CLI: `--rerank-chars`; REST: `reranker_config.max_doc_chars` |
 | `expand` / `expand_model` | `false` / chat model | HyDE query expansion (see Query expansion), off by default. `--expand` turns it on for one command, `--no-expand` off; save `expand: true` to enable it for every search |
 | `top_k` | `10` | Passages retrieved per question (1–100). CLI: `--top-k` |
@@ -299,9 +299,9 @@ With `--rerank` gleann fetches `max(top-k * 4, 50)` candidates. The built-in
 engine scores the best 20 of them, using the first 2000 characters of each
 (500 for the code reranker, which was measured that way). A server reranker
 scores all of them in full, cut only to what the server's context holds
-(gleann asks the server for its context size and token counts, so a passage
-longer than a 512-token model's context is shortened instead of failing the
-request). Change the count with `--rerank-pool <n>` (`rerank_pool` in REST
+(gleann asks the server for its context size and token counts and learns its
+batch limit from a refusal, so a passage longer than a 512-token model's
+context is shortened instead of failing the request). Change the count with `--rerank-pool <n>` (`rerank_pool` in REST
 search) and the cut with `rerank_max_chars` / `--rerank-chars <n>` (`500` is
 the faster, less accurate setting that versions up to v1.24.0 used). gleann then
 returns the best `top-k`.

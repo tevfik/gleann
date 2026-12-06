@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tevfik/gleann/internal/tui"
@@ -125,5 +126,61 @@ func TestConfigSetRerankKeys(t *testing.T) {
 	}
 	if _, err := applyConfigSet(&c, "rerank_url", "ftp://x"); err == nil {
 		t.Error("a non-http rerank_url must be refused")
+	}
+}
+
+// A flat key beats the nested spelling, and `config set` of a flat key
+// leaves no nested value that would bring the old setting back.
+func TestSavedRerankerPrecedenceAndClearing(t *testing.T) {
+	writeSavedConfig(t, `{"completed":true,"rerank_enabled":true,"rerank_max_chars":300,"rerank_url":"http://127.0.0.1:1",`+
+		`"search_config":{"top_k":7,"reranker_config":{"max_doc_chars":9000,"base_url":"http://127.0.0.1:2"}}}`)
+	got := tui.LoadSavedConfig()
+	if got == nil || got.RerankMaxChars != 300 || got.RerankURL != "http://127.0.0.1:1" {
+		t.Fatalf("flat keys must win: %+v", got)
+	}
+
+	if err := tui.ClearNestedReranker("max_doc_chars"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tui.ClearNestedReranker("base_url"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".gleann", "config.json"))
+	if strings.Contains(string(raw), "reranker_config") || !strings.Contains(string(raw), `"top_k"`) {
+		t.Errorf("the nested reranker keys must go and the rest of search_config stay: %s", raw)
+	}
+
+	// Cleared flat keys + nested value: the nested one applies until it is removed.
+	writeSavedConfig(t, `{"completed":true,"search_config":{"reranker_config":{"max_doc_chars":9000}}}`)
+	if got := tui.LoadSavedConfig(); got.RerankMaxChars != 9000 {
+		t.Fatalf("nested alias: %+v", got)
+	}
+	_ = tui.ClearNestedReranker("max_doc_chars")
+	if got := tui.LoadSavedConfig(); got.RerankMaxChars != 0 {
+		t.Errorf("a cleared setting came back: %+v", got)
+	}
+}
+
+// --rerank-url means a llama-server style server whatever engine is saved,
+// and no saved key goes to it; an explicit --rerank-provider is kept.
+func TestRerankURLFlagForcesLlamacppWithoutKey(t *testing.T) {
+	cfg := gleann.DefaultConfig()
+	cfg.SearchConfig.RerankerConfig.Provider = gleann.RerankerCohere
+	cfg.SearchConfig.RerankerConfig.APIKey = "sk-saved"
+	rc := rerankerConfigFromFlags(cfg, []string{"--rerank-url", "http://127.0.0.1:9"})
+	if rc.Provider != gleann.RerankerLlamacpp || rc.APIKey != "" || rc.BaseURL != "http://127.0.0.1:9" {
+		t.Errorf("--rerank-url over a saved cohere: %+v", rc)
+	}
+	rc = rerankerConfigFromFlags(cfg, []string{"--rerank-url", "http://127.0.0.1:9", "--rerank-provider", "jina"})
+	if rc.Provider != gleann.RerankerJina || rc.APIKey != "sk-saved" {
+		t.Errorf("an explicit provider must stay: %+v", rc)
+	}
+	// A bad --rerank-chars is ignored, not applied.
+	cfg = gleann.DefaultConfig()
+	cfg.SearchConfig.RerankerConfig.Provider = gleann.RerankerEIF
+	for _, bad := range []string{"abc", "-5", "1.5"} {
+		if rc := rerankerConfigFromFlags(cfg, []string{"--rerank-chars", bad}); rc.MaxDocChars != gleann.DefaultEIFRerankChars {
+			t.Errorf("--rerank-chars %q: MaxDocChars %d, want the default", bad, rc.MaxDocChars)
+		}
 	}
 }

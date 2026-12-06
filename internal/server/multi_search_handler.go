@@ -239,8 +239,8 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, gleann.WithFilterLogic(req.FilterLogic))
 	}
 	notes := &rerankNotes{}
-	if cfg := s.cfg(); req.Rerank {
-		if err := req.RerankerConfig.apply(&cfg); err != nil {
+	if cfg := s.cfg(); req.Rerank || cfg.SearchConfig.UseReranker {
+		if err := req.RerankerConfig.apply(&cfg, callerIsAdmin(r)); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

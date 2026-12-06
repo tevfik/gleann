@@ -264,6 +264,16 @@ func cmdConfigSet(args []string) {
 			exitFunc(1)
 		}
 	}
+	// The nested spelling must not bring back a value just set or cleared.
+	for k, nested := range map[string]string{"rerank_url": "base_url", "rerank-url": "base_url",
+		"rerank_max_chars": "max_doc_chars", "rerank-max-chars": "max_doc_chars"} {
+		if key == k {
+			if err := tui.ClearNestedReranker(nested); err != nil {
+				fmt.Fprintf(os.Stderr, "error updating config: %v\n", err)
+				exitFunc(1)
+			}
+		}
+	}
 	fmt.Printf("✅ Updated %s = %s\n", key, display)
 }
 

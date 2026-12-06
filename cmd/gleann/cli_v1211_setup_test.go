@@ -59,6 +59,7 @@ func TestRerankerUnusable(t *testing.T) {
 		{"ollama explicit", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "ollama", RerankModel: "bge-reranker"}, true},
 		{"auto over ollama", &tui.OnboardResult{RerankEnabled: true, EmbeddingProvider: "ollama", RerankModel: "bge-reranker"}, true},
 		{"llamacpp", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "llamacpp", RerankModel: "bge-reranker"}, false},
+		{"auto with a rerank_url", &tui.OnboardResult{RerankEnabled: true, RerankURL: "http://127.0.0.1:8791"}, false},
 		{"eif model file missing", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "eif", RerankModel: "nothere-Q8_0.gguf"}, true},
 		{"eif default model not downloaded", &tui.OnboardResult{RerankEnabled: true, RerankProvider: "eif"}, true},
 	} {

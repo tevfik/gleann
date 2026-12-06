@@ -1001,10 +1001,12 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	if opf, ok := args["one_per_file"].(bool); ok && opf {
 		searchOpts = append(searchOpts, gleann.WithOnePerFile(true))
 	}
-	var rerankWarn []string // set by the search itself: the reranker failed or skipped candidates
+	// A search that reranks, by the tool argument or by the saved setting,
+	// reports a reranker that failed or skipped candidates in its output.
+	var rerankWarn []string
+	searchOpts = append(searchOpts, gleann.WithRerankWarnings(func(m string) { rerankWarn = append(rerankWarn, "rerank: "+m) }))
 	if rerank, ok := args["rerank"].(bool); ok && rerank {
-		searchOpts = append(searchOpts, gleann.WithReranker(true),
-			gleann.WithRerankWarnings(func(m string) { rerankWarn = append(rerankWarn, "rerank: "+m) }))
+		searchOpts = append(searchOpts, gleann.WithReranker(true))
 	}
 	if expand, ok := args["expand"].(bool); ok && expand {
 		searchOpts = append(searchOpts, gleann.WithQueryExpander(s.queryExpander()))

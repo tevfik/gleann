@@ -268,17 +268,23 @@ func rerankerUnusable(cfg *tui.OnboardResult) string {
 	if cfg == nil || !cfg.RerankEnabled {
 		return ""
 	}
-	provider := gleann.RerankerProvider(cfg.RerankProvider)
-	if provider == "" || provider == gleann.RerankerAuto {
-		provider = gleann.AutoRerankerProvider(cfg.EmbeddingProvider, cfg.RerankModel)
-	}
-	if provider == gleann.RerankerOllama {
+	// Resolve the reranker as a search does, so a rerank_url, the default
+	// model and the engine of this build all count.
+	c := gleann.DefaultConfig()
+	c.EmbeddingProvider = cfg.EmbeddingProvider
+	cfg.ApplyRerankerTo(&c)
+	c.SearchConfig.RerankerConfig.MaxDocChars = 0
+	rc := gleann.ResolveRerankerConfig(c, "")
+	switch rc.Provider {
+	case gleann.RerankerOllama:
 		return "Reranker is enabled with provider ollama, which has no rerank API: every search falls back to unreranked results — set rerank_provider to \"eif\" or \"llamacpp\" (with rerank_url), or disable rerank"
-	}
-	if provider == gleann.RerankerEIF {
+	case gleann.RerankerEIF:
+		if !gleann.EIFRerankAvailable() {
+			return "Reranker engine is eif (built-in), which this gleann build does not have: every search keeps the first-stage order — use a build with the eif tag, or set rerank_provider to \"llamacpp\" with rerank_url"
+		}
 		// The built-in engine loads a file: a name that matches none fails
 		// every search (the results then stay in first-stage order).
-		if _, err := embedding.ResolveRerankModelPath(cfg.RerankModel); err != nil {
+		if _, err := embedding.ResolveRerankModelPath(rc.Model); err != nil {
 			return fmt.Sprintf("Reranker model cannot be loaded, so every search keeps the first-stage order: %v", err)
 		}
 	}

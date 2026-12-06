@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -126,11 +126,6 @@ func DefaultRerankerConfig() RerankerConfig {
 type CrossEncoderReranker struct {
 	config RerankerConfig
 	client *http.Client
-
-	// The llamacpp provider reads the server's context size once.
-	mu       sync.Mutex
-	ctxKnown bool
-	nCtx     int
 }
 
 // NewReranker creates a Reranker from the given config.
@@ -171,8 +166,31 @@ func NewReranker(cfg RerankerConfig) *CrossEncoderReranker {
 
 	return &CrossEncoderReranker{
 		config: cfg,
-		client: &http.Client{Timeout: 60 * time.Second},
+		client: &http.Client{
+			Timeout: 60 * time.Second,
+			// A reranker URL may come from a request: never follow it to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
+}
+
+// PublicRerankError describes a reranker failure for an API client: the
+// status of the server's answer or a short generic cause, never the server's
+// own error text (which can hold paths, hosts or whatever a URL answered).
+// The full error is for the log.
+func PublicRerankError(err error) string {
+	var he *rerankHTTPError
+	if errors.As(err, &he) {
+		return fmt.Sprintf("the reranker server answered HTTP %d", he.Status)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return "the reranker server could not be reached"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "the reranker did not answer in time"
+	}
+	return err.Error()
 }
 
 // Rerank implements the Reranker interface.
@@ -451,7 +469,7 @@ func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, r
 		if readErr != nil {
 			errBody = []byte("(body unreadable)")
 		}
-		return nil, fmt.Errorf("cohere error %d: %s", resp.StatusCode, string(errBody))
+		return nil, &rerankHTTPError{Provider: "cohere", Status: resp.StatusCode, Body: string(errBody)}
 	}
 
 	var cohereResp cohereRerankResponse
@@ -529,7 +547,7 @@ func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, r
 		if readErr != nil {
 			errBody = []byte("(body unreadable)")
 		}
-		return nil, fmt.Errorf("voyage error %d: %s", resp.StatusCode, string(errBody))
+		return nil, &rerankHTTPError{Provider: "voyage", Status: resp.StatusCode, Body: string(errBody)}
 	}
 
 	var voyageResp voyageRerankResponse

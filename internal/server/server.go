@@ -1078,7 +1078,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	// Set up per-request reranker if requested.
 	notes := &rerankNotes{}
 	if cfg := s.cfg(); req.Rerank || cfg.SearchConfig.UseReranker {
-		if err := req.RerankerConfig.apply(&cfg); err != nil {
+		if err := req.RerankerConfig.apply(&cfg, callerIsAdmin(r)); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

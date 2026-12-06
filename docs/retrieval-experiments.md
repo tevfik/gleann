@@ -120,7 +120,8 @@ natural-language passages it is too short. Setup:
   **reranker:** mMiniLMv2 mMARCO Q8_0 in process, pool 20; `gleann serve`
   with the cut set per request (`reranker_config.max_doc_chars`).
 - **Machine:** shared, load average 6 to 36 while timing, `OMP_NUM_THREADS=6`.
-  Latencies are therefore only roughly comparable; quality is exact.
+  Treat the latencies as relative (2000 characters took about 1.9 times as long
+  as 500 on TurHistQuad); quality is exact.
 
 | characters | XQuAD-tr nDCG@10 | XQuAD-en | TurHistQuad | p50, TurHistQuad |
 |---|---|---|---|---|

@@ -404,7 +404,7 @@ func wantRerank(config gleann.Config, args []string) bool {
 // --rerank-model and --rerank-provider override the model and the engine.
 // --rerank-url names a /v1/rerank server (llama-server --reranking,
 // Jina-compatible): unless --rerank-provider says otherwise it is the llamacpp
-// engine (the saved engine stays when it is already a server one).
+// engine, whatever engine is saved (a REST request behaves the same).
 // --rerank-chars cuts each candidate to that many characters (-1 = no cut).
 func rerankerConfigFromFlags(config gleann.Config, args []string) gleann.RerankerConfig {
 	model := getFlag(args, "--rerank-model")
@@ -415,11 +415,10 @@ func rerankerConfigFromFlags(config gleann.Config, args []string) gleann.Reranke
 	if url := getFlag(args, "--rerank-url"); url != "" {
 		rc.BaseURL = strings.TrimRight(url, "/")
 		if getFlag(args, "--rerank-provider") == "" {
-			switch rc.Provider {
-			case gleann.RerankerLlamacpp, gleann.RerankerJina:
-			default:
-				rc.Provider = gleann.RerankerLlamacpp
-			}
+			// A URL from the command line means a llama-server style server,
+			// as it does in a REST request, and no saved key goes to it.
+			rc.Provider = gleann.RerankerLlamacpp
+			rc.APIKey = ""
 		}
 	}
 	if v := getFlag(args, "--rerank-chars"); v != "" {

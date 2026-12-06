@@ -110,6 +110,10 @@ func ResolveRerankerConfig(cfg Config, model string) RerankerConfig {
 		if rc.MaxDocChars == 0 {
 			rc.MaxDocChars = DefaultEIFRerankChars // -1 stays: no cut
 			rc.autoChars = true
+			if rc.Model == DefaultEIFCodeRerankModel {
+				// Asked for by name: the cut it was measured with.
+				rc.MaxDocChars = DefaultEIFCodeRerankChars
+			}
 		}
 	}
 	switch rc.Provider {

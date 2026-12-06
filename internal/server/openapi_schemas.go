@@ -36,6 +36,7 @@ func openAPISchemasSearch() map[string]any {
 				},
 				"count":    map[string]any{"type": "integer"},
 				"query_ms": map[string]any{"type": "integer", "format": "int64"},
+				"warnings": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Problems that make the results less reliable: index damage, a lexical fallback, a reranker that failed or skipped candidates"},
 			},
 		},
 		"SearchResult": map[string]any{
@@ -121,6 +122,7 @@ func openAPISchemasSearch() map[string]any {
 				},
 				"count":    map[string]any{"type": "integer"},
 				"query_ms": map[string]any{"type": "integer", "format": "int64"},
+				"warnings": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Problems that make the results less reliable: index damage, a lexical fallback, a reranker that failed or skipped candidates"},
 			},
 		},
 		"MultiSearchResult": map[string]any{
