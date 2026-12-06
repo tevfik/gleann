@@ -119,7 +119,7 @@ func TestPluginIntegration_AudioVisionAutoWire(t *testing.T) {
 	if err := os.WriteFile(tmpAudio, []byte("not-real-audio"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	transcript, err := transcribeViaPlugin(audioURL, tmpAudio)
+	transcript, err := transcribeViaPlugin(audioURL, tmpAudio, "")
 	if err != nil {
 		t.Fatal(err)
 	}

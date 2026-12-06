@@ -89,6 +89,19 @@ func resolveEmbedder(ctx context.Context, opts *Options, cfg *gleann.Config, p *
 	return embedding.NewCachedComputer(base, embedding.CacheOptions{MemoryOnly: opts.NoEmbeddingDiskCache}), cleanup, nil
 }
 
+// newMultimodalProcessorFor is NewMultimodalProcessor for a build, sync or
+// upload with config cfg: it also carries the audio language (the
+// audio_language config key or GLEANN_AUDIO_LANGUAGE) that the transcription
+// plugin is told to use. Every read path (build, sync, watch, upload) gets its
+// processor through here.
+func newMultimodalProcessorFor(cfg gleann.Config, opts *Options, out func(format string, a ...any)) *multimodal.Processor {
+	p := NewMultimodalProcessor(cfg.OllamaHost, cfg.APIKeyForProvider("ollama"), opts.multimodalModel(), out)
+	if p != nil {
+		p.AudioLanguage = gleann.ResolveAudioLanguage(cfg.AudioLanguage)
+	}
+	return p
+}
+
 // NewMultimodalProcessor creates a multimodal processor only when a model
 // is explicitly requested via model or the GLEANN_MULTIMODAL_MODEL env var.
 // Auto-detect is disabled to avoid unintentional HTTP calls for every media

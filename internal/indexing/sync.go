@@ -209,7 +209,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		deletedFiles = expandVanishedDirs(cfg.IndexDir, name, absDocsDir, deletedFiles)
 	} else {
 		pluginManager, closePlugins := openPluginManager(opts.NoPlugins, mode, cfg.PluginStartTimeout)
-		mmProcessor := NewMultimodalProcessor(cfg.OllamaHost, cfg.APIKeyForProvider("ollama"), opts.multimodalModel(), p.Printf)
+		mmProcessor := newMultimodalProcessorFor(cfg, &opts.Options, p.Printf)
 		eligibleEntries, walkErr := CollectEligibleFiles(ctx, absDocsDir, CollectOptions{
 			Mode:              mode,
 			IncludeSubmodules: opts.IncludeSubmodules,

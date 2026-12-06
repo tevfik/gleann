@@ -278,7 +278,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	}
 
 	// Multimodal model for indexing media files (images, audio, video).
-	mmProcessor := NewMultimodalProcessor(cfg.OllamaHost, cfg.APIKeyForProvider("ollama"), opts.multimodalModel(), p.Printf)
+	mmProcessor := newMultimodalProcessorFor(cfg, &opts.Options, p.Printf)
 
 	var cached *embedding.CachedComputer
 	if !opts.InstantOnly {
@@ -551,7 +551,7 @@ func newPipelineEnv(ctx context.Context, opts *Options, needEmbedder bool) (*pip
 }
 
 func (e *pipelineEnv) readOptions() ReadOptions {
-	mm := NewMultimodalProcessor(e.cfg.OllamaHost, e.cfg.APIKeyForProvider("ollama"), e.opts.multimodalModel(), e.p.Printf)
+	mm := newMultimodalProcessorFor(e.cfg, e.opts, e.p.Printf)
 	return readOptionsFor(e.cfg, e.opts, e.tracker, mm)
 }
 

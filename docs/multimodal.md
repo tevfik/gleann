@@ -134,6 +134,8 @@ Audio files can be processed in two ways:
 1. **Plugin-based transcription**: `gleann-plugin-sound` uses whisper.cpp for speech-to-text
 2. **Model-native**: Multimodal models with audio support (e.g., Gemma 4) process audio directly
 
+Whisper detects the spoken language itself, which can go wrong for short clips (Turkish heard as Hungarian). If your audio is in one language, set it: `gleann config set audio_language tr` (or `GLEANN_AUDIO_LANGUAGE=tr`). gleann then sends the language to the transcription plugin with every file of a build, sync, watch update and upload. Leave it unset for a corpus in mixed languages: a clip in another language than the one set comes out wrong (or is refused as having no speech). Already indexed audio is not read again by `index sync`; rebuild the index. See `audio_language` in [configuration](configuration.md).
+
 In the TUI, use `/audio` to attach audio files (50 MB limit).
 
 ## Image Indexing

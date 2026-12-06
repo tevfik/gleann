@@ -27,7 +27,7 @@ import (
 // endpoint and returns the transcript. Timeout is generous because
 // transcription is CPU-bound and may take several minutes for long
 // recordings.
-func transcribeViaPlugin(pluginURL, path string) (string, error) {
+func transcribeViaPlugin(pluginURL, path, language string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("open audio: %w", err)
@@ -42,6 +42,12 @@ func transcribeViaPlugin(pluginURL, path string) (string, error) {
 	}
 	if _, err := io.Copy(part, f); err != nil {
 		return "", fmt.Errorf("copy audio: %w", err)
+	}
+	if language != "" {
+		// Optional: a plugin that does not know the field ignores it.
+		if err := writer.WriteField("language", language); err != nil {
+			return "", fmt.Errorf("write language field: %w", err)
+		}
 	}
 	if err := writer.Close(); err != nil {
 		return "", fmt.Errorf("close writer: %w", err)

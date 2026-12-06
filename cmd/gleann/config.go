@@ -429,6 +429,9 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if savedCfg.PluginStartTimeout != "" {
 		config.PluginStartTimeout = savedCfg.PluginStartTimeout
 	}
+	if savedCfg.AudioLanguage != "" {
+		config.AudioLanguage = savedCfg.AudioLanguage
+	}
 	if savedCfg.ProxyCover {
 		config.ProxyCover = true
 	}

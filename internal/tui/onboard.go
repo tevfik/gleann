@@ -157,6 +157,8 @@ type OnboardResult struct {
 	ProxyUpstreams []string `json:"proxy_upstreams,omitempty"`
 	// PluginStartTimeout: how long gleann waits for a plugin it starts to become healthy (a Go duration).
 	PluginStartTimeout string `json:"plugin_start_timeout,omitempty"`
+	// AudioLanguage: language of the speech in audio files, sent to the transcription plugin (empty = auto-detect).
+	AudioLanguage string `json:"audio_language,omitempty"`
 	// ProxyCover* configure cover for multi-index pass-through answers (see gleann.Config).
 	ProxyCover       bool    `json:"proxy_cover,omitempty"`
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`

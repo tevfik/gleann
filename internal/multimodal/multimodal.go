@@ -175,6 +175,10 @@ type Processor struct {
 	// audio, and only through the transcription plugin named by
 	// GLEANN_AUDIO_PLUGIN_URL.
 	PluginOnly bool
+
+	// AudioLanguage is the language code sent to the audio transcription
+	// plugin as the "language" form field ("" = the plugin detects it).
+	AudioLanguage string
 }
 
 // NewPluginProcessor returns an audio-only processor that needs no model.
@@ -233,6 +237,11 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 	if p.Model == "" {
 		fpModel = "audio-plugin:" + os.Getenv("GLEANN_AUDIO_PLUGIN_URL")
 	}
+	if p.AudioLanguage != "" && DetectMediaType(path) == MediaTypeAudio {
+		// A transcript made with another language must not be served from
+		// the cache. No language keeps the old key, so existing entries hold.
+		fpModel += "|audio-language:" + p.AudioLanguage
+	}
 	fp, _ := fileFingerprint(path, fpModel, p.Lang)
 	if cd, ok := loadCached(fp); ok {
 		result.Description = cd.Description
@@ -246,7 +255,7 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 	// transcripts for the rest.
 	if result.MediaType == MediaTypeAudio {
 		if url := os.Getenv("GLEANN_AUDIO_PLUGIN_URL"); url != "" {
-			if text, err := transcribeViaPlugin(url, path); err == nil {
+			if text, err := transcribeViaPlugin(url, path, p.AudioLanguage); err == nil {
 				result.Description = text
 				storeCached(fp, cachedDescription{Description: text, MediaType: int(result.MediaType), Model: p.Model, Lang: p.Lang})
 				return result

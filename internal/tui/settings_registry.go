@@ -524,6 +524,21 @@ func settingsFields() []settings.Field[OnboardResult] {
 				}
 				return s, nil
 			}},
+		{Key: "audio_language", Label: "Audio language", Type: settings.Text, Group: groupIndex,
+			Help: "Language of the speech in audio files, as a code such as tr or en, sent to the transcription plugin with every " +
+				"file. Leave it empty to let the plugin detect the language, which can go wrong for short clips (Turkish heard as " +
+				"Hungarian). Applies to the next build, sync or upload, no restart needed. GLEANN_AUDIO_LANGUAGE overrides it. " +
+				"Needs a gleann-plugin-sound that accepts the field (newer than 1.3.4); an older one ignores it.",
+			Placeholder: func(*OnboardResult) string {
+				if os.Getenv(gleann.AudioLanguageEnv) != "" {
+					return "overridden by " + gleann.AudioLanguageEnv
+				}
+				return "auto"
+			},
+			Bind: func(c *OnboardResult) any { return &c.AudioLanguage },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				return gleann.ParseAudioLanguage(fmt.Sprint(v))
+			}},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",

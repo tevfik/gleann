@@ -48,7 +48,7 @@ func TestTranscribeViaPlugin_ResponseShapes(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			got, err := transcribeViaPlugin(srv.URL+"/", audio)
+			got, err := transcribeViaPlugin(srv.URL+"/", audio, "")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -67,7 +67,7 @@ func TestTranscribeViaPlugin_SendsBearerToken(t *testing.T) {
 		_, _ = w.Write([]byte(`{"text":"ok"}`))
 	}))
 	defer srv.Close()
-	if _, err := transcribeViaPlugin(srv.URL, writeTempFile(t, "a.wav", "x")); err != nil {
+	if _, err := transcribeViaPlugin(srv.URL, writeTempFile(t, "a.wav", "x"), ""); err != nil {
 		t.Fatal(err)
 	}
 	if auth != "Bearer s3cret" || path != "/convert" {
@@ -93,7 +93,7 @@ func TestTranscribeViaPlugin_Errors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := transcribeViaPlugin(tc.url, tc.path)
+			got, err := transcribeViaPlugin(tc.url, tc.path, "")
 			if err == nil {
 				t.Fatalf("expected error, got %q", got)
 			}

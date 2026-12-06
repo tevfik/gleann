@@ -305,6 +305,11 @@ type Config struct {
 	// to start. Invalid, zero and negative values mean the default. GLEANN_PLUGIN_START_TIMEOUT overrides it.
 	PluginStartTimeout string `json:"plugin_start_timeout,omitempty"`
 
+	// AudioLanguage is the language of the speech in audio files, a code such as "tr" or "en". It is sent to the
+	// audio transcription plugin with every file, because automatic detection can pick a wrong language for short
+	// clips (Turkish heard as Hungarian). Empty or "auto" leaves it to the plugin. GLEANN_AUDIO_LANGUAGE overrides it.
+	AudioLanguage string `json:"audio_language,omitempty"`
+
 	// ProxyCover turns on "cover" for multi-index pass-through answers by default (X-Gleann-Cover per request
 	// overrides it): an index whose best passage is close to the overall best keeps that passage in the
 	// context. The thresholds (0 = built-in default): ProxyCoverMargin is the largest vector distance gap to

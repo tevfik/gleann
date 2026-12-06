@@ -284,6 +284,9 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"PluginStartTimeout": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "PluginStartTimeout", c.PluginStartTimeout, s.PluginStartTimeout)
 		},
+		"AudioLanguage": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "AudioLanguage", c.AudioLanguage, s.AudioLanguage)
+		},
 		"ProxyUpstreams": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "ProxyUpstreams", c.ProxyUpstreams, s.ProxyUpstreams)
 		},

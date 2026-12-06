@@ -21,7 +21,7 @@ func TestPluginCallsSendBearerToken(t *testing.T) {
 	}
 
 	t.Setenv("GLEANN_AUDIO_PLUGIN_TOKEN", "tok-a")
-	if _, err := transcribeViaPlugin(srv.URL, f); err != nil {
+	if _, err := transcribeViaPlugin(srv.URL, f, ""); err != nil {
 		t.Fatal(err)
 	}
 	if auth != "Bearer tok-a" {
@@ -37,7 +37,7 @@ func TestPluginCallsSendBearerToken(t *testing.T) {
 
 	auth = ""
 	t.Setenv("GLEANN_AUDIO_PLUGIN_TOKEN", "")
-	if _, err := transcribeViaPlugin(srv.URL, f); err != nil {
+	if _, err := transcribeViaPlugin(srv.URL, f, ""); err != nil {
 		t.Fatal(err)
 	}
 	if auth != "" {

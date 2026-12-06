@@ -376,6 +376,13 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		}
 		cfg.PluginStartTimeout = val
 		display = val
+	case "audio_language", "audio-language":
+		lang, err := gleann.ParseAudioLanguage(val)
+		if err != nil {
+			return "", fmt.Errorf("audio_language: %w", err)
+		}
+		cfg.AudioLanguage = lang
+		display = lang
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}
