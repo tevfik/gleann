@@ -111,6 +111,33 @@ default mmarco-mMiniLMv2 GGUF has the pooler.
 embeddings: MRR −0.017, and it crashed for bge-reranker-v2-m3. It now returns
 an error that points to `eif` or llama-server `--reranking`.
 
+### Reranker character cut (documents)
+
+The 500-character cut above was chosen on source code with MiniLM-L6. On
+natural-language passages it is too short. Setup:
+- **Sets:** XQuAD-tr, XQuAD-en, TurHistQuad (MTEB retrieval), first 300
+  questions of each; **first stage:** multilingual-e5-small, hybrid;
+  **reranker:** mMiniLMv2 mMARCO Q8_0 in process, pool 20; `gleann serve`
+  with the cut set per request (`reranker_config.max_doc_chars`).
+- **Machine:** shared, load average 6 to 36 while timing, `OMP_NUM_THREADS=6`.
+  Latencies are therefore only roughly comparable; quality is exact.
+
+| characters | XQuAD-tr nDCG@10 | XQuAD-en | TurHistQuad | p50, TurHistQuad |
+|---|---|---|---|---|
+| no reranker | 0.957 | 0.980 | 0.523 | 39 ms |
+| 500 | 0.935 | 0.952 | 0.483 | 698 ms |
+| 1000 | 0.973 | 0.979 | 0.550 | 967 ms |
+| 1500 | 0.976 | 0.982 | 0.565 | 1198 ms |
+| 2000 | 0.975 | 0.982 | 0.572 | 1322 ms |
+| no cut | 0.975 | 0.982 | 0.571 | 1349 ms |
+
+With 500 characters the reranker was worse than no reranker on all three
+sets. 2000 characters is within 0.001 of no cut on every set (1500 loses 0.006
+on TurHistQuad), and about the 512 tokens the model reads, so it is the
+default; `rerank_max_chars: 500` keeps the old speed. The code reranker keeps
+500, which is the value measured above for source code; the
+document-reranker default was not measured on code.
+
 ### CPU cost of reranking
 
 Setup:

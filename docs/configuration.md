@@ -120,6 +120,8 @@ Location: `~/.gleann/config.json`
 | `rerank_enabled` | `false` | Rerank search results (CLI `search`/`ask`, REST, MCP, chat). `--rerank` turns it on for one command, `--no-rerank` off |
 | `rerank_provider` | `auto` | Reranker engine: `auto`, `eif` (built-in bitllm.c cross-encoder), `ollama`, `llamacpp`, `jina`, `cohere`, `voyage`. `auto` uses the built-in engine when the build has it and the model is a local GGUF, otherwise the embedding provider |
 | `rerank_model` | built-in: `ms-marco-minilm-l6` for mostly-code results when downloaded, else `mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf`; server: `bge-reranker-v2-m3` | Reranker model: a catalog id, a GGUF in `~/.gleann/models` or a path for the built-in engine, a model name for a server |
+| `rerank_url` | — | A `/v1/rerank` server (`llama-server --reranking`), for example `http://127.0.0.1:8791`. Setting it selects the `llamacpp` engine when `rerank_provider` is `auto`; an explicit `rerank_provider` stays. With `llamacpp` and no URL gleann uses `http://localhost:8787`. CLI: `--rerank-url`; REST: `reranker_config.base_url` |
+| `rerank_max_chars` | `2000` for the built-in engine; no cut for a server | Each candidate is cut to this many characters before the reranker reads it. `0` = the default for the engine, `-1` = never cut. The same value is accepted as `search_config.reranker_config.max_doc_chars` in `config.json` (the flat key wins). The `llamacpp` engine also cuts to what the server's context holds. CLI: `--rerank-chars`; REST: `reranker_config.max_doc_chars` |
 | `expand` / `expand_model` | `false` / chat model | HyDE query expansion (see Query expansion), off by default. `--expand` turns it on for one command, `--no-expand` off; save `expand: true` to enable it for every search |
 | `top_k` | `10` | Passages retrieved per question (1–100). CLI: `--top-k` |
 | `storage_mode` | `store` | Vector storage of new indexes: `store` or `recompute` (see below) |
@@ -189,6 +191,7 @@ CLI flags override both defaults and config file values.
 --no-rerank             # Do not rerank, even when rerank_enabled is saved
 --rerank-model <model>  # Reranker model (overrides rerank_model)
 --rerank-provider <p>   # Reranker engine (overrides rerank_provider): auto, eif, ollama, llamacpp, jina, cohere, voyage
+--rerank-chars <n>      # Cut each candidate to n characters for the reranker (0 = default, -1 = no cut)
 --rerank-pool <n>       # Candidates sent to the reranker (default: 20 for the built-in reranker, max(4*top-k, 50) for a server)
 --rerank-url <url>      # Rerank through a llama-server --reranking endpoint (/v1/rerank), e.g. http://127.0.0.1:8791
 --no-hybrid             # Disable BM25 hybrid scoring (vector only)
@@ -281,7 +284,8 @@ Ollama has no cross-encoder API, so `rerank_provider: ollama` returns an error
 explaining this (earlier versions silently compared embeddings of the reranker
 model, which scored worse than no reranking). A real cross-encoder server can
 be used through llama.cpp, started in reranking mode (`rerank_provider:
-llamacpp` with `rerank_url`, or `--rerank-url`):
+llamacpp` with `rerank_url`, or `--rerank-url`; without a URL gleann uses
+`http://localhost:8787`):
 
 ```bash
 # bge-reranker-v2-m3 (GGUF). Add -ngl 99 for a GPU build; use -ngl 0 on CPU.
@@ -292,10 +296,40 @@ gleann search my-docs "query" --top-k 10 --rerank --rerank-url http://127.0.0.1:
 ```
 
 With `--rerank` gleann fetches `max(top-k * 4, 50)` candidates. The built-in
-engine scores the best 20 of them, using the first 500 characters of each.
-Server rerankers score all of them in full. Change the count with
-`--rerank-pool <n>` (`rerank_pool` in REST search). gleann then returns the
-best `top-k`.
+engine scores the best 20 of them, using the first 2000 characters of each
+(500 for the code reranker, which was measured that way). A server reranker
+scores all of them in full, cut only to what the server's context holds
+(gleann asks the server for its context size and token counts, so a passage
+longer than a 512-token model's context is shortened instead of failing the
+request). Change the count with `--rerank-pool <n>` (`rerank_pool` in REST
+search) and the cut with `rerank_max_chars` / `--rerank-chars <n>` (`500` is
+the faster, less accurate setting that versions up to v1.24.0 used). gleann then
+returns the best `top-k`.
+
+If a server refuses some candidates anyway, the others are still reranked, the
+refused ones follow them in first-stage order, and gleann logs one line per
+search with the count (`reranker warning: the reranker could not score 3 of 20
+candidates ...`). REST and MCP searches carry the same text in their warnings.
+The same happens when the reranker cannot run at all (a model file that is not
+found, a server that is down): the results stay in first-stage order and the
+warning is in the response of every such search. `gleann doctor` reports a
+`rerank_model` the built-in engine cannot find.
+
+Cut length against quality, built-in engine with mMiniLMv2 mMARCO, pool 20,
+multilingual-e5-small hybrid first stage, first 300 questions of each set
+(nDCG@10; hybrid without reranker: 0.957 / 0.980 / 0.523):
+
+| characters | XQuAD-tr | XQuAD-en | TurHistQuad-tr |
+|---|---|---|---|
+| 500 (up to v1.24.0) | 0.935 | 0.952 | 0.483 |
+| 1000 | 0.973 | 0.979 | 0.550 |
+| 1500 | 0.976 | 0.982 | 0.565 |
+| **2000 (default)** | 0.975 | 0.982 | 0.572 |
+| no cut | 0.975 | 0.982 | 0.571 |
+
+XQuAD passages are mostly shorter than 2000 characters, so there 2000 and no
+cut are the same; TurHistQuad has longer ones. Latency: see
+docs/retrieval-experiments.md.
 
 Measured on a 25-PDF document corpus (109 questions, digital and scanned PDFs,
 hybrid retrieval; answer found at rank N):

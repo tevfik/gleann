@@ -514,7 +514,24 @@ vectors only, `0` is lexical only (the query is not embedded), and an absent
 field keeps the configured weight. A value outside `[0, 1]` is `400`. The same
 holds for `POST /api/search`.
 
-The response carries `results`, `count` and `query_ms`. When the index is known
+`rerank: true` reranks the candidates with the configured reranker. Two
+fields of `reranker_config` change it for one request: `max_doc_chars` cuts each
+candidate to that many characters before the reranker reads it (`0` or absent:
+the configured value, else the engine's default; `-1`: no cut; below `-1` is
+`400`), and `base_url` names a `/v1/rerank` server (an `http(s)` URL; anything
+else is `400`) and selects the llamacpp engine unless a server engine is
+configured. The same object is accepted by `POST /api/search`, which now
+reranks when `rerank` is true (before, the flag had no effect there). The body
+is sent to the server named by `base_url`, so a client that may set it can make
+gleann send passage text to any host it can reach; leave the API closed to
+clients you do not trust (see Authentication).
+
+The response carries `results`, `count` and `query_ms`. When a reranker server
+refuses some candidates (for example a passage longer than its context), the
+search still returns, the unscored candidates follow the scored ones in
+first-stage order, and `warnings` says how many (`rerank: the reranker could not
+score 3 of 20 candidates ...`); if it refuses all of them or cannot be reached,
+the results are in first-stage order and `warnings` says so. When the index is known
 to be damaged (passage IDs with gaps, left by versions before v1.8.6), it also
 carries `warnings`, a list of messages that name the problem and the fix
 (`gleann index repair <name>`); results from such an index may be wrong or
