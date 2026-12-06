@@ -202,6 +202,10 @@ var statusRE = regexp.MustCompile(`returned (\d{3})\b`)
 // timeout or deadline, a connection that was cut, or an HTTP 5xx, 429 or 408.
 // A 400, 401, 403 or 404, and errors that carry no sign of either, are not:
 // one bad query must not mark a working embedding server as down.
+//
+// Any context.DeadlineExceeded counts, so a caller whose own context ended
+// must check ctx.Err() first and treat that as no verdict; only a deadline the
+// caller set on the call itself (a per-query timeout) is a failure of the server.
 func IsAvailabilityFailure(err error) bool {
 	if err == nil {
 		return false

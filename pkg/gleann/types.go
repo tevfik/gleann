@@ -310,6 +310,12 @@ type Config struct {
 	// clips (Turkish heard as Hungarian). Empty or "auto" leaves it to the plugin. GLEANN_AUDIO_LANGUAGE overrides it.
 	AudioLanguage string `json:"audio_language,omitempty"`
 
+	// EmbeddingQueryTimeout is how long a search waits for its query embedding, a Go duration such as "10s"
+	// (default 10s). When it passes, the search answers from BM25 and the embedder counts as down for a
+	// cool-down (the first embedding of a searcher only falls back). The in-process providers have no
+	// deadline. Invalid, zero and negative values mean the default. GLEANN_EMBEDDING_QUERY_TIMEOUT overrides it.
+	EmbeddingQueryTimeout string `json:"embedding_query_timeout,omitempty"`
+
 	// ProxyCover turns on "cover" for multi-index pass-through answers by default (X-Gleann-Cover per request
 	// overrides it): an index whose best passage is close to the overall best keeps that passage in the
 	// context. The thresholds (0 = built-in default): ProxyCoverMargin is the largest vector distance gap to

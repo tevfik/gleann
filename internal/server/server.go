@@ -1090,7 +1090,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	opts = append(opts, gleann.WithSearchStatus(&status))
 	results, err := searcher.Search(r.Context(), req.Query, opts...)
 	if errors.Is(err, gleann.ErrIndexChanged) {
-		status = gleann.SearchStatus{}
+		status.Reset()
 		// Another process published the index while this query ran: the
 		// searcher is stale now, so take a fresh one and run the query once more.
 		release()
@@ -2417,6 +2417,12 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		newConfig.AudioLanguage = norm
+	}
+	if v := newConfig.EmbeddingQueryTimeout; v != "" && v != prev.EmbeddingQueryTimeout {
+		if _, err := gleann.ParseEmbeddingQueryTimeout(v); err != nil {
+			writeError(w, http.StatusBadRequest, "embedding_query_timeout: "+err.Error())
+			return
+		}
 	}
 	if newConfig.MultimodalModel != "" && newConfig.MultimodalModel != prev.MultimodalModel {
 		caps := multimodal.DetectCapabilities(newConfig.OllamaHost, newConfig.MultimodalModel)

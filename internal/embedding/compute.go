@@ -407,6 +407,13 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 	return allEmbeddings, nil
 }
 
+// InProcess reports whether the provider runs inside gleann's own process
+// (eif, native): such a call cannot be cancelled, and the first one loads the
+// model, so a search gives it no deadline.
+func (c *Computer) InProcess() bool {
+	return c.provider == ProviderEIF || c.provider == ProviderNative
+}
+
 // ComputeInteractive is Compute for a call a person is waiting for (a search
 // query, an explanation): it uses retry.InteractivePolicy, so an unreachable
 // server fails at once instead of after the back-off of a build.

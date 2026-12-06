@@ -159,6 +159,8 @@ type OnboardResult struct {
 	PluginStartTimeout string `json:"plugin_start_timeout,omitempty"`
 	// AudioLanguage: language of the speech in audio files, sent to the transcription plugin (empty = auto-detect).
 	AudioLanguage string `json:"audio_language,omitempty"`
+	// EmbeddingQueryTimeout: how long a search waits for its query embedding (a Go duration).
+	EmbeddingQueryTimeout string `json:"embedding_query_timeout,omitempty"`
 	// ProxyCover* configure cover for multi-index pass-through answers (see gleann.Config).
 	ProxyCover       bool    `json:"proxy_cover,omitempty"`
 	ProxyCoverMargin float64 `json:"proxy_cover_margin,omitempty"`

@@ -130,7 +130,10 @@ gleann index rebuild my-code --docs ./src
 When the embedding server (`embedding_base_url`, Ollama, ...) is down, a search
 falls back to BM25 only. A refused connection, an unreachable host or a name
 that does not resolve fails at once (on Windows the refusal can take a second
-or two), a server that does not answer is cut off after 3 seconds, and an error
+or two), a server that does not answer is cut off after 10 seconds (the first
+query of a process only falls back: the model may still be loading; raise the
+limit with `embedding_query_timeout` or `GLEANN_EMBEDDING_QUERY_TIMEOUT` for a
+big model or a slow server), and an error
 status gets one quick retry. In a long-running process (`gleann serve`, MCP,
 the TUI) the embedder is then skipped for 20 seconds and one query probes it
 again; the log has one `Embedder error (...); using pure BM25 retrieval` line

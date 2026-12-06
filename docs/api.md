@@ -523,7 +523,9 @@ incomplete. The field is absent for a healthy index.
 `warnings` also tells when this search fell back to BM25 because the query
 embedder failed (the entry reads `results are lexical (BM25) only, the query
 embedder failed: ...`). If the embedding server cannot be reached, times out
-(a query waits at most 3 seconds for the embedding) or answers a `5xx`, `429`
+(a query waits at most `embedding_query_timeout`, default 10 seconds, for the
+embedding; the first query of a searcher only falls back and does not open the
+breaker, and the in-process providers have no deadline) or answers a `5xx`, `429`
 or `408`, the search does not wait for it again: for the next 20 seconds the
 embedder of that loaded index is not called and every search is answered from
 the lexical index, each response carrying the warning. After the cool-down one

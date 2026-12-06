@@ -3,6 +3,8 @@ package gleann
 import (
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -11,11 +13,44 @@ import (
 // and answers from the lexical index alone, before it tries the embedder again.
 const defaultEmbedCooldown = 20 * time.Second
 
-// defaultEmbedTimeout bounds how long one search waits for the query
-// embedding. An embedder that does not answer in that time counts as down, so
-// a hung or unreachable-by-timeout server costs one wait per cool-down, not
-// one per query.
-const defaultEmbedTimeout = 3 * time.Second
+// DefaultEmbeddingQueryTimeout bounds how long one search waits for the query
+// embedding. An embedder that does not answer in that time counts as down (the
+// first call of a searcher excepted, see Search), so a hung server costs one wait
+// per cool-down, not one per query. The in-process providers (eif, native)
+// cannot be cancelled and are not given a deadline.
+const DefaultEmbeddingQueryTimeout = 10 * time.Second
+
+// EmbeddingQueryTimeoutEnv names the environment variable that sets the query
+// embedding deadline (a Go duration such as "30s"). It beats the
+// embedding_query_timeout config key.
+const EmbeddingQueryTimeoutEnv = "GLEANN_EMBEDDING_QUERY_TIMEOUT"
+
+// ParseEmbeddingQueryTimeout parses a query embedding deadline: a positive Go
+// duration.
+func ParseEmbeddingQueryTimeout(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil {
+		return 0, fmt.Errorf("embedding query timeout %q is not a duration such as 10s or 1m", s)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("embedding query timeout must be positive, got %q", s)
+	}
+	return d, nil
+}
+
+// ResolveEmbeddingQueryTimeout returns the query embedding deadline in effect:
+// GLEANN_EMBEDDING_QUERY_TIMEOUT, else cfg (the embedding_query_timeout config
+// value), else the default (10s). An invalid, zero or negative value is
+// ignored, so the next source applies.
+func ResolveEmbeddingQueryTimeout(cfg string) time.Duration {
+	if d, err := ParseEmbeddingQueryTimeout(os.Getenv(EmbeddingQueryTimeoutEnv)); err == nil {
+		return d
+	}
+	if d, err := ParseEmbeddingQueryTimeout(cfg); err == nil {
+		return d
+	}
+	return DefaultEmbeddingQueryTimeout
+}
 
 // embedBreaker is the circuit breaker in front of the query embedder of one
 // searcher (so of one loaded index). When the embedding server is down every

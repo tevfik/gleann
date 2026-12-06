@@ -34,9 +34,12 @@ type LeannSearcher struct {
 	embedder EmbeddingComputer
 	// embBreaker skips a failing query embedder for a cool-down (embed_breaker.go).
 	embBreaker embedBreaker
-	// embedTimeout bounds one query embedding (0 = defaultEmbedTimeout).
+	// embedTimeout overrides the query embedding deadline (0 = embedding_query_timeout,
+	// GLEANN_EMBEDDING_QUERY_TIMEOUT or the default); tests set it.
 	embedTimeout time.Duration
-	scorer       Scorer
+	// embedCalls counts query embeddings of this searcher; the first may be a cold load.
+	embedCalls atomic.Int64
+	scorer     Scorer
 	// customScorer is set by SetScorer: the caller's scorer (or nil, which
 	// disables the lexical leg) replaces the index's own FTS5 lexical index.
 	customScorer     bool
@@ -490,7 +493,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	// (WithSearchStatus) that it did.
 	degrade := func(reason string) ([]SearchResult, error) {
 		if searchOpts.Status != nil {
-			searchOpts.Status.Lexical, searchOpts.Status.Reason = true, reason
+			searchOpts.Status.markLexical(reason)
 		}
 		return s.lexicalOnly(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
 	}
@@ -503,13 +506,26 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		return degrade(s.embBreaker.reason())
 	}
 	// The query waits for the embedder only so long: a hung or black-holed
-	// server must not hold every search for its whole deadline.
-	embedTimeout := s.embedTimeout
-	if embedTimeout <= 0 {
-		embedTimeout = defaultEmbedTimeout
+	// server must not hold every search for its whole deadline. An in-process
+	// embedder (eif, native) cannot be cancelled, so it gets no deadline.
+	ectx, ecancel := ctx, context.CancelFunc(func() {})
+	inProc := false
+	if ip, ok := s.embedder.(interface{ InProcess() bool }); ok {
+		inProc = ip.InProcess()
 	}
-	ectx, ecancel := context.WithTimeout(ctx, embedTimeout)
+	if !inProc {
+		embedTimeout := s.embedTimeout
+		if embedTimeout <= 0 {
+			embedTimeout = ResolveEmbeddingQueryTimeout(s.config.EmbeddingQueryTimeout)
+		}
+		ectx, ecancel = context.WithTimeout(ctx, embedTimeout)
+	}
+	// The first query embedding of a searcher may include loading the model
+	// (a cold Ollama, a big model): a deadline that fires then only makes this
+	// search fall back, it does not mark the embedder down.
+	cold := s.embedCalls.Add(1) == 1
 	queryEmb, err := s.embedder.ComputeSingle(ectx, s.meta.QueryPrefix+rq) // the prefix the index was built for
+	deadlineHit := ectx.Err() != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 	ecancel()
 	if err != nil {
 		if s.scorer != nil {
@@ -517,6 +533,10 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 			case ctx.Err() != nil:
 				// The caller gave up first: no verdict on the embedder.
 				s.embBreaker.abort(embedProbe)
+			case deadlineHit && cold:
+				// Possibly a cold model load: this search only falls back.
+				s.embBreaker.abort(embedProbe)
+				log.Printf("⚠  Query embedding took longer than %s on its first call (model still loading?); this search uses pure BM25 retrieval", ResolveEmbeddingQueryTimeout(s.config.EmbeddingQueryTimeout))
 			case retry.IsAvailabilityFailure(err):
 				s.embBreaker.failure(err, embedProbe)
 			default:
@@ -1014,22 +1034,57 @@ func WithRerankPool(n int) SearchOption {
 	}
 }
 
-// SearchStatus reports how one search was answered (see WithSearchStatus).
+// SearchStatus reports how a search was answered (see WithSearchStatus). It is
+// safe for concurrent use, so one value can be passed to a search over several
+// indexes (MultiSearch): it then reports lexical when any index fell back.
 type SearchStatus struct {
-	// Lexical is true when this search could not use the query embedder and
-	// answered from the lexical (BM25) index alone.
-	Lexical bool
-	// Reason says why (the embedder error, or that it is in its cool-down).
-	Reason string
+	mu      sync.Mutex
+	reasons []string
 }
 
-// LexicalWarning is the warning a response carries when this search was
-// answered from the lexical index alone: "" when it was not.
-func (st *SearchStatus) LexicalWarning() string {
-	if st == nil || !st.Lexical {
+// markLexical records that a search fell back to lexical retrieval.
+func (st *SearchStatus) markLexical(reason string) {
+	st.mu.Lock()
+	st.reasons = append(st.reasons, reason)
+	st.mu.Unlock()
+}
+
+// IsLexical is true when a search could not use the query embedder and
+// answered from the lexical (BM25) index alone.
+func (st *SearchStatus) IsLexical() bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.reasons) > 0
+}
+
+// Reason says why (the embedder error, or that it is in its cool-down); with
+// several indexes, the reasons of those that fell back.
+func (st *SearchStatus) Reason() string {
+	if st == nil {
 		return ""
 	}
-	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return strings.Join(slices.Compact(slices.Clone(st.reasons)), "; ")
+}
+
+// Reset clears the status, for a search that is run again.
+func (st *SearchStatus) Reset() {
+	st.mu.Lock()
+	st.reasons = nil
+	st.mu.Unlock()
+}
+
+// LexicalWarning is the warning a response carries when the search was
+// answered from the lexical index alone: "" when it was not.
+func (st *SearchStatus) LexicalWarning() string {
+	if !st.IsLexical() {
+		return ""
+	}
+	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason()
 }
 
 // WithSearchStatus makes Search record in st whether it fell back to lexical

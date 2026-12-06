@@ -281,6 +281,9 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"ProxyResponseHeaders": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "ProxyResponseHeaders", c.ProxyResponseHeaders, s.ProxyResponseHeaders)
 		},
+		"EmbeddingQueryTimeout": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "EmbeddingQueryTimeout", c.EmbeddingQueryTimeout, s.EmbeddingQueryTimeout)
+		},
 		"PluginStartTimeout": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "PluginStartTimeout", c.PluginStartTimeout, s.PluginStartTimeout)
 		},

@@ -173,10 +173,10 @@ func loadBreakerSearcher(t *testing.T, emb EmbeddingComputer) (*LeannSearcher, *
 	return s, clk, logs
 }
 
-func statusSearch(t *testing.T, s *LeannSearcher, want int, opts ...SearchOption) SearchStatus {
+func statusSearch(t *testing.T, s *LeannSearcher, want int, opts ...SearchOption) *SearchStatus {
 	t.Helper()
-	var st SearchStatus
-	rs, err := s.Search(context.Background(), "tokio", append([]SearchOption{WithTopK(3), WithHybridAlpha(0.5), WithSearchStatus(&st)}, opts...)...)
+	st := &SearchStatus{}
+	rs, err := s.Search(context.Background(), "tokio", append([]SearchOption{WithTopK(3), WithHybridAlpha(0.5), WithSearchStatus(st)}, opts...)...)
 	if err != nil || len(rs) != want {
 		t.Fatalf("search = %d results (%v), want %d", len(rs), err, want)
 	}
@@ -188,14 +188,14 @@ func TestSearch_BreakerSkipsFailedEmbedderAndRecovers(t *testing.T) {
 	s, clk, logs := loadBreakerSearcher(t, emb)
 
 	// The query that trips the breaker already reports that it is lexical.
-	if st := statusSearch(t, s, 1); !st.Lexical || !strings.Contains(st.Reason, "connection refused") {
+	if st := statusSearch(t, s, 1); !st.IsLexical() || !strings.Contains(st.Reason(), "connection refused") {
 		t.Fatalf("tripping search status = %+v", st)
 	}
 	if emb.count() != 1 {
 		t.Fatalf("embedder called %d times, want 1", emb.count())
 	}
 	for i := 0; i < 5; i++ { // breaker open: no embedder call, still reported
-		if st := statusSearch(t, s, 1); !st.Lexical || !strings.Contains(st.Reason, "embedder unavailable") {
+		if st := statusSearch(t, s, 1); !st.IsLexical() || !strings.Contains(st.Reason(), "embedder unavailable") {
 			t.Fatalf("open-state status = %+v", st)
 		}
 	}
@@ -209,13 +209,13 @@ func TestSearch_BreakerSkipsFailedEmbedderAndRecovers(t *testing.T) {
 	// Cool-down over, server back: the probe succeeds, and this reply is not degraded.
 	clk.advance(11 * time.Second)
 	emb.set(nil, false)
-	if st := statusSearch(t, s, 3); st.Lexical {
+	if st := statusSearch(t, s, 3); st.IsLexical() {
 		t.Fatalf("the reply after recovery is still marked lexical: %+v", st)
 	}
 	if emb.count() != 2 {
 		t.Fatalf("embedder called %d times, want a probe (2)", emb.count())
 	}
-	if st := statusSearch(t, s, 3); st.Lexical || emb.count() != 3 {
+	if st := statusSearch(t, s, 3); st.IsLexical() || emb.count() != 3 {
 		t.Fatalf("after recovery: status %+v, calls %d", st, emb.count())
 	}
 }
@@ -225,18 +225,18 @@ func TestSearch_BreakerSkipsFailedEmbedderAndRecovers(t *testing.T) {
 func TestSearch_RequestErrorDoesNotTripBreaker(t *testing.T) {
 	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, err: errors.New("POST http://127.0.0.1:45003/v1/embeddings returned 400: input invalid")}
 	s, _, _ := loadBreakerSearcher(t, emb)
-	if st := statusSearch(t, s, 1); !st.Lexical {
+	if st := statusSearch(t, s, 1); !st.IsLexical() {
 		t.Fatalf("the failed query itself should be lexical: %+v", st)
 	}
 	emb.set(nil, false)
-	if st := statusSearch(t, s, 3); st.Lexical {
+	if st := statusSearch(t, s, 3); st.IsLexical() {
 		t.Fatalf("a 400 for one query degraded the next good query: %+v", st)
 	}
 	// A server error does trip it.
 	emb.set(errors.New("POST http://x returned 503: loading"), false)
 	statusSearch(t, s, 1)
 	emb.set(nil, false)
-	if st := statusSearch(t, s, 1); !st.Lexical {
+	if st := statusSearch(t, s, 1); !st.IsLexical() {
 		t.Fatalf("a 503 should open the breaker: %+v", st)
 	}
 }
@@ -255,30 +255,144 @@ func TestSearch_DimensionMismatchDoesNotTripBreaker(t *testing.T) {
 }
 
 // A hung embedder counts as down once the per-query deadline passes, although
-// the caller's own deadline is much longer.
+// the caller's own deadline is much longer. The first call of a searcher may be
+// a cold model load, so only that one falls back without opening the breaker.
 func TestSearch_HungEmbedderTripsAtEmbedDeadline(t *testing.T) {
 	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, block: true}
-	s, clk, _ := loadBreakerSearcher(t, emb)
+	s, _, _ := loadBreakerSearcher(t, emb)
 	s.embedTimeout = 30 * time.Millisecond
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	var st SearchStatus
-	start := time.Now()
-	rs, err := s.Search(ctx, "tokio", WithTopK(3), WithHybridAlpha(0.5), WithSearchStatus(&st))
-	if err != nil || len(rs) != 1 || !st.Lexical {
-		t.Fatalf("hung embedder: %d results, err %v, status %+v", len(rs), err, st)
+	search := func() *SearchStatus {
+		st := &SearchStatus{}
+		start := time.Now()
+		rs, err := s.Search(ctx, "tokio", WithTopK(3), WithHybridAlpha(0.5), WithSearchStatus(st))
+		if err != nil || len(rs) != 1 || !st.IsLexical() {
+			t.Fatalf("hung embedder: %d results, err %v, lexical %v", len(rs), err, st.IsLexical())
+		}
+		if time.Since(start) > 5*time.Second {
+			t.Fatalf("search waited %v for a hung embedder", time.Since(start))
+		}
+		return st
 	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatalf("search waited %v for a hung embedder", time.Since(start))
+
+	// First call: cold, falls back but does not trip.
+	search()
+	if s.embBreaker.tripped {
+		t.Fatal("the deadline on the first call opened the breaker")
 	}
-	if emb.count() != 1 {
-		t.Fatalf("calls = %d", emb.count())
+	// Second call: the deadline is a real failure and trips it.
+	search()
+	if !s.embBreaker.tripped || emb.count() != 2 {
+		t.Fatalf("tripped=%v calls=%d after the second timeout", s.embBreaker.tripped, emb.count())
 	}
-	if st := statusSearch(t, s, 1); !st.Lexical || emb.count() != 1 {
-		t.Fatalf("breaker did not open after the deadline: %+v, calls %d", st, emb.count())
+	search()
+	if emb.count() != 2 {
+		t.Fatalf("embedder called again while the breaker was open (%d)", emb.count())
 	}
-	_ = clk
+}
+
+// slowEmbedder answers after a delay, ignoring the context like an in-process
+// model does.
+type slowEmbedder struct {
+	covEmbedder
+	delay     time.Duration
+	inProcess bool
+}
+
+func (e *slowEmbedder) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
+	select {
+	case <-time.After(e.delay):
+		return e.covEmbedder.ComputeSingle(ctx, text)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type inProcessEmbedder struct{ slowEmbedder }
+
+func (*inProcessEmbedder) InProcess() bool { return true }
+
+func TestSearch_EmbedDeadlineIsConfigurable(t *testing.T) {
+	t.Setenv(EmbeddingQueryTimeoutEnv, "")
+	if got := ResolveEmbeddingQueryTimeout(""); got != 10*time.Second {
+		t.Fatalf("default = %v, want 10s", got)
+	}
+	if got := ResolveEmbeddingQueryTimeout("45s"); got != 45*time.Second {
+		t.Fatalf("config = %v", got)
+	}
+	if got := ResolveEmbeddingQueryTimeout("nonsense"); got != 10*time.Second {
+		t.Fatalf("invalid config = %v, want the default", got)
+	}
+	t.Setenv(EmbeddingQueryTimeoutEnv, "5s")
+	if got := ResolveEmbeddingQueryTimeout("45s"); got != 5*time.Second {
+		t.Fatalf("env must beat config, got %v", got)
+	}
+	t.Setenv(EmbeddingQueryTimeoutEnv, "-1s")
+	if got := ResolveEmbeddingQueryTimeout("45s"); got != 45*time.Second {
+		t.Fatalf("invalid env must be ignored, got %v", got)
+	}
+}
+
+// A slow embedder within the configured budget stays hybrid; the same embedder
+// over a shorter budget falls back (the second call, once warm, trips).
+func TestSearch_SlowEmbedderWithinBudgetStaysHybrid(t *testing.T) {
+	t.Setenv(EmbeddingQueryTimeoutEnv, "")
+	emb := &slowEmbedder{covEmbedder: covEmbedder{dim: 8}, delay: 150 * time.Millisecond}
+	s, _, _ := loadBreakerSearcher(t, emb)
+	s.config.EmbeddingQueryTimeout = "5s" // the config key, no test override
+	for i := 0; i < 2; i++ {
+		if st := statusSearch(t, s, 3); st.IsLexical() {
+			t.Fatalf("call %d: a slow answer inside the budget degraded the search", i)
+		}
+	}
+	s.config.EmbeddingQueryTimeout = "20ms"
+	st := statusSearch(t, s, 1) // warm now: the deadline is a failure
+	if !st.IsLexical() || !s.embBreaker.tripped {
+		t.Fatalf("over budget: lexical %v tripped %v", st.IsLexical(), s.embBreaker.tripped)
+	}
+}
+
+// An in-process embedder cannot be cancelled and loads on first use: no deadline.
+func TestSearch_InProcessEmbedderHasNoDeadline(t *testing.T) {
+	emb := &inProcessEmbedder{slowEmbedder{covEmbedder: covEmbedder{dim: 8}, delay: 150 * time.Millisecond}}
+	s, _, _ := loadBreakerSearcher(t, emb)
+	s.embedTimeout = 10 * time.Millisecond
+	for i := 0; i < 2; i++ {
+		if st := statusSearch(t, s, 3); st.IsLexical() {
+			t.Fatalf("call %d: a deadline was applied to an in-process embedder", i)
+		}
+	}
+	if s.embBreaker.tripped {
+		t.Fatal("breaker opened for an in-process embedder")
+	}
+}
+
+// One status shared by a search over several indexes is race-free and says
+// lexical when any of them fell back.
+func TestSearchStatus_ConcurrentAndAggregated(t *testing.T) {
+	st := &SearchStatus{}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				st.markLexical(fmt.Sprintf("index %d down", i))
+			}
+			_ = st.IsLexical()
+			_ = st.LexicalWarning()
+		}(i)
+	}
+	wg.Wait()
+	if !st.IsLexical() || !strings.Contains(st.Reason(), "index 0 down") || !strings.Contains(st.Reason(), "index 6 down") {
+		t.Fatalf("aggregated status = %v %q", st.IsLexical(), st.Reason())
+	}
+	st.Reset()
+	if st.IsLexical() || st.LexicalWarning() != "" {
+		t.Fatal("Reset did not clear the status")
+	}
 }
 
 // A caller that gives up first says nothing about the embedder, and a probe it
@@ -304,7 +418,7 @@ func TestSearch_CallerCancelDoesNotTripAndFreesProbe(t *testing.T) {
 	_, _ = s.Search(pctx, "tokio", WithTopK(3), WithHybridAlpha(0.5))
 	// No clock advance: the aborted probe handed its slot back.
 	emb.set(nil, false)
-	if st := statusSearch(t, s, 3); st.Lexical {
+	if st := statusSearch(t, s, 3); st.IsLexical() {
 		t.Fatalf("the query after a cancelled probe did not probe: %+v", st)
 	}
 }

@@ -383,6 +383,15 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		}
 		cfg.AudioLanguage = lang
 		display = lang
+	case "embedding_query_timeout", "embedding-query-timeout":
+		val = strings.TrimSpace(val)
+		if val != "" {
+			if _, err := gleann.ParseEmbeddingQueryTimeout(val); err != nil {
+				return "", fmt.Errorf("embedding_query_timeout: %w", err)
+			}
+		}
+		cfg.EmbeddingQueryTimeout = val
+		display = val
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}

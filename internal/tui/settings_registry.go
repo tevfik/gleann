@@ -539,6 +539,28 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Check: func(_ *OnboardResult, v any) (any, error) {
 				return gleann.ParseAudioLanguage(fmt.Sprint(v))
 			}},
+		{Key: "embedding_query_timeout", Label: "Query embedding timeout", Type: settings.Text, Group: groupEmbedding, Default: gleann.DefaultEmbeddingQueryTimeout.String(),
+			Help: "How long a search waits for the embedding of its query, as a Go duration such as 10s or 1m. When it " +
+				"passes, the search answers from BM25 and the embedder is skipped for a short cool-down. Raise it for a big " +
+				"model or a slow server; the first query of a process only falls back, it does not start the cool-down. " +
+				"The in-process providers (eif, native) have no deadline. GLEANN_EMBEDDING_QUERY_TIMEOUT overrides it.",
+			Placeholder: func(*OnboardResult) string {
+				if _, err := gleann.ParseEmbeddingQueryTimeout(os.Getenv(gleann.EmbeddingQueryTimeoutEnv)); err == nil {
+					return "overridden by " + gleann.EmbeddingQueryTimeoutEnv
+				}
+				return gleann.DefaultEmbeddingQueryTimeout.String()
+			},
+			Bind: func(c *OnboardResult) any { return &c.EmbeddingQueryTimeout },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s == "" {
+					return "", nil
+				}
+				if _, err := gleann.ParseEmbeddingQueryTimeout(s); err != nil {
+					return nil, err
+				}
+				return s, nil
+			}},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",

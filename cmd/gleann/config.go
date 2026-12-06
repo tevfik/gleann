@@ -432,6 +432,9 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if savedCfg.AudioLanguage != "" {
 		config.AudioLanguage = savedCfg.AudioLanguage
 	}
+	if savedCfg.EmbeddingQueryTimeout != "" {
+		config.EmbeddingQueryTimeout = savedCfg.EmbeddingQueryTimeout
+	}
 	if savedCfg.ProxyCover {
 		config.ProxyCover = true
 	}
