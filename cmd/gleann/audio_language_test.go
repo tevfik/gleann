@@ -76,6 +76,10 @@ func TestConfigSetAudioLanguage(t *testing.T) {
 	if _, err := applyConfigSet(cfg, "audio-language", "pt-br"); err != nil || cfg.AudioLanguage != "pt-br" {
 		t.Fatalf("dashed alias: %v (%q)", err, cfg.AudioLanguage)
 	}
+	if _, err := applyConfigSet(cfg, "audio_language", " TR, en,tr "); err != nil || cfg.AudioLanguage != "tr,en" {
+		t.Fatalf("list: %v (%q)", err, cfg.AudioLanguage)
+	}
+	cfg.AudioLanguage = "pt-br"
 	if _, err := applyConfigSet(cfg, "audio_language", "tr;rm"); err == nil || cfg.AudioLanguage != "pt-br" {
 		t.Fatalf("an invalid value must be refused and change nothing: %v (%q)", err, cfg.AudioLanguage)
 	}

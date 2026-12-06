@@ -147,7 +147,7 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_EXIFTOOL` | off | Set to `1` to add `exiftool` output to a file's metadata (needs `exiftool` on `PATH`) |
 | `GLEANN_PDF_MARKER_ONLY` | off | Set to `1` to extract PDF text with the marker plugin only, without the page-by-page vision pass |
 | `GLEANN_AUDIO_PLUGIN_URL` | registered plugin | Base URL of the audio transcription plugin; `off` or `none` disables it. When unset, gleann takes the URL of a registered audio plugin and sets this variable for the process |
-| `GLEANN_AUDIO_LANGUAGE` | config `audio_language`, else auto-detect | Language code (`tr`, `en`, ...) sent to the audio transcription plugin with every file; `auto` forces detection. The variable beats the config key; an invalid value is ignored. See `audio_language` in [configuration](configuration.md) |
+| `GLEANN_AUDIO_LANGUAGE` | config `audio_language`, else auto-detect | Language code (`tr`, `en`, ...) or comma list of candidates (`tr,en`) sent to the audio transcription plugin with every file; `auto` forces detection. The variable beats the config key; an invalid value is ignored. See `audio_language` in [configuration](configuration.md) |
 | `GLEANN_VISION_PLUGIN_URL` | registered plugin | Base URL of the vision plugin; `off` disables it. When unset, gleann takes the URL of a registered vision plugin |
 | `GLEANN_AUDIO_PLUGIN_TOKEN` | plugin token | Bearer token sent to the audio plugin at `GLEANN_AUDIO_PLUGIN_URL`. gleann sets it for the process from the plugin's stored token (or `token` in plugins.json) when it resolves the audio plugin |
 | `GLEANN_VISION_PLUGIN_TOKEN` | plugin token | Bearer token sent to the vision plugin at `GLEANN_VISION_PLUGIN_URL`, set the same way |

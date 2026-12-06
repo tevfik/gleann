@@ -76,6 +76,8 @@ func TestAudioLanguageReachesPluginOnBuildSyncAndWatch(t *testing.T) {
 		{"config key", "tr", "", "tr"},
 		{"normalised", " TR ", "", "tr"},
 		{"environment wins", "tr", "de", "de"},
+		{"candidate list", " TR, en,tr ", "", "tr,en"},
+		{"environment list wins", "tr", "en,tr", "en,tr"},
 		{"unset", "", "", "<none>"},
 		{"auto means unset", "auto", "", "<none>"},
 	} {

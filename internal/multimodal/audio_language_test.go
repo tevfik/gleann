@@ -75,6 +75,17 @@ func TestAudioLanguageIsPartOfTheCacheKey(t *testing.T) {
 			t.Fatalf("call %d: %q, %v; want %q", i, r.Description, r.Error, c.want)
 		}
 	}
+	both := NewPluginProcessor()
+	both.AudioLanguage = "tr,en"
+	for i := 0; i < 2; i++ {
+		if r := both.ProcessFile(f); r.Error != nil || r.Description != "transcript tr,en" {
+			t.Fatalf("list call %d: %q, %v", i, r.Description, r.Error)
+		}
+	}
+	if len(langs) != 3 || langs[2] != "tr,en" {
+		t.Errorf("a candidate list is its own cache key and goes to the plugin as is: %v", langs)
+	}
+	langs = langs[:2]
 	if len(langs) != 2 {
 		t.Errorf("the plugin was called %d times (%v), want 2: the repeats come from the cache", len(langs), langs)
 	}
