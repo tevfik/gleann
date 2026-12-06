@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -15,6 +16,27 @@ func EmbeddingPrefixes(cfg Config, model string) (passage, query string) {
 	if cfg.BuildPromptTemplate != "" || cfg.QueryPromptTemplate != "" {
 		return cfg.BuildPromptTemplate, cfg.QueryPromptTemplate
 	}
+	return autoPrefixes(model)
+}
+
+// promptOverrideNotice is a one-line message for a build whose configured templates replace the automatic prompts
+// of the model ("" when they do not).
+func promptOverrideNotice(cfg Config, model string) string {
+	if cfg.BuildPromptTemplate == "" && cfg.QueryPromptTemplate == "" {
+		return ""
+	}
+	ap, aq := autoPrefixes(model)
+	if ap == "" && aq == "" {
+		return ""
+	}
+	if ap == cfg.BuildPromptTemplate && aq == cfg.QueryPromptTemplate {
+		return ""
+	}
+	return fmt.Sprintf("build_prompt_template / query_prompt_template replace the automatic prompts of %s: passages get %q, queries %q", model, cfg.BuildPromptTemplate, cfg.QueryPromptTemplate)
+}
+
+// autoPrefixes are the prompts a model family is trained with, from its id or file name.
+func autoPrefixes(model string) (passage, query string) {
 	base := strings.ToLower(filepath.Base(model))
 	if strings.HasPrefix(base, "e5-") || strings.Contains(base, "multilingual-e5") {
 		return "passage: ", "query: "

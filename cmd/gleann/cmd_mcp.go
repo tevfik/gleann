@@ -124,6 +124,7 @@ func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string)
 	cfg.EmbeddingAPIKey = buildCfg.EmbeddingAPIKey
 	cfg.EmbeddingBatchSize = buildCfg.EmbeddingBatchSize
 	cfg.EmbeddingQueryTimeout = buildCfg.EmbeddingQueryTimeout
+	cfg.BuildPromptTemplate, cfg.QueryPromptTemplate = buildCfg.BuildPromptTemplate, buildCfg.QueryPromptTemplate
 	cfg.EmbeddingConcurrency = buildCfg.EmbeddingConcurrency
 	cfg.EmbeddingMaxChars = buildCfg.EmbeddingMaxChars
 

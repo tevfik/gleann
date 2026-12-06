@@ -116,6 +116,20 @@ func TestSavedPromptTemplatesBuildAndSearch(t *testing.T) {
 	if with, without := countPrefixed(in, "passage: "); with == 0 || without != 0 {
 		t.Fatalf("every passage must carry the build template: %d with, %d without", with, without)
 	}
+	if meta, err := gleann.GetIndexMeta(e.IndexDir, "both"); err != nil || meta.PassagePrefix != "passage: " || meta.QueryPrefix != "query: " {
+		t.Fatalf("both meta = %+v, %v", meta, err)
+	}
+
+	// A sync after the config changed keeps using the recorded prefixes.
+	saved("changed: ", "changed-q: ")
+	e.write("docs/extra.md", "# Extra\n\nA brand new passage about gardening.\n")
+	if r := e.run("index", "sync", "both", "--docs", e.Docs, "--model", "harrier-oss-v1-0.6b", "--provider", "openai"); r.Code != 0 {
+		t.Fatalf("sync: %s %s", r.Out, r.Err)
+	}
+	in = srv.take()
+	if with, without := countPrefixed(in, "passage: "); with == 0 || without != 0 {
+		t.Fatalf("sync must use the recorded passage prefix: %q", in)
+	}
 
 	// No templates and a model without automatic prompts: nothing recorded, nothing prefixed.
 	saved("", "")
@@ -128,11 +142,20 @@ func TestSavedPromptTemplatesBuildAndSearch(t *testing.T) {
 	if meta, err := gleann.GetIndexMeta(e.IndexDir, "plain"); err != nil || meta.PassagePrefix != "" || meta.QueryPrefix != "" {
 		t.Fatalf("plain meta = %+v, %v", meta, err)
 	}
-	e.run("search", "plain", "rate limiter", "--model", "harrier-oss-v1-0.6b", "--provider", "openai")
+	if r := e.run("search", "plain", "rate limiter", "--model", "harrier-oss-v1-0.6b", "--provider", "openai"); r.Code != 0 {
+		t.Fatalf("plain search: %s %s", r.Out, r.Err)
+	}
+	var sawQuery bool
 	for _, s := range srv.take() {
-		if strings.Contains(s, "rate limiter") && s != "rate limiter" {
-			t.Fatalf("query to an index without a recorded prefix was changed: %q", s)
+		if strings.Contains(s, "rate limiter") {
+			sawQuery = true
+			if s != "rate limiter" {
+				t.Fatalf("query to an index without a recorded prefix was changed: %q", s)
+			}
 		}
+	}
+	if !sawQuery {
+		t.Fatal("the plain search never embedded its query")
 	}
 }
 
@@ -140,7 +163,8 @@ func TestConfigSetPromptTemplates(t *testing.T) {
 	cfg := &tui.OnboardResult{}
 	for _, c := range []struct{ key, in, want string }{
 		{"query_prompt_template", `"Q: \n"`, "Q: \n"},
-		{"query-prompt-template", `  query:  `, "query:"},
+		{"query-prompt-template", `query: `, "query: "},
+		{"query_prompt_template", `  query:  `, "  query:  "},
 		{"build_prompt_template", `"passage: "`, "passage: "},
 	} {
 		if _, err := applyConfigSet(cfg, c.key, c.in); err != nil {
@@ -162,13 +186,46 @@ func TestConfigSetPromptTemplates(t *testing.T) {
 	}
 }
 
-func TestSettingsRegistryPromptTemplates(t *testing.T) {
+// What the settings screens show and confirm reads back as the same prefix.
+func TestSettingsPromptTemplateRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GLEANN_CONFIG_DIR", home+"/.gleann")
+	const q = "Instruct: x\nQuery: "
+	fSaveConfig(t, home, `{"completed":true,"query_prompt_template":"Instruct: x\nQuery: ","build_prompt_template":"passage: ","embedding_provider":"openai"}`)
 	reg := tui.Settings()
-	var c tui.OnboardResult
-	if _, errs := reg.Update(&c, map[string]any{"query_prompt_template": `"Instruct: x\nQuery: "`, "build_prompt_template": ""}); len(errs) > 0 {
+	c, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disp := reg.Display(c, "query_prompt_template")
+	if strings.Contains(disp, "\n") || !strings.HasPrefix(disp, `"`) {
+		t.Fatalf("a prefix with a line break must show quoted on one line: %q", disp)
+	}
+	// Enter without a change: the displayed text is set back.
+	for _, k := range []string{"query_prompt_template", "build_prompt_template"} {
+		if err := reg.Set(c, k, reg.Display(c, k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := reg.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	got := tui.LoadSavedConfig()
+	if got.QueryPromptTemplate != q || got.BuildPromptTemplate != "passage: " {
+		t.Fatalf("round trip changed the prefixes: %q %q", got.QueryPromptTemplate, got.BuildPromptTemplate)
+	}
+	// An edit takes effect, unquoted text stays itself.
+	c, _ = reg.Load()
+	if _, errs := reg.Update(c, map[string]any{"build_prompt_template": `"passage: "`, "query_prompt_template": "plain query:"}); len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if c.QueryPromptTemplate != "Instruct: x\nQuery: " || c.BuildPromptTemplate != "" {
-		t.Fatalf("%+v", c)
+	if err := reg.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	got = tui.LoadSavedConfig()
+	if got.BuildPromptTemplate != "passage: " || got.QueryPromptTemplate != "plain query:" {
+		t.Fatalf("edit: %q %q", got.BuildPromptTemplate, got.QueryPromptTemplate)
 	}
 }

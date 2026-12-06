@@ -222,3 +222,18 @@ func TestGemmaPrefixesBuildSearch(t *testing.T) {
 		t.Errorf("query not embedded with the gemma prefix: %q", emb.texts)
 	}
 }
+
+func TestPromptOverrideNotice(t *testing.T) {
+	if got := promptOverrideNotice(Config{}, "multilingual-e5-small"); got != "" {
+		t.Fatalf("no templates, no notice: %q", got)
+	}
+	if got := promptOverrideNotice(Config{QueryPromptTemplate: "q: "}, "harrier-oss-v1-0.6b"); got != "" {
+		t.Fatalf("a model without automatic prompts needs no notice: %q", got)
+	}
+	if got := promptOverrideNotice(Config{BuildPromptTemplate: "passage: ", QueryPromptTemplate: "query: "}, "multilingual-e5-small"); got != "" {
+		t.Fatalf("templates equal to the automatic ones need no notice: %q", got)
+	}
+	if got := promptOverrideNotice(Config{QueryPromptTemplate: "q: "}, "multilingual-e5-small"); got == "" {
+		t.Fatal("a template that replaces the E5 prompts must be reported")
+	}
+}

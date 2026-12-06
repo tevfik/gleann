@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/modules/settings"
@@ -53,6 +54,9 @@ func Settings() *settings.Registry[OnboardResult] {
 					c.EmbeddingMaxChars = &v
 				}
 			}
+			if err := applyPromptTexts(c); err != nil {
+				return err
+			}
 			c.CORSOrigins = splitOrigins(c.corsText)
 			c.AllowedRoots = splitRoots(c.rootsText)
 			c.ProxyResponseHeaders = gleann.SplitProxyResponseHeaders(c.proxyHeadersText)
@@ -84,11 +88,11 @@ func Settings() *settings.Registry[OnboardResult] {
 
 // ParsePromptTemplate returns the prefix a prompt template setting stands for. The settings layer cuts surrounding
 // whitespace, so a value in double quotes is read as a Go string literal: "query: " keeps its space and "Q:\n"
-// its line break. Anything else is the text itself.
+// its line break. Anything else is the text itself, kept as given (`gleann config set` passes its argument
+// untrimmed; the settings layer has trimmed what it passes).
 func ParsePromptTemplate(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		u, err := strconv.Unquote(s)
+	if t := strings.TrimSpace(s); len(t) >= 2 && t[0] == '"' && t[len(t)-1] == '"' {
+		u, err := strconv.Unquote(t)
 		if err != nil {
 			return "", fmt.Errorf("a quoted prefix must be a valid Go string literal: %w", err)
 		}
@@ -97,13 +101,56 @@ func ParsePromptTemplate(s string) (string, error) {
 	return s, nil
 }
 
+// promptTemplateText is the form a prefix takes in the settings screens: itself, or Go-quoted when trimming or
+// showing it raw would change or break it (surrounding whitespace, control characters, or a pair of double quotes
+// around it), so what is shown and confirmed reads back as the same prefix.
+func promptTemplateText(p string) string {
+	if p == "" {
+		return ""
+	}
+	quoted := len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"'
+	if quoted || p != strings.TrimSpace(p) || strings.IndexFunc(p, unicode.IsControl) >= 0 {
+		return strconv.Quote(p)
+	}
+	return p
+}
+
+// applyPromptTexts stores the prompt templates the screens edited into the saved fields; a text left as loaded
+// keeps its saved field untouched.
+func applyPromptTexts(c *OnboardResult) error {
+	for i, t := range []struct {
+		text string
+		dst  *string
+		key  string
+	}{{c.buildPromptText, &c.BuildPromptTemplate, "build_prompt_template"}, {c.queryPromptText, &c.QueryPromptTemplate, "query_prompt_template"}} {
+		if t.text == c.promptShown[i] {
+			continue
+		}
+		p, err := ParsePromptTemplate(t.text)
+		if err != nil {
+			return fmt.Errorf("%s: %w", t.key, err)
+		}
+		*t.dst = p
+		c.promptShown[i] = t.text
+	}
+	return nil
+}
+
+func promptPlaceholder(other func(*OnboardResult) string) func(*OnboardResult) string {
+	return func(c *OnboardResult) string {
+		if other(c) != "" {
+			return "none (the other prefix is set, so the automatic ones are off)"
+		}
+		return "automatic for e5 and EmbeddingGemma, else none"
+	}
+}
+
 func checkPromptTemplate(key string) func(*OnboardResult, any) (any, error) {
 	return func(_ *OnboardResult, v any) (any, error) {
-		s, err := ParsePromptTemplate(fmt.Sprint(v))
-		if err != nil {
+		if _, err := ParsePromptTemplate(fmt.Sprint(v)); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
-		return s, nil
+		return v, nil
 	}
 }
 
@@ -605,17 +652,17 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Help: "Text put before every passage when an index is built, for an embedding model trained with an instruction " +
 				"or a prefix (e5: \"passage: \"). A plain prefix, not a template: there is no placeholder. Setting either this or " +
 				"the query prefix replaces the automatic prefixes of the E5 and EmbeddingGemma families; leave the other empty " +
-				"to send plain text on that side. Surrounding spaces are cut: write the value in double quotes to keep them " +
-				"(\"passage: \", \"Instruct: ...\\nQuery: \"). The prefix is recorded in each index when it is built " +
+				"to send plain text on that side. A value with surrounding spaces or line breaks is shown " +
+				"and edited in double quotes, as a Go string (\"passage: \", \"Instruct: ...\\nQuery: \"); type it that way to keep them. The prefix is recorded in each index when it is built " +
 				"and searches use the recorded one, so an existing index needs a rebuild to change it.",
-			Placeholder: func(*OnboardResult) string { return "automatic for e5 and EmbeddingGemma, else none" },
-			Bind:        func(c *OnboardResult) any { return &c.BuildPromptTemplate },
+			Placeholder: promptPlaceholder(func(c *OnboardResult) string { return c.queryPromptText }),
+			Bind:        func(c *OnboardResult) any { return &c.buildPromptText },
 			Check:       checkPromptTemplate("build_prompt_template")},
 		{Key: "query_prompt_template", Label: "Query prefix", Type: settings.Text, Group: groupEmbedding,
 			Help: "Text put before every search query, as recorded by the index build (see the passage prefix). Instruction " +
 				"models such as harrier or Qwen3-Embedding want an instruction here and plain passages: set only this one.",
-			Placeholder: func(*OnboardResult) string { return "automatic for e5 and EmbeddingGemma, else none" },
-			Bind:        func(c *OnboardResult) any { return &c.QueryPromptTemplate },
+			Placeholder: promptPlaceholder(func(c *OnboardResult) string { return c.buildPromptText }),
+			Bind:        func(c *OnboardResult) any { return &c.queryPromptText },
 			Check:       checkPromptTemplate("query_prompt_template")},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
@@ -687,6 +734,8 @@ func loadSettings() (*OnboardResult, error) {
 	if r.EmbeddingMaxChars != nil {
 		r.embMaxChars = *r.EmbeddingMaxChars
 	}
+	r.buildPromptText, r.queryPromptText = promptTemplateText(r.BuildPromptTemplate), promptTemplateText(r.QueryPromptTemplate)
+	r.promptShown = [2]string{r.buildPromptText, r.queryPromptText}
 	r.corsText = strings.Join(r.CORSOrigins, ", ")
 	r.rootsText = strings.Join(r.AllowedRoots, ", ")
 	r.proxyHeadersText = strings.Join(r.ProxyResponseHeaders, ", ")

@@ -183,6 +183,12 @@ type OnboardResult struct {
 	// notices are set by a save and read by whoever showed the save to the user.
 	notices []Notice
 
+	// buildPromptText and queryPromptText are the prompt templates as the settings screens edit them: Go-quoted when
+	// the raw value has surrounding whitespace or control characters (see promptTemplateText), shown at load as
+	// promptShown.
+	buildPromptText, queryPromptText string
+	promptShown                      [2]string
+
 	embMaxChars       int
 	embMaxCharsLoaded bool // set by loadSettings; without it Save keeps EmbeddingMaxChars
 

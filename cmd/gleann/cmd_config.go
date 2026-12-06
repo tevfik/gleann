@@ -281,6 +281,7 @@ func cmdConfigSet(args []string) {
 // remove: the embedding keys whose empty value (or 0 for the sizes) means
 // "unset" and that SaveConfig's merge would otherwise keep.
 func embeddingKeyToClear(key, val string) string {
+	raw := val
 	val = strings.TrimSpace(val)
 	switch key {
 	case "embedding_base_url", "embedding-base-url", "embedding_api_key", "embedding-api-key":
@@ -288,7 +289,7 @@ func embeddingKeyToClear(key, val string) string {
 			return strings.ReplaceAll(key, "-", "_")
 		}
 	case "build_prompt_template", "build-prompt-template", "query_prompt_template", "query-prompt-template":
-		if p, err := tui.ParsePromptTemplate(val); err == nil && p == "" {
+		if p, err := tui.ParsePromptTemplate(raw); err == nil && p == "" {
 			return strings.ReplaceAll(key, "-", "_")
 		}
 	case "embedding_batch_size", "embedding-batch-size", "embedding_concurrency", "embedding-concurrency",

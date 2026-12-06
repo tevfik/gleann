@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -200,6 +201,9 @@ func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []It
 
 	// Extract texts for embedding computation, with the model's passage prefix (recorded in the meta below).
 	passagePrefix, queryPrefix := EmbeddingPrefixes(b.config, b.embedder.ModelName())
+	if msg := promptOverrideNotice(b.config, b.embedder.ModelName()); msg != "" {
+		log.Print("note: " + msg)
+	}
 	texts := make([]string, len(items))
 	for i, item := range items {
 		texts[i] = passagePrefix + item.Text
