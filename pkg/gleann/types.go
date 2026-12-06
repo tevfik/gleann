@@ -624,6 +624,9 @@ type SearchConfig struct {
 	// chunks of one file do not use up top-k slots other files could fill.
 	OnePerFile bool `json:"one_per_file,omitempty"`
 
+	// Status, when set, receives how the search was answered (WithSearchStatus).
+	Status *SearchStatus `json:"-"`
+
 	// RerankPool is the number of stage-1 candidates sent to the reranker.
 	// Zero means the reranker's preferred pool (20 for the built-in engine),
 	// else max(4*top-k, 50).

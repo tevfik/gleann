@@ -1086,8 +1086,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, gleann.WithQueryExpander(s.queryExpander(cfg)))
 	}
 
+	var status gleann.SearchStatus // whether this search fell back to BM25
+	opts = append(opts, gleann.WithSearchStatus(&status))
 	results, err := searcher.Search(r.Context(), req.Query, opts...)
 	if errors.Is(err, gleann.ErrIndexChanged) {
+		status = gleann.SearchStatus{}
 		// Another process published the index while this query ran: the
 		// searcher is stale now, so take a fresh one and run the query once more.
 		release()
@@ -1114,11 +1117,15 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"query_ms": time.Since(start).Milliseconds(),
 	})
 
+	warnings := searcher.Warnings()
+	if lw := status.LexicalWarning(); lw != "" {
+		warnings = append(warnings, lw)
+	}
 	writeJSON(w, http.StatusOK, searchResponse{
 		Results:  results,
 		Count:    len(results),
 		QueryMs:  time.Since(start).Milliseconds(),
-		Warnings: searcher.Warnings(),
+		Warnings: warnings,
 	})
 }
 

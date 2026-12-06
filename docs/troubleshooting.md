@@ -125,6 +125,22 @@ gleann index rebuild my-code --docs ./src
    gleann index rebuild my-docs --docs ./docs --chunk-size 256 --chunk-overlap 25
    ```
 
+### "Search results are lexical only" (embedding server down)
+
+When the embedding server (`embedding_base_url`, Ollama, ...) is down, a search
+falls back to BM25 only. A refused connection, an unreachable host or a name
+that does not resolve fails at once (on Windows the refusal can take a second
+or two), a server that does not answer is cut off after 3 seconds, and an error
+status gets one quick retry. In a long-running process (`gleann serve`, MCP,
+the TUI) the embedder is then skipped for 20 seconds and one query probes it
+again; the log has one `Embedder error (...); using pure BM25 retrieval` line
+per cool-down, and the REST and MCP responses carry the `warnings` entry
+`results are lexical (BM25) only`. A single `gleann search` run starts with a
+fresh breaker, so each run pays the fast failure once and prints
+`note: results are lexical ...` on stderr. Start the embedding server and the
+next probe restores hybrid search. Index builds are different: they keep their
+retries and fail with a clear error when the server is down.
+
 ### "Search returns the wrong text, or far fewer results than it should"
 
 Indexes that were updated in place by gleann **before v1.8.6** (`gleann index

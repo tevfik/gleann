@@ -520,6 +520,20 @@ carries `warnings`, a list of messages that name the problem and the fix
 (`gleann index repair <name>`); results from such an index may be wrong or
 incomplete. The field is absent for a healthy index.
 
+`warnings` also tells when this search fell back to BM25 because the query
+embedder failed (the entry reads `results are lexical (BM25) only, the query
+embedder failed: ...`). If the embedding server cannot be reached, times out
+(a query waits at most 3 seconds for the embedding) or answers a `5xx`, `429`
+or `408`, the search does not wait for it again: for the next 20 seconds the
+embedder of that loaded index is not called and every search is answered from
+the lexical index, each response carrying the warning. After the cool-down one
+search tries the embedder again, and the responses carry no warning once it
+answers. The breaker is per loaded searcher, so it applies to a long-running
+`gleann serve` or MCP process and starts closed again when the index is
+reloaded; a `400`, `401` or `404` from the embedder, or a wrong vector size, does
+not open it. The server log has one line per cool-down. The MCP search tool puts
+the same warning above its results.
+
 `metadata_filters` narrows results to passages whose metadata matches the
 conditions (`filter_logic`: `and`, the default, or `or`). Each condition is
 `{"field": ..., "operator": ..., "value": ...}`; operators are `eq`, `ne`,

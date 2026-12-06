@@ -222,6 +222,11 @@ func (c *Computer) SetProgressCallback(cb ProgressCallback) {
 
 // Compute computes embeddings for the given texts.
 func (c *Computer) Compute(ctx context.Context, texts []string) ([][]float32, error) {
+	return c.compute(ctx, texts, retry.DefaultPolicy())
+}
+
+// compute is Compute with the retry policy of the batch calls.
+func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Policy) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
@@ -285,7 +290,7 @@ func (c *Computer) Compute(ctx context.Context, texts []string) ([][]float32, er
 			var embeddings [][]float32
 			var err error
 
-			err = retry.Do(ctx, retry.DefaultPolicy(), func() error {
+			err = retry.Do(ctx, policy, func() error {
 				switch c.provider {
 				case ProviderOllama:
 					embeddings, err = c.computeOllama(ctx, batch)
@@ -307,8 +312,8 @@ func (c *Computer) Compute(ctx context.Context, texts []string) ([][]float32, er
 
 			if err != nil {
 				// Retry one-by-one if batch fails (e.g., one text too long).
-				fmt.Fprintf(os.Stderr, "⚠️ Batch %d failed, retrying one-by-one: %v\n", startIdx, err)
 				if len(batch) > 1 {
+					fmt.Fprintf(os.Stderr, "⚠️ Batch %d failed, retrying one-by-one: %v\n", startIdx, err)
 					var singleRetryEmbeddings [][]float32
 					for j, text := range batch {
 						var single [][]float32
@@ -402,9 +407,18 @@ func (c *Computer) Compute(ctx context.Context, texts []string) ([][]float32, er
 	return allEmbeddings, nil
 }
 
-// ComputeSingle computes an embedding for a single text.
+// ComputeInteractive is Compute for a call a person is waiting for (a search
+// query, an explanation): it uses retry.InteractivePolicy, so an unreachable
+// server fails at once instead of after the back-off of a build.
+func (c *Computer) ComputeInteractive(ctx context.Context, texts []string) ([][]float32, error) {
+	return c.compute(ctx, texts, retry.InteractivePolicy())
+}
+
+// ComputeSingle computes an embedding for a single text (a search query). A
+// person is waiting for it, so it uses retry.InteractivePolicy: an unreachable
+// server fails at once instead of after the back-off of a build.
 func (c *Computer) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
-	results, err := c.Compute(ctx, []string{text})
+	results, err := c.ComputeInteractive(ctx, []string{text})
 	if err != nil {
 		return nil, err
 	}

@@ -26,3 +26,26 @@ func IsConnectionRefused(err error) bool {
 	return strings.Contains(msg, "connection refused") ||
 		strings.Contains(msg, "actively refused")
 }
+
+// IsHostUnreachable reports whether err means there is no route to the host or
+// the network is unreachable. Like IsConnectionRefused it checks the errno
+// through the error chain (Unix and Winsock values), then the common messages
+// for errors that lost their chain.
+func IsHostUnreachable(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, errno := range unreachableErrnos {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{"no route to host", "network is unreachable", "host is unreachable",
+		"unreachable host", "unreachable network"} { // the last two: Windows' wording
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
+}

@@ -3,7 +3,11 @@ package retry_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"net/url"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -261,5 +265,86 @@ func TestIsRetryable_EOF(t *testing.T) {
 func TestIsRetryable_BrokenPipe(t *testing.T) {
 	if !retry.IsRetryable(errors.New("write: broken pipe")) {
 		t.Fatal("expected broken pipe to be retryable")
+	}
+}
+
+func TestIsUnreachable(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), true},
+		{errors.New("dial tcp: lookup nohost.invalid: no such host"), true},
+		{errors.New("dial tcp 10.0.0.9:80: connect: no route to host"), true},
+		{errors.New("connect: network is unreachable"), true},
+		{&net.DNSError{Err: "no such host", Name: "x"}, true},
+		{&net.DNSError{Err: "i/o timeout", Name: "x", IsTimeout: true}, false},
+		{errors.New("POST http://x returned 500: boom"), false},
+		{context.DeadlineExceeded, false},
+		{nil, false},
+	} {
+		if got := retry.IsUnreachable(tc.err); got != tc.want {
+			t.Errorf("retry.IsUnreachable(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestDo_GiveUpStopsRetries(t *testing.T) {
+	calls := 0
+	p := retry.Policy{MaxAttempts: 5, Base: time.Hour, MaxDelay: time.Hour, GiveUp: retry.IsUnreachable}
+	err := retry.Do(context.Background(), p, func() error {
+		calls++
+		return errors.New("connect: connection refused")
+	})
+	if err == nil || calls != 1 {
+		t.Fatalf("calls = %d, err = %v; want one call and an error", calls, err)
+	}
+	// Without GiveUp the same error is retried.
+	calls = 0
+	p.GiveUp = nil
+	p.Base, p.MaxDelay = time.Millisecond, time.Millisecond
+	_ = retry.Do(context.Background(), p, func() error { calls++; return errors.New("connection refused") })
+	if calls != 5 {
+		t.Fatalf("calls = %d without GiveUp, want 5", calls)
+	}
+}
+
+func TestIsUnreachable_WrappedSyscallErrors(t *testing.T) {
+	wrap := func(errno syscall.Errno) error {
+		return &url.Error{Op: "Post", URL: "http://x", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", errno)}}
+	}
+	for name, errno := range map[string]syscall.Errno{"refused": syscall.ECONNREFUSED, "host": syscall.EHOSTUNREACH, "net": syscall.ENETUNREACH} {
+		if !retry.IsUnreachable(wrap(errno)) {
+			t.Errorf("wrapped %s errno not recognised", name)
+		}
+		if !retry.IsUnreachable(fmt.Errorf("embedding: %w", wrap(errno))) {
+			t.Errorf("doubly wrapped %s errno not recognised", name)
+		}
+	}
+	if retry.IsUnreachable(wrap(syscall.ECONNRESET)) {
+		t.Error("a reset connection is not unreachable")
+	}
+}
+
+func TestIsAvailabilityFailure(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{errors.New("POST http://127.0.0.1:45003/v1/embeddings returned 400: input invalid"), false}, // the port holds "500"
+		{errors.New("POST http://x returned 401: bad key"), false},
+		{errors.New("POST http://x returned 404: model not found"), false},
+		{errors.New("POST http://x returned 500: boom"), true},
+		{errors.New("POST http://x returned 503: loading"), true},
+		{errors.New("POST http://x returned 429: slow down"), true},
+		{errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), true},
+		{fmt.Errorf("wrapped: %w", context.DeadlineExceeded), true},
+		{errors.New("read tcp: connection reset by peer"), true},
+		{errors.New("query embedding failed"), false},
+		{nil, false},
+	} {
+		if got := retry.IsAvailabilityFailure(tc.err); got != tc.want {
+			t.Errorf("IsAvailabilityFailure(%v) = %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }

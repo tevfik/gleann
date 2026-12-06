@@ -20,6 +20,7 @@ import (
 	"github.com/tevfik/gleann/internal/graphstore"
 	"github.com/tevfik/gleann/internal/metafault"
 	"github.com/tevfik/gleann/internal/store"
+	"github.com/tevfik/gleann/pkg/retry"
 )
 
 // LeannSearcher performs search on built indexes.
@@ -31,7 +32,11 @@ type LeannSearcher struct {
 	warnings []string
 	meta     IndexMeta
 	embedder EmbeddingComputer
-	scorer   Scorer
+	// embBreaker skips a failing query embedder for a cool-down (embed_breaker.go).
+	embBreaker embedBreaker
+	// embedTimeout bounds one query embedding (0 = defaultEmbedTimeout).
+	embedTimeout time.Duration
+	scorer       Scorer
 	// customScorer is set by SetScorer: the caller's scorer (or nil, which
 	// disables the lexical leg) replaces the index's own FTS5 lexical index.
 	customScorer     bool
@@ -471,23 +476,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 
 	// Fallback to pure lexical search if vector backend is not available or lexical-only search is requested
 	if !s.vectorAvailable || s.backend == nil || searchOpts.HybridAlpha == 0.0 {
-		if filterEngine != nil {
-			return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
-		}
-		results, err := s.SearchBM25(ctx, rq, retrieveK)
-		if err != nil {
-			return nil, err
-		}
-		if searchOpts.OnePerFile {
-			results = onePerFile(results)
-		}
-		if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
-			return rerankStage(ctx, activeReranker, query, results, topK, searchOpts), nil
-		}
-		if len(results) > topK {
-			results = results[:topK]
-		}
-		return results, nil
+		return s.lexicalOnly(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
 	}
 
 	// Compute query embedding.
@@ -497,17 +486,50 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		}
 		return s.SearchBM25(ctx, rq, topK)
 	}
-	queryEmb, err := s.embedder.ComputeSingle(ctx, s.meta.QueryPrefix+rq) // the prefix the index was built for
+	// degrade answers this search from the lexical index and tells the caller
+	// (WithSearchStatus) that it did.
+	degrade := func(reason string) ([]SearchResult, error) {
+		if searchOpts.Status != nil {
+			searchOpts.Status.Lexical, searchOpts.Status.Reason = true, reason
+		}
+		return s.lexicalOnly(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
+	}
+	// A recent embedder failure: skip the embedder until the cool-down is over.
+	embedOK, embedProbe := true, false
+	if s.scorer != nil {
+		embedOK, embedProbe = s.embBreaker.allow()
+	}
+	if !embedOK {
+		return degrade(s.embBreaker.reason())
+	}
+	// The query waits for the embedder only so long: a hung or black-holed
+	// server must not hold every search for its whole deadline.
+	embedTimeout := s.embedTimeout
+	if embedTimeout <= 0 {
+		embedTimeout = defaultEmbedTimeout
+	}
+	ectx, ecancel := context.WithTimeout(ctx, embedTimeout)
+	queryEmb, err := s.embedder.ComputeSingle(ectx, s.meta.QueryPrefix+rq) // the prefix the index was built for
+	ecancel()
 	if err != nil {
 		if s.scorer != nil {
-			log.Printf("⚠  Embedder error (%v); falling back to pure BM25 retrieval", err)
-			if filterEngine != nil {
-				return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
+			switch {
+			case ctx.Err() != nil:
+				// The caller gave up first: no verdict on the embedder.
+				s.embBreaker.abort(embedProbe)
+			case retry.IsAvailabilityFailure(err):
+				s.embBreaker.failure(err, embedProbe)
+			default:
+				// A request-level error (a bad query, a wrong key or model):
+				// this search falls back, the embedder is not marked down.
+				s.embBreaker.abort(embedProbe)
+				log.Printf("⚠  Embedder error (%v); this search uses pure BM25 retrieval", err)
 			}
-			return s.SearchBM25(ctx, rq, topK)
+			return degrade(fmt.Sprintf("embedder error: %v", err))
 		}
 		return nil, fmt.Errorf("compute query embedding: %w", err)
 	}
+	s.embBreaker.success()
 
 	// A query vector of the wrong size makes DiskANN panic and HNSW return
 	// meaningless results (C-07).
@@ -989,6 +1011,33 @@ func WithRerankSkipIdentifiers(skip bool) SearchOption {
 func WithRerankPool(n int) SearchOption {
 	return func(c *SearchConfig) {
 		c.RerankPool = n
+	}
+}
+
+// SearchStatus reports how one search was answered (see WithSearchStatus).
+type SearchStatus struct {
+	// Lexical is true when this search could not use the query embedder and
+	// answered from the lexical (BM25) index alone.
+	Lexical bool
+	// Reason says why (the embedder error, or that it is in its cool-down).
+	Reason string
+}
+
+// LexicalWarning is the warning a response carries when this search was
+// answered from the lexical index alone: "" when it was not.
+func (st *SearchStatus) LexicalWarning() string {
+	if st == nil || !st.Lexical {
+		return ""
+	}
+	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason
+}
+
+// WithSearchStatus makes Search record in st whether it fell back to lexical
+// retrieval because the query embedder was down. It describes this call only,
+// not the searcher's shared state, so concurrent searches do not mix up.
+func WithSearchStatus(st *SearchStatus) SearchOption {
+	return func(c *SearchConfig) {
+		c.Status = st
 	}
 }
 
@@ -2122,6 +2171,37 @@ func (s *LeannSearcher) SearchGraphRAG(ctx context.Context, query string, topK i
 // not fix: results from it may be wrong or incomplete. They are also logged.
 func (s *LeannSearcher) Warnings() []string {
 	return append([]string(nil), s.warnings...)
+}
+
+// SetEmbedderCooldown sets how long a failing query embedder is skipped before
+// one search probes it again (default 20 s; d <= 0 restores the default).
+func (s *LeannSearcher) SetEmbedderCooldown(d time.Duration) {
+	s.embBreaker.mu.Lock()
+	s.embBreaker.cooldown = d
+	s.embBreaker.mu.Unlock()
+}
+
+// lexicalOnly answers a search from the lexical index alone (the vector leg is
+// unavailable, switched off, or its embedder failed), with the same one-per-file
+// and reranking stages as a hybrid search.
+func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searchOpts SearchConfig, topK, retrieveK int, activeReranker Reranker, filterEngine *MetadataFilterEngine) ([]SearchResult, error) {
+	if filterEngine != nil {
+		return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
+	}
+	results, err := s.SearchBM25(ctx, rq, retrieveK)
+	if err != nil {
+		return nil, err
+	}
+	if searchOpts.OnePerFile {
+		results = onePerFile(results)
+	}
+	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
+		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts), nil
+	}
+	if len(results) > topK {
+		results = results[:topK]
+	}
+	return results, nil
 }
 
 // checkHealth records a warning for an index whose passage IDs have gaps.

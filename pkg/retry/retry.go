@@ -11,6 +11,8 @@ import (
 	"math/rand"
 	"net"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +29,22 @@ type Policy struct {
 	MaxDelay time.Duration
 	// JitterFrac adds random jitter ∈ [0, JitterFrac*delay].
 	JitterFrac float64
+	// GiveUp, when set, is asked about every failed attempt; true stops the
+	// retries at once and returns that error. Interactive callers use it to
+	// not wait on a server that is plainly not there (see IsUnreachable).
+	GiveUp func(error) bool
+}
+
+// InteractivePolicy returns a policy for a call a person is waiting for (a
+// search query): one quick retry for a hiccup, and no retry at all when the
+// server is unreachable (IsUnreachable). Builds keep DefaultPolicy.
+func InteractivePolicy() Policy {
+	return Policy{
+		MaxAttempts: 2,
+		Base:        150 * time.Millisecond,
+		MaxDelay:    150 * time.Millisecond,
+		GiveUp:      IsUnreachable,
+	}
 }
 
 // DefaultPolicy returns a sensible policy for LLM / embedding API calls:
@@ -69,7 +87,7 @@ func Do(ctx context.Context, p Policy, fn func() error) error {
 		if lastErr == nil {
 			return nil
 		}
-		if !IsRetryable(lastErr) {
+		if !IsRetryable(lastErr) || (p.GiveUp != nil && p.GiveUp(lastErr)) {
 			return lastErr
 		}
 		if attempt == p.MaxAttempts-1 {
@@ -155,4 +173,57 @@ func IsRetryable(err error) bool {
 	}
 
 	return false
+}
+
+// IsUnreachable reports whether err means the server cannot be reached at all
+// and waiting will not change that within a query's patience: a refused
+// connection (nothing listens), no route to the host or network, or a host
+// name that does not resolve. A timeout is not unreachable (the server may
+// just be slow) and neither is an HTTP error status.
+func IsUnreachable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if netutil.IsConnectionRefused(err) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return !dnsErr.IsTimeout
+	}
+	return netutil.IsHostUnreachable(err) || strings.Contains(strings.ToLower(err.Error()), "no such host")
+}
+
+// statusRE finds the HTTP status our providers put in an error: "returned 503:".
+var statusRE = regexp.MustCompile(`returned (\d{3})\b`)
+
+// IsAvailabilityFailure reports whether err says the server is down or too
+// slow, as opposed to refusing one request: unreachable (IsUnreachable), a
+// timeout or deadline, a connection that was cut, or an HTTP 5xx, 429 or 408.
+// A 400, 401, 403 or 404, and errors that carry no sign of either, are not:
+// one bad query must not mark a working embedding server as down.
+func IsAvailabilityFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if IsUnreachable(err) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	// An HTTP status, when the error has one, decides on its own (a port
+	// number or a body must not).
+	if m := statusRE.FindStringSubmatch(err.Error()); m != nil {
+		code, _ := strconv.Atoi(m[1])
+		return code >= 500 || code == 429 || code == 408
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{"connection reset", "broken pipe", "unexpected eof", "timeout", "deadline exceeded", "server closed idle connection"} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return strings.HasSuffix(msg, ": eof") || msg == "eof"
 }

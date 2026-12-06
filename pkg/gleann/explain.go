@@ -134,7 +134,15 @@ func (s *LeannSearcher) ExplainResult(ctx context.Context, query string, result 
 			texts = append(texts, pp+maskSegment(result.Text, sg.StartLine, sg.EndLine))
 		}
 	}
-	embs, err := s.embedder.Compute(ctx, texts)
+	// A person waits for an explanation: use the embedder's interactive path
+	// when it has one, so a stopped embedding server fails at once.
+	embed := s.embedder.Compute
+	if ic, ok := s.embedder.(interface {
+		ComputeInteractive(context.Context, []string) ([][]float32, error)
+	}); ok {
+		embed = ic.ComputeInteractive
+	}
+	embs, err := embed(ctx, texts)
 	if err != nil {
 		return nil, fmt.Errorf("explain: embed: %w", err)
 	}

@@ -276,12 +276,16 @@ func cmdSearch(args []string) {
 	defer searcher.Close()
 
 	start := time.Now()
-	results, err := searcher.Search(ctx, query, searchOpts...)
+	var searchStatus gleann.SearchStatus
+	results, err := searcher.Search(ctx, query, append(searchOpts, gleann.WithSearchStatus(&searchStatus))...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error searching: %v\n", err)
 		exitFunc(1)
 	}
 	elapsed := time.Since(start)
+	if lw := searchStatus.LexicalWarning(); lw != "" {
+		fmt.Fprintf(os.Stderr, "note: %s\n", lw)
+	}
 
 	// --explain: occlusion-based segment importance + BM25 term breakdown.
 	var explanations []*gleann.Explanation

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -24,6 +25,12 @@ const opfIndex = "opfinstidx"
 // single-chunk sources. It returns the server so a test can invoke the real
 // registered tool handlers.
 func newDupSourceMCPServer(t *testing.T) *Server {
+	return newDupSourceMCPServerWith(t, nil)
+}
+
+// newDupSourceMCPServerWith is newDupSourceMCPServer with a different embedder
+// for the loaded searcher (nil: the one the index was built with).
+func newDupSourceMCPServerWith(t *testing.T, searchEmb gleann.EmbeddingComputer) *Server {
 	t.Helper()
 	t.Setenv("GLEANN_REMOTE_ADDR", "off")
 	memory.ResetRemoteForTesting()
@@ -65,7 +72,11 @@ func newDupSourceMCPServer(t *testing.T) *Server {
 	s.embedder = embedder
 	t.Cleanup(s.Close)
 
-	searcher := gleann.NewSearcher(glCfg, embedder)
+	if searchEmb == nil {
+		searchEmb = embedder
+	}
+	searcher := gleann.NewSearcher(glCfg, searchEmb)
+	searcher.SetEmbedderCooldown(60 * time.Millisecond)
 	if err := searcher.Load(context.Background(), opfIndex); err != nil {
 		t.Fatalf("load searcher: %v", err)
 	}
