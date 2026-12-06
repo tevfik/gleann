@@ -297,8 +297,7 @@ func TestSearch_HungEmbedderTripsAtEmbedDeadline(t *testing.T) {
 // model does.
 type slowEmbedder struct {
 	covEmbedder
-	delay     time.Duration
-	inProcess bool
+	delay time.Duration
 }
 
 func (e *slowEmbedder) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
