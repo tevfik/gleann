@@ -429,11 +429,15 @@ func TestEngineNameAndGemmaSalt(t *testing.T) {
 	if got := gleann.EmbedderEngine(NewCachedComputer(c, CacheOptions{MemoryOnly: true})); got != "eif" {
 		t.Fatalf("cached EngineName = %q", got)
 	}
+	if c.EngineRev() != gleann.GemmaDenseRev || gleann.EmbedderEngineRev(NewCachedComputer(c, CacheOptions{MemoryOnly: true})) != gleann.GemmaDenseRev {
+		t.Errorf("EngineRev = %q", c.EngineRev())
+	}
 	if !strings.Contains(c.cacheSalt(), "gemma-dense") {
 		t.Errorf("eif gemma-300m salt = %q", c.cacheSalt())
 	}
 	for _, o := range []*Computer{
 		{provider: ProviderEIF, model: "embeddinggemma-2-Q8_0.gguf"},
+		{provider: ProviderEIF, model: "embeddinggemma2-Q8_0.gguf"},
 		{provider: ProviderEIF, model: "multilingual-e5-small"},
 		{provider: ProviderOpenAI, model: "embeddinggemma-300m"},
 	} {

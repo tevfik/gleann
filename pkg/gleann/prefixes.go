@@ -25,39 +25,6 @@ func EmbeddingPrefixes(cfg Config, model string) (passage, query string) {
 	return "", ""
 }
 
-// EngineNamer is implemented by embedding computers that know which engine (provider) computes their vectors.
-type EngineNamer interface {
-	EngineName() string
-}
-
-// EmbedderEngine is the engine name of e ("" when e does not say, as with test doubles).
-func EmbedderEngine(e EmbeddingComputer) string {
-	if n, ok := e.(EngineNamer); ok {
-		return n.EngineName()
-	}
-	return ""
-}
-
-// EngineFamily groups engines whose vectors of one model agree: the in-process eif runtime is its own family, and
-// llama.cpp, Ollama and OpenAI-compatible servers (usually llama-server) are another. "" stays "" (unknown).
-func EngineFamily(engine string) string {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case "":
-		return ""
-	case "llamacpp", "ollama", "openai":
-		return "ggml-server"
-	default:
-		return strings.ToLower(strings.TrimSpace(engine))
-	}
-}
-
-// engineMismatch reports whether an index built by builtWith is queried by another family of engine. Either side
-// unknown (indexes from before the field, embedders that do not name an engine) is no mismatch.
-func engineMismatch(builtWith, queryEngine string) bool {
-	a, b := EngineFamily(builtWith), EngineFamily(queryEngine)
-	return a != "" && b != "" && a != b
-}
-
 // withPrefix returns texts with prefix in front of each (texts itself when prefix is empty).
 func withPrefix(prefix string, texts []string) []string {
 	if prefix == "" {

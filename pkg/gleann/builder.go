@@ -276,7 +276,7 @@ func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []It
 		m.EmbeddingModel = b.embedder.ModelName()
 		m.Dimensions = expectedDim
 		m.PassagePrefix, m.QueryPrefix = passagePrefix, queryPrefix
-		m.EmbeddingEngine = EmbedderEngine(b.embedder)
+		m.EmbeddingEngine, m.EmbeddingEngineRev = EmbedderEngine(b.embedder), EmbedderEngineRev(b.embedder)
 		m.VectorReady = true
 		m.LexicalOnly = false
 		m.SignaturesOnly = b.config.ChunkConfig.SignaturesOnly

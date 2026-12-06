@@ -216,13 +216,10 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 		}
 	}
 
-	// The same model on another engine family can be another vector space (an index built by llama.cpp and queried
-	// by eif once ranked near zero without any error), so say it.
-	if s.embedder != nil && !s.meta.LexicalOnly && engineMismatch(s.meta.EmbeddingEngine, EmbedderEngine(s.embedder)) {
-		log.Printf("⚠  WARNING: Index %q was built with the %q embedding engine but is queried with %q. "+
-			"Vectors of the same model from different engines can differ, and some models land in unrelated vector spaces, "+
-			"so vector results may be wrong. Query with the engine that built the index, or rebuild: gleann index rebuild %s --docs <dir>",
-			name, s.meta.EmbeddingEngine, EmbedderEngine(s.embedder), name)
+	// EmbeddingGemma-300m vectors that eif computed before it applied the model's Dense layers are in another
+	// vector space than the current eif's, and nothing else records which engine built an old index.
+	if maybeOldEIFGemma(&s.meta, s.embedder) {
+		warnOldEIFGemma(name)
 	}
 
 	// Strictly validate embedding dimensions to prevent backend crashes or corruption.

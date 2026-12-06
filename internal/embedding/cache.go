@@ -256,6 +256,11 @@ func (c *CachedComputer) EngineName() string {
 	return gleann.EmbedderEngine(c.inner)
 }
 
+// EngineRev returns the numerics revision of the inner computer.
+func (c *CachedComputer) EngineRev() string {
+	return gleann.EmbedderEngineRev(c.inner)
+}
+
 // Stats returns cache hit statistics.
 func (c *CachedComputer) Stats() (hits, total int) {
 	c.mu.RLock()

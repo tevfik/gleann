@@ -113,6 +113,9 @@ type IndexMeta struct {
 	// ...). Two engines running the same model do not always produce the same vector space, so a search whose
 	// engine is of another family warns (EngineFamily). Empty for indexes built before it was recorded: no warning.
 	EmbeddingEngine string `json:"embedding_engine,omitempty"`
+	// EmbeddingEngineRev tags numerics of that engine for the index's model that changed over releases (GemmaDenseRev),
+	// so an index built with older numerics can be told from one built with the current ones. Empty otherwise.
+	EmbeddingEngineRev string `json:"embedding_engine_rev,omitempty"`
 
 	// Staged / Two-phase indexing status
 	LexicalOnly    bool `json:"lexical_only,omitempty"`

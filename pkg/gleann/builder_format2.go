@@ -729,6 +729,11 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 			return err
 		}
 		if done {
+			if len(newItems) > 0 {
+				if meta, mErr := GetIndexMeta(b.config.IndexDir, name); mErr == nil {
+					warnEngineOnWrite(meta, name, b.embedder, len(newItems))
+				}
+			}
 			return nil
 		}
 	}
@@ -890,6 +895,9 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		m.Dimensions = dim
 		m.VectorReady = true
 		m.LexicalOnly = false
+		// Every vector was just recomputed by this embedder (repair, compaction, the first vectors of a
+		// lexical-only index), so the recorded engine is this one.
+		m.EmbeddingEngine, m.EmbeddingEngineRev = EmbedderEngine(b.embedder), EmbedderEngineRev(b.embedder)
 		// Keep the format field in step with the files, so a repair also
 		// restores a meta.json that lost it (doctor cross-checks the two).
 		m.StoreFormat = 2
