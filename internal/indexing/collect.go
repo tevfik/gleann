@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/tevfik/gleann/internal/multimodal"
@@ -137,5 +138,7 @@ func CollectEligibleFiles(ctx context.Context, dir string, co CollectOptions) ([
 		files = append(files, FileEntry{Path: path, Info: info})
 		return nil
 	})
+	// WalkDir is lexical; sort anyway so a build never depends on it.
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, err
 }

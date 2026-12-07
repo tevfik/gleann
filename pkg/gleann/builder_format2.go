@@ -753,7 +753,7 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		}
 		return -1
 	}
-	sort.Slice(all, func(i, j int) bool { return slotOf(all[i]) < slotOf(all[j]) })
+	sort.SliceStable(all, func(i, j int) bool { return slotOf(all[i]) < slotOf(all[j]) })
 
 	drop := make(map[string]bool, len(removeSources))
 	for _, s := range removeSources {

@@ -46,6 +46,9 @@ type Options struct {
 	NoPlugins bool
 	// IncludeSubmodules walks into Git submodule directories.
 	IncludeSubmodules bool
+	// ReadWorkers sets the parallel read/chunk workers (0 = one per CPU, at
+	// most 16). The passage order and IDs do not depend on it.
+	ReadWorkers int
 	// ModelExplicit reports that the caller chose Config.EmbeddingModel on
 	// purpose (a --model flag), as opposed to inheriting a saved default.
 	// Sync and Repair always use the model an index was built with: an

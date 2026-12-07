@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +55,9 @@ type ReadOptions struct {
 	PluginErrorsFatal bool
 	// Stats, when non-nil, receives what the read did (see ReadStats).
 	Stats *ReadStats
+	// Workers is the number of parallel read/chunk workers (0 = one per CPU,
+	// at most 16). The order of the returned items does not depend on it.
+	Workers int
 }
 
 // ReadStats reports what a read did beyond its items.
@@ -87,6 +91,7 @@ func readOptionsFor(cfg gleann.Config, opts *Options, tracker *vault.Tracker, mm
 		Mode:              opts.mode(),
 		NoPlugins:         opts.NoPlugins,
 		IncludeSubmodules: opts.IncludeSubmodules,
+		Workers:           opts.ReadWorkers,
 
 		PluginStartTimeout: cfg.PluginStartTimeout,
 	}
@@ -159,6 +164,12 @@ func ensureAudioPlugin(pm *gleann.PluginManager, path string, p *printer) {
 	}
 }
 
+// indexedFile is a file with its position in the sorted file list.
+type indexedFile struct {
+	FileEntry
+	idx int
+}
+
 func workerCount() int {
 	n := runtime.NumCPU()
 	if n > 16 {
@@ -225,16 +236,23 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	}
 
 	// Phase 2: parallel read + chunk.
-	nWorkers := workerCount()
+	nWorkers := ro.Workers
+	if nWorkers <= 0 {
+		nWorkers = workerCount()
+	}
 
 	type result struct {
+		idx    int // position of the file in files: results are merged in this order
 		items  []gleann.Item
 		record *vault.FileRecord
 		err    error
 	}
 
-	jobCh := make(chan FileEntry, len(files))
-	resCh := make(chan result, len(files))
+	jobCh := make(chan indexedFile, len(files))
+	// Each file's result lands in its own slot, so the merge below is in file
+	// order whatever order the workers finish in (stable passage order and IDs).
+	out := make([]result, len(files))
+	var workers sync.WaitGroup
 
 	// Collected plugin results for deferred graph indexing.
 	var pluginDocs []*PluginDoc
@@ -246,7 +264,9 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	}
 
 	for i := 0; i < nWorkers; i++ {
+		workers.Add(1)
 		go func() {
+			defer workers.Done()
 			// Each worker gets its own splitter instances (they are not thread-safe).
 			splitter := chunking.NewSentenceSplitter(chunkSize, chunkOverlap)
 			astCfg := chunking.DefaultASTChunkerConfig()
@@ -256,10 +276,11 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 			codeSplitter := chunking.NewASTChunker(astCfg)
 			mdChunker := chunking.NewMarkdownChunker(chunkSize, chunkOverlap)
 
-			for fe := range jobCh {
+			for job := range jobCh {
+				fe := job.FileEntry
 				// Cancelled: drain remaining jobs without doing work.
 				if ctx.Err() != nil {
-					resCh <- result{}
+					out[job.idx] = result{}
 					continue
 				}
 				ext := strings.ToLower(filepath.Ext(fe.Path))
@@ -289,7 +310,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 								// binary that is missing wraps fs.ErrNotExist,
 								// which recordErr treats as a vanished file.
 								p.Warnf("Warning: plugin %s failed to extract %s: %v\n", plugin.Name, filepath.Base(fe.Path), perr)
-								resCh <- result{err: fmt.Errorf("extracting %s: %w", fe.Path, perr)}
+								out[job.idx] = result{err: fmt.Errorf("extracting %s: %w", fe.Path, perr)}
 								continue
 							}
 							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
@@ -324,7 +345,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 							// Save plugin result for graph indexing (if --graph is active).
 							addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
 
-							resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
+							out[job.idx] = result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 							continue
 						}
 					}
@@ -344,7 +365,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 							addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
 						}
 
-						resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
+						out[job.idx] = result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 						continue
 					}
 					if perr != nil && strict && ro.PluginErrorsFatal {
@@ -354,7 +375,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 						if gleann.IsTransportError(perr) {
 							perr = gleann.NewPluginUnavailableError("vision", "could not be reached: "+gleann.TransportReason(perr), perr)
 						}
-						resCh <- result{err: fmt.Errorf("analysing %s: %w", fe.Path, perr)}
+						out[job.idx] = result{err: fmt.Errorf("analysing %s: %w", fe.Path, perr)}
 						continue
 					}
 					// Fallback to native if AnalyzePDF fails
@@ -368,11 +389,11 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 					if nerr != nil {
 						p.Warnf("Warning: native extraction failed for %s: %v\n", filepath.Base(fe.Path), nerr)
 						recordErr(fmt.Errorf("extracting %s: %w", fe.Path, nerr))
-						resCh <- result{err: readErr}
+						out[job.idx] = result{err: readErr}
 						continue
 					}
 					if md = strings.TrimSpace(md); md == "" {
-						resCh <- result{}
+						out[job.idx] = result{}
 						continue
 					}
 
@@ -419,7 +440,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 						addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
 					}
 
-					resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
+					out[job.idx] = result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 					continue
 				}
 
@@ -430,7 +451,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 					if mr.Error != nil {
 						p.Warnf("Warning: multimodal processing failed for %s: %v\n", filepath.Base(fe.Path), mr.Error)
 						recordErr(fmt.Errorf("processing %s: %w", fe.Path, mr.Error))
-						resCh <- result{record: makeFileRecord(fe.Path, fe.Info, data), err: readErr}
+						out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data), err: readErr}
 						continue
 					}
 					if desc := strings.TrimSpace(mr.Description); desc != "" {
@@ -444,9 +465,9 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 							},
 						}}
 						p.Printf("🎨 Multimodal: %s → %d chars\n", filepath.Base(fe.Path), len(desc))
-						resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
+						out[job.idx] = result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 					} else {
-						resCh <- result{record: makeFileRecord(fe.Path, fe.Info, data)}
+						out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data)}
 					}
 					continue
 				}
@@ -455,20 +476,20 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 					data, err = os.ReadFile(fe.Path)
 					if err != nil {
 						recordErr(fmt.Errorf("reading %s: %w", fe.Path, err))
-						resCh <- result{record: makeFileRecord(fe.Path, fe.Info, nil), err: readErr} // skip unreadable
+						out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, nil), err: readErr} // skip unreadable
 						continue
 					}
 				}
 
 				// Skip binary content (null bytes).
 				if looksBinary(data) {
-					resCh <- result{record: makeFileRecord(fe.Path, fe.Info, data)}
+					out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data)}
 					continue
 				}
 
 				text := string(data)
 				if len(strings.TrimSpace(text)) == 0 {
-					resCh <- result{record: makeFileRecord(fe.Path, fe.Info, data)}
+					out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data)}
 					continue
 				}
 
@@ -506,7 +527,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 							})
 						}
 
-						resCh <- result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
+						out[job.idx] = result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 						continue
 					}
 					// No headings found — fall through to code/sentence chunking.
@@ -538,23 +559,23 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 						Metadata: rc.Metadata,
 					})
 				}
-				resCh <- result{items: chunks, record: makeFileRecord(fe.Path, fe.Info, data)}
+				out[job.idx] = result{items: chunks, record: makeFileRecord(fe.Path, fe.Info, data)}
 			}
 		}()
 	}
 
 	// Send all files to workers.
-	for _, f := range files {
-		jobCh <- f
+	for i, f := range files {
+		jobCh <- indexedFile{FileEntry: f, idx: i}
 	}
 	close(jobCh)
+	workers.Wait()
 
 	// Collect results.
 	var allItems []gleann.Item
 	var records []vault.FileRecord
 	var readErrs []error
-	for range files {
-		r := <-resCh
+	for _, r := range out {
 		if r.err != nil {
 			readErrs = append(readErrs, r.err)
 		}
@@ -577,6 +598,9 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	if tracker != nil && len(records) > 0 {
 		_ = tracker.BatchUpsertRecords(ctx, records)
 	}
+
+	// Workers append plugin documents as they finish; restore file order.
+	sort.SliceStable(pluginDocs, func(i, j int) bool { return pluginDocs[i].SourcePath < pluginDocs[j].SourcePath })
 
 	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
 	return allItems, pluginDocs, nil
