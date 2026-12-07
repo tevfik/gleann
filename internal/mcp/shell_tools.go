@@ -75,7 +75,10 @@ func (s *Server) handleShell(ctx context.Context, request mcp.CallToolRequest) (
 func (s *Server) buildReadTool() mcp.Tool {
 	return mcp.Tool{
 		Name: "gleann_read",
-		Description: "Read a file with mode-aware compression. PREFER this over cat/sed or dumping whole files: pick map/signatures first, then lines/task for the relevant part. Supports 10 modes: " +
+		Description: "Read a file with mode-aware compression. PREFER this over cat/sed or dumping whole files: pick map/signatures first, then lines/task for the relevant part. " +
+			"Also reads indexed PDFs, scanned pages, Word/PowerPoint/Excel files and audio/video recordings: for those it returns the text gleann extracted (OCR, speech-to-text, conversion), " +
+			"which cat or any other tool cannot give you; the raw bytes are never returned. A long document is cut with a hint to continue with mode=lines; mode=map lists its headings and page markers. " +
+			"A document that is not indexed yet is reported with the gleann_sync call that converts it; gleann_doc_info says what a document is and lists the documents of an index. Supports 10 modes: " +
 			"full (entire file), map (structural overview), signatures (function/class sigs only), " +
 			"diff (git-modified hunks), entropy (high-information lines), lines (specific ranges like '10:50'), " +
 			"task (lines relevant to a query), reference (imports/exports/types), " +
@@ -144,13 +147,31 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 		MaxLines:   maxLines,
 	}
 
+	// A binary file (PDF, scan, office file, recording) is served as the text
+	// the index extracted from it, never as raw bytes. Text files take the
+	// path below, unchanged.
+	if metas, mErr := s.docIndexes(""); mErr == nil {
+		if text, info, ref, blocked, ok := s.indexedDocument(ctx, locateDocs(path, metas)); ok {
+			return s.renderDocument(ref.Source, text, info, modeStr, lineRanges, query, maxLines), nil
+		} else if blocked != "" {
+			return mcp.NewToolResultError(blocked), nil
+		}
+	}
+
 	// The path is client input: only files inside an indexed source directory
 	// are readable, and a refused path looks the same as a missing one.
 	var content string
 	err := errors.New("file not found in any indexed source directory")
+	binaryMsg := ""
 	for _, root := range s.readRoots() {
 		full, ok := containedSourcePath(root, path)
 		if !ok {
+			continue
+		}
+		if isBinaryOnDisk(full) {
+			// Inside the working directory but in no index: there is no text
+			// to serve and the bytes are not for an agent.
+			binaryMsg = fmt.Sprintf("%s is a binary file that no index holds, so it cannot be read as text (the raw bytes are never returned). Use gleann_search to look for indexed content.", path)
 			continue
 		}
 		if c, rErr := gleann.ReadFileWithMode(full, opts); rErr == nil {
@@ -159,6 +180,9 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 	}
 	if err != nil {
+		if binaryMsg != "" {
+			return mcp.NewToolResultError(binaryMsg), nil
+		}
 		return mcp.NewToolResultError(fmt.Sprintf("read error: %v", err)), nil
 	}
 

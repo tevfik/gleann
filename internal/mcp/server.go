@@ -58,6 +58,11 @@ type Config struct {
 	BuildConfig *gleann.Config
 	// SearcherCacheBudget is the memory budget in bytes for cached searchers (0 = disabled).
 	SearcherCacheBudget int64
+	// DisableDocIngest refuses gleann_sync calls that ask for the conversion of
+	// individual document files (PDF, office, audio, ...). Reading and
+	// describing already indexed documents is not affected. The environment
+	// variable GLEANN_MCP_DOC_INGEST=off has the same effect.
+	DisableDocIngest bool
 }
 
 // maxCachedSearchers is the maximum number of searchers to keep in memory.
@@ -95,6 +100,9 @@ type Server struct {
 	// calls in this server process (reported by gleann_gain); guarded by gainMu.
 	gainMu sync.Mutex
 	gain   gleann.TokenGain
+	// docIngestOff refuses gleann_sync calls that convert document files
+	// (Config.DisableDocIngest, GLEANN_MCP_DOC_INGEST=off).
+	docIngestOff bool
 }
 
 // chatConfig returns the LLM settings of the server configuration.
@@ -206,6 +214,7 @@ func NewServer(cfg Config) *Server {
 		blockMem:       &blockMemPool{},
 		syncTasks:      make(map[string]*syncTask),
 		buildConfig:    cfg.BuildConfig,
+		docIngestOff:   cfg.DisableDocIngest || strings.EqualFold(strings.TrimSpace(os.Getenv("GLEANN_MCP_DOC_INGEST")), "off"),
 	}
 
 	// Wire the VectorSyncer factory (every build).
@@ -1532,7 +1541,7 @@ func (s *Server) handleDocumentLinks(ctx context.Context, request mcp.CallToolRe
 func (s *Server) buildReadFullDocumentTool() mcp.Tool {
 	return mcp.Tool{
 		Name:        "gleann_read_full_document",
-		Description: "Retrieve the complete text of an indexed document (e.g. markdown docs, architecture notes) using its virtual path. For reading source code files, use gleann_read instead — it's faster and supports mode-aware compression.",
+		Description: "Retrieve the complete text of an indexed document (e.g. markdown docs, architecture notes) using its virtual path. For a PDF, scan, office file or recording it returns the text gleann extracted from it (never the raw bytes); a very long one is cut with a hint to continue with gleann_read mode=lines. For reading source code files, use gleann_read instead — it's faster and supports mode-aware compression.",
 		InputSchema: mcp.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{
@@ -1575,11 +1584,19 @@ func (s *Server) handleReadFullDocument(ctx context.Context, request mcp.CallToo
 		release()
 	}
 
-	// Fallback to reading the file from disk, but only from inside the
-	// index's source directory: vpath is client input and must not reach other
-	// files. A refused path gets the same answer as a missing one.
-	if meta, mErr := gleann.GetIndexMeta(s.config.IndexDir, indexName); mErr == nil {
-		if full, ok := containedSourcePath(meta.SourceDir, vpath); ok {
+	// Fallback to the file, but only from inside the index's source directory:
+	// vpath is client input and must not reach other files. A refused path
+	// gets the same answer as a missing one. A binary file (PDF, scan, office
+	// file, recording) is served as the text the index extracted from it, and
+	// never as raw bytes.
+	if meta, mErr := gleann.GetIndexMeta(s.config.IndexDir, indexName); mErr == nil && docIndexAllowed(meta) == nil {
+		refs := locateDocs(vpath, []gleann.IndexMeta{*meta})
+		if text, info, ref, blocked, ok := s.indexedDocument(ctx, refs); ok {
+			return s.renderDocument(ref.Source, text, info, "full", "", "", 0), nil
+		} else if blocked != "" {
+			return mcp.NewToolResultError(blocked), nil
+		}
+		if full, ok := containedSourcePath(meta.SourceDir, vpath); ok && !isBinaryOnDisk(full) {
 			if data, err := os.ReadFile(full); err == nil && len(data) > 0 {
 				return mcp.NewToolResultText(string(data)), nil
 			}

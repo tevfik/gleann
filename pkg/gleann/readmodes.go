@@ -67,8 +67,21 @@ func ReadFileWithMode(filePath string, opts ReadModeOptions) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read file: %w", err)
 	}
-	content := string(data)
+	return readContentWithMode(filePath, string(data), opts)
+}
 
+// ReadContentWithMode applies a read mode to text that is not a file on disk,
+// such as the extracted text of a converted document. name only selects
+// type-dependent behaviour (auto mode); diff mode needs a file and is refused.
+func ReadContentWithMode(name, content string, opts ReadModeOptions) (string, error) {
+	if opts.Mode == ReadModeDiff {
+		return "", fmt.Errorf("mode diff needs a file on disk")
+	}
+	return readContentWithMode(name, content, opts)
+}
+
+func readContentWithMode(filePath, content string, opts ReadModeOptions) (string, error) {
+	var err error
 	mode := opts.Mode
 	if mode == ReadModeAuto {
 		mode = autoSelectMode(filePath, content)
