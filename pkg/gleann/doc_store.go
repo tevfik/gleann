@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,7 +39,7 @@ const (
 // category: the files gleann converts to text instead of reading as text.
 var docCategoryExts = map[string][]string{
 	DocCategoryPDF:    {".pdf"},
-	DocCategoryOffice: {".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".odt", ".odp", ".ods", ".epub"},
+	DocCategoryOffice: {".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".odt", ".odp", ".ods", ".rtf", ".epub"},
 	DocCategoryAudio:  {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma"},
 	DocCategoryVideo:  {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"},
 	DocCategoryImage:  {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"},
@@ -412,6 +413,11 @@ func AssembleDocumentText(ps []store.Passage) string {
 		}
 		if page > 0 && page != prevPage {
 			if havePrev && trimmed {
+				// the join above left a space or a newline; end the line
+				// cleanly before the marker
+				out := strings.TrimRight(b.String(), " \n")
+				b.Reset()
+				b.WriteString(out)
 				b.WriteString("\n\n")
 			}
 			fmt.Fprintf(&b, "--- Page %d ---\n\n", page)
@@ -441,16 +447,46 @@ func endsParagraph(s string) bool {
 // suffix of prev (at least minOverlap bytes, on a rune boundary). trimmed is
 // false when no overlap was found and next is returned as it is.
 func trimOverlap(prev, next string) (rest string, trimmed bool) {
-	max := min(len(prev), len(next), maxOverlap)
-	for k := max; k >= minOverlap; k-- {
-		if k < len(next) && !utf8.RuneStart(next[k]) {
+	// Compare whitespace-normalised: the chunker joins pieces with varying
+	// whitespace, so the overlap of the next chunk need not match the end of
+	// the previous one byte for byte. noff maps a byte of the normalised next
+	// text back to its offset in next.
+	pn := normalizeSpace(strings.TrimRight(prev, " \t\r\n"))
+	lead := len(next) - len(strings.TrimLeft(next, " \t\r\n"))
+	var nb strings.Builder
+	var noff []int
+	space := false
+	for i := lead; i < len(next); i++ {
+		c := next[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			if !space {
+				nb.WriteByte(' ')
+				noff = append(noff, i)
+				space = true
+			}
 			continue
 		}
-		if strings.HasSuffix(prev, next[:k]) {
-			return strings.TrimLeft(next[k:], " \n"), true
+		space = false
+		nb.WriteByte(c)
+		noff = append(noff, i)
+	}
+	nn := nb.String()
+	noff = append(noff, len(next))
+	max := min(len(pn), len(nn), maxOverlap)
+	for k := max; k >= minOverlap; k-- {
+		if k < len(nn) && !utf8.RuneStart(nn[k]) {
+			continue
+		}
+		if strings.HasSuffix(pn, nn[:k]) {
+			return strings.TrimLeft(next[noff[k]:], " \t\r\n"), true
 		}
 	}
 	return next, false
+}
+
+// normalizeSpace collapses every run of whitespace to one space.
+func normalizeSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // DocumentOutline lists the heading lines and page markers of text with their
@@ -562,9 +598,10 @@ func LocateDocument(indexDir, indexName, path string) (index, source string, err
 		}
 		// A relative path is tried against the source directory and against
 		// the working directory.
+		// The working directory comes first: a shell user expects it.
 		paths := []string{path}
 		if abs, e := filepath.Abs(path); e == nil && !filepath.IsAbs(path) {
-			paths = append(paths, abs)
+			paths = []string{abs, path}
 		}
 		for _, p := range paths {
 			for _, src := range DocumentSourceNames(m.SourceDir, p) {
@@ -581,6 +618,19 @@ func LocateDocument(indexDir, indexName, path string) (index, source string, err
 		return "", "", fmt.Errorf("%s is not inside the source directory of any index", path)
 	}
 	return firstIdx, firstSrc, nil
+}
+
+// IsStoreBusy reports whether err says the index database was locked or the
+// open ran out of time, which is no statement about what the index holds.
+func IsStoreBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "locked") || strings.Contains(m, "sqlite_busy") || strings.Contains(m, "busy")
 }
 
 // docStoreBusy bounds how long a document read waits for a locked database.

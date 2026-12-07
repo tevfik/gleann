@@ -221,10 +221,10 @@ func TestIsBinaryFile(t *testing.T) {
 		"a.txt": {[]byte("hello"), false}, "b.bin": {[]byte("ab\x00cd"), true},
 		"c.pdf": {[]byte("%PDF text only"), true}, "d.flac": {[]byte("fLaC"), true},
 		"e.md": {[]byte("# t\n"), false},
-		// UTF-16 with a BOM is text; an .rtf is not a converted format.
+		// UTF-16 with a BOM is text; an .rtf is converted.
 		"f.txt": {[]byte{0xff, 0xfe, 'h', 0, 'i', 0}, false},
 		"g.txt": {[]byte{0xfe, 0xff, 0, 'h', 0, 'i'}, false},
-		"h.rtf": {[]byte(`{\rtf1 hello}`), false},
+		"h.rtf": {[]byte(`{\rtf1 hello}`), true},
 	} {
 		got, err := IsBinaryFile(write(name, tc.data))
 		if err != nil || got != tc.want {
@@ -378,9 +378,9 @@ func TestAssembleDocumentText_TranscriptRun(t *testing.T) {
 	}
 }
 
-func TestIsConvertibleDocument_RTFIsNot(t *testing.T) {
-	if IsConvertibleDocument("memo.rtf") {
-		t.Error(".rtf must stay readable as the text it is")
+func TestIsConvertibleDocument_RTF(t *testing.T) {
+	if !IsConvertibleDocument("memo.rtf") || DocumentCategory("memo.rtf") != DocCategoryOffice {
+		t.Error(".rtf is converted by the document converter and counts as office")
 	}
 	if !IsConvertibleDocument("a.pdf") || !IsConvertibleDocument("a.docx") {
 		t.Error("pdf and docx are converted documents")
@@ -408,5 +408,49 @@ func TestLimitTokens(t *testing.T) {
 	}
 	if got, note := LimitTokens("tiny", 100); got != "tiny" || note != "" {
 		t.Error("short text must pass unchanged")
+	}
+}
+
+// Large overlaps whose whitespace differs between chunks still read once.
+func TestAssembleDocumentText_HighOverlap(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 120; i++ {
+		fmt.Fprintf(&sb, "Satz %d erklaert eine eigene Sache %d.  ", i, i*7)
+		if i%6 == 5 {
+			sb.WriteString("\n\n")
+		}
+	}
+	for _, c := range [][2]int{{100, 60}, {256, 128}, {60, 40}} {
+		chunks := chunking.NewMarkdownChunker(c[0], c[1]).ChunkMarkdown(sb.String(), "d.pdf")
+		got := AssembleDocumentText(passagesFromChunker(t, chunks))
+		for i := 0; i < 120; i++ {
+			if n := strings.Count(got, fmt.Sprintf("Satz %d erklaert", i)); n != 1 {
+				t.Fatalf("size %d overlap %d: sentence %d appears %d times", c[0], c[1], i, n)
+			}
+		}
+	}
+}
+
+func TestTrimOverlap_Whitespace(t *testing.T) {
+	rest, ok := trimOverlap("alpha beta gamma delta epsilon.  zeta eta theta", "epsilon. zeta   eta theta iota kappa")
+	if !ok || rest != "iota kappa" {
+		t.Errorf("rest=%q ok=%v", rest, ok)
+	}
+}
+
+func TestAssembleDocumentText_PageMarkerNoTrailingSpace(t *testing.T) {
+	ps := []store.Passage{
+		{ChunkNo: 0, Text: "the quick brown fox jumps over the lazy sleeping", Meta: `{"section_id":"s","page":1}`},
+		{ChunkNo: 1, Text: "jumps over the lazy sleeping dog and runs away", Meta: `{"section_id":"s","page":2}`},
+	}
+	got := AssembleDocumentText(ps)
+	if strings.Contains(got, " \n") || !strings.Contains(got, "sleeping\n\n--- Page 2 ---\n\ndog and runs away") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestIsStoreBusy(t *testing.T) {
+	if !IsStoreBusy(fmt.Errorf("x: %w", fmt.Errorf("database is locked (5) (SQLITE_BUSY)"))) || IsStoreBusy(fmt.Errorf("no such table")) || IsStoreBusy(nil) {
+		t.Error("busy detection wrong")
 	}
 }
