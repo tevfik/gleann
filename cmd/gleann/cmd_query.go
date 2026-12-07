@@ -147,6 +147,7 @@ Options:
 
 	name := args[0]
 	config := getConfig(args)
+	applySavedConfig(&config, args)
 	asJSON := hasFlag(args, "--json")
 
 	indexDir := filepath.Join(config.IndexDir, name)
@@ -595,6 +596,11 @@ Options:
 	}
 
 	cfg := getConfig(args)
+	if getFlag(args, "--index-dir") == "" && os.Getenv("GLEANN_INDEX_DIR") == "" {
+		if saved := tui.LoadSavedConfig(); saved != nil && saved.IndexDir != "" {
+			cfg.IndexDir = tui.ExpandPath(saved.IndexDir)
+		}
+	}
 	if cfg.IndexDir == "" {
 		cfg.IndexDir = tui.DefaultIndexDir()
 	}

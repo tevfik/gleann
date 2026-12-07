@@ -65,6 +65,9 @@ func cmdGraph(args []string) {
 		rejectUnknownFlags("graph "+subCmd, args[1:], fs)
 	}
 	config := getConfig(args)
+	// The saved config supplies index_dir (as for every other index command);
+	// without it the graph looked in the default directory only.
+	applySavedConfig(&config, args)
 
 	// Subcommands that don't need a symbol argument.
 	switch subCmd {
