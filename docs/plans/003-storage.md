@@ -302,6 +302,8 @@ Notes on the schema.
 
 #### Stable passage IDs (WP-2.1)
 
+*Status: done. The `pid` scheme below shipped with step 4. The remaining gap was the build itself: file chunks were merged in worker completion order, so the integer IDs and the passage order differed between two builds of one corpus. `readDocuments` now merges per-file results by sorted file path, independent of the worker count (`internal/indexing/stable_ids_test.go`).*
+
 * `pid = hex(sha256(source 0x00 sha256(text) 0x00 dup_index))[:32]`, where `dup_index` is the order of this text among identical texts of the same source (normally 0).
 * The ordinal `chunk_no` is **not** part of the ID. An insertion at the top of a file shifts every ordinal but leaves unchanged chunks with the same `pid`, so their vectors and cache entries remain valid.
 * The integer `id` is internal, assigned by `AUTOINCREMENT`, never reused. Results are ordered by score and then by `pid`, so the same corpus gives identical result lists twice (IDX-06).
@@ -588,7 +590,7 @@ Further gates for the rest of the work (not reversal conditions):
 | ID | Case | Provided by |
 |---|---|---|
 | IDX-05 | one changed file embeds O(changed) texts | Vector segments, WP-2.2 (separate RFC). This RFC supplies per-file transactions and stable IDs. |
-| IDX-06 | passage IDs stable across builds | Step 4 (stable IDs); the `Known WP2.1` marker is removed there. |
+| IDX-06 | passage IDs stable across builds | Step 4 (stable IDs); the `Known WP2.1` marker is removed there (the build-order fix that makes it pass: deterministic merge of parallel reads, see section 3.4). |
 | IDX-07 | Turkish case folding (`IŞIKLARI` matches `ışıkları`) | Step 2 (analyzer). |
 | IDX-08 | CJK substring lexical match | Step 2 (analyzer, bigrams). |
 | IDX-10 | kill at each build phase; old index intact; re-run resumes | Per-file transactions in step 4; kill points and build directory from WP-2.3. |
