@@ -302,7 +302,7 @@ Notes on the schema.
 
 #### Stable passage IDs (WP-2.1)
 
-*Status: done. The `pid` scheme below shipped with step 4. The remaining gap was the build itself: file chunks were merged in worker completion order, so the integer IDs and the passage order differed between two builds of one corpus. `readDocuments` now merges per-file results by sorted file path, independent of the worker count (`internal/indexing/stable_ids_test.go`).*
+*Status: done. The `pid` scheme below shipped with step 4. The remaining gap was the build itself: file chunks were merged in worker completion order, so the integer IDs and the passage order differed between two builds of one corpus. `readDocuments` now merges per-file results by slash-form relative path, independent of the worker count (`internal/indexing/stable_ids_test.go`). The `pid` always survives a sync; the visible ID (`vec_slot`) survives it unless the sync compacts or rebuilds the vector file (`mergeVectors` limits, repair, compaction), which renumber slots densely.*
 
 * `pid = hex(sha256(source 0x00 sha256(text) 0x00 dup_index))[:32]`, where `dup_index` is the order of this text among identical texts of the same source (normally 0).
 * The ordinal `chunk_no` is **not** part of the ID. An insertion at the top of a file shifts every ordinal but leaves unchanged chunks with the same `pid`, so their vectors and cache entries remain valid.
