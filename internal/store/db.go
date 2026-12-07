@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // WriterDB exposes the single writer connection pool so another store over
@@ -49,6 +51,18 @@ func (s *Store) BeginWrite(ctx context.Context) (*sql.Tx, error) {
 // an older schema is opened as it is; queries against a table it lacks fail
 // instead of triggering a migration.
 func OpenReadOnly(path string) (*Store, error) {
+	return openReadOnly(context.Background(), path, 10*time.Second, true)
+}
+
+// OpenReadOnlyContext is OpenReadOnly for a caller with a deadline: the busy
+// timeout is busy (not 10 s), the first ping honours ctx and is not retried,
+// so a locked or slow database fails when ctx ends or busy passes. Queries on
+// the returned store should use ctx as well.
+func OpenReadOnlyContext(ctx context.Context, path string, busy time.Duration) (*Store, error) {
+	return openReadOnly(ctx, path, busy, false)
+}
+
+func openReadOnly(ctx context.Context, path string, busy time.Duration, retry bool) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("opening %s read-only: %w", path, err)
 	}
@@ -56,7 +70,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	if !strings.HasPrefix(slash, "/") {
 		slash = "/" + slash // file:/C:/x on Windows
 	}
-	dsn := "file:" + slash + "?mode=ro&_pragma=busy_timeout(10000)&_pragma=query_only(1)&_pragma=foreign_keys(ON)"
+	dsn := "file:" + slash + "?mode=ro&_pragma=busy_timeout(" + strconv.Itoa(int(busy.Milliseconds())) + ")&_pragma=query_only(1)&_pragma=foreign_keys(ON)"
 	writer, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s read-only: %w", path, err)
@@ -68,7 +82,14 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil, fmt.Errorf("opening %s read-only: %w", path, err)
 	}
 	s := &Store{path: path, writer: writer, reader: reader, log: slog.Default()}
-	if err := retryBusy(func() error { return reader.PingContext(context.Background()) }); err != nil {
+	ping := func() error { return reader.PingContext(ctx) }
+	var pingErr error
+	if retry {
+		pingErr = retryBusy(ping)
+	} else {
+		pingErr = ping()
+	}
+	if err := pingErr; err != nil {
 		s.Close()
 		return nil, fmt.Errorf("opening %s read-only: %w", path, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ const (
 // category: the files gleann converts to text instead of reading as text.
 var docCategoryExts = map[string][]string{
 	DocCategoryPDF:    {".pdf"},
-	DocCategoryOffice: {".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".odt", ".odp", ".ods", ".rtf", ".epub"},
+	DocCategoryOffice: {".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".odt", ".odp", ".ods", ".epub"},
 	DocCategoryAudio:  {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma"},
 	DocCategoryVideo:  {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"},
 	DocCategoryImage:  {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"},
@@ -89,7 +90,8 @@ func DocumentTypeExts(typ string) (exts []string, all bool, err error) {
 }
 
 // IsBinaryFile reports whether the file at path is binary: an extension of a
-// converted type, or a NUL byte in its first 8 KiB. An unreadable file is
+// converted type, or a NUL byte in its first 8 KiB (a UTF-16 byte order mark
+// marks text). An unreadable file is
 // reported as an error.
 func IsBinaryFile(path string) (bool, error) {
 	if IsConvertibleDocument(path) {
@@ -105,7 +107,12 @@ func IsBinaryFile(path string) (bool, error) {
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return false, fmt.Errorf("reading %s: %w", path, err)
 	}
-	return bytes.IndexByte(buf[:n], 0) >= 0, nil
+	head := buf[:n]
+	// UTF-16 text (a byte order mark) has NUL bytes but is text.
+	if bytes.HasPrefix(head, []byte{0xff, 0xfe}) || bytes.HasPrefix(head, []byte{0xfe, 0xff}) {
+		return false, nil
+	}
+	return bytes.IndexByte(head, 0) >= 0, nil
 }
 
 // DocumentInfo describes one indexed file. A field the index did not record
@@ -209,7 +216,7 @@ func documentInfoFrom(sum store.SourceSummary) DocumentInfo {
 // StoredDocumentInfo describes one source of the index. found is false when
 // the index has neither a manifest row nor passages for it.
 func StoredDocumentInfo(ctx context.Context, indexDir, name, source string) (info DocumentInfo, found bool, err error) {
-	err = withDocStore(indexDir, name, "document", func(st *store.Store) error {
+	err = withDocStore(ctx, indexDir, name, "document", func(st *store.Store) error {
 		sum, ok, e := st.SourceSummaryOf(ctx, source)
 		if e != nil {
 			return e
@@ -227,7 +234,7 @@ func StoredDocumentInfo(ctx context.Context, indexDir, name, source string) (inf
 // from its passages (see AssembleDocumentText), with its description. found is
 // false (and text empty) when the index holds no passages for the source.
 func StoredDocumentText(ctx context.Context, indexDir, name, source string) (text string, info DocumentInfo, found bool, err error) {
-	err = withDocStore(indexDir, name, "document", func(st *store.Store) error {
+	err = withDocStore(ctx, indexDir, name, "document", func(st *store.Store) error {
 		sum, ok, e := st.SourceSummaryOf(ctx, source)
 		if e != nil {
 			return e
@@ -267,7 +274,7 @@ func ListStoredDocuments(ctx context.Context, indexDir, name string, f DocumentF
 		return nil, 0, err
 	}
 	sf := store.SourceFilter{Prefix: filepath.ToSlash(f.Prefix), Exts: exts}
-	err = withDocStore(indexDir, name, "documents", func(st *store.Store) error {
+	err = withDocStore(ctx, indexDir, name, "documents", func(st *store.Store) error {
 		sums, n, e := st.ListDocumentSources(ctx, sf, limit, offset)
 		if e != nil {
 			return e
@@ -285,10 +292,9 @@ func ListStoredDocuments(ctx context.Context, indexDir, name string, f DocumentF
 // that have stored text. It reads the files table and probes passages by
 // source only, so it is cheap on a large code index.
 func StoredDocumentCounts(ctx context.Context, indexDir, name string) (map[string]int, error) {
-	exts, _, _ := DocumentTypeExts("converted")
 	counts := map[string]int{}
-	err := withDocStore(indexDir, name, "document counts", func(st *store.Store) error {
-		paths, e := st.FilesWithPassages(ctx, store.SourceFilter{Exts: exts})
+	err := withDocStore(ctx, indexDir, name, "document counts", func(st *store.Store) error {
+		paths, e := st.FilesWithPassages(ctx, IsConvertibleDocument)
 		if e != nil {
 			return e
 		}
@@ -322,17 +328,37 @@ const (
 	maxOverlap = 2000
 )
 
+// headerMarker matches the "#" prefix of each heading of a stored breadcrumb.
+var headerMarker = regexp.MustCompile(`(^|> )#{1,6} `)
+
+// stripBreadcrumb removes the heading breadcrumb the chunker put in front of a
+// passage ("# A > ## B", a blank line, the text). The first paragraph is the
+// breadcrumb when, without its "#" markers, it equals the stored section path
+// exactly (a heading may itself contain " > ").
+func stripBreadcrumb(text, secPath string) (rest string, ok bool) {
+	first, after, found := strings.Cut(text, "\n\n")
+	if !found {
+		first, after = text, ""
+	}
+	if headerMarker.ReplaceAllString(first, "$1") != secPath {
+		return text, false
+	}
+	return after, true
+}
+
 // AssembleDocumentText rebuilds the text of a document from its passages in
 // the order given (chunk order). The index stores each passage with its
 // heading breadcrumb prepended and with the chunker's overlap, so the result
 // is best effort: the breadcrumb is replaced by one heading line per section,
-// the text repeated between two chunks of one section is dropped, and a page
-// marker "--- Page N ---" is added where the passage metadata carries a page
-// number that changes.
+// the text repeated between consecutive chunks of one section (or of text
+// without sections) is dropped, and a page marker "--- Page N ---" is added
+// where the passage metadata carries a page number that changes (only
+// vision-read PDFs store one). Continuity comes from the passages' chunk
+// numbers and section IDs: chunk_index is not stored in the metadata.
 func AssembleDocumentText(ps []store.Passage) string {
 	var b strings.Builder
 	var prevSection, prevText string
-	prevPage, prevChunk := 0, 0
+	prevPage, prevNo := 0, 0
 	havePrev := false
 	for _, p := range ps {
 		var md map[string]any
@@ -342,10 +368,6 @@ func AssembleDocumentText(ps []store.Passage) string {
 		text := p.Text
 		section, _ := md["section_id"].(string)
 		secPath, _ := md["section_path"].(string)
-		chunkIdx := 0
-		if v, ok := md["chunk_index"].(float64); ok {
-			chunkIdx = int(v)
-		}
 		page := 0
 		if v, ok := md["page"].(float64); ok {
 			page = int(v)
@@ -353,58 +375,82 @@ func AssembleDocumentText(ps []store.Passage) string {
 
 		var heading string
 		if secPath != "" {
-			parts := strings.Split(secPath, " > ")
-			crumbs := make([]string, len(parts))
-			for i, h := range parts {
-				crumbs[i] = strings.Repeat("#", min(i+1, 6)) + " " + h
-			}
-			header := strings.Join(crumbs, " > ")
-			if rest, ok := strings.CutPrefix(text, header); ok {
-				text = strings.TrimLeft(rest, "\n")
-				heading = crumbs[len(crumbs)-1]
+			if rest, ok := stripBreadcrumb(text, secPath); ok {
+				text = rest
+				title, _ := md["section_title"].(string)
+				level := 0
+				if v, ok := md["heading_level"].(float64); ok {
+					level = int(v)
+				}
+				if title == "" {
+					parts := strings.Split(secPath, " > ")
+					title, level = parts[len(parts)-1], len(parts)
+				}
+				heading = strings.Repeat("#", max(1, min(level, 6))) + " " + title
 			}
 		}
 
 		stripped := text
-		// Consecutive chunks of one section (or, without sections, of one run:
-		// chunk_index counting on) overlap by the chunker's overlap.
-		sameSection := havePrev && chunkIdx > 0 &&
-			(section != "" && section == prevSection || section == "" && prevSection == "" && chunkIdx == prevChunk+1)
-		if sameSection {
-			text = trimOverlap(prevText, text)
+		// Consecutive chunks of one section (or without sections) overlap by
+		// the chunker's overlap.
+		continues := havePrev && p.ChunkNo == prevNo+1 && section == prevSection
+		trimmed := false
+		if continues {
+			var t string
+			t, trimmed = trimOverlap(prevText, text)
+			text = t
 		}
 		if havePrev {
-			b.WriteString("\n\n")
+			switch {
+			case trimmed && !endsParagraph(prevText):
+				b.WriteString(" ")
+			case trimmed:
+				b.WriteString("\n")
+			default:
+				b.WriteString("\n\n")
+			}
 		}
 		if page > 0 && page != prevPage {
+			if havePrev && trimmed {
+				b.WriteString("\n\n")
+			}
 			fmt.Fprintf(&b, "--- Page %d ---\n\n", page)
 			prevPage = page
 		}
-		if heading != "" && !sameSection {
+		if heading != "" && !continues {
 			b.WriteString(heading)
 			b.WriteString("\n\n")
 		}
 		b.WriteString(text)
 		// The next chunk's overlap comes from this chunk as the chunker
 		// wrote it: header stripped, nothing trimmed.
-		prevSection, prevText, prevChunk, havePrev = section, stripped, chunkIdx, true
+		prevSection, prevText, prevNo, havePrev = section, stripped, p.ChunkNo, true
 	}
 	return strings.TrimSpace(b.String())
 }
 
+// endsParagraph reports whether s ends a sentence, where a new line reads
+// naturally; otherwise a trimmed continuation is joined with a space.
+func endsParagraph(s string) bool {
+	s = strings.TrimRight(s, " \t\"')]}")
+	return strings.HasSuffix(s, "\n") || strings.HasSuffix(s, ".") || strings.HasSuffix(s, "!") ||
+		strings.HasSuffix(s, "?") || strings.HasSuffix(s, ":") || strings.HasSuffix(s, ";")
+}
+
 // trimOverlap drops from the start of next the longest prefix that is also a
-// suffix of prev (at least minOverlap bytes, on a rune boundary).
-func trimOverlap(prev, next string) string {
+// suffix of prev (at least minOverlap bytes, on a rune boundary). trimmed is
+// false when no overlap was found and next is returned as it is.
+func trimOverlap(prev, next string) (rest string, trimmed bool) {
 	max := min(len(prev), len(next), maxOverlap)
 	for k := max; k >= minOverlap; k-- {
 		if k < len(next) && !utf8.RuneStart(next[k]) {
 			continue
 		}
 		if strings.HasSuffix(prev, next[:k]) {
-			return strings.TrimLeft(next[k:], " \n")
+			return strings.TrimLeft(next[k:], " \n"), true
 		}
 	}
-	return next
+	return next, false
 }
 
 // DocumentOutline lists the heading lines and page markers of text with their
@@ -438,6 +484,9 @@ func ReadDocumentText(source, text string, mode ReadMode, lineRanges, query stri
 	}
 	if mode == ReadModeMap {
 		out = DocumentOutline(text)
+		if lines := strings.Split(out, "\n"); maxLines > 0 && len(lines) > maxLines {
+			out = strings.Join(lines[:maxLines], "\n") + fmt.Sprintf("\n  [...%d lines omitted...]", len(lines)-maxLines)
+		}
 	} else {
 		out, err = ReadContentWithMode(source, text, ReadModeOptions{
 			Mode: mode, LineRanges: lineRanges, TaskQuery: query, MaxLines: maxLines,
@@ -511,29 +560,20 @@ func LocateDocument(indexDir, indexName, path string) (index, source string, err
 		if m.SourceDir == "" {
 			continue
 		}
-		root, e := pathpolicy.Resolve(m.SourceDir)
-		if e != nil {
-			continue
+		// A relative path is tried against the source directory and against
+		// the working directory.
+		paths := []string{path}
+		if abs, e := filepath.Abs(path); e == nil && !filepath.IsAbs(path) {
+			paths = append(paths, abs)
 		}
-		cands := []string{path}
-		if !filepath.IsAbs(path) {
-			cands = append(cands, filepath.Join(m.SourceDir, path))
-		}
-		for _, c := range cands {
-			full, e := pathpolicy.Resolve(c)
-			if e != nil || !pathpolicy.Within(root, full) {
-				continue
-			}
-			rel, e := filepath.Rel(root, full)
-			if e != nil || rel == "." || !filepath.IsLocal(rel) {
-				continue
-			}
-			src := filepath.ToSlash(rel)
-			if firstIdx == "" {
-				firstIdx, firstSrc = m.Name, src
-			}
-			if _, ok, e := StoredDocumentInfo(context.Background(), indexDir, m.Name, src); e == nil && ok {
-				return m.Name, src, nil
+		for _, p := range paths {
+			for _, src := range DocumentSourceNames(m.SourceDir, p) {
+				if firstIdx == "" {
+					firstIdx, firstSrc = m.Name, src
+				}
+				if _, ok, e := StoredDocumentInfo(context.Background(), indexDir, m.Name, src); e == nil && ok {
+					return m.Name, src, nil
+				}
 			}
 		}
 	}
@@ -543,11 +583,14 @@ func LocateDocument(indexDir, indexName, path string) (index, source string, err
 	return firstIdx, firstSrc, nil
 }
 
+// docStoreBusy bounds how long a document read waits for a locked database.
+const docStoreBusy = 2 * time.Second
+
 // withDocStore is withListingStore for the document functions, but opens the
 // record store read-only: reading a document or counting documents at server
 // start-up must not migrate, create or lock anything, and in WAL mode a
 // reader never waits for a writer.
-func withDocStore(indexDir, name, what string, fn func(*store.Store) error) error {
+func withDocStore(ctx context.Context, indexDir, name, what string, fn func(*store.Store) error) error {
 	if err := checkPathName(name); err != nil {
 		return err
 	}
@@ -559,7 +602,7 @@ func withDocStore(indexDir, name, what string, fn func(*store.Store) error) erro
 	default:
 		return fmt.Errorf("reading %s of index %q: %w", what, name, ErrIndexNotFound)
 	}
-	st, err := store.OpenReadOnly(base + ".db")
+	st, err := store.OpenReadOnlyContext(ctx, base+".db", docStoreBusy)
 	if err != nil {
 		return fmt.Errorf("reading %s of index %q: %w", what, name, err)
 	}
@@ -568,4 +611,56 @@ func withDocStore(indexDir, name, what string, fn func(*store.Store) error) erro
 		return fmt.Errorf("reading %s of index %q: %w", what, name, err)
 	}
 	return nil
+}
+
+// LimitTokens cuts s to its leading lines that fit in budget tokens (at least
+// one line). note says how many lines were kept when it cut; "" otherwise.
+func LimitTokens(s string, budget int) (out, note string) {
+	if budget <= 0 {
+		return s, ""
+	}
+	capped, shown, total, truncated := capDocumentText(s, budget)
+	if !truncated {
+		return s, ""
+	}
+	return capped, fmt.Sprintf("[truncated at ~%d tokens: showing %d of %d lines]", budget, shown, total)
+}
+
+// DocumentSourceNames returns the names an index may store for path, a file
+// inside sourceDir: the name as written (a symlink inside the source directory
+// keeps its own name) and, when it differs, the name of the resolved target.
+// Both are slash-form and relative to the source directory. The resolved path
+// must lie inside the resolved source directory, else nothing is returned.
+func DocumentSourceNames(sourceDir, path string) []string {
+	root, err := pathpolicy.Resolve(sourceDir)
+	if err != nil {
+		return nil
+	}
+	cand := path
+	if !filepath.IsAbs(cand) {
+		cand = filepath.Join(sourceDir, cand)
+	}
+	full, err := pathpolicy.Resolve(cand)
+	if err != nil || !pathpolicy.Within(root, full) {
+		return nil
+	}
+	var names []string
+	add := func(base, p string) {
+		if rel, err := filepath.Rel(base, p); err == nil && rel != "." && filepath.IsLocal(rel) {
+			n := filepath.ToSlash(rel)
+			for _, have := range names {
+				if have == n {
+					return
+				}
+			}
+			names = append(names, n)
+		}
+	}
+	if abs, err := filepath.Abs(cand); err == nil {
+		if absRoot, err := filepath.Abs(sourceDir); err == nil {
+			add(filepath.Clean(absRoot), filepath.Clean(abs))
+		}
+	}
+	add(root, full)
+	return names
 }

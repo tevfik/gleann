@@ -194,29 +194,43 @@ FROM passages WHERE source = ?`
 	return nil
 }
 
-// FilesWithPassages returns the paths of the files that match f and own at
-// least one passage, in path order. It reads the files table and probes the
-// passages_source index; no passage text or metadata is touched.
-func (s *Store) FilesWithPassages(ctx context.Context, f SourceFilter) ([]string, error) {
-	where, args := filesWhere(f)
-	cond := `EXISTS (SELECT 1 FROM passages WHERE passages.source = files.path)`
-	if where == "" {
-		where = " WHERE " + cond
-	} else {
-		where += " AND " + cond
-	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT path FROM files`+where+` ORDER BY path`, args...)
+// FilesWithPassages returns the paths of the files that own at least one
+// passage and for which keep reports true, in path order. It scans the paths
+// of the files table once, applies keep in Go (no per-row SQL string matching),
+// and probes the passages_source index for the kept paths only; no passage
+// text or metadata is touched. ctx ends the scan early.
+func (s *Store) FilesWithPassages(ctx context.Context, keep func(path string) bool) ([]string, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT path FROM files ORDER BY path`)
 	if err != nil {
-		return nil, fmt.Errorf("listing files with passages: %w", err)
+		return nil, fmt.Errorf("listing files: %w", err)
 	}
-	defer rows.Close()
-	var out []string
+	var cands []string
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			return nil, fmt.Errorf("listing files with passages: %w", err)
+			rows.Close()
+			return nil, fmt.Errorf("listing files: %w", err)
 		}
-		out = append(out, p)
+		if keep(p) {
+			cands = append(cands, p)
+		}
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("listing files: %w", err)
+	}
+	var out []string
+	for _, p := range cands {
+		var one int
+		err := s.reader.QueryRowContext(ctx, `SELECT 1 FROM passages WHERE source = ? LIMIT 1`, p).Scan(&one)
+		switch {
+		case err == nil:
+			out = append(out, p)
+		case err == sql.ErrNoRows:
+		default:
+			return nil, fmt.Errorf("probing passages of %q: %w", p, err)
+		}
+	}
+	return out, nil
 }

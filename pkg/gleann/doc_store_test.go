@@ -2,7 +2,6 @@ package gleann
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,13 +46,13 @@ func seedDocIndex(t *testing.T) string {
 
 func TestAssembleDocumentText(t *testing.T) {
 	ps := []store.Passage{
-		{Text: "# A > ## B\n\nThe first chunk ends with a long overlapping sentence here.", Meta: `{"section_id":"s1","section_path":"A > B","chunk_index":0}`},
-		{Text: "# A > ## B\n\nlong overlapping sentence here. Then more text follows.", Meta: `{"section_id":"s1","section_path":"A > B","chunk_index":1}`},
-		{Text: "# A > ## C\n\nOther section.", Meta: `{"section_id":"s2","section_path":"A > C","chunk_index":0}`},
-		{Text: "page two text", Meta: `{"page":2}`},
+		{ChunkNo: 0, Text: "# A > ## B\n\nThe first chunk ends with a long overlapping sentence here.", Meta: `{"section_id":"s1","section_path":"A > B","section_title":"B","heading_level":2}`},
+		{ChunkNo: 1, Text: "# A > ## B\n\nlong overlapping sentence here. Then more text follows.", Meta: `{"section_id":"s1","section_path":"A > B","section_title":"B","heading_level":2}`},
+		{ChunkNo: 2, Text: "# A > ## C\n\nOther section.", Meta: `{"section_id":"s2","section_path":"A > C","section_title":"C","heading_level":2}`},
+		{ChunkNo: 3, Text: "page two text", Meta: `{"page":2}`},
 	}
 	got := AssembleDocumentText(ps)
-	want := "## B\n\nThe first chunk ends with a long overlapping sentence here.\n\nThen more text follows.\n\n## C\n\nOther section.\n\n--- Page 2 ---\n\npage two text"
+	want := "## B\n\nThe first chunk ends with a long overlapping sentence here.\nThen more text follows.\n\n## C\n\nOther section.\n\n--- Page 2 ---\n\npage two text"
 	if got != want {
 		t.Fatalf("assembled text mismatch\n got: %q\nwant: %q", got, want)
 	}
@@ -222,6 +221,10 @@ func TestIsBinaryFile(t *testing.T) {
 		"a.txt": {[]byte("hello"), false}, "b.bin": {[]byte("ab\x00cd"), true},
 		"c.pdf": {[]byte("%PDF text only"), true}, "d.flac": {[]byte("fLaC"), true},
 		"e.md": {[]byte("# t\n"), false},
+		// UTF-16 with a BOM is text; an .rtf is not a converted format.
+		"f.txt": {[]byte{0xff, 0xfe, 'h', 0, 'i', 0}, false},
+		"g.txt": {[]byte{0xfe, 0xff, 0, 'h', 0, 'i'}, false},
+		"h.rtf": {[]byte(`{\rtf1 hello}`), false},
 	} {
 		got, err := IsBinaryFile(write(name, tc.data))
 		if err != nil || got != tc.want {
@@ -265,17 +268,22 @@ func TestLocateDocument(t *testing.T) {
 	}
 }
 
-// passagesFromChunker turns real chunker output into stored passages, with the
-// metadata as the indexer writes it.
+// passagesFromChunker turns real chunker output into passages the way the
+// builder stores them: the source and chunk_index leave the metadata
+// (splitItemMeta) and the position becomes chunk_no.
 func passagesFromChunker(t *testing.T, chunks []chunking.MarkdownChunk) []store.Passage {
 	t.Helper()
 	var ps []store.Passage
 	for i, ch := range chunks {
-		meta, err := json.Marshal(ch.Metadata)
-		if err != nil {
-			t.Fatal(err)
+		md := map[string]any{"source": "doc.md"}
+		for k, v := range ch.Metadata {
+			md[k] = v
 		}
-		ps = append(ps, store.Passage{ChunkNo: i, Text: ch.Text, Meta: string(meta)})
+		_, meta := splitItemMeta(md)
+		if strings.Contains(meta, "chunk_index") {
+			t.Fatalf("stored metadata still has chunk_index: %s", meta)
+		}
+		ps = append(ps, store.Passage{ChunkNo: i, Text: ch.Text, Meta: meta})
 	}
 	return ps
 }
@@ -338,5 +346,67 @@ func TestAssembleDocumentText_RealChunkers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A heading that itself contains " > " is still recognised and replaced.
+func TestAssembleDocumentText_HeadingWithSeparator(t *testing.T) {
+	ps := []store.Passage{
+		{ChunkNo: 0, Text: "# Docs > ## a > b\n\nbody text of the section", Meta: `{"section_id":"s1","section_path":"Docs > a > b","section_title":"a > b","heading_level":2}`},
+	}
+	got := AssembleDocumentText(ps)
+	if got != "## a > b\n\nbody text of the section" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// A transcript is one run of heading-less chunks: it reads back once.
+func TestAssembleDocumentText_TranscriptRun(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 90; i++ {
+		fmt.Fprintf(&sb, "Speaker said line %d about a unique matter %d. ", i, i*11)
+	}
+	chunks := chunking.NewMarkdownChunker(50, 10).ChunkMarkdown(sb.String(), "talk.flac")
+	if len(chunks) < 3 {
+		t.Fatalf("only %d chunks", len(chunks))
+	}
+	got := AssembleDocumentText(passagesFromChunker(t, chunks))
+	for i := 0; i < 90; i++ {
+		if c := strings.Count(got, fmt.Sprintf("Speaker said line %d about", i)); c != 1 {
+			t.Fatalf("line %d appears %d times", i, c)
+		}
+	}
+}
+
+func TestIsConvertibleDocument_RTFIsNot(t *testing.T) {
+	if IsConvertibleDocument("memo.rtf") {
+		t.Error(".rtf must stay readable as the text it is")
+	}
+	if !IsConvertibleDocument("a.pdf") || !IsConvertibleDocument("a.docx") {
+		t.Error("pdf and docx are converted documents")
+	}
+}
+
+// A continuation that overlap trimming leaves mid-sentence is joined without
+// a paragraph break.
+func TestAssembleDocumentText_ContinuationJoin(t *testing.T) {
+	ps := []store.Passage{
+		{ChunkNo: 0, Text: "the quick brown fox jumps over the lazy sleeping", Meta: `{"section_id":"s1"}`},
+		{ChunkNo: 1, Text: "jumps over the lazy sleeping dog and runs away", Meta: `{"section_id":"s1"}`},
+	}
+	got := AssembleDocumentText(ps)
+	if strings.Contains(got, "\n\n") || strings.Count(got, "lazy") != 1 || !strings.HasSuffix(got, "sleeping dog and runs away") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestLimitTokens(t *testing.T) {
+	s := strings.Repeat("word word word word\n", 5000)
+	out, note := LimitTokens(s, 100)
+	if len(out) >= len(s) || out == "" || note == "" {
+		t.Errorf("not limited: %d -> %d", len(s), len(out))
+	}
+	if got, note := LimitTokens("tiny", 100); got != "tiny" || note != "" {
+		t.Error("short text must pass unchanged")
 	}
 }
