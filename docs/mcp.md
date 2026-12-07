@@ -280,7 +280,7 @@ A passage continues the previous one when its chunk number follows it and it is 
 without one), so a heading is written once per section and a recording without headings reads as one run.
 `--- Page N ---` markers appear only for documents whose passages record a page (PDFs read by a vision model);
 plugin-converted PDFs record the page count, not the page of each passage, and have no markers.
-UTF-16 text with a byte-order mark and `.rtf` files are text: they are read from disk, not as converted documents.
+UTF-16 text with a byte-order mark is text and is read from disk (not decoded); `.rtf` is a converted office type.
 
 What the index knows about a document depends on when it was indexed. Plugin-converted documents indexed by
 this version record the plugin name, its version and the page count the plugin reported; an index built
@@ -300,11 +300,12 @@ get the result. The result lists `readable` files and, for files that produced n
 conversion can take minutes and writes to the index, so it is always an explicit agent call.
 
 Limits and safety: only files inside the source directory of an index exposed to MCP (and matching
-`GLEANN_TAGS`) can be read or converted: `gleann_sync` with document files refuses a private or
-tag-filtered index, and a `docs_dir` that is not the index's own source directory; paths are resolved (symlinks included) and anything outside is
+`GLEANN_TAGS`) can be read or converted: a `gleann_sync` that can convert documents (document files, a mode other than `code`, or plugins on) refuses a
+private or tag-filtered index, and a `docs_dir` that is not the index's own source directory (a symlinked
+spelling of it is accepted and the real path is used); paths are resolved (symlinks included) and anything outside is
 refused, as for `gleann_read`. One document may be at most 512 MiB. `GLEANN_MCP_DOC_INGEST=off` makes the
-server refuse document conversion through `gleann_sync`: document files in `files`, a directory in `files`
-and the modes `docs` and `all`; code syncs (mode `code`) and reading indexed documents are not affected.
+server refuse document conversion through `gleann_sync`: document files in `files` and the modes `docs` and `all`;
+a code-mode sync (it converts nothing, even for a directory in `files`) and reading indexed documents are not affected.
 
 The same from the command line, on the same index data and without an embedding server:
 `gleann doc list [--index <name>] [--type <t>] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]`,
