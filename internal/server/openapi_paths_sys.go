@@ -34,7 +34,7 @@ func openAPIPathsSystem() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"proxy"},
 				"summary":     "List a provider's models (proxy)",
-				"description": "Queries the provider (ollama, openai, ...) for its model list so the UI can fill the model dropdown. When `apikey` is omitted or the redacted placeholder, the stored key is used.",
+				"description": "Queries the provider (ollama, openai, ...) for its model list so the UI can fill the model dropdown. When `apikey` is omitted or the redacted placeholder, the stored key is used (only for the configured host). Admin scope. A request that a web page of another origin caused (Sec-Fetch-Site cross-site/same-site, foreign Origin or Referer) is refused with 403. Redirects are not followed and the provider's body and errors are not echoed.",
 				"operationId": "proxyModels",
 				"parameters": []map[string]any{
 					{"name": "provider", "in": "query", "required": false, "schema": map[string]any{"type": "string", "example": "ollama"}, "description": "Provider to query: ollama or openai. Any other value answers 200 with an empty list."},
@@ -56,7 +56,9 @@ func openAPIPathsSystem() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid provider host"},
+					"403": map[string]any{"description": "Cross-site request"},
 					"500": map[string]any{"description": "Provider request or JSON decode failed"},
+					"502": map[string]any{"description": "The provider answered with a status other than 200"},
 				},
 			},
 		},

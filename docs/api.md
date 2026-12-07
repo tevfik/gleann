@@ -1119,6 +1119,18 @@ does not match the `Host` gleann sees and the web UI's writes get `403`.
 Clients that send no `Origin` header (the CLI, MCP, curl, agents, the TUI) are not affected. The bundled web UI
 is same-origin and sends JSON.
 
+A few `GET` routes do more than read, and a browser sends a `GET` (an `<img>` tag is enough) without preflight, so
+they apply the same rule to a request a page of another site caused: `GET /api/proxy/models` (gleann sends a request
+to the named `host`) and `GET /api/plugins/{name}/settings` and `/models` (start the plugin when it is not running).
+They answer `403` when `Sec-Fetch-Site` is `cross-site` or `same-site` (another port on localhost), when `Origin`
+is another origin (`null` included) that is not in `cors_origins`, or, without those headers, when `Referer` names
+another host and port. The CLI, curl, agents and the web UI itself (same-origin) are not affected.
+
+`GET /api/proxy/models` needs the admin scope (a loopback server with auth off counts as admin). It never follows a
+redirect, refuses private, loopback and link-local hosts that are not the configured `ollama_host` /
+`openai_base_url` (unless `GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1`), answers only model names, and does not echo the
+provider's body or network errors; a provider answering anything but `200` gives `502`.
+
 ## CORS
 
 No CORS headers are sent by default (the web UI is same-origin). To allow a browser app on another origin, list it in

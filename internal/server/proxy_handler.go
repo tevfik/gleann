@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"math"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/a2a"
+	"github.com/tevfik/gleann/internal/auth"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -733,11 +736,28 @@ func (s *Server) proxyStoredKey(provider, host string) string {
 
 // handleProxyModels handles GET /api/proxy/models?provider=X&host=Y&apikey=Z
 // It proxies the request to the target provider to fetch models, bypassing CORS.
+//
+// It makes the server send a GET to the named host, and a browser sends a GET
+// without preflight, so a request that a page of another origin caused is
+// refused (403). A host that is not configured (ollama_host, openai_base_url,
+// the defaults) needs the admin scope; the route itself is admin-only in the
+// auth middleware, this is the second line. The answer is the model names
+// only: the upstream's body and error text are never copied.
 func (s *Server) handleProxyModels(w http.ResponseWriter, r *http.Request) {
+	if s.refuseForeignBrowserRequest(w, r) {
+		return
+	}
 	provider := r.URL.Query().Get("provider")
 	host := r.URL.Query().Get("host")
 	if err := validateProxyHost(host); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// "" = no scope attached (a direct handler call); the middleware always
+	// attaches one, so only a known non-admin scope is refused here.
+	if sc := a2a.ScopeFromContext(r.Context()); sc != "" && sc != string(auth.ScopeAdmin) &&
+		host != "" && !s.isConfiguredProviderHost(host) {
+		writeError(w, http.StatusForbidden, "naming another host needs the admin scope; only the configured provider hosts can be queried")
 		return
 	}
 	apiKey := r.URL.Query().Get("apikey")
@@ -759,12 +779,16 @@ func (s *Server) handleProxyModels(w http.ResponseWriter, r *http.Request) {
 		gleann.SetBearerAuth(req, apiKey)
 		resp, err := s.proxyClientFor(host).Do(req)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeProxyUpstreamError(w, err)
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("the provider answered HTTP %d", resp.StatusCode))
+			return
+		}
 		var data map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, proxyModelsMaxBody)).Decode(&data); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to decode ollama response")
 			return
 		}
@@ -812,12 +836,16 @@ func (s *Server) handleProxyModels(w http.ResponseWriter, r *http.Request) {
 		}
 		resp, err := s.proxyClientFor(host).Do(req)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeProxyUpstreamError(w, err)
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("the provider answered HTTP %d", resp.StatusCode))
+			return
+		}
 		var data map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, proxyModelsMaxBody)).Decode(&data); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to decode openai response")
 			return
 		}
@@ -840,6 +868,21 @@ func (s *Server) handleProxyModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"models": []string{}})
 }
 
+// proxyModelsMaxBody bounds the provider answer that is parsed.
+const proxyModelsMaxBody = 4 << 20
+
+// writeProxyUpstreamError answers a failed provider request without echoing
+// the network error (it would tell a caller which addresses and ports of the
+// LAN answer). A refused restricted address says so, because that is the
+// operator's cue to configure the host or set GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE.
+func writeProxyUpstreamError(w http.ResponseWriter, err error) {
+	if strings.Contains(err.Error(), "restricted address") {
+		writeError(w, http.StatusInternalServerError, "host is a restricted (private, loopback or link-local) address; configure it as the provider host or set GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "could not reach the provider")
+}
+
 // defaultOpenAIBaseURL is used when no OpenAI-compatible host is given.
 const defaultOpenAIBaseURL = "https://api.openai.com/v1"
 
@@ -853,6 +896,9 @@ const proxyModelTimeout = 15 * time.Second
 var proxyGuardedClient = &http.Client{
 	Timeout:   proxyModelTimeout,
 	Transport: newGuardedTransport(modelDownloadAllowPrivate, proxyModelTimeout),
+	// A model list is one GET: a redirect is never followed (it would be a
+	// way to reach another service through the named host).
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
 // proxyConfiguredClient talks to a provider the operator configured

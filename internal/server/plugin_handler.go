@@ -234,6 +234,12 @@ func (s *Server) handlePluginModels(w http.ResponseWriter, r *http.Request) {
 // proxyPlugin forwards r to path on the named registered plugin; missing is
 // the 501 message for a plugin without that path.
 func (s *Server) proxyPlugin(w http.ResponseWriter, r *http.Request, path, missing string) {
+	// A GET starts the plugin process when it is not running, and a browser
+	// sends a GET for any page without preflight: refuse one that a page of
+	// another origin caused (the unsafe methods pass the CSRF guard already).
+	if r.Method == http.MethodGet && s.refuseForeignBrowserRequest(w, r) {
+		return
+	}
 	name := r.PathValue("name")
 	if err := gleann.ValidateName(name); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid plugin name: "+err.Error())
