@@ -136,6 +136,7 @@ var subcommandTables = map[string]map[string]flagSet{
 	"plugin":  pluginFlagSets,
 	"plugins": pluginFlagSets,
 	"config":  configSubFlagSets,
+	"doc":     docFlagSets,
 }
 
 // Commands of the main dispatch that are not checked for unknown flags, with
@@ -199,6 +200,7 @@ func TestSubcommandsRejectUnknownFlags(t *testing.T) {
 		{"cmd_token.go", "cmdToken", "token"},
 		{"cmd_plugin.go", "cmdPlugin", "plugin"},
 		{"cmd_config.go", "cmdConfig", "config"},
+		{"cmd_doc.go", "cmdDoc", "doc"},
 	} {
 		for _, sub := range caseStrings(t, d.file, d.fn) {
 			if _, ok := subcommandTables[d.cmd][sub]; !ok && !noFlags[sub] {

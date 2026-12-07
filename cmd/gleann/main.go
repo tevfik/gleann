@@ -60,6 +60,8 @@ func main() {
 		cmdSearch(args)
 	case "def":
 		cmdDef(args)
+	case "doc":
+		cmdDoc(args)
 	case "ask":
 		cmdAsk(args)
 	case "serve":
@@ -133,6 +135,7 @@ Usage:
 Core Commands:
   search    <name> <query>     Semantic vector search across an index
   def       <symbol>           Find where a symbol is defined (Go-to-Definition)
+  doc       list|info|read     Read and describe indexed PDFs, scans, office files and recordings
   ask       <name> <question>  RAG question-answering with LLM synthesis
   chat      [name]             Interactive terminal chat session
   serve     [--addr 127.0.0.1:8081]  Start REST API & Web UI server (loopback by default)
