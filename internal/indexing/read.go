@@ -342,6 +342,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 							var items []gleann.Item
 							for _, ch := range mdChunks {
 								ch.Metadata["source"] = relPath
+								setPluginProvenance(ch.Metadata, plugin, doc.Document.PageCount)
 								items = append(items, gleann.Item{
 									Text:     ch.Text,
 									Metadata: ch.Metadata,
@@ -798,6 +799,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					}
 					for _, ch := range mdChunks {
 						ch.Metadata["source"] = relPath
+						setPluginProvenance(ch.Metadata, plugin, doc.Document.PageCount)
 						allItems = append(allItems, gleann.Item{Text: ch.Text, Metadata: ch.Metadata})
 					}
 					pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
@@ -987,4 +989,18 @@ func fileInMode(mode Mode, path string) bool {
 		return IsOfficeDocExtension(ext) || IsDocumentationExtension(ext)
 	}
 	return true
+}
+
+// setPluginProvenance records in a chunk's metadata which document plugin
+// produced its text (and the page count it reported), for gleann_doc_info.
+// Indexes written before these keys existed simply lack them.
+func setPluginProvenance(md map[string]any, plugin *gleann.Plugin, pages *int) {
+	md["extractor"] = "plugin"
+	md["plugin"] = plugin.Name
+	if plugin.Version != "" {
+		md["plugin_version"] = plugin.Version
+	}
+	if pages != nil && *pages > 0 {
+		md["page_count"] = *pages
+	}
 }
