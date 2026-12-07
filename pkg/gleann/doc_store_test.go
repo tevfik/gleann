@@ -1,0 +1,231 @@
+package gleann
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tevfik/gleann/internal/store"
+)
+
+// seedDocIndex builds a format-2 index "idx" holding a scanned PDF (plugin
+// metadata), an old-style office file without extractor metadata, a recording,
+// a plain markdown file and a PDF whose conversion produced no text.
+func seedDocIndex(t *testing.T) string {
+	t.Helper()
+	base := filepath.Join(t.TempDir(), "idx", "idx")
+	sp := testPassageStore(base)
+	t.Cleanup(func() { sp.Close() })
+	ctx := context.Background()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixNano()
+	apply := func(src string, size int64, ps ...store.NewPassage) {
+		t.Helper()
+		if _, err := sp.st.ApplySource(ctx, store.SourceDelta{
+			Source:   src,
+			File:     store.FileRow{Path: src, Size: size, IndexedAt: at},
+			Passages: ps,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("reports/scan_1.pdf", 4096,
+		store.NewPassage{Text: "# Annual > ## Totals\n\nRevenue was 10 million units in the whole year.", Meta: `{"extractor":"plugin","plugin":"docs","plugin_version":"0.3.1","page_count":3,"doc_title":"Annual","doc_format":"pdf","section_id":"s1","section_path":"Annual > Totals","chunk_index":0}`},
+		store.NewPassage{Text: "# Annual > ## Totals\n\nunits in the whole year. Costs fell by two percent overall.", Meta: `{"extractor":"plugin","doc_format":"pdf","section_id":"s1","section_path":"Annual > Totals","chunk_index":1}`},
+	)
+	apply("reports/old.docx", 100, store.NewPassage{Text: "legacy body", Meta: `{"doc_format":"docx","doc_title":"Legacy"}`})
+	apply("talks/meeting.flac", 9000, store.NewPassage{Text: "hello this is the transcript", Meta: `{"extractor":"multimodal","media_type":"audio"}`})
+	apply("notes/50%_done.md", 10, store.NewPassage{Text: "plain", Meta: `{}`})
+	apply("blank.pdf", 7)
+	return filepath.Dir(filepath.Dir(base))
+}
+
+func TestAssembleDocumentText(t *testing.T) {
+	ps := []store.Passage{
+		{Text: "# A > ## B\n\nThe first chunk ends with a long overlapping sentence here.", Meta: `{"section_id":"s1","section_path":"A > B","chunk_index":0}`},
+		{Text: "# A > ## B\n\nlong overlapping sentence here. Then more text follows.", Meta: `{"section_id":"s1","section_path":"A > B","chunk_index":1}`},
+		{Text: "# A > ## C\n\nOther section.", Meta: `{"section_id":"s2","section_path":"A > C","chunk_index":0}`},
+		{Text: "page two text", Meta: `{"page":2}`},
+	}
+	got := AssembleDocumentText(ps)
+	want := "## B\n\nThe first chunk ends with a long overlapping sentence here.\n\nThen more text follows.\n\n## C\n\nOther section.\n\n--- Page 2 ---\n\npage two text"
+	if got != want {
+		t.Fatalf("assembled text mismatch\n got: %q\nwant: %q", got, want)
+	}
+	if strings.Count(got, "overlapping") != 1 {
+		t.Errorf("overlap not trimmed: %q", got)
+	}
+	// A single passage (a transcript) comes back whole.
+	if got := AssembleDocumentText([]store.Passage{{Text: "just words", Meta: `{}`}}); got != "just words" {
+		t.Errorf("single passage = %q", got)
+	}
+	if got := AssembleDocumentText(nil); got != "" {
+		t.Errorf("no passages = %q", got)
+	}
+}
+
+func TestDocumentOutline(t *testing.T) {
+	out := DocumentOutline("## B\n\ntext\n--- Page 2 ---\nx")
+	if !strings.Contains(out, "1: ## B") || !strings.Contains(out, "4: --- Page 2 ---") {
+		t.Errorf("outline = %q", out)
+	}
+	if !strings.Contains(DocumentOutline("flat text"), "no headings") {
+		t.Error("flat text outline")
+	}
+}
+
+func TestStoredDocumentInfo(t *testing.T) {
+	dir := seedDocIndex(t)
+	ctx := context.Background()
+
+	info, ok, err := StoredDocumentInfo(ctx, dir, "idx", "reports/scan_1.pdf")
+	if err != nil || !ok {
+		t.Fatalf("info: ok=%v err=%v", ok, err)
+	}
+	if info.Type != "pdf" || info.Category != "pdf" || info.Passages != 2 || info.Pages != 3 ||
+		info.Plugin != "docs" || info.PluginVersion != "0.3.1" || info.Title != "Annual" ||
+		info.SizeBytes != 4096 || info.IndexedAt != "2026-01-02T03:04:05Z" || !info.HasText {
+		t.Errorf("converted pdf info = %+v", info)
+	}
+	if !strings.Contains(info.Method, "plugin") {
+		t.Errorf("method = %q", info.Method)
+	}
+
+	// An index written before the extractor keys existed: no claim beyond the type.
+	old, _, _ := StoredDocumentInfo(ctx, dir, "idx", "reports/old.docx")
+	if old.Extractor != "" || old.Method != "document conversion (extractor not recorded)" || old.Pages != 0 {
+		t.Errorf("old-meta info = %+v", old)
+	}
+	audio, _, _ := StoredDocumentInfo(ctx, dir, "idx", "talks/meeting.flac")
+	if audio.Method != "speech-to-text" || audio.MediaType != "audio" {
+		t.Errorf("audio info = %+v", audio)
+	}
+	plain, _, _ := StoredDocumentInfo(ctx, dir, "idx", "notes/50%_done.md")
+	if plain.Method != "plain text" || plain.Category != "" {
+		t.Errorf("plain info = %+v", plain)
+	}
+	blank, ok, _ := StoredDocumentInfo(ctx, dir, "idx", "blank.pdf")
+	if !ok || !blank.Indexed || blank.HasText || !strings.HasPrefix(blank.Method, "none") {
+		t.Errorf("no-text info = %+v ok=%v", blank, ok)
+	}
+	if _, ok, _ := StoredDocumentInfo(ctx, dir, "idx", "nope.pdf"); ok {
+		t.Error("unknown source reported as found")
+	}
+}
+
+func TestStoredDocumentText(t *testing.T) {
+	dir := seedDocIndex(t)
+	text, info, found, err := StoredDocumentText(context.Background(), dir, "idx", "reports/scan_1.pdf")
+	if err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if strings.Count(text, "whole year.") != 1 || !strings.Contains(text, "Costs fell") || !strings.HasPrefix(text, "## Totals") {
+		t.Errorf("text = %q", text)
+	}
+	if info.Passages != 2 {
+		t.Errorf("info = %+v", info)
+	}
+	if _, _, found, _ := StoredDocumentText(context.Background(), dir, "idx", "blank.pdf"); found {
+		t.Error("a file without passages has no text")
+	}
+}
+
+func TestListStoredDocuments(t *testing.T) {
+	dir := seedDocIndex(t)
+	ctx := context.Background()
+
+	docs, total, err := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 4 || len(docs) != 4 { // md file is not a converted type
+		t.Fatalf("default listing: total=%d docs=%d", total, len(docs))
+	}
+	var names []string
+	for _, d := range docs {
+		names = append(names, d.Source)
+	}
+	if got := strings.Join(names, ","); got != "blank.pdf,reports/old.docx,reports/scan_1.pdf,talks/meeting.flac" {
+		t.Errorf("order = %s", got)
+	}
+
+	// Pagination.
+	p1, total, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{}, 2, 0)
+	p2, _, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{}, 2, 2)
+	if total != 4 || len(p1) != 2 || len(p2) != 2 || p1[1].Source == p2[0].Source {
+		t.Errorf("pages: %d %d total %d", len(p1), len(p2), total)
+	}
+	// Filters.
+	if d, n, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Type: "audio"}, 0, 0); n != 1 || d[0].Source != "talks/meeting.flac" {
+		t.Errorf("audio filter: %d %+v", n, d)
+	}
+	if _, n, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Type: ".pdf"}, 0, 0); n != 2 {
+		t.Errorf("pdf filter total = %d", n)
+	}
+	if _, n, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Type: "all"}, 0, 0); n != 5 {
+		t.Errorf("all total = %d", n)
+	}
+	if _, n, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Prefix: "reports/"}, 0, 0); n != 2 {
+		t.Errorf("prefix total = %d", n)
+	}
+	// LIKE wildcards in a prefix are literal.
+	if _, n, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Prefix: "notes/50%_", Type: "all"}, 0, 0); n != 1 {
+		t.Errorf("escaped prefix total = %d", n)
+	}
+	if _, n, _ := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Prefix: "%", Type: "all"}, 0, 0); n != 0 {
+		t.Errorf("percent prefix matched %d files", n)
+	}
+	if _, _, err := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{}, 1000, 0); err == nil {
+		t.Error("oversize limit accepted")
+	}
+	if _, _, err := ListStoredDocuments(ctx, dir, "idx", DocumentFilter{Type: "a/b"}, 0, 0); err == nil {
+		t.Error("bad type accepted")
+	}
+}
+
+func TestStoredDocumentCounts(t *testing.T) {
+	dir := seedDocIndex(t)
+	counts, err := StoredDocumentCounts(context.Background(), dir, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// blank.pdf has no passages and is not counted.
+	if got := FormatDocumentCounts(counts); got != "1 pdf, 1 office, 1 audio" {
+		t.Errorf("counts = %q", got)
+	}
+}
+
+func TestStoredDocumentsMissingIndex(t *testing.T) {
+	if _, _, err := ListStoredDocuments(context.Background(), t.TempDir(), "nope", DocumentFilter{}, 0, 0); err == nil {
+		t.Fatal("missing index must be an error")
+	}
+}
+
+func TestIsBinaryFile(t *testing.T) {
+	d := t.TempDir()
+	write := func(name string, data []byte) string {
+		p := filepath.Join(d, name)
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for name, tc := range map[string]struct {
+		data []byte
+		want bool
+	}{
+		"a.txt": {[]byte("hello"), false}, "b.bin": {[]byte("ab\x00cd"), true},
+		"c.pdf": {[]byte("%PDF text only"), true}, "d.flac": {[]byte("fLaC"), true},
+		"e.md": {[]byte("# t\n"), false},
+	} {
+		got, err := IsBinaryFile(write(name, tc.data))
+		if err != nil || got != tc.want {
+			t.Errorf("%s: binary=%v err=%v, want %v", name, got, err, tc.want)
+		}
+	}
+	if _, err := IsBinaryFile(filepath.Join(d, "missing.txt")); err == nil {
+		t.Error("missing file must error")
+	}
+}
