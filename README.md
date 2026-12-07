@@ -83,6 +83,7 @@ Connect Gleann directly to **Claude Code**, **Cursor**, **Windsurf**, **Cline**,
 - **1-Click Setup**: Run `gleann install` to automatically register the Model Context Protocol (MCP) server across 17+ AI platforms.
 - **Context Field Theory (Φ Scoring)**: Dynamic re-ranking prioritizes recency, frequency, and code proximity.
 - **Shell Output Compression**: 95+ regex patterns collapse verbose Git, Go, NPM, and Docker logs before they reach the LLM context window.
+- **Documents through MCP**: `gleann_read` returns the extracted text of indexed PDFs, scans, office files and recordings (never the raw bytes), `gleann_doc_info` describes and lists them, `gleann_sync` with `files` converts a new one; `gleann doc list|info|read` is the CLI.
 - **Token Gain Tracking**: `gleann_gain` reports the tokens saved by `gleann_shell` and `gleann_read` since the MCP server started.
 - 👉 Read the [MCP Setup Guide](docs/mcp.md) & [Agent Integration](docs/a2a.md).
 
@@ -164,6 +165,13 @@ gleann search my-code "connection pool timeout"           # Fast semantic search
 gleann search my-code "connection pool timeout" --rerank  # Search with cross-encoder reranking
 gleann ask my-code "Explain how auth tokens are verified" # RAG Q&A with local/cloud LLM
 gleann ask docs,code "How to configure SSL?"              # Multi-index federated query
+```
+
+### Documents (PDFs, scans, office files, recordings)
+```bash
+gleann doc list --type audio                              # Recordings and their transcripts' provenance
+gleann doc info reports/scan_1.pdf                        # What it is, how the text was obtained, pages, size
+gleann doc read reports/scan_1.pdf --mode map             # Extracted text (OCR / speech-to-text), never raw bytes
 ```
 
 ### Code Graph & Impact

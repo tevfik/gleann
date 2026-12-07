@@ -33,7 +33,8 @@ project, build one first: `gleann index build <path>`.
 
 - `gleann_search` — hybrid semantic + lexical search over code and docs
 - `gleann_def` — go-to-definition for a symbol name
-- `gleann_read` — read a file by path in compact mode (map / signatures / lines / task)
+- `gleann_read` — read a file by path in compact mode (map / signatures / lines / task); for an indexed PDF, scan, office file or recording it returns the extracted text (OCR, speech-to-text), never the raw bytes
+- `gleann_doc_info` — what an indexed document is (type, how its text was obtained, pages, size) and a list of an index's documents and recordings; `gleann_sync` with `files` converts a document that is not indexed yet
 - `gleann_graph_neighbors` — direct callers and callees of a symbol (FQN or partial name)
 - `gleann_impact` — transitive callers and affected files (blast radius) before changing a symbol
 - `gleann_sync` — refresh the index after editing code

@@ -224,7 +224,8 @@ Once installed, AI agents gain access to three additional utility tools:
 | MCP Tool | Purpose |
 |----------|---------|
 | `gleann_shell` | Compress noisy CLI output (git, npm, go, docker) by 60–95% before injecting into context |
-| `gleann_read` | Read files in smart modes: `map`, `signatures`, `entropy`, `diff`, `auto`, etc. Saves 60–90% tokens |
+| `gleann_read` | Read files in smart modes: `map`, `signatures`, `entropy`, `diff`, `auto`, etc. Saves 60–90% tokens; for indexed PDFs, scans, office files and recordings it returns their extracted text |
+| `gleann_doc_info` | What an indexed document is (type, how its text was obtained, pages, size) and a list of an index's documents and recordings |
 | `gleann_gain` | Report total estimated token savings accumulated by `gleann_shell` and `gleann_read` since the MCP server started (or the last reset); per server process, not persisted |
 
 ## Step 9: Explore Further
@@ -273,6 +274,9 @@ source <(gleann completion bash)
 | Ask (RAG) | `gleann ask <name> <question>` |
 | Chat | `gleann chat <name>` |
 | Find a definition | `gleann def <symbol> [--index <name>] [--kind <kind>] [-k <N>] [--json]` |
+| List documents (PDFs, scans, recordings) | `gleann doc list [--index <name>] [--type pdf\|office\|audio\|video\|image\|all] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]` |
+| Describe a document | `gleann doc info <path> [--index <name>] [--json]` |
+| Read a document's extracted text | `gleann doc read <path> [--mode full\|map\|lines\|task] [--lines a:b] [--query <q>] [--max-tokens <n>]` |
 | Graph explain | `gleann graph explain <symbol> --index <name>` |
 | Graph report | `gleann graph report --index <name>` |
 | Memory store | `gleann memory remember "<fact>"` |

@@ -27,7 +27,19 @@ gleann index build manuals --docs ./pdf-archive/
 
 # Search across all documents
 gleann search manuals "safety requirements for braking system"
+
+# Read and describe what the index extracted (scans are OCR text, recordings speech-to-text)
+gleann doc list --index manuals --type pdf
+gleann doc info scans/brake_test_1987.pdf
+gleann doc read scans/brake_test_1987.pdf --mode map
+gleann doc read scans/brake_test_1987.pdf --mode task --query "braking distance"
+
+# A file added after the build: convert and index just that file
+gleann index sync manuals --files scans/new_report.pdf
 ```
+
+Through MCP the same is `gleann_search`, `gleann_read` (extracted text, never the raw file), `gleann_doc_info`
+and `gleann_sync` with `files`; see [mcp.md](mcp.md#documents-pdfs-scans-office-files-recordings).
 
 ## 3. Multi-Index Workspace
 

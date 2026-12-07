@@ -161,6 +161,9 @@ model before the first tool call. They describe the intended routing:
 | You know a symbol name | `gleann_def` | `grep "func X"` |
 | Callers, callees, change impact | `gleann_graph_neighbors`, `gleann_impact`, `gleann_navigate_symbol` | text search over references |
 | Read a file cheaply | `gleann_read` (`signatures`/`map`/`task`/`lines`) | dumping the whole file |
+| What a PDF, scan, office file or recording says | `gleann_search` to find it, `gleann_read` to read its extracted text | `cat`, a PDF reader, or reading the raw file |
+| What a document is, which recordings or scans exist | `gleann_doc_info` (with `path`, or a listing by `type` and `prefix`) | `ls` and guessing from file names |
+| A document that is not indexed yet | `gleann_sync` with `files: ["path"]`, then `gleann_read` | giving up |
 | Durable project facts, conventions, lessons | `memory_search` / `memory_context`, then `memory_remember` | re-asking the user |
 | A command failed and was fixed | `memory_failure_add` | — |
 | The workspace changed | `gleann_sync` | stale search results |
@@ -253,7 +256,59 @@ gives agents persistent knowledge across sessions.
 
 | Tool | Description |
 |------|-------------|
-| `gleann_sync` | Incrementally synchronize index and AST graph after code modifications |
+| `gleann_sync` | Incrementally synchronize index and AST graph after code modifications; with `files`, also converts and indexes individual documents (see [Documents](#documents-pdfs-scans-office-files-recordings)) |
+
+### Documents (PDFs, scans, office files, recordings)
+
+Indexed PDFs (including image-only scans), DOCX/PPTX/XLSX/EPUB files, images and audio/video
+recordings are stored as extracted text: the text layer, OCR, speech-to-text or an office conversion,
+depending on the extractors and plugins you have. `grep`, `cat` and PDF readers cannot see that text, and
+the raw bytes of such a file are useless to an agent (one scanned page is over 100k tokens of binary), so
+gleann serves the text instead:
+
+| Tool | What it does for documents |
+|------|----------------------------|
+| `gleann_search` | Finds passages in documents and transcripts like in code |
+| `gleann_read` | For a binary file returns the **extracted text**, never the bytes. Modes: `full`/`auto` (capped at about 6000 tokens, with a `mode=lines lines='N:M'` hint to continue), `lines`, `task`, `entropy`, `aggressive`, `map` (headings and `--- Page N ---` markers with line numbers; `signatures` and `reference` also give the outline), not `diff`. A binary file with no extracted text is an error that says so, and names the `gleann_sync` call that converts it. Plain text files (`.md`, `.txt`, `.html`, code) are read from disk as before |
+| `gleann_doc_info` | With `path`: type, how the text was obtained (text layer or OCR via a document plugin, built-in extraction, speech-to-text, vision model), plugin and version, pages, title, size, passage count, when it was indexed, whether the file changed since (`stale`). Without `path`: a paginated list of an index's documents, filter `type` (`converted` default, `all`, `pdf`, `office`, `audio`, `video`, `image`, or an extension) and `prefix`, `limit` (default 50, max 200) and `offset`; `format: json` for machines |
+| `gleann_read_full_document` | Same text for a document, never raw bytes (`--tools full`) |
+
+The text of a document is its passages in order. The index stores the heading breadcrumb and the chunk
+overlap with each passage, so the reassembled text replaces the breadcrumb by one heading line per section
+and drops the repeated overlap; it is a faithful reading copy, not byte-identical to the converter's output.
+
+What the index knows about a document depends on when it was indexed. Plugin-converted documents indexed by
+this version record the plugin name, its version and the page count the plugin reported; an index built
+earlier shows these as unknown (the method is then inferred from the file type and marked as such). Duration
+and language of recordings are not stored. OCR and text layer are not distinguished: both come from the
+document plugin.
+
+**Making a document readable.** A file inside the source directory of an index that is not indexed yet (or
+changed) is converted by an explicit call: `gleann_sync` with `files: ["reports/scan.pdf"]`. It runs the same
+incremental sync as `gleann index sync` for just those files, under the index lock. When `files` includes a
+document and `mode` is not given, `gleann_sync` uses mode `all` with the plugins on (the default `code`
+mode skips documents and plugins); an explicit `mode` or `no_plugins` wins. The named index must exist:
+document `files` never create an index. Slow conversions (OCR of many
+pages, long recordings) return `status: in_progress` after a few seconds; call `gleann_sync` again later to
+get the result. The result lists `readable` files and, for files that produced no text, `no_text` with a note
+(a missing or stopped plugin, an unsupported or empty file). `gleann_read` never converts by itself: a
+conversion can take minutes and writes to the index, so it is always an explicit agent call.
+
+Limits and safety: only files inside the source directory of an index exposed to MCP (and matching
+`GLEANN_TAGS`) can be read or converted; paths are resolved (symlinks included) and anything outside is
+refused, as for `gleann_read`. One document may be at most 512 MiB. `GLEANN_MCP_DOC_INGEST=off` makes the
+server refuse document conversion through `gleann_sync`; code files and reading indexed documents are not
+affected.
+
+The same from the command line, on the same index data and without an embedding server:
+`gleann doc list [--index <name>] [--type <t>] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]`,
+`gleann doc info <path> [--index <name>] [--json]` and
+`gleann doc read <path> [--index <name>] [--mode <m>] [--lines a:b] [--query <q>] [--max-lines <n>] [--max-tokens <n>]`
+(the CLI does not cap the output unless `--max-tokens` is given, and refuses binary files with no stored text
+with the `gleann index sync <name> --files <path>` command that converts them).
+
+The `initialize` instructions say all this in a few lines and, when the exposed indexes hold converted
+documents, name how many (for example `docs: 92 pdf, 14 audio`).
 
 ### Batch Query Tool
 
@@ -276,7 +331,7 @@ gleann mcp --tools full
 gleann mcp --tools "search,read,symbol,recall,sync"
 ```
 
-The `core` profile exposes: `gleann_search`, `gleann_read`, `gleann_def`, `gleann_graph_neighbors`, `gleann_impact`, `gleann_sync`, `memory_remember`, `memory_failure_add`, `memory_context`, `memory_search`, `memory_forget`.
+The `core` profile exposes: `gleann_search`, `gleann_read`, `gleann_doc_info`, `gleann_def`, `gleann_graph_neighbors`, `gleann_impact`, `gleann_sync`, `memory_remember`, `memory_failure_add`, `memory_context`, `memory_search`, `memory_forget`.
 
 You can also set the default profile using the `GLEANN_TOOLS` environment variable. Passing `--clean-names` strips the `gleann_` prefix (e.g. `search`, `read`, `impact`).
 
@@ -331,7 +386,8 @@ Token-saving utilities that help agents work smarter with large codebases.
 | Tool | Description |
 |------|-------------|
 | `gleann_shell` | Compress noisy CLI output (git, npm, go, docker, cargo) before injecting into context. Reports compression ratio and token savings. |
-| `gleann_read` | Read a file using one of 10 context-aware modes (`full`, `map`, `signatures`, `diff`, `entropy`, `lines:N`, `task`, `reference`, `aggressive`, `auto`). Saves 60–90% of tokens vs. raw cat. |
+| `gleann_doc_info` | Describe an indexed document (type, how its text was obtained, pages, size, staleness) or list an index's documents and recordings; see [Documents](#documents-pdfs-scans-office-files-recordings) |
+| `gleann_read` | Read a file using one of 10 context-aware modes (`full`, `map`, `signatures`, `diff`, `entropy`, `lines:N`, `task`, `reference`, `aggressive`, `auto`). Saves 60–90% of tokens vs. raw cat. For an indexed PDF, scan, office file or recording it returns the extracted text instead of the bytes. |
 | `gleann_gain` | Report cumulative estimated token savings recorded by this server's `gleann_shell` and `gleann_read` calls since the server started (or the last `reset`). Gain per call = estimated tokens of the raw input (shell output, or whole file) minus estimated tokens of the compressed payload returned (~4 characters per token heuristic; metadata wrappers not counted). The counter lives in one MCP server process and is not persisted across restarts — useful for budget tracking. |
 
 **Example: compress git log output**
@@ -471,7 +527,7 @@ Analyze the blast radius of changing a symbol:
 
 ### gleann_read_full_document
 
-Retrieve the complete text of an indexed document using its virtual or relative path (e.g. `docs/architecture.md`). Resolves the physical path via the document graph, falls back to reconstructing text from ordered graph chunks (`Chunk`), or reads directly from disk if accessible.
+Retrieve the complete text of an indexed document using its virtual or relative path (e.g. `docs/architecture.md`). Resolves the physical path via the document graph, falls back to reconstructing text from ordered graph chunks (`Chunk`), or reads directly from disk if accessible. A binary file (PDF, scan, office file, recording) is served as its extracted text from the index, never as raw bytes; with no extracted text it is an error.
 
 ```json
 {
