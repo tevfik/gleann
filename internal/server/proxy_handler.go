@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -877,10 +878,15 @@ const proxyModelsMaxBody = 4 << 20
 // operator's cue to configure the host or set GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE.
 func writeProxyUpstreamError(w http.ResponseWriter, err error) {
 	if strings.Contains(err.Error(), "restricted address") {
-		writeError(w, http.StatusInternalServerError, "host is a restricted (private, loopback or link-local) address; configure it as the provider host or set GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1")
+		writeError(w, http.StatusBadGateway, "host is a restricted (private, loopback or link-local) address; configure it as the provider host or set GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1")
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "could not reach the provider")
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		writeError(w, http.StatusGatewayTimeout, "the provider did not answer in time")
+		return
+	}
+	writeError(w, http.StatusBadGateway, "could not reach the provider")
 }
 
 // defaultOpenAIBaseURL is used when no OpenAI-compatible host is given.

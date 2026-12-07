@@ -1124,12 +1124,15 @@ they apply the same rule to a request a page of another site caused: `GET /api/p
 to the named `host`) and `GET /api/plugins/{name}/settings` and `/models` (start the plugin when it is not running).
 They answer `403` when `Sec-Fetch-Site` is `cross-site` or `same-site` (another port on localhost), when `Origin`
 is another origin (`null` included) that is not in `cors_origins`, or, without those headers, when `Referer` names
-another host and port. The CLI, curl, agents and the web UI itself (same-origin) are not affected.
+another host and port. The CLI, curl, agents and the web UI itself (same-origin) are not affected. The rule relies on the browser's
+`Sec-Fetch-Site` header (Chrome 76, Firefox 90, Safari 16.4 and newer): an older browser, on a page that also
+suppresses the `Referer`, sends none of the three headers and gets through. That can still start an installed
+plugin (rate-limited) or send a blind GET to a public host; private, loopback and link-local hosts stay refused.
 
 `GET /api/proxy/models` needs the admin scope (a loopback server with auth off counts as admin). It never follows a
 redirect, refuses private, loopback and link-local hosts that are not the configured `ollama_host` /
 `openai_base_url` (unless `GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1`), answers only model names, and does not echo the
-provider's body or network errors; a provider answering anything but `200` gives `502`.
+provider's body or network errors; a provider answering anything but `200`, or that cannot be reached, gives `502` (`504` when it does not answer in time).
 
 ## CORS
 

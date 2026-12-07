@@ -66,7 +66,7 @@ func TestHandleProxyModels_Ollama(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
-	if w := proxyModelsReq(s, url.Values{"provider": {"ollama"}, "host": {deadURL}}); w.Code != 500 {
+	if w := proxyModelsReq(s, url.Values{"provider": {"ollama"}, "host": {deadURL}}); w.Code != 502 {
 		t.Errorf("unreachable: %d %s", w.Code, w.Body.String())
 	}
 }
@@ -113,7 +113,7 @@ func TestHandleProxyModels_OpenAI(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
-	if w := proxyModelsReq(s, url.Values{"provider": {"openai"}, "host": {deadURL}}); w.Code != 500 {
+	if w := proxyModelsReq(s, url.Values{"provider": {"openai"}, "host": {deadURL}}); w.Code != 502 {
 		t.Errorf("unreachable: %d", w.Code)
 	}
 }

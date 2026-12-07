@@ -1,12 +1,17 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tevfik/gleann/internal/a2a"
 	"github.com/tevfik/gleann/internal/auth"
@@ -143,7 +148,7 @@ func TestProxyModels_NoRedirectNoBodyEcho(t *testing.T) {
 	dead := closed.URL
 	closed.Close()
 	rec = ssrfGet(h, "/api/proxy/models?provider=ollama&host="+url.QueryEscape(dead), nil)
-	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "127.0.0.1") || strings.Contains(rec.Body.String(), "refused") {
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "127.0.0.1") || strings.Contains(rec.Body.String(), "refused") {
 		t.Fatalf("network error echoed: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -182,7 +187,84 @@ func TestForeignBrowserRequest_NilConfigAndUnparsableReferer(t *testing.T) {
 	}
 }
 
+func TestForeignBrowserRequest_Precedence(t *testing.T) {
+	sc := newSecurityConfig("127.0.0.1:8081", nil, []string{"http://listed.example"})
+	cases := []struct {
+		name    string
+		hdr     map[string]string
+		foreign bool
+	}{
+		{"own Origin wins over cross-site", map[string]string{"Origin": "http://127.0.0.1:8081", "Sec-Fetch-Site": "cross-site"}, false},
+		{"same-origin wins over foreign Referer", map[string]string{"Sec-Fetch-Site": "same-origin", "Referer": "http://evil.example/"}, false},
+		{"unknown Sec-Fetch-Site falls to foreign Referer", map[string]string{"Sec-Fetch-Site": "bogus", "Referer": "http://evil.example/"}, true},
+		{"unknown Sec-Fetch-Site, no Referer", map[string]string{"Sec-Fetch-Site": "bogus"}, false},
+		{"mixed-case cross-site", map[string]string{"Sec-Fetch-Site": "Cross-Site"}, true},
+		{"mixed-case same-origin", map[string]string{"Sec-Fetch-Site": " Same-Origin "}, false},
+		{"mixed-case null Origin", map[string]string{"Origin": "NULL"}, true},
+		{"mixed-case own Origin host", map[string]string{"Origin": "http://127.0.0.1:8081"}, false},
+		{"Origin beats same-origin", map[string]string{"Origin": "http://evil.example", "Sec-Fetch-Site": "same-origin"}, true},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Host = "127.0.0.1:8081"
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		if got := foreignBrowserRequest(sc, r); got != c.foreign {
+			t.Errorf("%s: foreign=%v, want %v", c.name, got, c.foreign)
+		}
+	}
+}
+
+func TestProxyModels_TimeoutIs504(t *testing.T) {
+	t.Setenv("GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE", "1")
+	rec := httptest.NewRecorder()
+	writeProxyUpstreamError(rec, context.DeadlineExceeded)
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("timeout: %d", rec.Code)
+	}
+}
+
 func TestPluginGET_ForeignBrowserRefusedBeforeStart(t *testing.T) {
+	skipWithoutUnix(t, "sh", "sleep")
+	url, _ := settingsPlugin(t, true)
+	api := pluginAPI(t, map[string]string{"gleann-plugin-sound": url})
+	// A stopped plugin: its URL is dead and its command leaves a marker when run.
+	home, _ := os.UserHomeDir()
+	marker := filepath.Join(home, "started")
+	t.Setenv(gleann.PluginStartTimeoutEnv, "1s")
+	entry := fmt.Sprintf(`{"plugins":[{"name":"gleann-plugin-stopped","url":%q,"command":["sh","-c","printf x >> %s; exec sleep 30"]}]}`, freeURL(t), marker)
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), []byte(entry), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/settings", "/models"} {
+		req, _ := http.NewRequest(http.MethodGet, api.URL+"/api/plugins/gleann-plugin-stopped"+path, nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s cross-site: want 403 got %d", path, resp.StatusCode)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	if d, _ := os.ReadFile(marker); len(d) != 0 {
+		t.Fatal("a cross-site GET started the plugin")
+	}
+	// Control: the same GET, same-origin, does start it (the fixture works).
+	req, _ := http.NewRequest(http.MethodGet, api.URL+"/api/plugins/gleann-plugin-stopped/settings", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+	}
+	if d, _ := os.ReadFile(marker); len(d) == 0 {
+		t.Fatal("control: a same-origin GET did not start the plugin, so the test proves nothing")
+	}
+}
+
+func TestPluginGET_ForeignBrowserRefusedAndSameOriginServed(t *testing.T) {
 	url, _ := settingsPlugin(t, true)
 	api := pluginAPI(t, map[string]string{"gleann-plugin-sound": url})
 	for _, path := range []string{"/settings", "/models"} {
