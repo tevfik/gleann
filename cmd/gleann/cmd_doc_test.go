@@ -189,3 +189,21 @@ func TestCLIDocReadTextUsesReadModes(t *testing.T) {
 		t.Errorf("lines range ignored:\n%s", r.Out)
 	}
 }
+
+// A relative path is looked up from the working directory first.
+func TestCLIDocReadRelativeFromCwd(t *testing.T) {
+	e := newCLIEnv(t)
+	e.write("x.go", "package root\n")
+	e.write("sub/x.go", "package sub\n")
+	e.seedDocIndex("demo", map[string][]store.NewPassage{
+		"x.go":     {{Text: "root", Meta: `{}`}},
+		"sub/x.go": {{Text: "sub", Meta: `{}`}},
+	})
+	old, _ := os.Getwd()
+	if err := os.Chdir(filepath.Join(e.Docs, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	r := e.run("doc", "info", "x.go", "--json")
+	mustContain(t, "info", r.Out, `"source": "sub/x.go"`)
+}

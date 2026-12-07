@@ -420,3 +420,55 @@ func TestSyncFiles_IngestOffBlocksDocumentModes(t *testing.T) {
 		}
 	}
 }
+
+// Any sync that can convert documents is held to exposure and the index's own
+// source directory, not only a sync that names document files.
+func TestSyncFiles_ConvertingModesGated(t *testing.T) {
+	srv, src := serverWithSource(t)
+	other := t.TempDir()
+	t.Setenv("GLEANN_ALLOWED_ROOTS", src+string(os.PathListSeparator)+other)
+	if err := os.MkdirAll(filepath.Join(src, "reports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var got SyncOptions
+	called := false
+	srv.syncRunner = func(ctx context.Context, opts SyncOptions) (string, error) {
+		called, got = true, opts
+		return "ok", nil
+	}
+	// foreign docs_dir with mode all
+	_, text, isErr := callSync(t, srv, map[string]any{"index": "src", "docs_dir": other, "mode": "all"})
+	if !isErr || called || !strings.Contains(text, "not the source directory") {
+		t.Errorf("foreign docs_dir: err=%v called=%v %s", isErr, called, text)
+	}
+	// a symlinked spelling of the source dir passes, and the real path is used
+	link := filepath.Join(other, "lnk")
+	if err := os.Symlink(src, link); err == nil {
+		if _, text, isErr := callSync(t, srv, map[string]any{"index": "src", "docs_dir": link, "mode": "docs"}); isErr || got.DocsDir != src {
+			t.Errorf("symlinked docs_dir: err=%v docsdir=%q %s", isErr, got.DocsDir, text)
+		}
+	}
+	// private index
+	hidden := false
+	meta, _ := json.Marshal(gleann.IndexMeta{Name: "src", SourceDir: src, MCPExposed: &hidden})
+	if err := os.WriteFile(filepath.Join(srv.config.IndexDir, "src", "src.meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []map[string]any{
+		{"index": "src", "mode": "all", "files": []any{"reports"}},
+		{"index": "src", "mode": "docs"},
+		{"index": "src", "docs_dir": other, "mode": "all"},
+		{"index": "src", "no_plugins": false},
+	} {
+		called = false
+		_, text, isErr := callSync(t, srv, args)
+		if !isErr || called || !strings.Contains(text, "access denied") {
+			t.Errorf("private %v: err=%v called=%v %s", args, isErr, called, text)
+		}
+	}
+	// code mode on the private index is unchanged
+	called = false
+	if _, text, isErr := callSync(t, srv, map[string]any{"index": "src"}); isErr || !called {
+		t.Errorf("code sync on private index: err=%v %s", isErr, text)
+	}
+}

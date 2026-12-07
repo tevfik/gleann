@@ -158,6 +158,10 @@ func (s *Server) indexedDocument(ctx context.Context, refs []docRef) (text strin
 		if err != nil {
 			// An index in the old store format or a damaged one has no document
 			// text; the file is still binary, so it must not be read raw.
+			if gleann.IsStoreBusy(err) {
+				blocked = fmt.Sprintf("%s is a binary file and index %q is busy (a build or sync holds its database), so its text cannot be read right now. Retry in a moment; do not start a conversion.", r.Source, r.Index)
+				continue
+			}
 			if blocked == "" {
 				blocked = s.notIndexedMessage(r, false)
 			}
@@ -335,9 +339,11 @@ func (s *Server) docInfoOne(ctx context.Context, metas []gleann.IndexMeta, path 
 		info  gleann.DocumentInfo
 		found bool
 	)
+	busy := false
 	for _, r := range refs {
 		inf, ok, err := gleann.StoredDocumentInfo(ctx, s.config.IndexDir, r.Index, r.Source)
 		if err != nil {
+			busy = busy || gleann.IsStoreBusy(err)
 			continue
 		}
 		if ok {
@@ -347,6 +353,9 @@ func (s *Server) docInfoOne(ctx context.Context, metas []gleann.IndexMeta, path 
 	}
 	if !found {
 		ref = refs[0]
+		if busy {
+			return mcp.NewToolResultError(fmt.Sprintf("index %q is busy (a build or sync holds its database), so nothing can be said about %s right now. Retry in a moment.", ref.Index, ref.Source))
+		}
 	}
 
 	st, statErr := os.Stat(ref.Full)

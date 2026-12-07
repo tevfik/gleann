@@ -2238,17 +2238,22 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 	if docErr != "" {
 		return mcp.NewToolResultError(docErr), nil
 	}
-	if len(docFiles) > 0 {
-		if isNew {
-			return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist, so there is nothing to add the document to (gleann_sync with files only extends an existing index; check the name with gleann_list, or build the index first)", indexName)), nil
-		}
-		// A document conversion extends an index MCP may see, in its own
-		// source directory; it never re-roots the index.
+	if len(docFiles) > 0 && isNew {
+		return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist, so there is nothing to add the document to (gleann_sync with files only extends an existing index; check the name with gleann_list, or build the index first)", indexName)), nil
+	}
+	// A sync that can convert documents (document files, a mode other than
+	// code, or plugins on) extends an index MCP may see, in its own source
+	// directory; it never re-roots the index. A plain code sync is unchanged.
+	if !isNew && (len(docFiles) > 0 || mode != "code" || !noPlugins) {
 		if err := docIndexAllowed(meta); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		if arg := request.GetString("docs_dir", ""); arg != "" && !sameDir(arg, meta.SourceDir) {
-			return mcp.NewToolResultError(fmt.Sprintf("docs_dir %q is not the source directory of index %q (%s): converting documents only works inside the index's own source directory, so leave docs_dir out", arg, indexName, meta.SourceDir)), nil
+		if arg := request.GetString("docs_dir", ""); arg != "" {
+			if !sameDir(arg, meta.SourceDir) {
+				return mcp.NewToolResultError(fmt.Sprintf("docs_dir %q is not the source directory of index %q (%s): converting documents only works inside the index's own source directory, so leave docs_dir out", arg, indexName, meta.SourceDir)), nil
+			}
+			// never store a symlink spelling as the index's source directory
+			docsDir = meta.SourceDir
 		}
 	}
 	if len(docFiles) > 0 {

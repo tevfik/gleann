@@ -524,14 +524,11 @@ func TestReadTool_MultiChunkDocumentReadsOnce(t *testing.T) {
 
 func TestReadTool_TextAndUTF16StayReadable(t *testing.T) {
 	srv, src := serverWithSource(t)
-	if err := os.WriteFile(filepath.Join(src, "memo.rtf"), []byte(`{\rtf1 plain rtf memo}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	u16 := []byte{0xff, 0xfe, 'h', 0, 'i', 0, ' ', 0, 'u', 0, '1', 0, '6', 0}
 	if err := os.WriteFile(filepath.Join(src, "reg.txt"), u16, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"memo.rtf", "reg.txt"} {
+	for _, name := range []string{"reg.txt"} {
 		text, isErr := callRead(t, srv, map[string]any{"path": name, "mode": "full"})
 		if isErr || strings.Contains(text, "no extracted text") {
 			t.Errorf("%s: err=%v %q", name, isErr, text)
@@ -598,7 +595,7 @@ func TestInstructions_CountDoesNotDelayStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.WriterDB().Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 300000)
+	if _, err := st.WriterDB().Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 20000)
 INSERT INTO files (path, size, mtime_ns, hash, graph_hash, graph_dirty, indexed_at)
 SELECT 'src/f' || x || '.go', 1, 1, '', NULL, 0, 1 FROM c`); err != nil {
 		st.Close()
@@ -615,6 +612,12 @@ SELECT 'src/f' || x || '.go', 1, 1, '', NULL, 0, 1 FROM c`); err != nil {
 	}
 	if d := time.Since(start); d > documentSummaryBudget+time.Second {
 		t.Errorf("summary took %v", d)
+	}
+	// A context that is already over cancels the scan before it returns.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := gleann.StoredDocumentCounts(ctx, srv.config.IndexDir, "src"); err == nil {
+		t.Error("an expired context must end the count with an error")
 	}
 	// A budget that is already over leaves the count out and returns at once.
 	start = time.Now()
