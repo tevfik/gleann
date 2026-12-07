@@ -171,3 +171,21 @@ func TestCLIDoc(t *testing.T) {
 	wantExit(t, r, 1)
 	mustContain(t, "several", r.Err, "pass --index")
 }
+
+// A plain text file is read from disk with the same modes as gleann_read.
+func TestCLIDocReadTextUsesReadModes(t *testing.T) {
+	e := newCLIEnv(t)
+	e.write("src.go", "package demo\n\nfunc Alpha() {}\n\nfunc Beta() {}\n")
+	e.seedDocIndex("demo", map[string][]store.NewPassage{"src.go": {{Text: "STOREDCOPY", Meta: `{}`}}})
+	r := e.run("doc", "read", "src.go", "--mode", "signatures")
+	wantExit(t, r, 0)
+	mustContain(t, "signatures", r.Out, "Alpha", "Beta")
+	if strings.Contains(r.Out, "STOREDCOPY") {
+		t.Errorf("a text file must come from disk:\n%s", r.Out)
+	}
+	r = e.run("doc", "read", "src.go", "--mode", "lines", "--lines", "3:3")
+	mustContain(t, "lines", r.Out, "Alpha")
+	if strings.Contains(r.Out, "Beta") {
+		t.Errorf("lines range ignored:\n%s", r.Out)
+	}
+}

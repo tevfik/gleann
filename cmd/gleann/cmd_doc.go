@@ -324,9 +324,9 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 			bin = b
 		}
 	}
-	var text string
+	var out, note string
 	if bin {
-		t, _, found, err := gleann.StoredDocumentText(ctx, config.IndexDir, index, source)
+		text, _, found, err := gleann.StoredDocumentText(ctx, config.IndexDir, index, source)
 		if err != nil {
 			docFail("%v", err)
 			return
@@ -335,19 +335,22 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 			docFail("%s is a binary file and the index %q holds no extracted text for it, so it cannot be read as text.\nIndex it with: gleann index sync %s --files %q", source, index, index, source)
 			return
 		}
-		text = t
-	} else {
-		data, rErr := os.ReadFile(full)
-		if rErr != nil {
-			docFail("%v", rErr)
+		out, _, note, err = gleann.ReadDocumentText(source, text, mode, lines, query, maxLines, maxTokens)
+		if err != nil {
+			docFail("%v", err)
 			return
 		}
-		text = string(data)
-	}
-	out, _, note, err := gleann.ReadDocumentText(source, text, mode, lines, query, maxLines, maxTokens)
-	if err != nil {
-		docFail("%v", err)
-		return
+	} else {
+		// A text file: the same read modes as the gleann_read tool.
+		if mode == "" {
+			mode = gleann.ReadModeFull
+		}
+		text, err := gleann.ReadFileWithMode(full, gleann.ReadModeOptions{Mode: mode, LineRanges: lines, TaskQuery: query, MaxLines: maxLines})
+		if err != nil {
+			docFail("%v", err)
+			return
+		}
+		out, note = gleann.LimitTokens(text, maxTokens)
 	}
 	fmt.Println(strings.TrimRight(out, "\n"))
 	if note != "" {
