@@ -59,14 +59,6 @@ func withPrefix(prefix string, texts []string) []string {
 	return out
 }
 
-// recordedPassagePrefix is the passage prefix an existing index was built with ("" when unknown).
-func recordedPassagePrefix(indexDir, name string) string {
-	if meta, err := GetIndexMeta(indexDir, name); err == nil {
-		return meta.PassagePrefix
-	}
-	return ""
-}
-
 // EmbeddingPrefixes returns the passage and query prefixes the loaded index
 // was built with ("" for indexes without prefixes).
 func (s *LeannSearcher) EmbeddingPrefixes() (passage, query string) {

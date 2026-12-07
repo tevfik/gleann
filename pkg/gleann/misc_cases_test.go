@@ -27,12 +27,6 @@ func TestBM25AdapterTopK(t *testing.T) {
 	}
 }
 
-func TestRecordedPassagePrefixMissingIndex(t *testing.T) {
-	if got := recordedPassagePrefix(t.TempDir(), "absent"); got != "" {
-		t.Errorf("prefix of a missing index = %q, want empty", got)
-	}
-}
-
 func TestMustGetBackendPanicsOnUnknown(t *testing.T) {
 	defer func() {
 		if recover() == nil {

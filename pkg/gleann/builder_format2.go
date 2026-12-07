@@ -807,8 +807,11 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 			}
 		})
 	}
+	// An index that has vectors keeps the prefixes it was built with. One that has none (a lexical-only
+	// build, now getting its first vectors) is embedded as a normal build would be, and records them below.
+	passagePrefix, queryPrefix, firstVectors := b.vectorPrefixes(name)
 	embedStart := time.Now()
-	embeddings, err := b.embedder.Compute(ctx, withPrefix(recordedPassagePrefix(b.config.IndexDir, name), texts))
+	embeddings, err := b.embedder.Compute(ctx, withPrefix(passagePrefix, texts))
 	st.Embedded, st.EmbedTime = len(texts), time.Since(embedStart)
 	if err != nil {
 		return fmt.Errorf("compute embeddings: %w", err)
@@ -895,6 +898,9 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		m.Dimensions = dim
 		m.VectorReady = true
 		m.LexicalOnly = false
+		if firstVectors {
+			m.PassagePrefix, m.QueryPrefix = passagePrefix, queryPrefix
+		}
 		// Every vector was just recomputed by this embedder (repair, compaction, the first vectors of a
 		// lexical-only index), so the recorded engine is this one.
 		m.EmbeddingEngine, m.EmbeddingEngineRev = EmbedderEngine(b.embedder), EmbedderEngineRev(b.embedder)
@@ -909,6 +915,21 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		m.VectorMainGeneration = nextGen
 		m.UpdatedAt = time.Now()
 	})
+}
+
+// vectorPrefixes returns the passage and query prefixes for a full vector rebuild of index name. When the index
+// already has vectors these are the recorded ones; when it has none (lexical-only, or no vector-ready meta) they are
+// the ones a normal build computes (EmbeddingPrefixes), and firstVectors is true so the caller records them.
+func (b *LeannBuilder) vectorPrefixes(name string) (passage, query string, firstVectors bool) {
+	meta, err := GetIndexMeta(b.config.IndexDir, name)
+	if err != nil {
+		return "", "", false
+	}
+	if meta.LexicalOnly || !meta.VectorReady {
+		passage, query = EmbeddingPrefixes(b.config, b.embedder.ModelName())
+		return passage, query, true
+	}
+	return meta.PassagePrefix, meta.QueryPrefix, false
 }
 
 // assignSlotlessSourcesTx gives the passages without a vector slot their dense
