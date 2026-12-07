@@ -164,6 +164,13 @@ func ensureAudioPlugin(pm *gleann.PluginManager, path string, p *printer) {
 	}
 }
 
+// sortPluginDocs orders plugin documents by SourcePath (the slash-form path
+// relative to the docs root, the same key the file list is sorted by); the
+// sort is stable, so one file's documents keep the order a worker added them.
+func sortPluginDocs(docs []*PluginDoc) {
+	sort.SliceStable(docs, func(i, j int) bool { return docs[i].SourcePath < docs[j].SourcePath })
+}
+
 // indexedFile is a file with its position in the sorted file list.
 type indexedFile struct {
 	FileEntry
@@ -242,7 +249,6 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	}
 
 	type result struct {
-		idx    int // position of the file in files: results are merged in this order
 		items  []gleann.Item
 		record *vault.FileRecord
 		err    error
@@ -572,10 +578,16 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	workers.Wait()
 
 	// Collect results.
-	var allItems []gleann.Item
+	total := 0
+	for i := range out {
+		total += len(out[i].items)
+	}
+	allItems := make([]gleann.Item, 0, total)
 	var records []vault.FileRecord
 	var readErrs []error
-	for _, r := range out {
+	for i := range out {
+		r := out[i]
+		out[i] = result{} // let the per-file slice go once copied
 		if r.err != nil {
 			readErrs = append(readErrs, r.err)
 		}
@@ -600,7 +612,7 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	}
 
 	// Workers append plugin documents as they finish; restore file order.
-	sort.SliceStable(pluginDocs, func(i, j int) bool { return pluginDocs[i].SourcePath < pluginDocs[j].SourcePath })
+	sortPluginDocs(pluginDocs)
 
 	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
 	return allItems, pluginDocs, nil

@@ -138,7 +138,22 @@ func CollectEligibleFiles(ctx context.Context, dir string, co CollectOptions) ([
 		files = append(files, FileEntry{Path: path, Info: info})
 		return nil
 	})
-	// WalkDir is lexical; sort anyway so a build never depends on it.
-	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	sortFileEntries(dir, files)
 	return files, err
+}
+
+// sortFileEntries orders files by their slash-form path relative to dir, the
+// key of a passage source. WalkDir order differs (it sorts within each
+// directory, so "a/x" comes before "a-b/x"), and native separators sort
+// differently on Windows; this key gives the same passage order on every
+// platform and does not depend on the walk.
+func sortFileEntries(dir string, files []FileEntry) {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	keys := make(map[string]string, len(files))
+	for _, f := range files {
+		keys[f.Path] = sourceRel(dir, f.Path)
+	}
+	sort.SliceStable(files, func(i, j int) bool { return keys[files[i].Path] < keys[files[j].Path] })
 }

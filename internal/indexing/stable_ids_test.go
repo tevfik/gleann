@@ -137,3 +137,38 @@ func TestLexicalSyncKeepsUnchangedPIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestSortPluginDocsByRelativePath(t *testing.T) {
+	docs := []*PluginDoc{{SourcePath: "b/z.pdf"}, {SourcePath: "a/y.pdf"}, {SourcePath: "a-b/x.pdf"}, {SourcePath: "a/y.pdf", Result: &gleann.PluginResult{}}}
+	sortPluginDocs(docs)
+	var got []string
+	for _, d := range docs {
+		got = append(got, d.SourcePath)
+	}
+	if want := "a-b/x.pdf a/y.pdf a/y.pdf b/z.pdf"; strings.Join(got, " ") != want {
+		t.Fatalf("order = %v, want %s", got, want)
+	}
+	if docs[1].Result != nil || docs[2].Result == nil {
+		t.Fatal("equal paths must keep their original order")
+	}
+}
+
+func TestCollectEligibleFilesOrderIsByRelativeSlashPath(t *testing.T) {
+	dir := t.TempDir()
+	// WalkDir visits "a/" before "a-b/" (and "a.md" before "a/x.md" only by
+	// name); the source-path order puts "a-b/x.md" first ('-' < '/').
+	for _, f := range []string{"a/x.md", "a-b/x.md", "a.md", "b.md"} {
+		writeFile(t, filepath.Join(dir, f), "# "+f+"\n\ntext\n")
+	}
+	files, err := CollectEligibleFiles(context.Background(), dir, CollectOptions{Mode: ModeAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		got = append(got, sourceRel(dir, f.Path))
+	}
+	if want := "a-b/x.md a.md a/x.md b.md"; strings.Join(got, " ") != want {
+		t.Fatalf("order = %v, want %s", got, want)
+	}
+}
