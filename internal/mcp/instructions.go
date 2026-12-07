@@ -323,21 +323,42 @@ func serverInstructionsWithDocs(profile, docSummary string) string {
 // tools have no gleann_/memory_ prefix, so they are listed explicitly.
 var instructionToolName = regexp.MustCompile(`\b(?:(?:gleann|memory)_[a-z0-9_]+|inject_knowledge_graph|delete_graph_entity|traverse_knowledge_graph)\b`)
 
+// documentSummaryBudget is the longest the initialize instructions wait for
+// the document counts; a late count is left out.
+const documentSummaryBudget = 1500 * time.Millisecond
+
 // documentSummary counts the converted documents (with stored text) of the
 // indexes exposed to MCP for the initialize instructions, e.g.
-// "docs: 92 pdf, 14 audio; notes: 3 office". The count reads the manifest
-// table of each index only and gives up after a few seconds; any failure
-// leaves the index out, because the instructions must never block start-up.
+// "docs: 92 pdf, 14 audio; notes: 3 office". It reads the paths of each
+// index's manifest table once and probes passages for the document files
+// only. The whole computation has a hard deadline (documentSummaryBudget):
+// the store opens and queries honour it, and if it still runs late the count
+// is left out, because the instructions must never delay start-up.
 func documentSummary(indexDir string) string {
+	return documentSummaryWithin(indexDir, documentSummaryBudget)
+}
+
+func documentSummaryWithin(indexDir string, budget time.Duration) string {
 	if indexDir == "" {
 		return ""
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	done := make(chan string, 1)
+	go func() { done <- documentSummaryCtx(ctx, indexDir) }()
+	select {
+	case s := <-done:
+		return s
+	case <-ctx.Done():
+		return ""
+	}
+}
+
+func documentSummaryCtx(ctx context.Context, indexDir string) string {
 	indexes, err := gleann.ListIndexes(indexDir)
 	if err != nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
 	var parts []string
 	for _, idx := range indexes {
 		if len(parts) >= 8 || ctx.Err() != nil {
@@ -353,6 +374,9 @@ func documentSummary(indexDir string) string {
 		if s := gleann.FormatDocumentCounts(counts); s != "" {
 			parts = append(parts, idx.Name+": "+s)
 		}
+	}
+	if ctx.Err() != nil {
+		return ""
 	}
 	return strings.Join(parts, "; ")
 }

@@ -77,7 +77,7 @@ func (s *Server) buildReadTool() mcp.Tool {
 		Name: "gleann_read",
 		Description: "Read a file with mode-aware compression. PREFER this over cat/sed or dumping whole files: pick map/signatures first, then lines/task for the relevant part. " +
 			"Also reads indexed PDFs, scanned pages, DOCX/PPTX/XLSX files and audio/video recordings: for those it returns the text gleann extracted (OCR, speech-to-text, conversion), " +
-			"which cat or any other tool cannot give you; the raw bytes are never returned. A long document is cut with a hint to continue with mode=lines; mode=map lists its headings and page markers. " +
+			"which cat or any other tool cannot give you; the raw bytes are never returned. A long document is cut with a hint to continue with mode=lines; mode=map lists its headings (and page markers where the pages are known). " +
 			"A document that is not indexed yet is reported with the gleann_sync call that converts it; gleann_doc_info says what a document is and lists the documents of an index. Supports 10 modes: " +
 			"full (entire file), map (structural overview), signatures (function/class sigs only), " +
 			"diff (git-modified hunks), entropy (high-information lines), lines (specific ranges like '10:50'), " +

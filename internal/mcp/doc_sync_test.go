@@ -348,3 +348,75 @@ func TestSyncFiles_DocumentNeverCreatesAnIndex(t *testing.T) {
 		t.Errorf("err=%v called=%v %s", isErr, called, text)
 	}
 }
+
+func TestSyncFiles_DocumentIndexAndDirectoryRules(t *testing.T) {
+	srv, src := serverWithSource(t)
+	other := t.TempDir()
+	t.Setenv("GLEANN_ALLOWED_ROOTS", src+string(os.PathListSeparator)+other)
+	writeBinary(t, filepath.Join(src, "a.pdf"), "%PDF")
+	writeBinary(t, filepath.Join(other, "tax.pdf"), "%PDF")
+	called := false
+	srv.syncRunner = func(ctx context.Context, opts SyncOptions) (string, error) {
+		called = true
+		return "ok", nil
+	}
+
+	// docs_dir elsewhere would re-root the index: refused; the index's own
+	// directory (any spelling) and no docs_dir are fine.
+	_, text, isErr := callSync(t, srv, map[string]any{"index": "src", "docs_dir": other, "files": []any{"tax.pdf"}})
+	if !isErr || !strings.Contains(text, "not the source directory") || called {
+		t.Errorf("foreign docs_dir: err=%v called=%v %s", isErr, called, text)
+	}
+	if _, text, isErr := callSync(t, srv, map[string]any{"index": "src", "docs_dir": src + string(os.PathSeparator), "files": []any{"a.pdf"}}); isErr {
+		t.Errorf("own docs_dir refused: %s", text)
+	}
+	// Code files keep the old docs_dir freedom.
+	called = false
+	if err := os.WriteFile(filepath.Join(other, "x.go"), []byte("package x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, text, isErr := callSync(t, srv, map[string]any{"index": "src", "docs_dir": other, "files": []any{"x.go"}}); isErr || !called {
+		t.Errorf("code sync with docs_dir: err=%v %s", isErr, text)
+	}
+
+	// A private index is not touched by a document conversion.
+	hidden := false
+	meta, _ := json.Marshal(gleann.IndexMeta{Name: "src", SourceDir: src, MCPExposed: &hidden})
+	if err := os.WriteFile(filepath.Join(srv.config.IndexDir, "src", "src.meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	_, text, isErr = callSync(t, srv, map[string]any{"index": "src", "files": []any{"a.pdf"}})
+	if !isErr || !strings.Contains(text, "access denied") || called {
+		t.Errorf("private index: err=%v called=%v %s", isErr, called, text)
+	}
+}
+
+func TestSyncFiles_IngestOffBlocksDocumentModes(t *testing.T) {
+	srv, src := serverWithSource(t)
+	srv.docIngestOff = true
+	called := false
+	srv.syncRunner = func(ctx context.Context, opts SyncOptions) (string, error) {
+		called = true
+		return "ok", nil
+	}
+	if err := os.MkdirAll(filepath.Join(src, "reports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []map[string]any{
+		{"index": "src", "mode": "docs"},
+		{"index": "src", "mode": "all"},
+		{"index": "src", "mode": "all", "no_plugins": true, "files": []any{"reports"}},
+	} {
+		_, text, isErr := callSync(t, srv, args)
+		if !isErr || !strings.Contains(text, "switched off") || called {
+			t.Errorf("args %v: err=%v called=%v %s", args, isErr, called, text)
+		}
+	}
+	// The default code mode, with a directory too, is still allowed.
+	for _, args := range []map[string]any{{"index": "src"}, {"index": "src", "files": []any{"reports"}}} {
+		if _, text, isErr := callSync(t, srv, args); isErr {
+			t.Errorf("code sync %v refused: %s", args, text)
+		}
+	}
+}

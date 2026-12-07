@@ -104,15 +104,11 @@ func locateDocs(path string, metas []gleann.IndexMeta) []docRef {
 		if !ok {
 			continue
 		}
-		root, err := pathpolicy.Resolve(m.SourceDir)
-		if err != nil {
-			continue
+		// The name as written first (a symlink inside the source directory is
+		// indexed under its own name), then the resolved target's.
+		for _, name := range gleann.DocumentSourceNames(m.SourceDir, path) {
+			refs = append(refs, docRef{Index: m.Name, Source: name, Full: full})
 		}
-		rel, err := filepath.Rel(root, full)
-		if err != nil || rel == "." || !filepath.IsLocal(rel) {
-			continue
-		}
-		refs = append(refs, docRef{Index: m.Name, Source: filepath.ToSlash(rel), Full: full})
 	}
 	return refs
 }
@@ -467,10 +463,6 @@ func (s *Server) docInfoOne(ctx context.Context, metas []gleann.IndexMeta, path 
 // source-relative slash paths, or a message when document ingestion is refused:
 // switched off, or a file over maxIngestFileBytes.
 func (s *Server) checkDocumentFiles(docsDir string, files []string) (docFiles []string, refusal string) {
-	root, err := pathpolicy.Resolve(docsDir)
-	if err != nil {
-		root = docsDir
-	}
 	for _, f := range files {
 		if !gleann.IsConvertibleDocument(f) {
 			continue
@@ -489,13 +481,13 @@ func (s *Server) checkDocumentFiles(docsDir string, files []string) (docFiles []
 		if st, err := os.Stat(cand); err == nil && st.Size() > limit {
 			return nil, fmt.Sprintf("%s is %s, over the %s limit for converting one document through MCP; ask the user to run `gleann index sync` for it.", f, humanBytes(st.Size()), humanBytes(limit))
 		}
-		rel := filepath.ToSlash(f)
-		if resolved, err := pathpolicy.Resolve(cand); err == nil {
-			if r, err := filepath.Rel(root, resolved); err == nil && filepath.IsLocal(r) {
-				rel = filepath.ToSlash(r)
-			}
+		// The source name the index stores: the path relative to the source
+		// directory as written (what indexing.Sync records).
+		names := gleann.DocumentSourceNames(docsDir, f)
+		if len(names) == 0 {
+			return nil, fmt.Sprintf("%s is not inside the index's source directory", f)
 		}
-		docFiles = append(docFiles, rel)
+		docFiles = append(docFiles, names[0])
 	}
 	return docFiles, ""
 }
@@ -525,4 +517,17 @@ func (s *Server) addDocumentNote(res map[string]any, index string, docFiles []st
 		res["documents_note"] = "No text was stored for: " + strings.Join(empty, ", ") +
 			". The converter plugin may be missing or not running (see `gleann plugin list` and the sync output above), the file type may not be supported, or the file has no readable content."
 	}
+}
+
+// sameDir reports whether two directory names resolve to the same place.
+func sameDir(a, b string) bool {
+	ra, err := pathpolicy.Resolve(a)
+	if err != nil {
+		return false
+	}
+	rb, err := pathpolicy.Resolve(b)
+	if err != nil {
+		return false
+	}
+	return pathpolicy.Within(ra, rb) && pathpolicy.Within(rb, ra)
 }

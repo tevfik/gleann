@@ -12,6 +12,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/internal/store"
+	"github.com/tevfik/gleann/modules/chunking"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -471,5 +472,156 @@ func TestReadResource_DocumentServesExtractedText(t *testing.T) {
 	text := res[0].(mcp.TextResourceContents).Text
 	if !strings.Contains(text, "Revenue grew") || strings.Contains(text, "SECRETBYTES") {
 		t.Errorf("resource text = %q", text)
+	}
+}
+
+// A document read as the builder stores it: real chunker output, with the
+// source and chunk_index out of the metadata. Every heading and sentence once.
+func TestReadTool_MultiChunkDocumentReadsOnce(t *testing.T) {
+	srv, src := serverWithSource(t)
+	writeBinary(t, filepath.Join(src, "book.pdf"), "%PDF")
+	var md strings.Builder
+	for sec := 0; sec < 3; sec++ {
+		fmt.Fprintf(&md, "# Part %d\n\n", sec)
+		for i := 0; i < 50; i++ {
+			fmt.Fprintf(&md, "Part %d sentence %d states fact %d. ", sec, i, i*17+sec)
+			if i%5 == 4 {
+				md.WriteString("\n\n")
+			}
+		}
+		md.WriteString("\n\n")
+	}
+	var ps []store.NewPassage
+	for _, ch := range chunking.NewMarkdownChunker(60, 12).ChunkMarkdown(md.String(), "book.pdf") {
+		m := map[string]any{}
+		for k, v := range ch.Metadata {
+			if k != "source" && k != "chunk_index" {
+				m[k] = v
+			}
+		}
+		meta, _ := json.Marshal(m)
+		ps = append(ps, store.NewPassage{Text: ch.Text, Meta: string(meta)})
+	}
+	if len(ps) < 6 {
+		t.Fatalf("only %d chunks", len(ps))
+	}
+	seedDocStore(t, srv, "src", docSeed{source: "book.pdf", passages: ps})
+	text, isErr := callRead(t, srv, map[string]any{"path": "book.pdf", "max_lines": float64(100000)})
+	if isErr {
+		t.Fatal(text)
+	}
+	for sec := 0; sec < 3; sec++ {
+		if c := strings.Count(text, fmt.Sprintf("# Part %d\n", sec)); c != 1 {
+			t.Errorf("heading Part %d appears %d times", sec, c)
+		}
+		for i := 0; i < 50; i++ {
+			if c := strings.Count(text, fmt.Sprintf("Part %d sentence %d states", sec, i)); c != 1 {
+				t.Fatalf("sentence %d of part %d appears %d times", i, sec, c)
+			}
+		}
+	}
+}
+
+func TestReadTool_TextAndUTF16StayReadable(t *testing.T) {
+	srv, src := serverWithSource(t)
+	if err := os.WriteFile(filepath.Join(src, "memo.rtf"), []byte(`{\rtf1 plain rtf memo}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u16 := []byte{0xff, 0xfe, 'h', 0, 'i', 0, ' ', 0, 'u', 0, '1', 0, '6', 0}
+	if err := os.WriteFile(filepath.Join(src, "reg.txt"), u16, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"memo.rtf", "reg.txt"} {
+		text, isErr := callRead(t, srv, map[string]any{"path": name, "mode": "full"})
+		if isErr || strings.Contains(text, "no extracted text") {
+			t.Errorf("%s: err=%v %q", name, isErr, text)
+		}
+	}
+}
+
+func TestReadTool_SymlinkNameInsideSourceDir(t *testing.T) {
+	srv, src := serverWithSource(t)
+	writeBinary(t, filepath.Join(src, "real.pdf"), "%PDF")
+	if err := os.Symlink(filepath.Join(src, "real.pdf"), filepath.Join(src, "alias.pdf")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Indexed under the link's own name, as a walk records it.
+	seedDocStore(t, srv, "src", docSeed{source: "alias.pdf", passages: []store.NewPassage{{Text: "text under the alias name", Meta: `{"extractor":"plugin"}`}}})
+	text, isErr := callRead(t, srv, map[string]any{"path": "alias.pdf"})
+	if isErr || !strings.Contains(text, "text under the alias name") {
+		t.Errorf("alias read: err=%v %q", isErr, text)
+	}
+	if info, isErr := callDocInfo(t, srv, map[string]any{"path": "alias.pdf"}); isErr || !strings.Contains(info, "source: alias.pdf") {
+		t.Errorf("alias info: err=%v %q", isErr, info)
+	}
+}
+
+func TestReadTool_MapHonoursMaxLines(t *testing.T) {
+	srv, src := serverWithSource(t)
+	writeBinary(t, filepath.Join(src, "m.pdf"), "%PDF")
+	var ps []store.NewPassage
+	for i := 0; i < 20; i++ {
+		ps = append(ps, store.NewPassage{
+			Text: fmt.Sprintf("# Doc > ## Sec%d\n\nbody %d of the section with some words", i, i),
+			Meta: fmt.Sprintf(`{"extractor":"plugin","section_id":"s%d","section_path":"Doc > Sec%d","section_title":"Sec%d","heading_level":2}`, i, i, i)})
+	}
+	seedDocStore(t, srv, "src", docSeed{source: "m.pdf", passages: ps})
+	text, isErr := callRead(t, srv, map[string]any{"path": "m.pdf", "mode": "map", "max_lines": float64(3)})
+	if isErr || strings.Count(text, "## Sec") != 3 || !strings.Contains(text, "omitted") {
+		t.Errorf("map with max_lines: err=%v %q", isErr, text)
+	}
+}
+
+func TestReadResource_TextSourceKeepsPassageJoin(t *testing.T) {
+	srv, src := serverWithSource(t)
+	if err := os.WriteFile(filepath.Join(src, "g.md"), []byte("# G\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seedDocStore(t, srv, "src", docSeed{source: "g.md", passages: []store.NewPassage{{Text: "# G\n\nbody", Meta: `{"section_id":"s0","section_path":"G","section_title":"G"}`}}})
+	// A text file is not served as assembled document text (the stored
+	// breadcrumb stays): the resource falls through to the old passage join,
+	// which needs a loadable index, so here it errors rather than reassembles.
+	req := mcp.ReadResourceRequest{}
+	req.Params.URI = "gleann://src/g.md"
+	res, err := srv.handleReadResource(context.Background(), req)
+	if err == nil && len(res) == 1 {
+		if txt := res[0].(mcp.TextResourceContents).Text; !strings.Contains(txt, "# G\n\nbody") {
+			t.Errorf("text source reassembled: %q", txt)
+		}
+	}
+}
+
+func TestInstructions_CountDoesNotDelayStartup(t *testing.T) {
+	srv, _ := serverWithSource(t)
+	seedDocStore(t, srv, "src", docSeed{source: "a.pdf", passages: []store.NewPassage{{Text: "t", Meta: `{}`}}})
+	st, err := store.Open(filepath.Join(srv.config.IndexDir, "src", "src.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriterDB().Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 300000)
+INSERT INTO files (path, size, mtime_ns, hash, graph_hash, graph_dirty, indexed_at)
+SELECT 'src/f' || x || '.go', 1, 1, '', NULL, 0, 1 FROM c`); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	start := time.Now()
+	// Either the count made it inside the budget or it is left out; a slow
+	// (race-instrumented) machine may legitimately do the latter.
+	got := documentSummary(srv.config.IndexDir)
+	if got != "src: 1 pdf" && got != "" {
+		t.Errorf("summary = %q", got)
+	}
+	if d := time.Since(start); d > documentSummaryBudget+time.Second {
+		t.Errorf("summary took %v", d)
+	}
+	// A budget that is already over leaves the count out and returns at once.
+	start = time.Now()
+	if got := documentSummaryWithin(srv.config.IndexDir, time.Nanosecond); got != "" {
+		t.Errorf("late summary = %q, want none", got)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("late summary took %v", d)
 	}
 }
