@@ -1111,7 +1111,8 @@ func shortHookCommand(cmd string) string {
 // claudeMCPBlock is the MCP part of the Claude section; the tool names are
 // checked against the server's default profile by a test.
 const claudeMCPBlock = `When the gleann MCP server is configured, prefer its tools over shell commands:
-- ` + "`gleann_search`" + ` — hybrid semantic + lexical search over code and docs; ` + "`gleann_def`" + ` — go-to-definition for a symbol name; ` + "`gleann_read`" + ` — read a file by ` + "`path`" + ` in a compact mode (map/signatures/lines/task)
+- ` + "`gleann_search`" + ` — hybrid semantic + lexical search over code and docs; ` + "`gleann_def`" + ` — go-to-definition for a symbol name; ` + "`gleann_read`" + ` — read a file by ` + "`path`" + ` in a compact mode (map/signatures/lines/task); it also returns the extracted text of indexed PDFs, scans, office files and audio/video recordings, which no other tool can read
+- ` + "`gleann_doc_info`" + ` — what an indexed document is (type, how its text was obtained, pages, size) and a list of the documents and recordings of an index; ` + "`gleann_sync`" + ` with ` + "`files`" + ` converts a document that is not indexed yet
 - ` + "`gleann_impact`" + ` — blast radius (transitive callers, affected files) before changing a symbol; ` + "`gleann_graph_neighbors`" + ` — direct callers and callees of a symbol (FQN or partial name)
 - ` + "`gleann_sync`" + ` — refresh the index after editing code
 - ` + "`memory_context`" + ` (load at session start), ` + "`memory_search`" + `, ` + "`memory_remember`" + `, ` + "`memory_forget`" + `, ` + "`memory_failure_add`" + ` — persistent memory

@@ -80,6 +80,9 @@ func getAgentsMDContent(indexName string) string {
 	if hasMCPTool("gleann_impact") {
 		sb.WriteString("- `gleann_impact` — inspect callers and blast radius before modifying symbols.\n")
 	}
+	if hasMCPTool("gleann_doc_info") {
+		sb.WriteString("- `gleann_read` — also returns the extracted text of indexed PDFs, scans, office files and recordings (never raw bytes); `gleann_doc_info` — what a document is and a list of an index's documents/recordings; to make a new document readable call `gleann_sync` with `files: [\"path\"]`.\n")
+	}
 	sb.WriteString("\n**Memory (always-available, no build tag):**\n")
 	sb.WriteString("- `memory_remember` — store fact with tier/label/tags/scope\n")
 	sb.WriteString("- `memory_forget` — remove block by ID or content match\n")

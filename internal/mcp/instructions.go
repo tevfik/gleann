@@ -1,8 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // The MCP initialize response carries server instructions. Clients that surface
@@ -38,6 +42,13 @@ func joinRuleList(parts []string) string {
 // tools profile (Config.ToolsProfile, or GLEANN_TOOLS, or "core"). Every tool
 // name it emits is registered for that profile.
 func serverInstructionsFor(profile string) string {
+	return serverInstructionsWithDocs(profile, "")
+}
+
+// serverInstructionsWithDocs is serverInstructionsFor plus a summary of the
+// converted documents the configured indexes hold ("docs: 92 pdf, 14 audio"),
+// which is added when it is not empty (see documentSummary).
+func serverInstructionsWithDocs(profile, docSummary string) string {
 	enabled := func(name string) bool { return toolEnabledForProfile(profile, name) }
 
 	search, ids, fetch := enabled("gleann_search"), enabled("gleann_search_ids"), enabled("gleann_fetch")
@@ -117,6 +128,32 @@ func serverInstructionsFor(profile string) string {
 			line += "; " + joinRuleList(docs) + " cover indexed documents"
 		}
 		add(line + ".")
+	}
+
+	// ── Documents: scans, PDFs, office files, recordings ──────────────
+	if enabled("gleann_read") || search {
+		var d strings.Builder
+		d.WriteString("- Indexed PDFs, scanned pages, DOCX/PPTX/XLSX files and audio/video recordings are\n" +
+			"  stored as extracted text (text layer, OCR, speech-to-text) that grep, cat and file\n" +
+			"  readers cannot see; only gleann gives you that text")
+		var how []string
+		if search {
+			how = append(how, "find it with gleann_search")
+		}
+		if enabled("gleann_read") {
+			how = append(how, "read it with gleann_read (never the raw file)")
+		}
+		if enabled("gleann_doc_info") {
+			how = append(how, "gleann_doc_info says what a document is and lists the documents and recordings of an index")
+		}
+		if enabled("gleann_sync") && enabled("gleann_read") {
+			how = append(how, "a document that is not indexed yet is converted by gleann_sync with files=[path]")
+		}
+		if len(how) > 0 {
+			d.WriteString(": " + strings.Join(how, "; "))
+		}
+		d.WriteString(".")
+		add(d.String())
 	}
 
 	// ── Persistent memory ─────────────────────────────────────────────
@@ -245,6 +282,9 @@ func serverInstructionsFor(profile string) string {
 		b.WriteString(rule)
 		b.WriteString("\n")
 	}
+	if docSummary != "" && (enabled("gleann_read") || search) {
+		b.WriteString("\nConverted documents in the configured indexes: " + docSummary + ".\n")
+	}
 
 	switch strings.TrimSpace(strings.ToLower(profile)) {
 	case "", "core":
@@ -282,3 +322,37 @@ func serverInstructionsFor(profile string) string {
 // instructionToolName matches the tool names the rule text can mention. The KG
 // tools have no gleann_/memory_ prefix, so they are listed explicitly.
 var instructionToolName = regexp.MustCompile(`\b(?:(?:gleann|memory)_[a-z0-9_]+|inject_knowledge_graph|delete_graph_entity|traverse_knowledge_graph)\b`)
+
+// documentSummary counts the converted documents (with stored text) of the
+// indexes exposed to MCP for the initialize instructions, e.g.
+// "docs: 92 pdf, 14 audio; notes: 3 office". The count reads the manifest
+// table of each index only and gives up after a few seconds; any failure
+// leaves the index out, because the instructions must never block start-up.
+func documentSummary(indexDir string) string {
+	if indexDir == "" {
+		return ""
+	}
+	indexes, err := gleann.ListIndexes(indexDir)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var parts []string
+	for _, idx := range indexes {
+		if len(parts) >= 8 || ctx.Err() != nil {
+			break
+		}
+		if docIndexAllowed(&idx) != nil {
+			continue
+		}
+		counts, err := gleann.StoredDocumentCounts(ctx, indexDir, idx.Name)
+		if err != nil {
+			continue
+		}
+		if s := gleann.FormatDocumentCounts(counts); s != "" {
+			parts = append(parts, idx.Name+": "+s)
+		}
+	}
+	return strings.Join(parts, "; ")
+}

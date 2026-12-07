@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/internal/store"
 )
 
@@ -208,7 +209,7 @@ func documentInfoFrom(sum store.SourceSummary) DocumentInfo {
 // StoredDocumentInfo describes one source of the index. found is false when
 // the index has neither a manifest row nor passages for it.
 func StoredDocumentInfo(ctx context.Context, indexDir, name, source string) (info DocumentInfo, found bool, err error) {
-	err = withListingStore(indexDir, name, "document", func(st *store.Store) error {
+	err = withDocStore(indexDir, name, "document", func(st *store.Store) error {
 		sum, ok, e := st.SourceSummaryOf(ctx, source)
 		if e != nil {
 			return e
@@ -226,7 +227,7 @@ func StoredDocumentInfo(ctx context.Context, indexDir, name, source string) (inf
 // from its passages (see AssembleDocumentText), with its description. found is
 // false (and text empty) when the index holds no passages for the source.
 func StoredDocumentText(ctx context.Context, indexDir, name, source string) (text string, info DocumentInfo, found bool, err error) {
-	err = withListingStore(indexDir, name, "document", func(st *store.Store) error {
+	err = withDocStore(indexDir, name, "document", func(st *store.Store) error {
 		sum, ok, e := st.SourceSummaryOf(ctx, source)
 		if e != nil {
 			return e
@@ -266,7 +267,7 @@ func ListStoredDocuments(ctx context.Context, indexDir, name string, f DocumentF
 		return nil, 0, err
 	}
 	sf := store.SourceFilter{Prefix: filepath.ToSlash(f.Prefix), Exts: exts}
-	err = withListingStore(indexDir, name, "documents", func(st *store.Store) error {
+	err = withDocStore(indexDir, name, "documents", func(st *store.Store) error {
 		sums, n, e := st.ListDocumentSources(ctx, sf, limit, offset)
 		if e != nil {
 			return e
@@ -286,7 +287,7 @@ func ListStoredDocuments(ctx context.Context, indexDir, name string, f DocumentF
 func StoredDocumentCounts(ctx context.Context, indexDir, name string) (map[string]int, error) {
 	exts, _, _ := DocumentTypeExts("converted")
 	counts := map[string]int{}
-	err := withListingStore(indexDir, name, "document counts", func(st *store.Store) error {
+	err := withDocStore(indexDir, name, "document counts", func(st *store.Store) error {
 		paths, e := st.FilesWithPassages(ctx, store.SourceFilter{Exts: exts})
 		if e != nil {
 			return e
@@ -331,7 +332,7 @@ const (
 func AssembleDocumentText(ps []store.Passage) string {
 	var b strings.Builder
 	var prevSection, prevText string
-	prevPage := 0
+	prevPage, prevChunk := 0, 0
 	havePrev := false
 	for _, p := range ps {
 		var md map[string]any
@@ -365,7 +366,10 @@ func AssembleDocumentText(ps []store.Passage) string {
 		}
 
 		stripped := text
-		sameSection := havePrev && section != "" && section == prevSection && chunkIdx > 0
+		// Consecutive chunks of one section (or, without sections, of one run:
+		// chunk_index counting on) overlap by the chunker's overlap.
+		sameSection := havePrev && chunkIdx > 0 &&
+			(section != "" && section == prevSection || section == "" && prevSection == "" && chunkIdx == prevChunk+1)
 		if sameSection {
 			text = trimOverlap(prevText, text)
 		}
@@ -383,7 +387,7 @@ func AssembleDocumentText(ps []store.Passage) string {
 		b.WriteString(text)
 		// The next chunk's overlap comes from this chunk as the chunker
 		// wrote it: header stripped, nothing trimmed.
-		prevSection, prevText, havePrev = section, stripped, true
+		prevSection, prevText, prevChunk, havePrev = section, stripped, chunkIdx, true
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -418,4 +422,150 @@ func DocumentOutline(text string) string {
 	}
 	fmt.Fprintf(&b, "(%d lines)\n", len(lines))
 	return b.String()
+}
+
+// ReadDocumentText applies a read mode to the extracted text of a document and
+// caps the result at budgetTokens (0 = no cap). Modes that need a source file
+// (signatures, reference) give the outline, auto means full, and diff is an
+// error. used is the mode that ran; note is a hint for the reader when the
+// result was cut ("" otherwise): it says how to continue.
+func ReadDocumentText(source, text string, mode ReadMode, lineRanges, query string, maxLines, budgetTokens int) (out string, used ReadMode, note string, err error) {
+	switch mode {
+	case ReadModeSignatures, ReadModeReference:
+		mode = ReadModeMap
+	case ReadModeAuto, "":
+		mode = ReadModeFull
+	}
+	if mode == ReadModeMap {
+		out = DocumentOutline(text)
+	} else {
+		out, err = ReadContentWithMode(source, text, ReadModeOptions{
+			Mode: mode, LineRanges: lineRanges, TaskQuery: query, MaxLines: maxLines,
+		})
+		if err != nil {
+			return "", mode, "", err
+		}
+	}
+	if budgetTokens <= 0 {
+		return out, mode, "", nil
+	}
+	capped, shown, total, truncated := capDocumentText(out, budgetTokens)
+	if !truncated {
+		return out, mode, "", nil
+	}
+	if mode == ReadModeFull && maxLines == 0 {
+		note = fmt.Sprintf("[truncated: showing lines 1-%d of %d; continue with mode=lines lines='%d:%d', or use mode=map for the outline or mode=task with a query]",
+			shown, total, shown+1, min(total, shown+shown))
+	} else {
+		note = fmt.Sprintf("[truncated at ~%d tokens: narrow it with mode=lines (line numbers count the extracted text) or a more specific query]", budgetTokens)
+	}
+	return capped, mode, note, nil
+}
+
+// capDocumentText keeps the leading lines of s that fit in budget tokens (at
+// least one line). It returns the kept text, how many lines were kept, the
+// total number of lines, and whether anything was cut.
+func capDocumentText(s string, budget int) (kept string, shown, total int, truncated bool) {
+	lines := strings.Split(s, "\n")
+	total = len(lines)
+	if EstimateTokens(s) <= budget {
+		return s, total, total, false
+	}
+	used := 0
+	for i, l := range lines {
+		used += EstimateTokens(l) + 1
+		if used > budget && i > 0 {
+			return strings.Join(lines[:i], "\n"), i, total, true
+		}
+	}
+	return s, total, total, false
+}
+
+// LocateDocument finds which index and source a user-supplied path belongs to
+// (the CLI's counterpart of the MCP path lookup, without the MCP exposure
+// rules). path may be absolute, relative to the working directory, or relative
+// to an index's source directory; indexName limits the search to one index.
+// The path is resolved (symlinks included) and must lie inside the index's
+// source directory. The first index that has stored data for the source wins;
+// otherwise the first index whose source directory contains it.
+func LocateDocument(indexDir, indexName, path string) (index, source string, err error) {
+	if path == "" {
+		return "", "", fmt.Errorf("missing document path")
+	}
+	var metas []IndexMeta
+	if indexName != "" {
+		m, e := GetIndexMeta(indexDir, indexName)
+		if e != nil {
+			return "", "", fmt.Errorf("index %q not found", indexName)
+		}
+		metas = []IndexMeta{*m}
+	} else {
+		all, e := ListIndexes(indexDir)
+		if e != nil {
+			return "", "", fmt.Errorf("listing indexes: %w", e)
+		}
+		metas = all
+	}
+	var firstIdx, firstSrc string
+	for _, m := range metas {
+		if m.SourceDir == "" {
+			continue
+		}
+		root, e := pathpolicy.Resolve(m.SourceDir)
+		if e != nil {
+			continue
+		}
+		cands := []string{path}
+		if !filepath.IsAbs(path) {
+			cands = append(cands, filepath.Join(m.SourceDir, path))
+		}
+		for _, c := range cands {
+			full, e := pathpolicy.Resolve(c)
+			if e != nil || !pathpolicy.Within(root, full) {
+				continue
+			}
+			rel, e := filepath.Rel(root, full)
+			if e != nil || rel == "." || !filepath.IsLocal(rel) {
+				continue
+			}
+			src := filepath.ToSlash(rel)
+			if firstIdx == "" {
+				firstIdx, firstSrc = m.Name, src
+			}
+			if _, ok, e := StoredDocumentInfo(context.Background(), indexDir, m.Name, src); e == nil && ok {
+				return m.Name, src, nil
+			}
+		}
+	}
+	if firstIdx == "" {
+		return "", "", fmt.Errorf("%s is not inside the source directory of any index", path)
+	}
+	return firstIdx, firstSrc, nil
+}
+
+// withDocStore is withListingStore for the document functions, but opens the
+// record store read-only: reading a document or counting documents at server
+// start-up must not migrate, create or lock anything, and in WAL mode a
+// reader never waits for a writer.
+func withDocStore(indexDir, name, what string, fn func(*store.Store) error) error {
+	if err := checkPathName(name); err != nil {
+		return err
+	}
+	base := filepath.Join(indexDir, name, name)
+	switch DetectStoreFormat(base) {
+	case StoreOld:
+		return &OldFormatError{Name: name}
+	case StoreV2:
+	default:
+		return fmt.Errorf("reading %s of index %q: %w", what, name, ErrIndexNotFound)
+	}
+	st, err := store.OpenReadOnly(base + ".db")
+	if err != nil {
+		return fmt.Errorf("reading %s of index %q: %w", what, name, err)
+	}
+	defer st.Close()
+	if err := fn(st); err != nil {
+		return fmt.Errorf("reading %s of index %q: %w", what, name, err)
+	}
+	return nil
 }

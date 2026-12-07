@@ -242,6 +242,7 @@ var mcp06ExpectedAnnotations = map[string]struct {
 	"gleann_document_toc":       {true, false, true, false},
 	"traverse_knowledge_graph":  {true, false, true, false},
 	"gleann_read":               {true, false, true, false},
+	"gleann_doc_info":           {true, false, true, false},
 	"gleann_shell":              {true, false, true, false},
 	// gleann_gain {reset:true} zeroes the accumulated counters, so it is a
 	// (non-destructive, idempotent) write rather than a read.
@@ -282,7 +283,7 @@ var mcp06ExpectedAnnotations = map[string]struct {
 }
 
 // mcp06AuditedOpenWorld is the independent, per-tool classification the
-// openWorldHint must agree with. It covers all 37 tools: a newly registered
+// openWorldHint must agree with. It covers all 38 tools: a newly registered
 // tool fails the contract until it is deliberately classified here.
 //
 // A tool is open-world when a normal call may reach a configured network
@@ -316,6 +317,7 @@ var mcp06AuditedOpenWorld = map[string]bool{
 	"gleann_document_toc":       false,
 	"traverse_knowledge_graph":  false,
 	"gleann_read":               false,
+	"gleann_doc_info":           false,
 	"gleann_shell":              false,
 	"gleann_gain":               false,
 	"memory_search":             true, // GET /api/blocks/search via remoteMemoryClient
@@ -353,12 +355,12 @@ func TestMCP06_InitializeInstructions(t *testing.T) {
 	// A full-profile server may only recommend tools it actually registered.
 	mcp06AssertMentionsRegistered(t, init.Instructions, f.srv)
 
-	// The core profile registers 11 tools, so its instructions must guide the
+	// The core profile registers 12 tools, so its instructions must guide the
 	// model using exactly those tools and nothing else — whether the profile
 	// came from Config.ToolsProfile or from GLEANN_TOOLS.
 	coreTools := map[string]bool{
 		"gleann_search": true, "gleann_read": true, "gleann_def": true,
-		"gleann_graph_neighbors": true, "gleann_impact": true, "gleann_sync": true,
+		"gleann_graph_neighbors": true, "gleann_impact": true, "gleann_sync": true, "gleann_doc_info": true,
 		"memory_remember": true, "memory_failure_add": true, "memory_context": true,
 		"memory_search": true, "memory_forget": true,
 	}
@@ -629,6 +631,7 @@ func TestMCP06_EveryToolCallable(t *testing.T) {
 		{"gleann_symbols_in_file", map[string]any{"index": idx, "file_path": "core/hub.go"}},
 		{"gleann_shell", map[string]any{"command": "git log -n 5", "output": "commit 1\ncommit 2"}},
 		{"gleann_read", map[string]any{"path": f.readPath, "mode": "signatures"}},
+		{"gleann_doc_info", map[string]any{"index": idx, "type": "all"}},
 		{"gleann_gain", map[string]any{}},
 		{"gleann_sync", map[string]any{"index": idx}},
 		{"gleann_communities", map[string]any{"index": idx}},

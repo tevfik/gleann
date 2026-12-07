@@ -10,14 +10,14 @@ import (
 )
 
 // TestMCPUsageStatesCoreToolCount pins the help text to the real core profile:
-// toolEnabledForProfile registers 11 essentials, and docs/mcp.md says 11.
+// toolEnabledForProfile registers 12 essentials, and docs/mcp.md says 12.
 func TestMCPUsageStatesCoreToolCount(t *testing.T) {
 	src, err := os.ReadFile("cmd_mcp.go")
 	if err != nil {
 		t.Fatalf("read cmd_mcp.go: %v", err)
 	}
-	if !strings.Contains(string(src), "core (default, 11 essential tools)") {
-		t.Errorf("--tools flag help does not state the 11-tool core count")
+	if !strings.Contains(string(src), "core (default, 12 essential tools)") {
+		t.Errorf("--tools flag help does not state the 12-tool core count")
 	}
 	if strings.Contains(string(src), "~9") {
 		t.Errorf("--tools flag help still contains the stale ~9 count")
@@ -42,8 +42,8 @@ func TestMCPUsageStatesCoreToolCount(t *testing.T) {
 	_ = r.Close()
 
 	usage := string(out)
-	if !strings.Contains(usage, "core (default, 11 tools)") {
-		t.Errorf("usage text does not state the 11-tool core count:\n%s", usage)
+	if !strings.Contains(usage, "core (default, 12 tools)") {
+		t.Errorf("usage text does not state the 12-tool core count:\n%s", usage)
 	}
 	if strings.Contains(usage, "~9") {
 		t.Errorf("usage text still contains the stale ~9 count:\n%s", usage)

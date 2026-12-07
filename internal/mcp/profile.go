@@ -6,6 +6,7 @@ package mcp
 var coreProfileTools = []string{
 	"gleann_search",
 	"gleann_read",
+	"gleann_doc_info",
 	"gleann_def",
 	"gleann_graph_neighbors",
 	"gleann_impact",

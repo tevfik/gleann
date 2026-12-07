@@ -103,6 +103,8 @@ type Server struct {
 	// docIngestOff refuses gleann_sync calls that convert document files
 	// (Config.DisableDocIngest, GLEANN_MCP_DOC_INGEST=off).
 	docIngestOff bool
+	// maxIngestBytes overrides maxIngestFileBytes (tests); 0 = the default.
+	maxIngestBytes int64
 }
 
 // chatConfig returns the LLM settings of the server configuration.
@@ -148,6 +150,9 @@ type syncTask struct {
 	totalItems int
 	rate       float64
 	etaSec     float64
+	// docFiles are the converted-document files (PDF, office, audio, ...) the
+	// call asked for, relative to the source dir; they get a result note.
+	docFiles []string
 }
 
 // SyncOptions contains options for synchronizing or building an index via gleann_sync.
@@ -200,7 +205,7 @@ func NewServer(cfg Config) *Server {
 
 	s := server.NewMCPServer("gleann-mcp", version,
 		server.WithRoots(),
-		server.WithInstructions(serverInstructionsFor(toolsProfile)),
+		server.WithInstructions(serverInstructionsWithDocs(toolsProfile, documentSummary(cfg.IndexDir))),
 	)
 
 	srv := &Server{
@@ -266,6 +271,7 @@ func NewServer(cfg Config) *Server {
 	// Shell compression + mode-aware file read + token gain tracking.
 	srv.addTool(srv.buildShellTool(), srv.handleShell)
 	srv.addTool(srv.buildReadTool(), srv.handleRead)
+	srv.addTool(srv.buildDocInfoTool(), srv.handleDocInfo)
 	srv.addTool(srv.buildGainTool(), srv.handleGain)
 
 	// On-demand index synchronization tool
@@ -328,7 +334,8 @@ func toolEnabledForProfile(profile, name string) bool {
 	if profile == "" || profile == "core" {
 		switch name {
 		case "gleann_search", "gleann_read", "gleann_def", "gleann_graph_neighbors", "gleann_impact",
-			"memory_remember", "memory_failure_add", "memory_context", "memory_search", "memory_forget", "gleann_sync":
+			"memory_remember", "memory_failure_add", "memory_context", "memory_search", "memory_forget", "gleann_sync",
+			"gleann_doc_info":
 			return true
 		default:
 			return false
@@ -792,6 +799,15 @@ func (s *Server) handleReadResource(ctx context.Context, request mcp.ReadResourc
 	indexName := parts[0]
 	filePath := parts[1]
 
+	// A document's text is read from the record store: one indexed query for
+	// its passages in order, instead of loading every passage of the index.
+	// The index must be one MCP may see (exposed, matching GLEANN_TAGS).
+	if _, aerr := s.docIndexes(indexName); aerr == nil {
+		if text, _, found, derr := gleann.StoredDocumentText(ctx, s.config.IndexDir, indexName, filepath.ToSlash(filePath)); derr == nil && found {
+			return []mcp.ResourceContents{mcp.TextResourceContents{URI: uri, MIMEType: "text/plain", Text: text}}, nil
+		}
+	}
+
 	searcher, release, err := s.acquireSearcher(indexName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load index %q: %v", indexName, err)
@@ -838,7 +854,7 @@ func (s *Server) handleReadResource(ctx context.Context, request mcp.ReadResourc
 func (s *Server) buildSearchTool() mcp.Tool {
 	return mcp.Tool{
 		Name:        "gleann_search",
-		Description: "Hybrid semantic + lexical search across indexed code and documents. PREFER this over grep/ripgrep for conceptual, behavioral or cross-file questions (\"how does auth work\", \"where are failed charges retried\"): it matches meaning, spans files and returns ranked passages with Source: paths. Use grep only for exact literal/regex occurrences. Returns ranked passages with source paths; follow with gleann_def for a symbol, gleann_graph_neighbors/gleann_impact for callers, or gleann_read (mode=signatures|map|task) for the full file. For large indexes use gleann_search_ids -> gleann_fetch to keep tokens low.",
+		Description: "Hybrid semantic + lexical search across indexed code and documents, including the text gleann extracted from PDFs, scanned pages, DOCX/PPTX/XLSX files and audio/video recordings (OCR, speech-to-text), which grep cannot see. PREFER this over grep/ripgrep for conceptual, behavioral or cross-file questions (\"how does auth work\", \"where are failed charges retried\", \"what did the call say about the budget\", \"which contract mentions the notice period\"): it matches meaning, spans files and returns ranked passages with Source: paths. Use grep only for exact literal/regex occurrences. Returns ranked passages with source paths; follow with gleann_def for a symbol, gleann_graph_neighbors/gleann_impact for callers, or gleann_read (mode=signatures|map|task) for the full file. For large indexes use gleann_search_ids -> gleann_fetch to keep tokens low.",
 		InputSchema: mcp.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{
@@ -2038,7 +2054,7 @@ func (s *Server) handleSymbolsInFile(ctx context.Context, request mcp.CallToolRe
 
 func (s *Server) buildSyncTool() mcp.Tool {
 	return mcp.NewTool("gleann_sync",
-		mcp.WithDescription("Synchronize, update, or initialize a Gleann index (vector search passages, AST code graph, and document outlines) with workspace files. Run this after editing code so gleann_search, gleann_def and the graph tools see the new state; it is incremental, so a repeated call with no changes is cheap. Defaults to fast 'code' mode. For large repositories, synchronization runs asynchronously in the background. If in_progress is returned, DO NOT sleep or block in a loop; immediately inform the user that background synchronization is in progress and continue."),
+		mcp.WithDescription("Synchronize, update, or initialize a Gleann index (vector search passages, AST code graph, and document outlines) with workspace files. Run this after editing code so gleann_search, gleann_def and the graph tools see the new state; it is incremental, so a repeated call with no changes is cheap. Defaults to fast 'code' mode. To make a PDF, scan, office file or recording readable (gleann_read, gleann_search), pass it in files: it is converted and indexed on its own, in the background if slow (OCR and speech-to-text can take minutes; call again later for the result). For large repositories, synchronization runs asynchronously in the background. If in_progress is returned, DO NOT sleep or block in a loop; immediately inform the user that background synchronization is in progress and continue."),
 		mcp.WithString("index",
 			mcp.Description("Name of the index to synchronize or create. If omitted, automatically inferred from the workspace directory name."),
 		),
@@ -2153,7 +2169,8 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		return mcp.NewToolResultError(fmt.Sprintf("index %q does not have a recorded source_dir; please specify docs_dir", indexName)), nil
 	}
 
-	mode := strings.ToLower(request.GetString("mode", "code"))
+	modeArg := strings.ToLower(strings.TrimSpace(request.GetString("mode", "")))
+	mode := modeArg
 	if mode == "" {
 		mode = "code"
 	}
@@ -2162,9 +2179,11 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 	}
 
 	noPlugins := (mode == "code")
+	noPluginsSet := false
 	if args, ok := request.Params.Arguments.(map[string]interface{}); ok && args != nil {
 		if np, ok := args["no_plugins"].(bool); ok {
 			noPlugins = np
+			noPluginsSet = true
 		}
 	}
 
@@ -2201,6 +2220,27 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 		if _, err := pathpolicy.Contain(cand, []string{docsDir}); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("file %q is not inside the index's source directory", f)), nil
+		}
+	}
+
+	// Converting document files (PDF, scan, office file, recording) is an
+	// explicit request for those files only. It can be switched off, is capped
+	// in file size, and by default runs in "all" mode with the plugins on: the
+	// "code" default skips documents and disables plugins, which would leave
+	// the file unread.
+	docFiles, docErr := s.checkDocumentFiles(docsDir, files)
+	if docErr != "" {
+		return mcp.NewToolResultError(docErr), nil
+	}
+	if len(docFiles) > 0 && isNew {
+		return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist, so there is nothing to add the document to (gleann_sync with files only extends an existing index; check the name with gleann_list, or build the index first)", indexName)), nil
+	}
+	if len(docFiles) > 0 {
+		if modeArg == "" {
+			mode = "all"
+		}
+		if !noPluginsSet {
+			noPlugins = false
 		}
 	}
 
@@ -2245,6 +2285,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 				"message": actionMsg,
 				"details": strings.TrimSpace(taskOut),
 			}
+			s.addDocumentNote(res, indexName, existing.docFiles)
 			resBytes, _ := json.MarshalIndent(res, "", "  ")
 			return mcp.NewToolResultText(string(resBytes)), nil
 
@@ -2298,6 +2339,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		isNew:     isNew,
 		startTime: time.Now(),
 		done:      make(chan struct{}),
+		docFiles:  docFiles,
 	}
 	opts.OnProgress = func(phase string, pct float64, done, total int, rate, etaSec float64) {
 		task.mu.Lock()
@@ -2367,6 +2409,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 			"message": actionMsg,
 			"details": strings.TrimSpace(taskOut),
 		}
+		s.addDocumentNote(res, indexName, docFiles)
 		resBytes, _ := json.MarshalIndent(res, "", "  ")
 		return mcp.NewToolResultText(string(resBytes)), nil
 
@@ -2405,6 +2448,9 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 			"message":               fmt.Sprintf("%s for %q%s. Because this is a large codebase, indexing is progressing asynchronously in the background. The current index remains available for search. DO NOT sleep or block.", actionMsg, indexName, progressDetail),
 			"elapsed":               elapsedStr,
 			"instruction_for_agent": "CRITICAL: Do NOT execute sleep commands or poll in a loop. Inform the user of current progress and continue.",
+		}
+		if len(docFiles) > 0 {
+			res["documents_note"] = "Converting documents (OCR, speech-to-text) can take minutes. Do other work meanwhile; call gleann_sync again with the same arguments later for the result, after which gleann_read serves the text."
 		}
 		resBytes, _ := json.MarshalIndent(res, "", "  ")
 		return mcp.NewToolResultText(string(resBytes)), nil

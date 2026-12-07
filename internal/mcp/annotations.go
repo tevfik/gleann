@@ -48,7 +48,7 @@ import (
 //     ~/.gleann/config.json, the addr in ~/.gleann/server.pid, or the default
 //     http://localhost:8081; GLEANN_REMOTE_ADDR=off disables that path.
 //
-//     The remaining 22 tools — including memory_failure_add,
+//     The remaining 23 tools — including memory_failure_add,
 //     memory_failure_list, gleann_session_status, the code/doc graph tools,
 //     gleann_fetch/get/list, gleann_read/shell/gain and delete_graph_entity —
 //     work against the local index, files and SQLite stores only.
@@ -101,8 +101,10 @@ var toolAnnotations = map[string]mcpsdk.ToolAnnotation{
 	"traverse_knowledge_graph":  annotate("Traverse Knowledge Graph", true, false, true, false),
 
 	// ── Read-only filesystem helpers ──────────────────────────────────
-	"gleann_read":  annotate("Read File", true, false, true, false),
-	"gleann_shell": annotate("Compress Shell Output", true, false, true, false),
+	"gleann_read": annotate("Read File", true, false, true, false),
+	// Reads the index record store and stats the file; converts nothing.
+	"gleann_doc_info": annotate("Document Info", true, false, true, false),
+	"gleann_shell":    annotate("Compress Shell Output", true, false, true, false),
 
 	// ── Read-only memory queries ──────────────────────────────────────
 	// memory_search forwards GET /api/blocks/search?q=… to a healthy gleann

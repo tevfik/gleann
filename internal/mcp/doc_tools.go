@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -177,64 +178,351 @@ func (s *Server) indexedDocument(ctx context.Context, refs []docRef) (text strin
 }
 
 // renderDocument applies a read mode to extracted text and wraps it with a
-// header. Modes that need a source file (signatures, reference) show the
-// outline instead; the reply is capped at docReadBudgetTokens.
+// header; the reply is capped at docReadBudgetTokens (gleann.ReadDocumentText).
 func (s *Server) renderDocument(source string, text string, info gleann.DocumentInfo, modeStr, lineRanges, query string, maxLines int) *mcp.CallToolResult {
-	mode := gleann.ReadMode(modeStr)
-	switch mode {
-	case gleann.ReadModeSignatures, gleann.ReadModeReference:
-		mode = gleann.ReadModeMap
-	case gleann.ReadModeAuto:
-		mode = gleann.ReadModeFull
-	}
-	var out string
-	if mode == gleann.ReadModeMap {
-		out = gleann.DocumentOutline(text)
-	} else {
-		var err error
-		out, err = gleann.ReadContentWithMode(source, text, gleann.ReadModeOptions{
-			Mode: mode, LineRanges: lineRanges, TaskQuery: query, MaxLines: maxLines,
-		})
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("read error: %v", err))
-		}
+	out, mode, note, err := gleann.ReadDocumentText(source, text, gleann.ReadMode(modeStr), lineRanges, query, maxLines, docReadBudgetTokens)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("read error: %v", err))
 	}
 	s.recordGain(gleann.EstimateTokens(text), gleann.EstimateTokens(out))
-
-	capped, shown, total, truncated := capDocumentText(out, docReadBudgetTokens)
-	if truncated {
-		if mode == gleann.ReadModeFull && maxLines == 0 {
-			capped += fmt.Sprintf("\n[truncated: showing lines 1-%d of %d; continue with mode=lines lines='%d:%d', or use mode=map for the outline or mode=task with a query]\n",
-				shown, total, shown+1, min(total, shown+shown))
-		} else {
-			capped += fmt.Sprintf("\n[truncated at ~%d tokens: narrow it with mode=lines (line numbers count the extracted text) or a more specific query]\n", docReadBudgetTokens)
-		}
+	if note != "" {
+		out += "\n" + note + "\n"
 	}
-	header := fmt.Sprintf("# %s (extracted text, mode=%s, %s, ~%d tokens)\n", source, mode, info.Method, gleann.EstimateTokens(capped))
-	return mcp.NewToolResultText(header + capped)
-}
-
-// capDocumentText keeps the leading lines of s that fit in budget tokens (at
-// least one line). It returns the kept text, how many lines were kept, the
-// total number of lines, and whether anything was cut.
-func capDocumentText(s string, budget int) (kept string, shown, total int, truncated bool) {
-	lines := strings.Split(s, "\n")
-	total = len(lines)
-	if gleann.EstimateTokens(s) <= budget {
-		return s, total, total, false
-	}
-	used := 0
-	for i, l := range lines {
-		used += gleann.EstimateTokens(l) + 1
-		if used > budget && i > 0 {
-			return strings.Join(lines[:i], "\n"), i, total, true
-		}
-	}
-	return s, total, total, false
+	header := fmt.Sprintf("# %s (extracted text, mode=%s, %s, ~%d tokens)\n", source, mode, info.Method, gleann.EstimateTokens(out))
+	return mcp.NewToolResultText(header + out)
 }
 
 // docIngestEnabled reports whether an agent may ask gleann_sync to convert
-// documents (Config.DisableDocIngest and GLEANN_MCP_DOC_INGEST=off turn it off).
+// documents (Config.DisableDocIngest or GLEANN_MCP_DOC_INGEST=off turns it off).
 func (s *Server) docIngestEnabled() bool {
 	return !s.docIngestOff
+}
+
+// ── gleann_doc_info ───────────────────────────────────────────────────────
+
+func (s *Server) buildDocInfoTool() mcp.Tool {
+	return mcp.NewTool("gleann_doc_info",
+		mcp.WithDescription("Say what an indexed document is, or list the documents of an index. "+
+			"With path: type, how its text was obtained (text layer, OCR, speech-to-text, office conversion, plain), size, passages, pages, title, "+
+			"plugin, when it was indexed, and whether the file changed since; a file that is not indexed yet comes back with the gleann_sync call that converts it. "+
+			"Without path: a paginated list of the converted documents (PDFs, scans, DOCX/PPTX/XLSX files, audio and video recordings, images), "+
+			"filterable by type and path prefix. Use it to find recordings and scans that grep cannot see into; read their text with gleann_read."),
+		mcp.WithString("path", mcp.Description("Document path, absolute or relative to an indexed source directory. Omit to list documents.")),
+		mcp.WithString("index", mcp.Description("Index name. Defaults to the index of the current workspace.")),
+		mcp.WithString("type", mcp.Description("List filter: 'converted' (default: PDF, office, audio, video, image), 'all' (every indexed file), a category ('pdf', 'office', 'audio', 'video', 'image') or one extension such as 'docx'.")),
+		mcp.WithString("prefix", mcp.Description("List filter: only paths below this prefix, e.g. 'reports/2024/'.")),
+		mcp.WithNumber("limit", mcp.Description("List page size (default 50, max 200).")),
+		mcp.WithNumber("offset", mcp.Description("List offset for the next page (default 0).")),
+		mcp.WithString("format", mcp.Description("'text' (default) or 'json'."), mcp.Enum("text", "json")),
+	)
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+// docListIndex picks the index a listing runs on: the named one, else the
+// resolved workspace index, else the only one available.
+func (s *Server) docListIndex(metas []gleann.IndexMeta, explicit string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	if name := s.resolveIndexName(); name != "" {
+		for _, m := range metas {
+			if m.Name == name {
+				return name, nil
+			}
+		}
+	}
+	if len(metas) == 1 {
+		return metas[0].Name, nil
+	}
+	var names []string
+	for _, m := range metas {
+		names = append(names, m.Name)
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("no index is available to MCP (build one with gleann index build, or check gleann_list)")
+	}
+	return "", fmt.Errorf("several indexes are available (%s): pass index", strings.Join(names, ", "))
+}
+
+func (s *Server) handleDocInfo(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	path := strings.TrimSpace(request.GetString("path", ""))
+	explicit := strings.TrimSpace(request.GetString("index", ""))
+	asJSON := request.GetString("format", "text") == "json"
+
+	metas, err := s.docIndexes(explicit)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if path != "" {
+		return s.docInfoOne(ctx, metas, path, asJSON), nil
+	}
+
+	index, err := s.docListIndex(metas, explicit)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	typ := request.GetString("type", "")
+	prefix := request.GetString("prefix", "")
+	limit := int(request.GetFloat("limit", 0))
+	offset := int(request.GetFloat("offset", 0))
+	docs, total, err := gleann.ListStoredDocuments(ctx, s.config.IndexDir, index, gleann.DocumentFilter{Prefix: prefix, Type: typ}, limit, offset)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("listing documents of index %q: %v", index, err)), nil
+	}
+	if limit == 0 {
+		limit = 50
+	}
+	if asJSON {
+		if docs == nil {
+			docs = []gleann.DocumentInfo{}
+		}
+		data, _ := json.MarshalIndent(map[string]any{"index": index, "total": total, "offset": offset, "limit": limit, "documents": docs}, "", "  ")
+		return mcp.NewToolResultText(string(data)), nil
+	}
+	var b strings.Builder
+	filter := typ
+	if filter == "" {
+		filter = "converted"
+	}
+	fmt.Fprintf(&b, "Documents in index %q (type=%s", index, filter)
+	if prefix != "" {
+		fmt.Fprintf(&b, ", prefix=%q", prefix)
+	}
+	fmt.Fprintf(&b, "): %d total", total)
+	if len(docs) > 0 {
+		fmt.Fprintf(&b, ", showing %d-%d", offset+1, offset+len(docs))
+	}
+	b.WriteString("\n")
+	for _, d := range docs {
+		fmt.Fprintf(&b, "- %s [%s] %s", d.Source, d.Type, d.Method)
+		if d.HasText {
+			fmt.Fprintf(&b, "; %d passages", d.Passages)
+		}
+		if d.Pages > 0 {
+			fmt.Fprintf(&b, "; %d pages", d.Pages)
+		}
+		if d.SizeBytes > 0 {
+			fmt.Fprintf(&b, "; %s", humanBytes(d.SizeBytes))
+		}
+		if d.IndexedAt != "" {
+			fmt.Fprintf(&b, "; indexed %s", d.IndexedAt)
+		}
+		b.WriteString("\n")
+	}
+	if offset+len(docs) < total {
+		fmt.Fprintf(&b, "More: call again with offset=%d.\n", offset+len(docs))
+	}
+	if len(docs) == 0 {
+		b.WriteString("Nothing matches. Files that were never indexed are not listed: ask gleann_doc_info with a path, or convert one with gleann_sync (files=[...]).\n")
+	}
+	b.WriteString("Read a document's text with gleann_read path=<source>.\n")
+	return mcp.NewToolResultText(b.String()), nil
+}
+
+// docInfoOne answers gleann_doc_info for one path.
+func (s *Server) docInfoOne(ctx context.Context, metas []gleann.IndexMeta, path string, asJSON bool) *mcp.CallToolResult {
+	refs := locateDocs(path, metas)
+	if len(refs) == 0 {
+		return mcp.NewToolResultError(fmt.Sprintf("%s is not inside the source directory of any index available to gleann, so nothing is known about it and gleann will not read or convert it.", path))
+	}
+	var (
+		ref   docRef
+		info  gleann.DocumentInfo
+		found bool
+	)
+	for _, r := range refs {
+		inf, ok, err := gleann.StoredDocumentInfo(ctx, s.config.IndexDir, r.Index, r.Source)
+		if err != nil {
+			continue
+		}
+		if ok {
+			ref, info, found = r, inf, true
+			break
+		}
+	}
+	if !found {
+		ref = refs[0]
+	}
+
+	st, statErr := os.Stat(ref.Full)
+	onDisk := statErr == nil && !st.IsDir()
+	stale := ""
+	if found && onDisk {
+		if info.SizeBytes != 0 && st.Size() != info.SizeBytes || info.MtimeNS != 0 && st.ModTime().UnixNano() != info.MtimeNS {
+			stale = "the file changed since it was indexed"
+		}
+	}
+	syncHint := ""
+	if s.docIngestEnabled() && gleann.IsConvertibleDocument(ref.Full) && onDisk {
+		syncHint = fmt.Sprintf("gleann_sync with index=%q and files=[%q]", ref.Index, ref.Source)
+	}
+
+	if asJSON {
+		out := map[string]any{"index": ref.Index, "indexed": found, "on_disk": onDisk}
+		if found {
+			out["document"] = info
+		} else {
+			out["source"] = ref.Source
+		}
+		if stale != "" {
+			out["stale"] = true
+		}
+		if syncHint != "" && (!found || stale != "") {
+			out["sync"] = syncHint
+		}
+		data, _ := json.MarshalIndent(out, "", "  ")
+		return mcp.NewToolResultText(string(data))
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "source: %s\nindex: %s\n", ref.Source, ref.Index)
+	typ := strings.TrimPrefix(strings.ToLower(filepath.Ext(ref.Source)), ".")
+	if !found {
+		fmt.Fprintf(&b, "type: %s\nindexed: no\n", typ)
+		switch {
+		case !onDisk:
+			b.WriteString("The file does not exist on disk and the index knows nothing about it.\n")
+		case syncHint != "":
+			fmt.Fprintf(&b, "Its content is not readable yet. Convert and index it with %s, then read it with gleann_read (long conversions run in the background; call gleann_sync again to see the progress).\n", syncHint)
+		case gleann.IsConvertibleDocument(ref.Full):
+			b.WriteString("It is not indexed, and indexing documents through MCP is switched off on this server.\n")
+		default:
+			b.WriteString("It is not indexed. Plain text files are read directly with gleann_read.\n")
+		}
+		return mcp.NewToolResultText(b.String())
+	}
+
+	if info.Category != "" {
+		fmt.Fprintf(&b, "type: %s (%s)\n", info.Type, info.Category)
+	} else {
+		fmt.Fprintf(&b, "type: %s\n", info.Type)
+	}
+	if info.HasText {
+		fmt.Fprintf(&b, "indexed: yes, %d passages, %s of text\n", info.Passages, humanBytes(int64(info.Chars)))
+	} else {
+		b.WriteString("indexed: yes, but no text was extracted from it\n")
+	}
+	fmt.Fprintf(&b, "text obtained by: %s\n", info.Method)
+	if info.Extractor != "" {
+		fmt.Fprintf(&b, "extractor: %s\n", info.Extractor)
+	} else if info.HasText {
+		b.WriteString("extractor: unknown (indexed before this was recorded)\n")
+	}
+	if info.Plugin != "" {
+		if info.PluginVersion != "" {
+			fmt.Fprintf(&b, "plugin: %s %s\n", info.Plugin, info.PluginVersion)
+		} else {
+			fmt.Fprintf(&b, "plugin: %s\n", info.Plugin)
+		}
+	}
+	if info.Title != "" {
+		fmt.Fprintf(&b, "title: %s\n", info.Title)
+	}
+	if info.Format != "" {
+		fmt.Fprintf(&b, "format: %s\n", info.Format)
+	}
+	if info.Pages > 0 {
+		fmt.Fprintf(&b, "pages: %d\n", info.Pages)
+	} else if info.Category == gleann.DocCategoryPDF || info.Category == gleann.DocCategoryOffice {
+		b.WriteString("pages: unknown\n")
+	}
+	if info.Category == gleann.DocCategoryAudio || info.Category == gleann.DocCategoryVideo {
+		b.WriteString("duration, language: not recorded by the index\n")
+	}
+	if info.SizeBytes > 0 {
+		fmt.Fprintf(&b, "size: %s (%d bytes)\n", humanBytes(info.SizeBytes), info.SizeBytes)
+	}
+	if info.IndexedAt != "" {
+		fmt.Fprintf(&b, "indexed at: %s\n", info.IndexedAt)
+	}
+	switch {
+	case !onDisk:
+		b.WriteString("file: no longer on disk (the indexed text can still be read)\n")
+	case stale != "":
+		fmt.Fprintf(&b, "status: stale, %s.", stale)
+		if syncHint != "" {
+			fmt.Fprintf(&b, " Refresh it with %s.", syncHint)
+		}
+		b.WriteString("\n")
+	default:
+		b.WriteString("status: up to date\n")
+	}
+	if info.HasText {
+		fmt.Fprintf(&b, "read it with: gleann_read path=%q (mode=map for headings and pages, mode=task query=... for the relevant part)\n", ref.Source)
+	}
+	return mcp.NewToolResultText(b.String())
+}
+
+// checkDocumentFiles looks at the files of a gleann_sync call (already known to
+// lie inside docsDir). It returns the converted-document files among them as
+// source-relative slash paths, or a message when document ingestion is refused:
+// switched off, or a file over maxIngestFileBytes.
+func (s *Server) checkDocumentFiles(docsDir string, files []string) (docFiles []string, refusal string) {
+	root, err := pathpolicy.Resolve(docsDir)
+	if err != nil {
+		root = docsDir
+	}
+	for _, f := range files {
+		if !gleann.IsConvertibleDocument(f) {
+			continue
+		}
+		cand := f
+		if !filepath.IsAbs(cand) {
+			cand = filepath.Join(docsDir, cand)
+		}
+		if !s.docIngestEnabled() {
+			return nil, "converting documents through MCP is switched off on this server (GLEANN_MCP_DOC_INGEST=off); ask the user to run `gleann index sync` instead."
+		}
+		limit := int64(maxIngestFileBytes)
+		if s.maxIngestBytes > 0 {
+			limit = s.maxIngestBytes
+		}
+		if st, err := os.Stat(cand); err == nil && st.Size() > limit {
+			return nil, fmt.Sprintf("%s is %s, over the %s limit for converting one document through MCP; ask the user to run `gleann index sync` for it.", f, humanBytes(st.Size()), humanBytes(limit))
+		}
+		rel := filepath.ToSlash(f)
+		if resolved, err := pathpolicy.Resolve(cand); err == nil {
+			if r, err := filepath.Rel(root, resolved); err == nil && filepath.IsLocal(r) {
+				rel = filepath.ToSlash(r)
+			}
+		}
+		docFiles = append(docFiles, rel)
+	}
+	return docFiles, ""
+}
+
+// addDocumentNote tells the agent, after a sync that converted documents, which
+// of them are now readable and which produced no text (so a missing or stopped
+// plugin, an empty scan or a recording without speech is not mistaken for a
+// success).
+func (s *Server) addDocumentNote(res map[string]any, index string, docFiles []string) {
+	if len(docFiles) == 0 {
+		return
+	}
+	var ready, empty []string
+	for _, f := range docFiles {
+		info, ok, err := gleann.StoredDocumentInfo(context.Background(), s.config.IndexDir, index, f)
+		if err == nil && ok && info.HasText {
+			ready = append(ready, f)
+		} else {
+			empty = append(empty, f)
+		}
+	}
+	if len(ready) > 0 {
+		res["readable"] = ready
+	}
+	if len(empty) > 0 {
+		res["no_text"] = empty
+		res["documents_note"] = "No text was stored for: " + strings.Join(empty, ", ") +
+			". The converter plugin may be missing or not running (see `gleann plugin list` and the sync output above), the file type may not be supported, or the file has no readable content."
+	}
 }

@@ -2,6 +2,8 @@ package gleann
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/store"
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // seedDocIndex builds a format-2 index "idx" holding a scanned PDF (plugin
@@ -227,5 +230,113 @@ func TestIsBinaryFile(t *testing.T) {
 	}
 	if _, err := IsBinaryFile(filepath.Join(d, "missing.txt")); err == nil {
 		t.Error("missing file must error")
+	}
+}
+
+func TestLocateDocument(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "docs")
+	idxDir := filepath.Join(root, "idx")
+	if err := os.MkdirAll(filepath.Join(srcDir, "reports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(idxDir, "one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(idxDir, "one", "one.meta.json"), []byte(fmt.Sprintf(`{"name":"one","source_dir":%q}`, srcDir)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "reports", "a.pdf"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"reports/a.pdf", filepath.Join(srcDir, "reports", "a.pdf")} {
+		idx, src, err := LocateDocument(idxDir, "", p)
+		if err != nil || idx != "one" || src != "reports/a.pdf" {
+			t.Errorf("%s -> %q %q %v", p, idx, src, err)
+		}
+	}
+	for _, p := range []string{"../x.pdf", filepath.Join(root, "other.pdf"), ""} {
+		if _, _, err := LocateDocument(idxDir, "", p); err == nil {
+			t.Errorf("%q located", p)
+		}
+	}
+	if _, _, err := LocateDocument(idxDir, "missing", "reports/a.pdf"); err == nil {
+		t.Error("unknown index accepted")
+	}
+}
+
+// passagesFromChunker turns real chunker output into stored passages, with the
+// metadata as the indexer writes it.
+func passagesFromChunker(t *testing.T, chunks []chunking.MarkdownChunk) []store.Passage {
+	t.Helper()
+	var ps []store.Passage
+	for i, ch := range chunks {
+		meta, err := json.Marshal(ch.Metadata)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps = append(ps, store.Passage{ChunkNo: i, Text: ch.Text, Meta: string(meta)})
+	}
+	return ps
+}
+
+// Reassembly against the real chunkers: no sentence may come back twice, and
+// every heading once, for text with headings and for text without.
+func TestAssembleDocumentText_RealChunkers(t *testing.T) {
+	var flat strings.Builder
+	for i := 0; i < 120; i++ {
+		fmt.Fprintf(&flat, "Sentence number %d says something unique about topic %d. ", i, i*7)
+		if i%6 == 5 {
+			flat.WriteString("\n\n")
+		}
+	}
+	var headed strings.Builder
+	for sec := 0; sec < 3; sec++ {
+		fmt.Fprintf(&headed, "# Chapter %d\n\n", sec)
+		for i := 0; i < 60; i++ {
+			fmt.Fprintf(&headed, "Chapter %d sentence %d describes a distinct fact number %d. ", sec, i, i*13+sec)
+			if i%5 == 4 {
+				headed.WriteString("\n\n")
+			}
+		}
+		headed.WriteString("\n\n")
+	}
+	for name, tc := range map[string]struct {
+		text    string
+		marker  string
+		n       int
+		headers []string
+	}{
+		"flat":   {flat.String(), "Sentence number %d says", 120, nil},
+		"headed": {headed.String(), "sentence %d describes", 60, []string{"Chapter 0", "Chapter 1", "Chapter 2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mc := chunking.NewMarkdownChunker(60, 12)
+			chunks := mc.ChunkMarkdown(tc.text, "doc.md")
+			if len(chunks) < 4 {
+				t.Fatalf("only %d chunks: the test text must span several chunks", len(chunks))
+			}
+			got := AssembleDocumentText(passagesFromChunker(t, chunks))
+			if name == "flat" {
+				for i := 0; i < tc.n; i++ {
+					if c := strings.Count(got, fmt.Sprintf(tc.marker, i)); c != 1 {
+						t.Fatalf("sentence %d appears %d times", i, c)
+					}
+				}
+			} else {
+				for sec := 0; sec < 3; sec++ {
+					for i := 0; i < tc.n; i++ {
+						if c := strings.Count(got, fmt.Sprintf("Chapter %d "+tc.marker, sec, i)); c != 1 {
+							t.Fatalf("chapter %d sentence %d appears %d times", sec, i, c)
+						}
+					}
+				}
+			}
+			for _, h := range tc.headers {
+				if c := strings.Count(got, "# "+h+"\n"); c != 1 {
+					t.Errorf("heading %q appears %d times", h, c)
+				}
+			}
+		})
 	}
 }

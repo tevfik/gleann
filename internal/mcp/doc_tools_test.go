@@ -282,3 +282,194 @@ func TestReadFullDocument_BinaryServesTextNeverBytes(t *testing.T) {
 		t.Errorf("b.pdf: err=%v %q", isErr, text)
 	}
 }
+
+func callDocInfo(t *testing.T, srv *Server, args map[string]any) (string, bool) {
+	t.Helper()
+	req := mcp.CallToolRequest{}
+	req.Params.Arguments = args
+	res, err := srv.handleDocInfo(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Content[0].(mcp.TextContent).Text, res.IsError
+}
+
+func TestDocInfo_OneDocument(t *testing.T) {
+	srv, src := serverWithSource(t)
+	writeBinary(t, filepath.Join(src, "reports", "q3.pdf"), "%PDF")
+	writeBinary(t, filepath.Join(src, "talks", "old.flac"), "fLaC")
+	if err := os.WriteFile(filepath.Join(src, "notes.md"), []byte("# n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(filepath.Join(src, "reports", "q3.pdf"))
+	seedDocStore(t, srv, "src",
+		docSeed{source: "reports/q3.pdf", size: st.Size(), passages: []store.NewPassage{
+			{Text: "# T\n\nbody of the report with enough words", Meta: `{"extractor":"plugin","plugin":"docs","plugin_version":"0.3.1","page_count":7,"doc_title":"Q3 report","doc_format":"pdf"}`}}},
+		// Indexed by an older gleann: no extractor key.
+		docSeed{source: "talks/old.flac", size: 4, passages: []store.NewPassage{{Text: "words", Meta: `{}`}}},
+	)
+
+	text, isErr := callDocInfo(t, srv, map[string]any{"path": "reports/q3.pdf"})
+	if isErr {
+		t.Fatal(text)
+	}
+	for _, want := range []string{"source: reports/q3.pdf", "type: pdf (pdf)", "1 passages", "document plugin conversion", "plugin: docs 0.3.1", "pages: 7", "title: Q3 report"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("info lacks %q:\n%s", want, text)
+		}
+	}
+	// The manifest size was seeded to match, mtime is unknown: up to date or stale
+	// is decided by the size, so change the file and ask again.
+	writeBinary(t, filepath.Join(src, "reports", "q3.pdf"), "%PDF with more bytes now")
+	text, _ = callDocInfo(t, srv, map[string]any{"path": "reports/q3.pdf"})
+	if !strings.Contains(text, "status: stale") || !strings.Contains(text, `gleann_sync with index="src" and files=["reports/q3.pdf"]`) {
+		t.Errorf("stale file not reported:\n%s", text)
+	}
+
+	// An index without the new keys reports unknown, not a guess.
+	text, _ = callDocInfo(t, srv, map[string]any{"path": "talks/old.flac"})
+	if !strings.Contains(text, "speech-to-text (inferred from the file type)") || !strings.Contains(text, "extractor: unknown") || !strings.Contains(text, "not recorded") {
+		t.Errorf("old-index info:\n%s", text)
+	}
+
+	// A plain file that is not indexed.
+	text, _ = callDocInfo(t, srv, map[string]any{"path": "notes.md"})
+	if !strings.Contains(text, "indexed: no") || !strings.Contains(text, "gleann_read") {
+		t.Errorf("plain file info:\n%s", text)
+	}
+	// A convertible file that is not indexed gets the trigger hint.
+	writeBinary(t, filepath.Join(src, "new.docx"), "PK")
+	text, _ = callDocInfo(t, srv, map[string]any{"path": "new.docx"})
+	if !strings.Contains(text, "indexed: no") || !strings.Contains(text, `files=["new.docx"]`) {
+		t.Errorf("unindexed docx info:\n%s", text)
+	}
+	// JSON form.
+	text, _ = callDocInfo(t, srv, map[string]any{"path": "talks/old.flac", "format": "json"})
+	var got struct {
+		Index    string
+		Indexed  bool
+		Document struct{ Source, Method string }
+	}
+	if err := json.Unmarshal([]byte(text), &got); err != nil || !got.Indexed || got.Document.Source != "talks/old.flac" {
+		t.Errorf("json info: %v %s", err, text)
+	}
+	// Outside every index: refused in plain words.
+	other := filepath.Join(t.TempDir(), "x.pdf")
+	writeBinary(t, other, "%PDF")
+	text, isErr = callDocInfo(t, srv, map[string]any{"path": other})
+	if !isErr || !strings.Contains(text, "not inside the source directory") {
+		t.Errorf("outside path: err=%v %s", isErr, text)
+	}
+}
+
+func TestDocInfo_Listing(t *testing.T) {
+	srv, src := serverWithSource(t)
+	var docs []docSeed
+	for i := 0; i < 5; i++ {
+		name := fmt.Sprintf("scans/s%d.pdf", i)
+		writeBinary(t, filepath.Join(src, name), "%PDF")
+		docs = append(docs, docSeed{source: name, size: 5, passages: []store.NewPassage{{Text: "t", Meta: `{"extractor":"plugin"}`}}})
+	}
+	docs = append(docs,
+		docSeed{source: "talks/a.flac", size: 5, passages: []store.NewPassage{{Text: "t", Meta: `{"extractor":"multimodal","media_type":"audio"}`}}},
+		docSeed{source: "notes.md", passages: []store.NewPassage{{Text: "t", Meta: `{}`}}},
+	)
+	seedDocStore(t, srv, "src", docs...)
+
+	text, isErr := callDocInfo(t, srv, map[string]any{})
+	if isErr || !strings.Contains(text, "6 total") || strings.Contains(text, "notes.md") {
+		t.Errorf("default listing:\n%s", text)
+	}
+	text, _ = callDocInfo(t, srv, map[string]any{"type": "audio"})
+	if !strings.Contains(text, "1 total") || !strings.Contains(text, "talks/a.flac") || !strings.Contains(text, "speech-to-text") {
+		t.Errorf("audio listing:\n%s", text)
+	}
+	text, _ = callDocInfo(t, srv, map[string]any{"prefix": "scans/", "limit": float64(2)})
+	if !strings.Contains(text, "5 total, showing 1-2") || !strings.Contains(text, "offset=2") || strings.Contains(text, "s2.pdf") {
+		t.Errorf("page 1:\n%s", text)
+	}
+	text, _ = callDocInfo(t, srv, map[string]any{"prefix": "scans/", "limit": float64(2), "offset": float64(4)})
+	if !strings.Contains(text, "showing 5-5") || strings.Contains(text, "More:") || !strings.Contains(text, "s4.pdf") {
+		t.Errorf("last page:\n%s", text)
+	}
+	text, _ = callDocInfo(t, srv, map[string]any{"type": "all", "format": "json"})
+	var got struct {
+		Total     int
+		Documents []struct{ Source string }
+	}
+	if err := json.Unmarshal([]byte(text), &got); err != nil || got.Total != 7 || len(got.Documents) != 7 {
+		t.Errorf("json listing: %v %s", err, text)
+	}
+	if text, isErr := callDocInfo(t, srv, map[string]any{"limit": float64(5000)}); !isErr {
+		t.Errorf("oversize limit accepted: %s", text)
+	}
+	// An index name that does not exist, and one that is private.
+	if _, isErr := callDocInfo(t, srv, map[string]any{"index": "nope"}); !isErr {
+		t.Error("unknown index accepted")
+	}
+}
+
+func TestDocInfo_PrivateIndexRefused(t *testing.T) {
+	srv, src := serverWithSource(t)
+	hidden := false
+	meta, _ := json.Marshal(gleann.IndexMeta{Name: "src", SourceDir: src, MCPExposed: &hidden})
+	if err := os.WriteFile(filepath.Join(srv.config.IndexDir, "src", "src.meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seedDocStore(t, srv, "src", docSeed{source: "a.pdf", passages: []store.NewPassage{{Text: "SECRET", Meta: `{}`}}})
+	for _, args := range []map[string]any{{"index": "src"}, {"index": "src", "path": "a.pdf"}} {
+		text, isErr := callDocInfo(t, srv, args)
+		if !isErr || !strings.Contains(text, "access denied") {
+			t.Errorf("args %v: err=%v %q", args, isErr, text)
+		}
+	}
+}
+
+func TestInstructionsMentionDocuments(t *testing.T) {
+	core := serverInstructionsWithDocs("core", "docs: 92 pdf, 14 audio")
+	for _, want := range []string{"PDFs, scanned pages", "recordings", "gleann_doc_info", "gleann_read (never the raw file)", "gleann_sync with files=[path]", "Converted documents in the configured indexes: docs: 92 pdf, 14 audio."} {
+		if !strings.Contains(core, want) {
+			t.Errorf("core instructions lack %q:\n%s", want, core)
+		}
+	}
+	// Without documents in any index the generic sentence stays, the count line goes.
+	if bare := serverInstructionsFor("core"); !strings.Contains(bare, "PDFs, scanned pages") || strings.Contains(bare, "Converted documents in") {
+		t.Errorf("bare instructions:\n%s", bare)
+	}
+	// A profile without gleann_doc_info must not name it.
+	if custom := serverInstructionsFor("search,read"); strings.Contains(custom, "gleann_doc_info") {
+		t.Errorf("custom profile names an unregistered tool:\n%s", custom)
+	}
+}
+
+func TestDocumentSummary(t *testing.T) {
+	srv, src := serverWithSource(t)
+	writeBinary(t, filepath.Join(src, "a.pdf"), "%PDF")
+	seedDocStore(t, srv, "src",
+		docSeed{source: "a.pdf", passages: []store.NewPassage{{Text: "t", Meta: `{}`}}},
+		docSeed{source: "b.flac", passages: []store.NewPassage{{Text: "t", Meta: `{}`}}},
+		docSeed{source: "c.flac"}, // no text: not counted
+	)
+	if got := documentSummary(srv.config.IndexDir); got != "src: 1 pdf, 1 audio" {
+		t.Errorf("summary = %q", got)
+	}
+	if got := documentSummary(t.TempDir()); got != "" {
+		t.Errorf("empty dir summary = %q", got)
+	}
+}
+
+func TestReadResource_DocumentServesExtractedText(t *testing.T) {
+	srv, src := serverWithSource(t)
+	writeBinary(t, filepath.Join(src, "a.pdf"), "%PDF SECRETBYTES")
+	seedDocStore(t, srv, "src", docSeed{source: "a.pdf", passages: pdfPassages()})
+	req := mcp.ReadResourceRequest{}
+	req.Params.URI = "gleann://src/a.pdf"
+	res, err := srv.handleReadResource(context.Background(), req)
+	if err != nil || len(res) != 1 {
+		t.Fatalf("resource: %v %v", err, res)
+	}
+	text := res[0].(mcp.TextResourceContents).Text
+	if !strings.Contains(text, "Revenue grew") || strings.Contains(text, "SECRETBYTES") {
+		t.Errorf("resource text = %q", text)
+	}
+}
