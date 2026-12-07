@@ -269,13 +269,18 @@ gleann serves the text instead:
 | Tool | What it does for documents |
 |------|----------------------------|
 | `gleann_search` | Finds passages in documents and transcripts like in code |
-| `gleann_read` | For a binary file returns the **extracted text**, never the bytes. Modes: `full`/`auto` (capped at about 6000 tokens, with a `mode=lines lines='N:M'` hint to continue), `lines`, `task`, `entropy`, `aggressive`, `map` (headings and `--- Page N ---` markers with line numbers; `signatures` and `reference` also give the outline), not `diff`. A binary file with no extracted text is an error that says so, and names the `gleann_sync` call that converts it. Plain text files (`.md`, `.txt`, `.html`, code) are read from disk as before |
+| `gleann_read` | For a binary file returns the **extracted text**, never the bytes. Modes: `full`/`auto` (capped at about 6000 tokens, with a `mode=lines lines='N:M'` hint to continue), `lines`, `task`, `entropy`, `aggressive`, `map` (headings, and `--- Page N ---` markers where the index knows the page of a passage, with line numbers; `signatures` and `reference` also give the outline), not `diff`. A binary file with no extracted text is an error that says so, and names the `gleann_sync` call that converts it. Plain text files (`.md`, `.txt`, `.html`, code) are read from disk as before |
 | `gleann_doc_info` | With `path`: type, how the text was obtained (text layer or OCR via a document plugin, built-in extraction, speech-to-text, vision model), plugin and version, pages, title, size, passage count, when it was indexed, whether the file changed since (`stale`). Without `path`: a paginated list of an index's documents, filter `type` (`converted` default, `all`, `pdf`, `office`, `audio`, `video`, `image`, or an extension) and `prefix`, `limit` (default 50, max 200) and `offset`; `format: json` for machines |
 | `gleann_read_full_document` | Same text for a document, never raw bytes (`--tools full`) |
 
 The text of a document is its passages in order. The index stores the heading breadcrumb and the chunk
 overlap with each passage, so the reassembled text replaces the breadcrumb by one heading line per section
 and drops the repeated overlap; it is a faithful reading copy, not byte-identical to the converter's output.
+A passage continues the previous one when its chunk number follows it and it is in the same section (or both are
+without one), so a heading is written once per section and a recording without headings reads as one run.
+`--- Page N ---` markers appear only for documents whose passages record a page (PDFs read by a vision model);
+plugin-converted PDFs record the page count, not the page of each passage, and have no markers.
+UTF-16 text with a byte-order mark and `.rtf` files are text: they are read from disk, not as converted documents.
 
 What the index knows about a document depends on when it was indexed. Plugin-converted documents indexed by
 this version record the plugin name, its version and the page count the plugin reported; an index built
@@ -295,10 +300,11 @@ get the result. The result lists `readable` files and, for files that produced n
 conversion can take minutes and writes to the index, so it is always an explicit agent call.
 
 Limits and safety: only files inside the source directory of an index exposed to MCP (and matching
-`GLEANN_TAGS`) can be read or converted; paths are resolved (symlinks included) and anything outside is
+`GLEANN_TAGS`) can be read or converted: `gleann_sync` with document files refuses a private or
+tag-filtered index, and a `docs_dir` that is not the index's own source directory; paths are resolved (symlinks included) and anything outside is
 refused, as for `gleann_read`. One document may be at most 512 MiB. `GLEANN_MCP_DOC_INGEST=off` makes the
-server refuse document conversion through `gleann_sync`; code files and reading indexed documents are not
-affected.
+server refuse document conversion through `gleann_sync`: document files in `files`, a directory in `files`
+and the modes `docs` and `all`; code syncs (mode `code`) and reading indexed documents are not affected.
 
 The same from the command line, on the same index data and without an embedding server:
 `gleann doc list [--index <name>] [--type <t>] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]`,
