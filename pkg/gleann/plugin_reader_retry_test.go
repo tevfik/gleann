@@ -18,6 +18,9 @@ import (
 // take the reader's port and run without the service's environment. Here the plugin's start command could never
 // run, so the retry succeeds only by waiting.
 func TestProcessRawWaitsForAPluginStartedElsewhere(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	oldWait, oldPoll := pluginRecoverWait, pluginRetryPollInterval
 	pluginRecoverWait, pluginRetryPollInterval = 5*time.Second, 20*time.Millisecond
 	t.Cleanup(func() { pluginRecoverWait, pluginRetryPollInterval = oldWait, oldPoll })
@@ -71,6 +74,9 @@ func TestProcessRawWaitsForAPluginStartedElsewhere(t *testing.T) {
 // A plugin started elsewhere that does not come back within pluginRecoverWait is then started by the manager, as
 // for a plugin it runs itself (here its command cannot run, so the restart error is returned).
 func TestProcessRawStartsAPluginStartedElsewhereThatStaysDown(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	oldWait, oldPoll := pluginRecoverWait, pluginRetryPollInterval
 	pluginRecoverWait, pluginRetryPollInterval = 300*time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { pluginRecoverWait, pluginRetryPollInterval = oldWait, oldPoll })
@@ -105,6 +111,9 @@ func TestProcessRawStartsAPluginStartedElsewhereThatStaysDown(t *testing.T) {
 
 // A conversion that times out is not sent again.
 func TestProcessRawDoesNotRetryATimeout(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	var converts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
