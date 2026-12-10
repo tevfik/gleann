@@ -48,7 +48,10 @@ var turkishWords = wordSet("bir", "ve", "veya", "bu", "ile", "icin", "için", "n
 // "will", "of", "can", "has", "it", "to", "for", "in" (words of German, Dutch, Turkish, Danish, Italian ...).
 var englishWords = wordSet("the", "what", "which", "where", "when", "why", "how", "does", "are", "were", "with", "this",
 	"that", "these", "those", "from", "about", "would", "could", "should", "have", "you", "your", "please", "there",
-	"their", "they", "tell", "explain", "between", "into", "and", "who")
+	"their", "they", "tell", "explain", "between", "into", "and", "who",
+	// Imperative and quantity questions about documents ("Summarize the report", "List the risks", "How many ...",
+	// "According to the document, ..."): with the neutral rule some small models answered them in another language.
+	"according", "summarize", "summarise", "many", "much", "its", "our", "above", "below", "list", "show", "shows")
 
 func wordSet(words ...string) map[string]bool {
 	m := make(map[string]bool, len(words))
