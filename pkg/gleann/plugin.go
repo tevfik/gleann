@@ -960,10 +960,30 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 	if err == nil || !pluginWentAway(err) || (req.Body != nil && req.Body != http.NoBody && req.GetBody == nil) {
 		return resp, err
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), m.StartTimeout())
+	limit := m.StartTimeout()
+	elsewhere := m.startedElsewhere(p)
+	if elsewhere {
+		limit += pluginRecoverWait
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), limit)
 	defer cancel()
-	if werr := m.waitPluginHealthy(req.Context(), ctx, p); werr != nil {
-		return nil, fmt.Errorf("plugin went away (%w) and did not come back: %w", err, werr)
+	// A plugin this manager did not start (the document reader under systemd) is given pluginRecoverWait to come
+	// back by itself before the manager starts a copy of its own.
+	back := false
+	if elsewhere {
+		wctx, wcancel := context.WithTimeout(ctx, pluginRecoverWait)
+		back = m.pollPluginHealth(wctx, p) == nil
+		wcancel()
+		if !back && ctx.Err() != nil {
+			return nil, fmt.Errorf("plugin went away (%w) and did not come back: %w", err,
+				pluginUnavailable(p, "did not become healthy in time",
+					fmt.Errorf("waiting for plugin %s health: %w", p.Name, ctx.Err())))
+		}
+	}
+	if !back {
+		if werr := m.waitPluginHealthy(req.Context(), ctx, p); werr != nil {
+			return nil, fmt.Errorf("plugin went away (%w) and did not come back: %w", err, werr)
+		}
 	}
 	retry := req.Clone(req.Context())
 	if req.GetBody != nil {
@@ -976,6 +996,27 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 	return client.Do(retry)
 }
 
+// pluginRecoverWait is how long a request whose plugin went away first waits for
+// the plugin to come back by itself when this manager did not start it (see
+// startedElsewhere): a plugin kept running by a service manager, such as a
+// document reader under systemd, is restarted there within a few seconds. Only
+// then does the retry start a copy of its own, which would otherwise take the
+// service's port and run without the service's environment and limits.
+// Variable for tests.
+var pluginRecoverWait = 20 * time.Second
+
+// startedElsewhere reports whether p has an auto-start command but this manager
+// did not start the process that served it (it found the plugin already
+// running), and the manager is not closed.
+func (m *PluginManager) startedElsewhere(p *Plugin) bool {
+	if len(p.Command) == 0 {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.closed && m.activeCmds[p.Name] == nil
+}
+
 // waitPluginHealthy restarts the plugin when it is down (EnsurePluginRunning)
 // and then polls its /health until it answers 200 or ctx ends. The start
 // itself is bounded by the start timeout and by callCtx (the caller's context),
@@ -985,6 +1026,11 @@ func (m *PluginManager) waitPluginHealthy(callCtx, ctx context.Context, p *Plugi
 	if err := m.ensurePluginRunning(callCtx, p, true); err != nil {
 		return fmt.Errorf("restarting plugin %s: %w", p.Name, err)
 	}
+	return m.pollPluginHealth(ctx, p)
+}
+
+// pollPluginHealth polls p's /health until it answers 200 or ctx ends.
+func (m *PluginManager) pollPluginHealth(ctx context.Context, p *Plugin) error {
 	t := time.NewTicker(pluginRetryPollInterval)
 	defer t.Stop()
 	for {
