@@ -1,7 +1,7 @@
 # Test Plan — Gleann
 
 **Date:** 2026-06-28  
-**Author:** Bezgin (OpenClaw)  
+**Author:** Gleann Maintainers  
 **Scope:** Complete feature coverage for Gleann standalone (NOT shared with other projects)
 
 ---
