@@ -351,9 +351,11 @@ type UpdateStats struct {
 	Removed int
 	// Passages is how many passages the index holds afterwards.
 	Passages int
-	// Embedded is how many texts were sent to the embedder, EmbedTime how long
-	// that took (cache hits included).
+	// Embedded is how many texts were sent to the embedder, Reused is how many
+	// unchanged chunks of modified sources reused their stored vectors without
+	// calling the embedder, and EmbedTime is how long embedding took.
 	Embedded  int
+	Reused    int
 	EmbedTime time.Duration
 	// Elapsed is the whole update.
 	Elapsed time.Duration

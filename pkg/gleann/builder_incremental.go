@@ -219,8 +219,9 @@ func (b *LeannBuilder) updateIncremental(ctx context.Context, name, basePath str
 		})
 	}
 
-	// Embed only the changed chunks, before any file changes.
-	embeddings, err := b.embedNewItems(ctx, name, meta, d.newItems, st)
+	// Embed only the genuinely new or modified chunks, reusing stored vectors
+	// for unchanged chunks of modified sources before any file changes.
+	embeddings, err := b.embedItemsWithReuse(ctx, name, basePath, meta, storeDB, changed, oldDelta, nil, d.newItems, st)
 	if err != nil {
 		return false, err
 	}
@@ -288,6 +289,143 @@ func (b *LeannBuilder) embedNewItems(ctx context.Context, name string, meta *Ind
 		}
 	}
 	return embeddings, nil
+}
+
+// embedItemsWithReuse resolves embeddings for items while reusing stored
+// vectors for unchanged chunks of modified sources (content-addressed by
+// source + exact text). Only truly new or modified chunks are sent to the
+// embedder. When the embedder model differs from meta.EmbeddingModel or the
+// backend cannot extract stored vectors, it falls back cleanly to embedNewItems.
+func (b *LeannBuilder) embedItemsWithReuse(
+	ctx context.Context,
+	name, basePath string,
+	meta *IndexMeta,
+	storeDB *store.Store,
+	changed []string,
+	oldDelta *vectorDelta,
+	extractor VectorExtractor,
+	items []Item,
+	st *UpdateStats,
+) ([][]float32, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	// Never reuse vectors if the caller switched embedding models.
+	if len(changed) == 0 || (meta.EmbeddingModel != "" && b.embedder.ModelName() != "" && b.embedder.ModelName() != meta.EmbeddingModel) {
+		return b.embedNewItems(ctx, name, meta, items, st)
+	}
+
+	type chunkKey struct{ src, text string }
+	slotByKey := make(map[chunkKey]int64)
+	for _, src := range changed {
+		ps, err := storeDB.SourcePassages(ctx, src)
+		if err != nil {
+			continue
+		}
+		for _, p := range ps {
+			if p.VecSlot != nil {
+				k := chunkKey{src: src, text: p.Text}
+				if _, exists := slotByKey[k]; !exists {
+					slotByKey[k] = *p.VecSlot
+				}
+			}
+		}
+	}
+	if len(slotByKey) == 0 {
+		return b.embedNewItems(ctx, name, meta, items, st)
+	}
+
+	out := make([][]float32, len(items))
+	var mainIdx []int
+	var mainSlots []int64
+	reused := 0
+
+	for i, it := range items {
+		k := chunkKey{src: itemSource(it.Metadata), text: it.Text}
+		slot, ok := slotByKey[k]
+		if !ok {
+			continue
+		}
+		if oldDelta != nil {
+			if v, ok := oldDelta.Vector32(slot); ok && len(v) == meta.Dimensions {
+				out[i] = v
+				reused++
+				continue
+			}
+		}
+		mainIdx = append(mainIdx, i)
+		mainSlots = append(mainSlots, slot)
+	}
+
+	if len(mainSlots) > 0 {
+		ext := extractor
+		var closer func()
+		if ext == nil {
+			ext, closer = b.openMainVectorExtractor(ctx, basePath, meta)
+			if closer != nil {
+				defer closer()
+			}
+		}
+		if ext != nil {
+			if vs, err := ext.ExtractVectors(ctx, mainSlots); err == nil && len(vs) == len(mainSlots) {
+				for j, idx := range mainIdx {
+					if len(vs[j]) == meta.Dimensions {
+						out[idx] = vs[j]
+						reused++
+					}
+				}
+			}
+		}
+	}
+
+	var missingIdx []int
+	var missingItems []Item
+	for i, it := range items {
+		if out[i] == nil {
+			missingIdx = append(missingIdx, i)
+			missingItems = append(missingItems, it)
+		}
+	}
+	st.Reused = reused
+	if len(missingItems) == 0 {
+		return out, nil
+	}
+	computed, err := b.embedNewItems(ctx, name, meta, missingItems, st)
+	if err != nil {
+		return nil, err
+	}
+	for j, idx := range missingIdx {
+		out[idx] = computed[j]
+	}
+	return out, nil
+}
+
+// openMainVectorExtractor loads the existing main vector file into memory so
+// unchanged chunk vectors can be extracted without re-embedding. Returns nil
+// when the backend does not support VectorExtractor or the file cannot be read.
+func (b *LeannBuilder) openMainVectorExtractor(ctx context.Context, basePath string, meta *IndexMeta) (VectorExtractor, func()) {
+	factory, err := GetBackend(b.config.Backend)
+	if err != nil {
+		return nil, nil
+	}
+	mainData, err := os.ReadFile(basePath + suffixMain)
+	if err != nil {
+		return nil, nil
+	}
+	noMmap := false
+	scfg := b.config
+	scfg.UseMmap = &noMmap
+	searcher := factory.NewSearcher(scfg)
+	ext, ok := searcher.(VectorExtractor)
+	if !ok {
+		searcher.Close()
+		return nil, nil
+	}
+	if err := searcher.Load(ctx, mainData, *meta); err != nil {
+		searcher.Close()
+		return nil, nil
+	}
+	return ext, func() { searcher.Close() }
 }
 
 // mergePlan is what updateIncremental worked out before it found a limit
@@ -367,7 +505,7 @@ func (b *LeannBuilder) mergeVectors(ctx context.Context, name, basePath string, 
 		}
 	}
 
-	embeddings, err := b.embedNewItems(ctx, name, p.meta, d.newItems, st)
+	embeddings, err := b.embedItemsWithReuse(ctx, name, basePath, p.meta, storeDB, p.changed, p.oldDelta, extractor, d.newItems, st)
 	if err != nil {
 		return false, err
 	}
