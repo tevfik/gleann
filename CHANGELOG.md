@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.26.1] — 2026-12-13
+
 ### Changed
 - **Chunk-level vector reuse on incremental index updates (`UpdateIndexWithStats`).** When a tracked file is modified, unchanged chunks (matched by source + exact text) now reuse their stored vectors from the delta or main vector file instead of being re-embedded (reported in `UpdateStats.Reused`), leaving only truly modified/new chunks to call the embedder.
 
