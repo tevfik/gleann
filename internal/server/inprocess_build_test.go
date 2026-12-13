@@ -97,8 +97,8 @@ func TestUploadEmptyFileFails(t *testing.T) {
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "failed to index file") {
-		t.Fatalf("expected index failure, got %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "no text to index") {
+		t.Fatalf("expected 422 empty-file error, got %d %s", w.Code, w.Body.String())
 	}
 }
 

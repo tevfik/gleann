@@ -306,10 +306,9 @@ func TestUploadInternalErrorBodyHasNoBuildLogOrPaths(t *testing.T) {
 	}
 	assertNoLockFile(t, cfg.IndexDir, "leak")
 
-	// Nothing to index is a failure of the request's own content: its fixed
-	// text stays, with the id.
+	// Nothing to index is a client error (422), not a 500 server fault.
 	e := doUpload(t, h, "empty", "empty.txt", "")
-	if emsg := uploadError(t, e); e.Code != http.StatusInternalServerError || !strings.Contains(emsg, "no documents found") || !regexp.MustCompile(`error id [0-9a-f]{8}`).MatchString(emsg) {
+	if emsg := uploadError(t, e); e.Code != http.StatusUnprocessableEntity || !strings.Contains(emsg, "no text to index") {
 		t.Fatalf("empty upload: %d %q", e.Code, emsg)
 	}
 	assertNoLockFile(t, cfg.IndexDir, "empty")

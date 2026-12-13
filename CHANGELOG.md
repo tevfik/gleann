@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **`POST /api/indexes/{name}/upload` error status codes:** Uploading an empty or text-free file now returns `422 Unprocessable Entity` (`"the file has no text to index"`) instead of `500`, and uploading an unsupported binary or unknown file type returns `415 Unsupported Media Type` (`"unsupported file type <ext>"`, or `"the file name has no extension"` when the filename has no extension).
+
 ## [v1.26.1] — 2026-12-13
 
 ### Changed

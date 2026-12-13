@@ -2810,10 +2810,61 @@ func writeUploadBuildError(w http.ResponseWriter, fileName, errID string, err er
 		return
 	}
 	if errors.Is(err, indexing.ErrNoDocuments) {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to index file: %s (error id %s)", indexing.ErrNoDocuments, errID))
+		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
 		return
 	}
 	writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to index file (error id %s): see the server log", errID))
+}
+
+// writeUploadNoDocumentsError distinguishes an unsupported file type (415) from
+// a supported document/text file that simply had no extractable text (422).
+func writeUploadNoDocumentsError(w http.ResponseWriter, fileName, destPath string, nBytes int64) {
+	if nBytes == 0 {
+		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(fileName))
+	// Known text/code/office/native extensions that produced no passages simply
+	// had no extractable text (e.g. whitespace-only or blank scan).
+	if ext != "" && (indexing.IsCodeExtension(ext) || indexing.IsOfficeDocExtension(ext) || isPlainTextExt(ext)) {
+		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
+		return
+	}
+	// Extensionless files that look like plain UTF-8 text (no NUL bytes) also
+	// report 422; binary or unknown extensions report 415 Unsupported Media Type.
+	if ext == "" && !fileLooksBinary(destPath) {
+		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
+		return
+	}
+	if ext == "" {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported file type: the file name has no extension")
+		return
+	}
+	writeError(w, http.StatusUnsupportedMediaType, fmt.Sprintf("unsupported file type %s", ext))
+}
+
+func isPlainTextExt(ext string) bool {
+	switch ext {
+	case ".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".htm", ".log":
+		return true
+	}
+	return false
+}
+
+func fileLooksBinary(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	var buf [8192]byte
+	n, _ := f.Read(buf[:])
+	for _, b := range buf[:n] {
+		if b == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // writeInternalError answers status with a short message and a random error
@@ -2954,7 +3005,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
 		return
 	}
-	if _, err := io.Copy(dest, file); err != nil {
+	nBytes, err := io.Copy(dest, file)
+	if err != nil {
 		dest.Close()
 		log.Printf("handleUpload error %s: copying the upload: %v", errID, err)
 		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
@@ -3018,6 +3070,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled; no index was created, you can upload again")
+			return
+		}
+		if errors.Is(errBuild, indexing.ErrNoDocuments) {
+			writeUploadNoDocumentsError(w, fileName, destPath, nBytes)
 			return
 		}
 		writeUploadBuildError(w, fileName, errID, errBuild)

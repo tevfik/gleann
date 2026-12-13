@@ -328,11 +328,11 @@ func TestUploadMarkdownIgnoresDownPlugin(t *testing.T) {
 	}
 }
 
-// Failures of gleann's own (here: an empty file, nothing to index) stay 500.
+// An empty upload has nothing to index: 422 client error without Retry-After.
 func TestUploadOwnFailureStaysInternalError(t *testing.T) {
 	_, h, _ := newBuildServer(t)
 	w := doUpload(t, h, "empty", "empty.txt", "")
-	if w.Code != http.StatusInternalServerError || w.Header().Get("Retry-After") != "" {
+	if w.Code != http.StatusUnprocessableEntity || w.Header().Get("Retry-After") != "" {
 		t.Fatalf("upload: %d %s", w.Code, w.Body)
 	}
 }
