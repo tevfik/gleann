@@ -331,7 +331,7 @@ func TestCLIOldFormatIndexIsRefused(t *testing.T) {
 	e := newCLIEnv(t)
 	writeOldFormatIndex(t, e.IndexDir, "legacy")
 
-	for _, sub := range []string{"info", "sync", "tag", "set", "storage", "repair"} {
+	for _, sub := range []string{"info", "sync", "tag", "set", "storage", "compact", "repair"} {
 		args := []string{"index", sub, "legacy"}
 		if sub == "set" {
 			args = append(args, "--desc", "x")

@@ -31,11 +31,11 @@ curl -sSfL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.
 curl -sSfL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | GLEANN_VARIANT=full sh
 ```
 
-| `GLEANN_VARIANT` | Includes | Platforms |
-|---|---|---|
-| `lite` (default) | pure Go, with the code graph (Go calls; declarations for other languages); no bitllm.c, FAISS or tree-sitter | all |
-| `eif` | + bitllm.c local embeddings (EIF runtime) | linux-amd64, linux-arm64, darwin-arm64 |
-| `full` | + bitllm.c, FAISS, tree-sitter parsers (call graph of non-Go languages) | linux-amd64, linux-arm64, darwin-arm64 |
+| `GLEANN_VARIANT` | Includes | Best For | Platforms |
+|---|---|---|---|
+| `lite` (default) | Pure Go (`CGO_ENABLED=0`), SQLite + FTS5 + HNSW/DiskANN, Go AST call graph & declarations for other languages | Fast zero-dependency installs alongside Ollama / llama.cpp / OpenAI-compatible servers | Linux, macOS, Windows (amd64 & arm64) |
+| `eif` | + `bitllm.c` in-process GGUF/EIF embedding & cross-encoder reranking | Air-gapped or zero-daemon laptops & workstations | `linux-amd64`, `linux-arm64`, `darwin-arm64` |
+| `full` | + `bitllm.c`, FAISS, and CGo Tree-sitter parsers (exact multi-language call graphs) | Polyglot monorepos & large-scale code intelligence | `linux-amd64`, `linux-arm64`, `darwin-arm64` |
 
 Later, update gleann and its plugins from the latest GitHub release:
 
@@ -74,6 +74,33 @@ gleann ask my-code "How are database migrations handled?"
 
 ---
 
+## 🏗️ System Architecture & Local Performance
+
+```
+  AI Agents / Editors (MCP, REST, A2A)         Terminal Users (CLI, TUI, Chat)
+                 │                                            │
+                 └─────────────────────┬──────────────────────┘
+                                       ▼
+                     ┌───────────────────────────────────┐
+                     │           gleann Engine           │
+                     │  Hybrid RRF + Φ Context Reranker  │
+                     └─────┬───────────┬───────────┬─────┘
+                           │           │           │
+         ┌─────────────────┘           │           └─────────────────┐
+         ▼                             ▼                             ▼
+┌──────────────────┐         ┌───────────────────┐         ┌──────────────────┐
+│  Vector Engine   │         │  SQLite Format-2  │         │  Memory & Plugins│
+│  HNSW / DiskANN  │         │  Passages + FTS5  │         │  Tiered SQLite   │
+│  + Delta Vectors │         │  AST & Doc Graph  │         │  docs / sound    │
+└──────────────────┘         └───────────────────┘         └──────────────────┘
+```
+
+- **Incremental Chunk-Reuse Sync**: Modifying a single section of a 100-chunk file re-embeds only the edited chunk (**99% fewer embedding calls**).
+- **Zero-Reembed Compaction (`gleann index compact`)**: Merges delta vectors and reclaims dead vector slots completely offline (**0 embedder calls**) while concurrent search queries keep running.
+- **Bidirectional Code ↔ Doc Graph**: Links AST symbols (`CALLS`, `IMPLEMENTS`, `REFERENCES`) with Markdown, PDF, and Office sections (`EXPLAINS`) inside a single `<name>.db` SQLite store (`~0.1 ms` per 100 chunks).
+
+---
+
 ## 🎯 What Do You Want to Do?
 
 Choose your workflow to see how Gleann accelerates your engineering:
@@ -93,7 +120,7 @@ Connect Gleann directly to **Claude Code**, **Cursor**, **Windsurf**, **Cline**,
 Vector search alone misses function calls, callers, and dependencies. Gleann combines vector search with an AST code graph stored in the index's own SQLite database (every build, including the pure-Go one).
 - **AST Chunking**: Tree-sitter partitions functions, structs, and interfaces cleanly at syntax boundaries.
 - **Call-Graph Traversal**: Discover callers and callees with `gleann graph callers <symbol>`.
-- **Blast Radius Analysis**: Trace upstream impact before making breaking changes with `gleann graph explain <symbol>`.
+- **Blast Radius & Doc Links**: Trace upstream impact and view every Markdown/PDF document explaining a symbol with `gleann graph explain <symbol>`.
 - 👉 Read the [Code Graph Guide](docs/graph.md) & [Tree-sitter Details](docs/treesitter.md).
 
 ---
@@ -155,6 +182,8 @@ Running `gleann install` auto-detects and installs configuration for:
 gleann index build my-code --docs ./src --graph   # Index source code with call graph
 gleann index build my-docs --docs ./docs          # Index technical documentation
 gleann index list                                 # List all indexes, status, and tags
+gleann index sync my-code                         # Incrementally update changed chunks & graph edges
+gleann index compact my-code                      # Merge delta vectors & reclaim dead slots (0 re-embedding)
 gleann index migrate my-docs                      # Convert an index built by gleann v1.9 or earlier (see docs/releases/v1.20.0.md)
 gleann index watch my-code --docs ./src --graph   # Auto-sync index on file changes
 ```

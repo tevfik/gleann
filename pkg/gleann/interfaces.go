@@ -274,6 +274,22 @@ type GraphDB interface {
 	Close()
 }
 
+// SymbolDocRef identifies a document chunk that explains a code symbol via the
+// document-code graph (EXPLAINS).
+type SymbolDocRef struct {
+	RPath   string `json:"rpath"`
+	Title   string `json:"title,omitempty"`
+	ChunkID string `json:"chunk_id"`
+	Snippet string `json:"snippet,omitempty"`
+}
+
+// SymbolDocQuerier is an optional extension of GraphDB implemented by graph
+// backends that support reverse lookup from a symbol FQN to the document chunks
+// explaining it.
+type SymbolDocQuerier interface {
+	SymbolDocuments(fqn string) ([]SymbolDocRef, error)
+}
+
 // MemoryService provides the core operations of gleann's generic Knowledge Graph API:
 // bulk injection (upsert), entity deletion, edge deletion, and sub-graph traversal.
 type MemoryService interface {

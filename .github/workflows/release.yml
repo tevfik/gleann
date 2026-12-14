@@ -445,9 +445,12 @@ jobs:
   # its bundled libkuzu dynamically, so the archive carries the library next to
   # the binary and the binary looks for it there ($ORIGIN / @loader_path).
   # go-kuzu ships no Windows build that gleann used, hence no Windows asset.
+  # Staged after release-eif so a release run acquires at most 2 hosted
+  # macOS runners concurrently (release-eif + release-full) without lengthening
+  # the critical path (release-full takes longer than eif + kuzu-memory-export).
   release-kuzu-memory-export:
     name: Build kuzu-memory-export (${{ matrix.suffix }})
-    needs: test
+    needs: [test, release-eif]
     runs-on: ${{ matrix.os }}
     # macOS: explicit cap, 25 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 360 }}
@@ -566,14 +569,17 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Hand-written notes live in docs/releases/<tag>.md. Without such a file
-      # the notes are generated from the commits.
+      # Hand-written notes live in docs/releases/<tag>.md; otherwise extract the
+      # matching version section from CHANGELOG.md, falling back to generated notes.
       - name: Pick release notes
         id: notes
         run: |
           f="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$f" ]; then
             echo "path=$f" >> "$GITHUB_OUTPUT"
+            echo "generate=false" >> "$GITHUB_OUTPUT"
+          elif python3 scripts/extract_changelog.py CHANGELOG.md "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release_notes.md"; then
+            echo "path=$RUNNER_TEMP/release_notes.md" >> "$GITHUB_OUTPUT"
             echo "generate=false" >> "$GITHUB_OUTPUT"
           else
             echo "generate=true" >> "$GITHUB_OUTPUT"

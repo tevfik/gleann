@@ -3,9 +3,11 @@ package gleann
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -614,4 +616,247 @@ func (b *LeannBuilder) applyIncrementalTx(ctx context.Context, tx *sql.Tx, d inc
 		return requiresRebuild(err)
 	}
 	return requiresRebuild(d.store.SetMetaTx(ctx, tx, metaVectorSlots, strconv.FormatInt(vslots+int64(len(d.newItems)), 10)))
+}
+
+// ErrVectorsNotStored is returned by CompactVectors when an index cannot be
+// compacted from stored vectors alone (missing/unreadable main vector file,
+// pruned embeddings, or passages lacking a vector slot). Such indexes require
+// re-embedding via Compact (`gleann index repair <name>`).
+var ErrVectorsNotStored = errors.New("stored vectors cannot be extracted from index")
+
+// VectorFragmentation summarizes the stored-vector slot space and delta file
+// of a format-2 index.
+type VectorFragmentation struct {
+	Name           string  `json:"name"`
+	LexicalOnly    bool    `json:"lexical_only,omitempty"`
+	VectorReady    bool    `json:"vector_ready"`
+	LivePassages   int     `json:"live_passages"`
+	VectorSlots    int64   `json:"vector_slots"`
+	DeadSlots      int64   `json:"dead_slots"`
+	DeadShare      float64 `json:"dead_share"`
+	DeltaEntries   int     `json:"delta_entries"`
+	NeedsCompact   bool    `json:"needs_compact"`
+	NotExtractable string  `json:"not_extractable,omitempty"`
+}
+
+// InspectVectorFragmentation inspects the dead-slot fragmentation and delta
+// entry count of a format-2 index without modifying any files.
+func InspectVectorFragmentation(ctx context.Context, indexDir, name string) (*VectorFragmentation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkPathName(name); err != nil {
+		return nil, err
+	}
+	if err := CheckStoreFormat(indexDir, name); err != nil {
+		return nil, err
+	}
+	meta, err := GetIndexMeta(indexDir, name)
+	if err != nil {
+		return nil, err
+	}
+	frag := &VectorFragmentation{
+		Name:        name,
+		LexicalOnly: meta.LexicalOnly,
+		VectorReady: meta.VectorReady,
+	}
+	if meta.LexicalOnly {
+		frag.LivePassages = meta.NumPassages
+		return frag, nil
+	}
+	basePath := filepath.Join(indexDir, name, name)
+	storeDB, err := openFormat2Store(basePath)
+	if err != nil {
+		return nil, err
+	}
+	defer storeDB.Close()
+
+	count, maxSlot, slotless, err := storeDB.SlotSpan(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading vector slot span: %w", err)
+	}
+	frag.LivePassages = count
+	if !meta.VectorReady || meta.Dimensions <= 0 {
+		frag.NotExtractable = "index has no ready vector store"
+		return frag, nil
+	}
+	if slotless != 0 {
+		frag.NotExtractable = fmt.Sprintf("%d passage(s) have no vector slot", slotless)
+		return frag, nil
+	}
+	mainInfo, statErr := os.Stat(basePath + suffixMain)
+	if statErr != nil || !mainInfo.Mode().IsRegular() {
+		frag.NotExtractable = "main vector file is missing"
+		return frag, nil
+	}
+	vslots, err := currentVectorSlots(ctx, storeDB)
+	if err != nil {
+		return nil, fmt.Errorf("reading vector slot high-water mark: %w", err)
+	}
+	frag.VectorSlots = vslots
+	if count > 0 {
+		dead := vslots - int64(count)
+		if dead < 0 {
+			dead = 0
+		}
+		frag.DeadSlots = dead
+		if vslots > 0 {
+			frag.DeadShare = float64(dead) / float64(vslots)
+		}
+	}
+	oldDelta, err := readVectorDelta(basePath + suffixDelta)
+	if err != nil {
+		frag.NotExtractable = fmt.Sprintf("delta file unreadable: %v", err)
+		return frag, nil
+	}
+	if oldDelta != nil {
+		if oldDelta.dims != meta.Dimensions {
+			frag.NotExtractable = fmt.Sprintf("delta dimensions (%d) do not match index (%d)", oldDelta.dims, meta.Dimensions)
+			return frag, nil
+		}
+		frag.DeltaEntries = oldDelta.Len()
+	}
+	frag.NeedsCompact = count > 0 && (frag.DeadSlots > 0 || frag.DeltaEntries > 0 || maxSlot != int64(count-1))
+	return frag, nil
+}
+
+// CompactVectors merges the delta vector file into a new dense main vector file
+// (slots 0..n-1) and reclaims dead vector slots using ONLY the vectors already
+// stored on disk — zero embedder calls are made and b.embedder may be nil.
+//
+// Because the new vector graph is built in memory before opening the SQLite
+// publication transaction, concurrent LeannSearcher queries continue without
+// blocking while compaction runs. When stored vectors are missing or pruned,
+// CompactVectors returns ErrVectorsNotStored (use Compact / `gleann index repair`
+// to re-embed from stored passage texts instead).
+func (b *LeannBuilder) CompactVectors(ctx context.Context, name string) (UpdateStats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	start := time.Now()
+	st := UpdateStats{Mode: UpdateNoop}
+	err := b.compactVectors(ctx, name, &st)
+	st.Elapsed = time.Since(start)
+	return st, err
+}
+
+func (b *LeannBuilder) compactVectors(ctx context.Context, name string, st *UpdateStats) error {
+	if err := checkPathName(name); err != nil {
+		return err
+	}
+	if err := CheckStoreFormat(b.config.IndexDir, name); err != nil {
+		return err
+	}
+	meta, err := GetIndexMeta(b.config.IndexDir, name)
+	if err != nil {
+		return err
+	}
+	if meta.LexicalOnly {
+		st.Mode = UpdateNoop
+		st.Passages = meta.NumPassages
+		return nil
+	}
+	if !meta.VectorReady || meta.Dimensions <= 0 {
+		return fmt.Errorf("%w: index %q has no ready vector store; run 'gleann index repair %s'", ErrVectorsNotStored, name, name)
+	}
+
+	// Match the index's recorded backend and vector dtype so compaction never
+	// changes the on-disk format inadvertently.
+	runner := b
+	needClone := false
+	cfg := b.config
+	if meta.Backend != "" && meta.Backend != cfg.Backend {
+		cfg.Backend = meta.Backend
+		needClone = true
+	}
+	if meta.VectorDType != "" && cfg.Backend == "hnsw" && cfg.HNSWConfig.VectorDType != meta.VectorDType {
+		cfg.HNSWConfig.VectorDType = meta.VectorDType
+		needClone = true
+	}
+	if needClone {
+		cloned, cErr := NewBuilder(cfg, b.embedder)
+		if cErr != nil {
+			return cErr
+		}
+		cloned.crashHook = b.crashHook
+		runner = cloned
+	}
+
+	basePath := filepath.Join(runner.config.IndexDir, name, name)
+	storeDB, err := openFormat2Store(basePath)
+	if err != nil {
+		return err
+	}
+	defer storeDB.Close()
+
+	if err := recoverVectorPublication(ctx, storeDB, basePath); err != nil {
+		return requiresRebuild(fmt.Errorf("recovering interrupted vector publication: %w", err))
+	}
+
+	count, maxSlot, slotless, err := storeDB.SlotSpan(ctx)
+	if err != nil {
+		return requiresRebuild(fmt.Errorf("reading the vector slot span: %w", err))
+	}
+	if count == 0 {
+		st.Mode = UpdateNoop
+		st.Passages = 0
+		return nil
+	}
+	if slotless != 0 {
+		return fmt.Errorf("%w: %d passage(s) have no vector slot; run 'gleann index repair %s'", ErrVectorsNotStored, slotless, name)
+	}
+	mainInfo, statErr := os.Stat(basePath + suffixMain)
+	if statErr != nil || !mainInfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: main vector file is missing; run 'gleann index repair %s'", ErrVectorsNotStored, name)
+	}
+	vslots, err := currentVectorSlots(ctx, storeDB)
+	if err != nil {
+		return requiresRebuild(fmt.Errorf("reading the vector slot high-water mark: %w", err))
+	}
+	oldDelta, err := readVectorDelta(basePath + suffixDelta)
+	if err != nil {
+		return fmt.Errorf("%w: unreadable delta file (%v); run 'gleann index repair %s'", ErrVectorsNotStored, err, name)
+	}
+	deltaLen := 0
+	if oldDelta != nil {
+		if oldDelta.dims != meta.Dimensions {
+			return fmt.Errorf("%w: delta dimensions (%d) do not match index (%d); run 'gleann index repair %s'",
+				ErrVectorsNotStored, oldDelta.dims, meta.Dimensions, name)
+		}
+		deltaLen = oldDelta.Len()
+	}
+	dead := vslots - int64(count)
+	if dead < 0 {
+		dead = 0
+	}
+	if dead == 0 && deltaLen == 0 && maxSlot == int64(count-1) {
+		st.Mode = UpdateNoop
+		st.Passages = count
+		st.Reused = count
+		return nil
+	}
+
+	analyzer := analysis.New("")
+	if lang, lErr := storeDB.Meta(ctx, "language"); lErr == nil {
+		analyzer = analysis.New(lang)
+	}
+	done, err := runner.mergeVectors(ctx, name, basePath, st, incrementalUpdate{
+		store:    storeDB,
+		analyzer: analyzer,
+	}, mergePlan{
+		meta:     meta,
+		oldDelta: oldDelta,
+		live:     int64(count),
+		vslots:   vslots,
+	})
+	if err != nil {
+		return err
+	}
+	if !done {
+		return fmt.Errorf("%w: main vector file is unreadable or uses pruned embeddings; run 'gleann index repair %s'", ErrVectorsNotStored, name)
+	}
+	st.Reused = count
+	st.Removed = int(dead)
+	st.Embedded = 0
+	return nil
 }

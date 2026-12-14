@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.27.0] — 2026-12-14
+
+### Added
+- **Zero-reembed vector compaction (`gleann index compact <name>|--all [--check] [--json]` and `LeannBuilder.CompactVectors`):** Merges the delta vector file into a new dense `0..n-1` main vector file and reclaims dead vector slots from deleted or edited sources using only the vectors already stored on disk (`0` embedder calls, works completely offline without an embedding model or server). Because the new vector graph is built in memory outside SQLite write locks, concurrent search readers keep running without blocking. Indexes with pruned embeddings or missing vector files return `ErrVectorsNotStored` and continue to use `gleann index repair`.
+- **Bidirectional Document ↔ Code graph linking (`EXPLAINS` and `SymbolDocuments`):** Full and incremental graph builds (`--graph`) now materialize section chunks for Markdown (`*.md`), plain text, and plugin-extracted documents (`PDF`, `DOCX`, `PPTX`) and link code references (`FQN`, `Type.Method`, `pkg.Symbol`, backticked identifiers, and distinctive `CamelCase`/`snake_case` symbols with file-path disambiguation) against first-party AST declarations in `doc_explains`. Added reverse lookup `SymbolDocuments(fqn)` (`gleann.SymbolDocQuerier`), surfaced as `📄 Documented in (N):` in `gleann graph explain <symbol>`.
+- **`gleann doctor` next-steps & agent integration summary:** Prints actionable follow-ups for first-time index creation, reclaiming dead vector slots (`gleann index compact --all`), optional media plugins (`gleann-plugin-docs`, `gleann-plugin-sound`), and one-command MCP editor setup (`gleann install`).
+
+### Changed
+- **CI/CD reliability, docs fast path, and automated release notes:** `.github/workflows/release.yml` now extracts release notes automatically from `CHANGELOG.md` via `scripts/extract_changelog.py` when no `docs/releases/<tag>.md` file is present and stages `kuzu-memory-export` after `release-eif` so release tags acquire at most 2 concurrent hosted macOS runners. `.github/workflows/ci.yml` disables duplicate `v*` tag runs, skips the 30-minute Go test matrix on Markdown/changelog-only commits while always running `Doc Drift` and `internal/doccheck`, and sets `GOTELEMETRY=off` (also in `scripts/check-test-home.sh`) to eliminate Go child-process telemetry `TempDir` cleanup races.
+- **README architecture & variant guide:** Added binary variant recommendations (`lite`, `eif`, `full`), a system architecture diagram, and measured local performance highlights.
+
+### Fixed
+- **`tui.RunInstall` non-directory install path escalation:** Avoids invoking `sudo` when the target install path sits beneath an existing regular file (`ENOTDIR`), failing fast with `Install failed` instead of prompting for a password on interactive terminals during local test runs.
+
 ## [v1.26.2] — 2026-12-13
 
 ### Fixed

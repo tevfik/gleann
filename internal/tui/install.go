@@ -265,7 +265,7 @@ func RunInstall(result *OnboardResult) {
 	}
 
 	targetDir := ExpandPath(result.InstallPath)
-	needsSudo := !isWritable(targetDir)
+	needsSudo := !hasNonDirAncestor(targetDir) && !isWritable(targetDir)
 
 	fmt.Println()
 	if needsSudo && runtime.GOOS != "windows" {
@@ -351,6 +351,24 @@ func RunInstall(result *OnboardResult) {
 	}
 
 	fmt.Println()
+}
+
+// hasNonDirAncestor reports whether dir or its nearest existing ancestor is a
+// regular file (not a directory), in which case privilege escalation cannot
+// succeed either (ENOTDIR) and InstallBinary should report the error directly.
+func hasNonDirAncestor(dir string) bool {
+	probe := dir
+	for {
+		info, err := os.Stat(probe)
+		if err == nil {
+			return !info.IsDir()
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return false
+		}
+		probe = parent
+	}
 }
 
 func isWritable(dir string) bool {

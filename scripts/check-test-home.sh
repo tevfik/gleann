@@ -24,7 +24,7 @@ fi
 
 env -u XDG_CONFIG_HOME -u XDG_CONFIG_DIRS -u XDG_DATA_HOME -u XDG_DATA_DIRS \
     -u XDG_CACHE_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR \
-    HOME="$H" USERPROFILE="$H" \
+    GOTELEMETRY=off HOME="$H" USERPROFILE="$H" \
   go test -count=1 -timeout 20m "$@"
 rc=$?
 

@@ -144,6 +144,24 @@ func (d *sqliteGraphDB) DocumentSymbols(docPath string) ([]SymbolInfo, error) {
 	return out, nil
 }
 
+// SymbolDocuments returns the document chunks that explain fqn.
+func (d *sqliteGraphDB) SymbolDocuments(fqn string) ([]SymbolDocRef, error) {
+	refs, err := d.g.SymbolDocuments(fqn)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SymbolDocRef, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, SymbolDocRef{
+			RPath:   r.RPath,
+			Title:   r.Title,
+			ChunkID: r.ChunkID,
+			Snippet: r.Snippet,
+		})
+	}
+	return out, nil
+}
+
 // DocumentContext returns the structural metadata and breadcrumb of a
 // document. The format-2 schema stores only the physical rpath, so VPath is
 // filled with it — the value kuzu's vpath would have shown for a document

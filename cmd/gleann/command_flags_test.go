@@ -295,6 +295,7 @@ func TestHelpFlagsAreAccepted(t *testing.T) {
 		{"index tag", indexFlagSets["tag"], run(cmdTag, "--help")},
 		{"index set", indexFlagSets["set"], run(cmdSet, "--help")},
 		{"index storage", indexFlagSets["storage"], run(cmdStorage, "--help")},
+		{"index compact", indexFlagSets["compact"], printCompactUsage},
 		{"index repair", indexFlagSets["repair"], printRepairUsage},
 		{"index migrate", indexFlagSets["migrate"], printMigrateUsage},
 		// The memory help also shows the conversation flags of gleann chat.

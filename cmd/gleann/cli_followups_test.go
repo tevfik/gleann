@@ -275,6 +275,7 @@ var helpSweepCases = []struct {
 	{"multimodal analyze", []string{"multimodal", "analyze"}, []string{"x.png"}, "--model"},
 	{"index list", []string{"index", "list"}, nil, "--tag"},
 	{"index info", []string{"index", "info"}, []string{"idx"}, "--index-dir"},
+	{"index compact", []string{"index", "compact"}, []string{"idx"}, "--index-dir"},
 	{"index repair", []string{"index", "repair"}, []string{"idx"}, "--progress"},
 	{"search", []string{"search"}, []string{"idx", "query"}, "--kind"},
 	// --quiet skips the model pull and the closed port makes the Ollama

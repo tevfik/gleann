@@ -54,6 +54,9 @@ var indexFlagSets = map[string]flagSet{
 		"--public": false, "--private": false, "--mcp": true, "--desc": true,
 	}),
 	"storage": configFlags.union(flagSet{"--set": true, "--progress": true}),
+	"compact": configFlags.union(flagSet{
+		"--all": false, "--check": false, "--json": false,
+	}),
 	"repair": configFlags.union(flagSet{
 		"--all": false, "--check": false, "--force": false, "--progress": true,
 	}),

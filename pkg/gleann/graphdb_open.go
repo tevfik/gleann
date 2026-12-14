@@ -94,6 +94,14 @@ func (d *ownedGraphDB) ResolveSymbolFiles(symbol string, dir int) ([]string, err
 	return nil, nil
 }
 
+// SymbolDocuments forwards reverse symbol -> document chunk lookup to the underlying GraphDB implementation.
+func (d *ownedGraphDB) SymbolDocuments(fqn string) ([]SymbolDocRef, error) {
+	if dq, ok := d.GraphDB.(SymbolDocQuerier); ok {
+		return dq.SymbolDocuments(fqn)
+	}
+	return nil, nil
+}
+
 // Unwrap returns the underlying GraphDB.
 func (d *ownedGraphDB) Unwrap() GraphDB {
 	return d.GraphDB

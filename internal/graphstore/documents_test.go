@@ -177,6 +177,22 @@ func TestDocumentSymbols(t *testing.T) {
 	}
 }
 
+func TestSymbolDocuments(t *testing.T) {
+	g, _ := openTestGraph(t)
+	seedDocs(t, g, "docs/guide.md")
+	refs, err := g.SymbolDocuments("a.Explained")
+	if err != nil {
+		t.Fatalf("SymbolDocuments: %v", err)
+	}
+	if len(refs) != 1 || refs[0].RPath != "docs/guide.md" || refs[0].ChunkID != "c1" || refs[0].Snippet == "" {
+		t.Fatalf("SymbolDocuments = %+v, want docs/guide.md chunk c1", refs)
+	}
+	none, err := g.SymbolDocuments("a.NoSuchSymbol")
+	if err != nil || len(none) != 0 {
+		t.Fatalf("SymbolDocuments(unknown) = %+v, %v; want empty", none, err)
+	}
+}
+
 // TestDocumentLookupUsesRPathIndex: document lookups must be index-driven,
 // not table scans (RFC 003 section 3.4; the indexes arrive through the
 // doc_nodes_rpath migration step). The physical-path probe uses

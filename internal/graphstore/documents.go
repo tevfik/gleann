@@ -75,6 +75,15 @@ type DocumentInfo struct {
 	HeadingCount int
 }
 
+// SymbolDocRef is one document chunk that explains a code symbol via
+// doc_explains (reverse counterpart of DocumentSymbols).
+type SymbolDocRef struct {
+	RPath   string
+	Title   string
+	ChunkID string
+	Snippet string
+}
+
 // DocumentStore is the second small interface of RFC 003 section 3.2: the
 // document hierarchy over doc_nodes and doc_explains, backed by plain
 // tables instead of Kùzu's six node types.
@@ -446,4 +455,51 @@ ORDER BY s.fqn`, doc.ID)
 		return nil, fmt.Errorf("document symbols for %q: %w", path, err)
 	}
 	return out, nil
+}
+
+// SymbolDocuments returns the document chunks that explain fqn via
+// doc_explains, ordered deterministically by document rpath and chunk offset.
+func (g *SQLite) SymbolDocuments(fqn string) ([]SymbolDocRef, error) {
+	if strings.TrimSpace(fqn) == "" {
+		return nil, nil
+	}
+	rows, err := g.reader.QueryContext(readCtx(), `SELECT COALESCE(c.rpath, d.rpath, ''), COALESCE(d.name, ''), c.id, COALESCE(c.text, '')
+FROM doc_explains x
+JOIN doc_nodes c ON c.id = x.chunk_id AND c.type = 'chunk'
+LEFT JOIN doc_nodes d ON d.id = c.parent AND d.type = 'document'
+WHERE x.fqn = ?
+ORDER BY COALESCE(c.rpath, d.rpath, ''), c.start_char, c.id`, fqn)
+	if err != nil {
+		return nil, fmt.Errorf("symbol documents for %q: %w", fqn, err)
+	}
+	defer rows.Close()
+	var out []SymbolDocRef
+	for rows.Next() {
+		var ref SymbolDocRef
+		var rawText string
+		if err := rows.Scan(&ref.RPath, &ref.Title, &ref.ChunkID, &rawText); err != nil {
+			return nil, fmt.Errorf("symbol documents for %q: %w", fqn, err)
+		}
+		ref.Snippet = compactDocSnippet(rawText, 140)
+		out = append(out, ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("symbol documents for %q: %w", fqn, err)
+	}
+	return out, nil
+}
+
+func compactDocSnippet(text string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(text), " ")
+	if collapsed == "" || maxRunes <= 0 {
+		return collapsed
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
 }

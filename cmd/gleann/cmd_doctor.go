@@ -142,6 +142,46 @@ func cmdDoctor() {
 		fmt.Println("Run 'gleann setup --bootstrap' to fix common issues automatically.")
 		exitFunc(1)
 	}
+	printDoctorQuickActions(indexes)
+}
+
+func printDoctorQuickActions(indexes []gleann.IndexMeta) {
+	hasDeadSlots := false
+	for _, idx := range indexes {
+		if idx.VectorSlots > 0 && idx.VectorSlots > int64(idx.NumPassages) {
+			dead := idx.VectorSlots - int64(idx.NumPassages)
+			if float64(dead)/float64(idx.VectorSlots) >= 0.10 {
+				hasDeadSlots = true
+				break
+			}
+		}
+	}
+	reg, _ := gleann.LoadPlugins()
+	hasDocs, hasSound := false, false
+	if reg != nil {
+		for _, p := range reg.Plugins {
+			name := strings.ToLower(p.Name)
+			if strings.Contains(name, "docs") {
+				hasDocs = true
+			}
+			if strings.Contains(name, "sound") {
+				hasSound = true
+			}
+		}
+	}
+
+	fmt.Println()
+	fmt.Println("Next Steps & Agent Integration")
+	if len(indexes) == 0 {
+		fmt.Println("  • Build your first index: gleann index build my-code --docs . --graph")
+	}
+	if hasDeadSlots {
+		fmt.Println("  • Reclaim dead slots:     gleann index compact --all")
+	}
+	if !hasDocs || !hasSound {
+		fmt.Println("  • Optional media plugins: gleann-plugin-docs (PDF/Office/OCR), gleann-plugin-sound (ASR)")
+	}
+	fmt.Println("  • Connect AI editors:     gleann install   (registers MCP for Claude Code, Cursor, Zed, etc.)")
 }
 
 // configFilePath returns the expected config path without loading it.

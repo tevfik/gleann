@@ -247,6 +247,7 @@ func cmdGraphExplain(fqn string, db gleann.GraphDB) {
 		if len(callers) > 0 {
 			printExplainCallers(callers)
 		}
+		printExplainDocuments(fqn, db)
 		memories := searchLinkedMemories(fqn)
 		if len(memories) > 0 {
 			fmt.Printf("\n  🧠 Linked Memory & Architectural Context (%d):\n", len(memories))
@@ -313,6 +314,9 @@ func cmdGraphExplain(fqn string, db gleann.GraphDB) {
 		}
 	}
 
+	// Explaining Documents (Doc <-> Code EXPLAINS edges)
+	printExplainDocuments(target.FQN, db)
+
 	// Linked Memory Context
 	memories := searchLinkedMemories(target.FQN)
 	if len(memories) > 0 {
@@ -349,6 +353,64 @@ func searchLinkedMemories(fqn string) []memory.Block {
 	defer mgr.Close()
 	blocks, _ := mgr.Search(searchTerm)
 	return blocks
+}
+
+func printExplainDocuments(fqn string, db gleann.GraphDB) {
+	dq, ok := db.(gleann.SymbolDocQuerier)
+	if !ok {
+		return
+	}
+	refs, err := dq.SymbolDocuments(fqn)
+	if err != nil || len(refs) == 0 {
+		return
+	}
+	// Deduplicate by RPath while keeping the first chunk's snippet and counting
+	// total explaining chunks per document.
+	type docGroup struct {
+		rpath   string
+		title   string
+		snippet string
+		chunks  int
+	}
+	var groups []docGroup
+	byPath := make(map[string]int)
+	for _, r := range refs {
+		key := r.RPath
+		if key == "" {
+			key = r.ChunkID
+		}
+		if idx, exists := byPath[key]; exists {
+			groups[idx].chunks++
+			continue
+		}
+		byPath[key] = len(groups)
+		groups = append(groups, docGroup{
+			rpath:   key,
+			title:   r.Title,
+			snippet: r.Snippet,
+			chunks:  1,
+		})
+	}
+	fmt.Printf("\n  📄 Documented in (%d):\n", len(groups))
+	const maxDocs = 10
+	for i, g := range groups {
+		if i >= maxDocs {
+			fmt.Printf("    ... and %d more documents\n", len(groups)-maxDocs)
+			break
+		}
+		label := g.rpath
+		if g.title != "" && g.title != g.rpath {
+			label = fmt.Sprintf("%s (%s)", g.rpath, g.title)
+		}
+		if g.chunks > 1 {
+			label = fmt.Sprintf("%s [%d sections]", label, g.chunks)
+		}
+		if g.snippet != "" {
+			fmt.Printf("    • %s — %q\n", label, g.snippet)
+		} else {
+			fmt.Printf("    • %s\n", label)
+		}
+	}
 }
 
 // cmdGraphPath finds and prints the shortest path between two symbols.

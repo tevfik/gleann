@@ -14,6 +14,7 @@ import (
 //	gleann index remove <name>
 //	gleann index rebuild <name> --docs <dir>
 //	gleann index info <name>
+//	gleann index compact <name>|--all [--check] [--json]
 //	gleann index repair <name>|--all [--check]
 //	gleann index migrate <name>|--all [--graph] [--cleanup]
 //	gleann index watch <name> --docs <dir>
@@ -45,6 +46,8 @@ func cmdIndex(args []string) {
 		cmdWatch(subArgs)
 	case "sync":
 		cmdSync(subArgs)
+	case "compact":
+		cmdCompact(subArgs)
 	case "repair":
 		cmdRepair(subArgs)
 	case "migrate":
@@ -70,7 +73,7 @@ func cmdIndex(args []string) {
 // refuses on its own) handle such an index (RFC 004 B2).
 func refuseOldFormat(sub string, args []string) {
 	switch sub {
-	case "info", "watch", "sync", "repair", "storage", "tag", "set":
+	case "info", "watch", "sync", "compact", "repair", "storage", "tag", "set":
 	default:
 		return
 	}
@@ -93,6 +96,7 @@ Usage:
   gleann index build  <name> --docs <dir>   Build index from documents
   gleann index sync   <name> [--docs <dir>] [--quiet] Sync index incrementally with workspace changes
   gleann index remove <name>                Remove an index
+  gleann index compact <name>|--all [--check] [--json]  Merge delta vectors and reclaim dead slots without re-embedding
   gleann index repair <name>|--all [--check] [--force]  Check an index for damage and rebuild its vectors from stored passages
   gleann index migrate <name>|--all [--graph] [--cleanup]  Convert an index built by gleann v1.9 or earlier
   gleann index rebuild <name> [--docs <dir>]  Remove & rebuild index from scratch (source dir from the index)

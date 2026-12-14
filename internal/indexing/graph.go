@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -83,6 +85,31 @@ func buildGraphIndexStandalone(opts GraphOptions, p *printer) error {
 			return fmt.Errorf("reading documents: %w", err)
 		}
 		opts.PluginDocs = pluginDocs
+	} else if len(opts.ChangedFiles) > 0 && opts.PluginDocs == nil && opts.DocsDir != "" {
+		// Standalone incremental graph updates that include modified Markdown or
+		// text documents re-extract those documents so doc_nodes/doc_explains stay
+		// in sync without touching unchanged documents.
+		absRoot, err := filepath.Abs(opts.DocsDir)
+		if err != nil {
+			absRoot = opts.DocsDir
+		}
+		if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+			absRoot = realRoot
+		}
+		for _, cf := range opts.ChangedFiles {
+			ext := strings.ToLower(filepath.Ext(cf))
+			if ext != ".md" && ext != ".markdown" && ext != ".txt" {
+				continue
+			}
+			data, rErr := os.ReadFile(cf)
+			if rErr != nil || len(strings.TrimSpace(string(data))) == 0 {
+				continue
+			}
+			rel := relToRoot(absRoot, cf)
+			if pRes := gleann.MarkdownToPluginResult(string(data), rel); pRes != nil && (len(pRes.Nodes) > 0 || pRes.Markdown != "") {
+				opts.PluginDocs = append(opts.PluginDocs, &PluginDoc{Result: pRes, SourcePath: rel})
+			}
+		}
 	}
 	return buildGraphIndex(opts, p)
 }

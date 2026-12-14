@@ -921,13 +921,19 @@ func fileGraphToDeltaModules(fg indexer.FileGraph, modules *indexer.ModuleIndex,
 // a code-only rebuild (or one whose documents were moved away) must not
 // delete the documents an earlier build indexed.
 func applyPluginDocs(ctx context.Context, g *graphstore.SQLite, docs []*PluginDoc, full bool, root string) error {
+	var linker *symbolLinker
+	if len(docs) > 0 {
+		linker = newSymbolLinkerFromGraph(g)
+	}
 	if full {
 		if len(docs) == 0 {
 			return nil
 		}
 		deltas := make([]graphstore.DocDelta, 0, len(docs))
 		for _, pd := range docs {
-			deltas = append(deltas, pluginDocToDelta(pd))
+			delta := pluginDocToDelta(pd)
+			linker.LinkDelta(&delta)
+			deltas = append(deltas, delta)
 		}
 		if err := g.ReplaceDocs(ctx, deltas); err != nil {
 			return fmt.Errorf("writing document graph: %w", err)
@@ -936,7 +942,9 @@ func applyPluginDocs(ctx context.Context, g *graphstore.SQLite, docs []*PluginDo
 	}
 	var errs []error
 	for _, pd := range docs {
-		if err := g.ApplyDocDelta(ctx, pluginDocToDelta(pd)); err != nil {
+		delta := pluginDocToDelta(pd)
+		linker.LinkDelta(&delta)
+		if err := g.ApplyDocDelta(ctx, delta); err != nil {
 			errs = append(errs, fmt.Errorf("writing document graph of %s: %w", pd.SourcePath, err))
 		}
 	}
@@ -974,6 +982,12 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 		}
 	}
 	var docID, folderID string
+	hasExplicitChunks := false
+	type secChunk struct {
+		id   string
+		text string
+	}
+	var secChunks []secChunk
 	for _, node := range pd.Result.Nodes {
 		switch node.Type {
 		case "Document":
@@ -1003,22 +1017,62 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 			if p, ok := parentOf[id]; ok {
 				parent = p
 			}
+			heading := strValOr(node.Data, "heading", "")
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
 				ID: id, Type: "heading", Parent: parent,
-				Name:  strValOr(node.Data, "heading", ""),
+				Name:  heading,
 				Level: intVal(node.Data, "level"),
 				RPath: pd.SourcePath,
 			})
+			if body := strings.TrimSpace(strValOr(node.Data, "content", "")); body != "" {
+				text := body
+				if heading != "" {
+					text = heading + "\n" + body
+				}
+				secChunks = append(secChunks, secChunk{id: id + ":chunk", text: text})
+			}
 		case "Chunk":
 			id := strValOr(node.Data, "id", "")
 			if id == "" {
 				continue
 			}
+			hasExplicitChunks = true
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
 				ID: id, Type: "chunk", Parent: docID,
 				Text:      strValOr(node.Data, "text", ""),
 				StartChar: int64(intVal(node.Data, "start_char")),
 				EndChar:   int64(intVal(node.Data, "end_char")),
+				RPath:     pd.SourcePath,
+			})
+		}
+	}
+	// MarkdownToPluginResult and external document plugins emit Section.content
+	// (or top-level Markdown) without separate Chunk nodes; materialize chunk
+	// rows under docID so FullDocument, DocumentSymbols, and SymbolDocuments work.
+	if !hasExplicitChunks && docID != "" {
+		var offset int64
+		if len(secChunks) > 0 {
+			for _, sc := range secChunks {
+				end := offset + int64(len(sc.text))
+				d.Nodes = append(d.Nodes, graphstore.DocNode{
+					ID:        sc.id,
+					Type:      "chunk",
+					Parent:    docID,
+					Text:      sc.text,
+					StartChar: offset,
+					EndChar:   end,
+					RPath:     pd.SourcePath,
+				})
+				offset = end + 2
+			}
+		} else if md := strings.TrimSpace(pd.Result.Markdown); md != "" {
+			d.Nodes = append(d.Nodes, graphstore.DocNode{
+				ID:        docID + ":c0",
+				Type:      "chunk",
+				Parent:    docID,
+				Text:      md,
+				StartChar: 0,
+				EndChar:   int64(len(md)),
 				RPath:     pd.SourcePath,
 			})
 		}
