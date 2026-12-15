@@ -809,7 +809,7 @@ func resolvedReranker(c *OnboardResult) gleann.RerankerConfig {
 func checkProvider(what string) func(*OnboardResult, any) (any, error) {
 	return func(_ *OnboardResult, v any) (any, error) {
 		switch v {
-		case "eif":
+		case "eif", "bitllm":
 			if !gleann.IsEIFSupported() {
 				return nil, fmt.Errorf("this gleann build has no built-in %s engine (needs the eif build, e.g. gleann-full)", what)
 			}
@@ -828,7 +828,7 @@ func embeddingProviderOptions() []settings.Option {
 		"openai", "OpenAI-compatible API",
 		"llamacpp", "llama.cpp (embedded llama-server, local GGUF)")
 	if gleann.IsEIFSupported() {
-		opts = append([]settings.Option{{Value: "eif", Label: "Built-in bitllm.c (in process, local GGUF) — recommended on CPU"}}, opts...)
+		opts = append([]settings.Option{{Value: "eif", Label: "Built-in bitllm.c (in process, local GGUF — CPU or BITLLM_GPU=1 Vulkan)"}}, opts...)
 	}
 	if gleann.IsNativeSupported() {
 		opts = append(opts, settings.Option{Value: "native", Label: "Native Go"})
@@ -909,7 +909,7 @@ func cached(key string, fetch func() ([]settings.Option, error)) ([]settings.Opt
 // Ollama and OpenAI-compatible APIs.
 func modelOptions(c *OnboardResult, provider, kind string) ([]settings.Option, error) {
 	switch provider {
-	case "eif", "llamacpp":
+	case "eif", "bitllm", "llamacpp":
 		// A download renames a file into the models directory, which changes
 		// its mtime: the list is fresh right after a download.
 		stamp := ""

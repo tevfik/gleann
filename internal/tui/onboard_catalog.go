@@ -55,7 +55,7 @@ func catalogEntryFor(value string) (modelcatalog.Entry, bool) {
 // that are not on disk yet, reporting to out. It returns whether it did
 // anything, so the caller can wait before redrawing the menu.
 func downloadChosenModels(ctx context.Context, r OnboardResult, out io.Writer) bool {
-	local := func(p string) bool { return p == "llamacpp" || p == "eif" }
+	local := func(p string) bool { return p == "llamacpp" || p == "eif" || p == "bitllm" }
 	var chosen []string
 	if local(r.EmbeddingProvider) {
 		chosen = append(chosen, r.EmbeddingModel, r.CodeEmbeddingModel, r.DocEmbeddingModel)

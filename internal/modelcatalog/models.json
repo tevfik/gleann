@@ -48,13 +48,23 @@
     },
     {
       "id": "embeddinggemma-2",
-      "name": "EmbeddingGemma 2 Q8 (multilingual, code, 8k context; eif only)",
+      "name": "EmbeddingGemma 2 Q8 (multilingual, code, 8k context; bitllm/eif only)",
       "kind": "embedding",
       "file": "embeddinggemma-2-Q8_0.gguf",
       "url": "https://huggingface.co/unsloth/embeddinggemma-2-GGUF/resolve/main/embeddinggemma-2-Q8_0.gguf",
       "bytes": 309855520,
       "sha256": "6f1bd4ac6c5df7444f9cca7ca36cafe6cfa34cd6f49fefb1e0b4be8143aed8bc",
-      "note": "768 dimensions. Needs embedding_provider \"eif\" (a -tags eif build); llama-server cannot load it. Opt-in, never a default: retrieval matches multilingual-e5-small on a small Turkish and English set, but it is 15 to 40 times slower on CPU. gleann adds its prompt prefixes automatically."
+      "note": "768 dimensions. Needs embedding_provider \"bitllm\" (or \"eif\", a -tags eif build); llama-server cannot load it. Opt-in, never a default: retrieval matches multilingual-e5-small on a small Turkish and English set, but it is 15 to 40 times slower on CPU. gleann adds its prompt prefixes automatically."
+    },
+    {
+      "id": "bilge-embedding-1b-nanoquant",
+      "name": "Bilge Embedding 1B NanoQuant 1-bit (Turkish + EN, 279 MB; bitllm/eif only)",
+      "kind": "embedding",
+      "file": "Bilge-embedding-1B-NanoQuant-1bit.gguf",
+      "url": "https://huggingface.co/tevfikk/Bilge-embedding-1B-NanoQuant-GGUF/resolve/main/Bilge-embedding-1B-NanoQuant-1bit.gguf",
+      "bytes": 292516544,
+      "sha256": "4e5660dc7de62e6cd143115027a8899c8270ccf507461e75c7d7e5260e217ffe",
+      "note": "2048 dimensions, 1-bit NanoQuant + q4g128 embed (17.4x smaller than FP32). Needs embedding_provider \"bitllm\" (or \"eif\", a -tags eif build). Strong Turkish retrieval (TurHistQuad R@100 0.823, XQuAD-tr 0.943). Set BITLLM_GPU=1 for ~40 ms Vulkan GPU queries; gleann applies its Turkish query prompt automatically."
     },
     {
       "id": "qwen2.5-0.5b-instruct",

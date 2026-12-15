@@ -45,7 +45,22 @@ gleann update           # replace this binary (checksum-verified when the releas
 gleann plugin update    # update installed plugins (e.g. docs) the same way
 ```
 
-### 2. Index Your Codebase or Documents
+### 2. Guided Onboarding & Local Models (Zero-Daemon Option)
+
+```bash
+# Auto-detect Ollama / local GGUF models and write initial config (non-interactive)
+gleann setup --auto
+
+# Or launch the interactive TUI wizard (pick provider, dual code/doc models, auto-download GGUFs)
+gleann setup
+
+# Download in-process bitllm.c models directly from the built-in catalog
+gleann models list
+gleann models download granite-embedding-30m-english
+gleann models download bilge-embedding-1b-nanoquant   # 279 MB 1-bit Turkish/EN encoder
+```
+
+### 3. Index Your Codebase or Documents
 
 ```bash
 # Index a codebase with AST call-graph intelligence
@@ -53,9 +68,14 @@ gleann index build my-code --docs ./src --graph
 
 # Index documents, PDFs, or Markdown notes
 gleann index build my-docs --docs ./documents
+
+# Dual-model in-process build on Vulkan GPU (Granite-30M for code + Bilge 1-bit for Turkish/EN docs)
+BITLLM_GPU=1 gleann index build workspace --docs ./repo --provider bitllm \
+  --code-model granite-embedding-30m-english-Q8_0.gguf \
+  --doc-model Bilge-embedding-1B-NanoQuant-1bit.gguf
 ```
 
-### 3. Connect to Your AI Editors & Agents
+### 4. Connect to Your AI Editors & Agents
 
 ```bash
 # Auto-configure all detected AI tools (Cursor, Claude Code, Windsurf, Zed, etc.)
@@ -130,6 +150,7 @@ Extract complex multi-page documents, PDFs, and spreadsheets without losing tabl
 - **Table-Aware Chunker**: Preserves Markdown tables atomically or splits rows while replicating headers across sub-chunks.
 - **Docling BitNet Vision (bitllm.c)**: In-process IBM Docling BitNet 1.58-bit VLM for scanned/raster PDFs and diagrams.
 - **Pure-Go Fast Path**: Digital PDFs and DOCX files extract in milliseconds without Python overhead.
+- **Hierarchical Section Navigation & Tree Search**: `gleann doc read <path> --section <id|title>` (and MCP `gleann_read(..., section=...)`) reads exact sections with 86–98% fewer tokens; `gleann ask <index> "<question>" --tree-search` uses opt-in two-stage hybrid + TOC navigation for deep cross-referenced documents.
 - 👉 Read the [Hierarchical GraphRAG Guide](docs/hierarchical_graphrag.md) & [Plugin Architecture](docs/plugins.md).
 
 ---
