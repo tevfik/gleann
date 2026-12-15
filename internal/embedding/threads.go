@@ -101,12 +101,21 @@ var (
 // (the same test bitllm.c makes: set, not empty, not starting with 0). It
 // logs a warning once.
 func bertGPUEnabled() bool {
-	v := os.Getenv("BITLLM_BERT_GPU")
-	if !gpuEnvOn(v) {
+	if v := os.Getenv("BITLLM_GPU"); v != "" && !gpuEnvOn(v) {
+		return false // master switch explicitly off
+	}
+	enabled := false
+	for _, k := range []string{"BITLLM_GPU", "BITLLM_BILGE_GPU", "BITLLM_BERT_GPU"} {
+		if gpuEnvOn(os.Getenv(k)) {
+			enabled = true
+			break
+		}
+	}
+	if !enabled {
 		return false
 	}
 	gpuWarnOnce.Do(func() {
-		log.Printf("⚠  BITLLM_BERT_GPU is set: the Vulkan encoder is experimental and not thread-safe, so gleann runs one embedding and reranking instance at a time (no parallel speed-up). This holds even for a build without Vulkan code, which ignores the variable otherwise; unset it to get the parallel CPU workers back.")
+		log.Printf("⚠  BITLLM_GPU/BITLLM_BILGE_GPU/BITLLM_BERT_GPU is set: the Vulkan encoder is experimental and not thread-safe, so gleann runs one embedding and reranking instance at a time (no parallel speed-up). This holds even for a build without Vulkan code, which ignores the variable otherwise; unset it to get the parallel CPU workers back.")
 	})
 	return true
 }

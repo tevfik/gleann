@@ -36,6 +36,7 @@ const (
 	ProviderGemini   Provider = "gemini"
 	ProviderNative   Provider = "native"
 	ProviderEIF      Provider = "eif"
+	ProviderBitLLM   Provider = "bitllm" // canonical alias for in-process bitllm.c runtime
 	ProviderMock     Provider = "mock"
 )
 
@@ -116,6 +117,9 @@ func OptionsFromConfig(cfg gleann.Config, model string) Options {
 
 // NewComputer creates a new embedding computer.
 func NewComputer(opts Options) *Computer {
+	if opts.Provider == ProviderBitLLM {
+		opts.Provider = ProviderEIF
+	}
 	if opts.BatchSize <= 0 {
 		if opts.Provider == ProviderOllama {
 			opts.BatchSize = 256 // Optimized for stability and GPU throughput without OOM
@@ -311,32 +315,14 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 			})
 
 			if err != nil {
-				// Retry one-by-one if batch fails (e.g., one text too long).
-				if len(batch) > 1 {
-					fmt.Fprintf(os.Stderr, "⚠️ Batch %d failed, retrying one-by-one: %v\n", startIdx, err)
+				// Retry one-by-one (or adaptively halve a single oversized text on context overflow).
+				if len(batch) > 1 || isContextOverflowError(err) {
+					if len(batch) > 1 {
+						fmt.Fprintf(os.Stderr, "⚠️ Batch %d failed, retrying one-by-one: %v\n", startIdx, err)
+					}
 					var singleRetryEmbeddings [][]float32
 					for j, text := range batch {
-						var single [][]float32
-						var singleErr error
-						// Aggressively truncate on retry.
-						truncated := c.cutText(text, 2)
-						switch c.provider {
-						case ProviderOllama:
-							single, singleErr = c.computeOllama(ctx, []string{truncated})
-						case ProviderOpenAI, ProviderLlamaCPP:
-							single, singleErr = c.computeOpenAI(ctx, []string{truncated})
-						case ProviderGemini:
-							single, singleErr = c.computeGemini(ctx, []string{truncated})
-						case ProviderNative:
-							single, singleErr = c.computeNative(ctx, []string{truncated})
-						case ProviderEIF:
-							single, singleErr = c.computeEIF(ctx, []string{truncated})
-						case ProviderMock:
-							single, singleErr = c.computeMock(ctx, []string{truncated})
-						default:
-							singleErr = fmt.Errorf("unsupported provider: %s", c.provider)
-						}
-
+						single, singleErr := c.computeSingleWithOverflowRetry(ctx, text)
 						if singleErr != nil {
 							errOnce.Do(func() {
 								errMu.Lock()
@@ -405,6 +391,76 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 	}
 
 	return allEmbeddings, nil
+}
+
+// isContextOverflowError reports whether err looks like an embedding provider
+// rejecting an input because it exceeded the model's token/context limit
+// (e.g. llama-server HTTP 400 "exceeds the available context size", Ollama
+// "input length exceeds the context length", OpenAI "maximum context length").
+func isContextOverflowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"context size",
+		"context length",
+		"exceeds the available context",
+		"too many tokens",
+		"token limit",
+		"n_ctx",
+		"input is too long",
+		"exceeds max",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Computer) computeSingleRaw(ctx context.Context, text string) ([][]float32, error) {
+	switch c.provider {
+	case ProviderOllama:
+		return c.computeOllama(ctx, []string{text})
+	case ProviderOpenAI, ProviderLlamaCPP:
+		return c.computeOpenAI(ctx, []string{text})
+	case ProviderGemini:
+		return c.computeGemini(ctx, []string{text})
+	case ProviderNative:
+		return c.computeNative(ctx, []string{text})
+	case ProviderEIF:
+		return c.computeEIF(ctx, []string{text})
+	case ProviderMock:
+		return c.computeMock(ctx, []string{text})
+	default:
+		return nil, fmt.Errorf("unsupported provider: %s", c.provider)
+	}
+}
+
+// computeSingleWithOverflowRetry embeds one text after a failed batch or
+// context-overflow error. It first tries c.cutText(text, 2), and if the
+// provider still reports a context/token overflow, iteratively halves the text
+// (down to a 128-byte floor, up to 4 halvings) so dense multilingual/technical
+// passages never abort an index build.
+func (c *Computer) computeSingleWithOverflowRetry(ctx context.Context, text string) ([][]float32, error) {
+	candidate := c.cutText(text, 2)
+	single, err := c.computeSingleRaw(ctx, candidate)
+	if err == nil || !isContextOverflowError(err) {
+		return single, err
+	}
+	for attempt := 0; attempt < 4 && len(candidate) > 128; attempt++ {
+		nextLen := len(candidate) / 2
+		if nextLen < 128 {
+			nextLen = 128
+		}
+		candidate = capText(candidate, nextLen)
+		single, err = c.computeSingleRaw(ctx, candidate)
+		if err == nil || !isContextOverflowError(err) {
+			return single, err
+		}
+	}
+	return single, err
 }
 
 // InProcess reports whether the provider runs inside gleann's own process
@@ -489,6 +545,11 @@ var modelTokenLimits = map[string]int{
 	"mxbai-embed-large":      512,
 	"all-minilm":             256,
 	"snowflake-arctic-embed": 512,
+	"qwen3-embedding":        8192,
+	"embeddinggemma":         2048,
+	"bilge-embedding":        2048,
+	"multilingual-e5":        512,
+	"e5-small":               512,
 	// Gemini
 	"text-embedding-004": 2048,
 	// Default fallback

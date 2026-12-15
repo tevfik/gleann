@@ -355,6 +355,17 @@ func splitCamelWords(s string) []string {
 	return words
 }
 
+// toLowerToken lowercases w and strips the combining dot above (U+0307) that
+// Go's strings.ToLower appends when lowercasing Turkish dotted capital 'İ' (U+0130),
+// so "İstanbul" and "istanbul" produce identical tokens in BM25 and FTS5.
+func toLowerToken(w string) string {
+	lower := strings.ToLower(w)
+	if strings.ContainsRune(lower, '\u0307') {
+		lower = strings.ReplaceAll(lower, "\u0307", "")
+	}
+	return lower
+}
+
 // tokenize splits text into lowercase tokens, expanding camelCase/PascalCase compound words.
 func tokenize(text string) []string {
 	words := strings.FieldsFunc(text, func(r rune) bool {
@@ -363,7 +374,7 @@ func tokenize(text string) []string {
 
 	filtered := make([]string, 0, len(words)*2)
 	for _, w := range words {
-		lower := strings.ToLower(w)
+		lower := toLowerToken(w)
 		if len(lower) > 1 && !isStopWord(lower) {
 			filtered = append(filtered, lower)
 		}
@@ -372,7 +383,7 @@ func tokenize(text string) []string {
 		parts := splitCamelWords(w)
 		if len(parts) > 1 {
 			for _, part := range parts {
-				partLower := strings.ToLower(part)
+				partLower := toLowerToken(part)
 				if len(partLower) > 1 && !isStopWord(partLower) && partLower != lower {
 					filtered = append(filtered, partLower)
 				}

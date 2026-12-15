@@ -209,7 +209,7 @@ func cmdConfigValidate() {
 	}
 
 	// Verify EIF model file if configured
-	if cfg.EmbeddingProvider == "eif" && cfg.EmbeddingModel != "" {
+	if (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm") && cfg.EmbeddingModel != "" {
 		if _, err := os.Stat(cfg.EmbeddingModel); err != nil {
 			fmt.Printf("\n⚠️  EIF model file not found at: %s\n   Hint: Place a valid BERT model (.gguf or .eifm) in ~/.gleann/models/\n", cfg.EmbeddingModel)
 		}

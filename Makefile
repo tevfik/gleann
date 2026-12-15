@@ -144,6 +144,11 @@ build-cgo: prepare-assets
 	fi
 	@echo "✅ Built $(BUILD_DIR)/gleann-cgo (with CGo and tree-sitter)"
 
+# Optional Vulkan GPU inside the bundled bitllm.c EIF runtime. ON by default: the binary
+# loads libvulkan at runtime and falls back to its CPU kernels when no GPU is available.
+# Build a CPU-only (smaller, no Vulkan code) binary with: make BITLLM_EIF_VULKAN=0 build-eif
+BITLLM_EIF_VULKAN ?= 1
+
 .PHONY: build-eif-lib
 build-eif-lib:
 	@if [ ! -f ext/bitllm.c/CMakeLists.txt ]; then \
@@ -153,7 +158,7 @@ build-eif-lib:
 	@if [ -f ext/bitllm.c/CMakeLists.txt ] && command -v cmake >/dev/null 2>&1; then \
 		echo "🔧 Building bitllm.c static library..."; \
 		mkdir -p ext/bitllm.c/build && \
-		cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF && \
+		cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=$(BITLLM_EIF_VULKAN) && \
 		cmake --build ext/bitllm.c/build --target bitllm_static; \
 	elif ! command -v cmake >/dev/null 2>&1; then \
 		echo "⚠️ Warning: cmake not found. Please install cmake to build bitllm.c."; \
@@ -167,7 +172,7 @@ build-eif: build-eif-lib prepare-assets
 	elif command -v docker >/dev/null 2>&1; then \
 		docker run --rm -v gleann-go-cache:/go/pkg/mod -v gleann-build-cache:/root/.cache/go-build -v $$(pwd):/app -w /app golang:1.27 sh -c "CGO_ENABLED=1 go build -buildvcs=false -tags 'eif' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/gleann-eif $(CMD) && chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR)"; \
 	fi
-	@echo "✅ Built $(BUILD_DIR)/gleann-eif (with EIF-Runtime in-process BERT)"
+	@echo "✅ Built $(BUILD_DIR)/gleann-eif (EIF in-process, Vulkan=$(BITLLM_EIF_VULKAN))"
 
 # ── ARM64 Builds (Native / Cross-Compiler / Docker) ─────────────────────────
 .PHONY: build-arm64

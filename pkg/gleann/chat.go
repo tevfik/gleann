@@ -29,6 +29,7 @@ const (
 	LLMAnthropic LLMProvider = "anthropic"
 	LLMMock      LLMProvider = "mock"
 	LLMEIF       LLMProvider = "eif"
+	LLMBitLLM    LLMProvider = "bitllm" // canonical alias for in-process bitllm.c runtime
 )
 
 // ChatConfig holds configuration for LLM chat.
@@ -212,6 +213,9 @@ func (c *LeannChat) getStreamClient() *http.Client {
 // NewChat creates a new LeannChat instance.
 // The searcher can be a *LeannSearcher (single index) or a *MultiSearcher (multi-index).
 func NewChat(searcher Searcher, config ChatConfig) *LeannChat {
+	if config.Provider == LLMBitLLM {
+		config.Provider = LLMEIF
+	}
 	if config.BaseURL == "" {
 		switch config.Provider {
 		case LLMOllama:

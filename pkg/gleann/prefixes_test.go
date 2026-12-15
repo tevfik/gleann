@@ -46,6 +46,8 @@ func TestEmbeddingPrefixes(t *testing.T) {
 		"embeddinggemma-2":              gemmaDoc + "|" + gemmaQuery,
 		"/m/EmbeddingGemma-2-Q8_0.gguf": gemmaDoc + "|" + gemmaQuery,
 		"embeddinggemma:300m":           gemmaDoc + "|" + gemmaQuery,
+		"qwen3-embedding:0.6b":          "|Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: ",
+		"BILGEM-AI/Bilge-embedding-1B":  "|Yönerge: Bir soru verildiğinde, soruyu yanıtlayan pasajları getirin\nSorgu: ",
 		"gemma-2-9b":                    "|",
 	} {
 		p, q := EmbeddingPrefixes(Config{}, model)

@@ -44,6 +44,12 @@ func autoPrefixes(model string) (passage, query string) {
 	if strings.Contains(base, "embeddinggemma") {
 		return "title: none | text: ", "task: search result | query: "
 	}
+	if strings.Contains(base, "qwen3-embedding") {
+		return "", "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+	}
+	if strings.Contains(base, "bilge-embedding") {
+		return "", "Yönerge: Bir soru verildiğinde, soruyu yanıtlayan pasajları getirin\nSorgu: "
+	}
 	return "", ""
 }
 

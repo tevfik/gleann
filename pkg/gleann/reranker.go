@@ -46,7 +46,8 @@ const (
 	// RerankerEIF runs a GGUF cross-encoder (bge-reranker-v2-m3,
 	// mmarco-mMiniLMv2, ...) in process through bitllm.c. Needs a build with
 	// the eif tag; Model is a path or a file name in ~/.gleann/models.
-	RerankerEIF RerankerProvider = "eif"
+	RerankerEIF    RerankerProvider = "eif"
+	RerankerBitLLM RerankerProvider = "bitllm" // canonical alias for in-process bitllm.c runtime
 )
 
 // EIFRankFunc scores docs against query with an in-process cross-encoder and
@@ -130,6 +131,9 @@ type CrossEncoderReranker struct {
 
 // NewReranker creates a Reranker from the given config.
 func NewReranker(cfg RerankerConfig) *CrossEncoderReranker {
+	if cfg.Provider == RerankerBitLLM {
+		cfg.Provider = RerankerEIF
+	}
 	if cfg.BaseURL == "" {
 		switch cfg.Provider {
 		case RerankerOllama:
