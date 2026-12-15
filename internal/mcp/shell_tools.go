@@ -105,6 +105,10 @@ func (s *Server) buildReadTool() mcp.Tool {
 					"type":        "string",
 					"description": "Task description for mode=task, e.g. 'error handling in the search function'",
 				},
+				"section": map[string]interface{}{
+					"type":        "string",
+					"description": "Read a specific document section by TOC ID (e.g. 's0.1', 's0.p0') or heading title (e.g. 'Risk Factors'), including nested subsections.",
+				},
 				"max_lines": map[string]interface{}{
 					"type":        "integer",
 					"description": "Maximum number of lines to return (0 = unlimited)",
@@ -133,6 +137,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 
 	lineRanges, _ := args["lines"].(string)
 	query, _ := args["query"].(string)
+	section, _ := args["section"].(string)
 	maxLines := 0
 	if ml, ok := args["max_lines"].(float64); ok {
 		maxLines = int(ml)
@@ -152,6 +157,9 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	// path below, unchanged.
 	if metas, mErr := s.docIndexes(""); mErr == nil {
 		if text, info, ref, blocked, ok := s.indexedDocument(ctx, locateDocs(path, metas)); ok {
+			if section != "" {
+				return s.renderDocumentSection(ref.Source, text, info.Method, section, maxLines), nil
+			}
 			return s.renderDocument(ref.Source, text, info, modeStr, lineRanges, query, maxLines), nil
 		} else if blocked != "" {
 			return mcp.NewToolResultError(blocked), nil
@@ -161,6 +169,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	// The path is client input: only files inside an indexed source directory
 	// are readable, and a refused path looks the same as a missing one.
 	var content string
+	var resolvedFull string
 	err := errors.New("file not found in any indexed source directory")
 	binaryMsg := ""
 	for _, root := range s.readRoots() {
@@ -174,7 +183,12 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 			binaryMsg = fmt.Sprintf("%s is a binary file that no index holds, so it cannot be read as text (the raw bytes are never returned). Use gleann_search to look for indexed content.", path)
 			continue
 		}
-		if c, rErr := gleann.ReadFileWithMode(full, opts); rErr == nil {
+		if section != "" {
+			if raw, rErr := os.ReadFile(full); rErr == nil {
+				resolvedFull, content, err = full, string(raw), nil
+				break
+			}
+		} else if c, rErr := gleann.ReadFileWithMode(full, opts); rErr == nil {
 			content, err, path = c, nil, full
 			break
 		}
@@ -184,6 +198,9 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 			return mcp.NewToolResultError(binaryMsg), nil
 		}
 		return mcp.NewToolResultError(fmt.Sprintf("read error: %v", err)), nil
+	}
+	if section != "" {
+		return s.renderDocumentSection(resolvedFull, content, "file", section, maxLines), nil
 	}
 
 	// Record the gain: whole-file tokens vs the mode-filtered payload (the

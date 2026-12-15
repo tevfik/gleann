@@ -192,6 +192,34 @@ func (s *Server) renderDocument(source string, text string, info gleann.Document
 	return mcp.NewToolResultText(header + out)
 }
 
+func (s *Server) renderDocumentSection(source, fullText, method, sectionRef string, maxLines int) *mcp.CallToolResult {
+	sec, err := gleann.ExtractMarkdownSection(fullText, sectionRef)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("section read error: %v", err))
+	}
+	body := sec.Text
+	if maxLines > 0 {
+		if ls := strings.Split(body, "\n"); len(ls) > maxLines {
+			body = strings.Join(ls[:maxLines], "\n") + fmt.Sprintf("\n... (%d more lines truncated)", len(ls)-maxLines)
+		}
+	}
+	out, note := gleann.LimitTokens(body, docReadBudgetTokens)
+	s.recordGain(gleann.EstimateTokens(fullText), gleann.EstimateTokens(out))
+	if note != "" {
+		out += "\n" + note + "\n"
+	}
+	pageInfo := ""
+	if sec.StartPage > 0 {
+		if sec.EndPage > sec.StartPage {
+			pageInfo = fmt.Sprintf(", p. %d-%d", sec.StartPage, sec.EndPage)
+		} else {
+			pageInfo = fmt.Sprintf(", p. %d", sec.StartPage)
+		}
+	}
+	header := fmt.Sprintf("# %s (section=%s %q%s, %s, ~%d tokens)\n", source, sec.ID, sec.Title, pageInfo, method, gleann.EstimateTokens(out))
+	return mcp.NewToolResultText(header + out)
+}
+
 // docIngestEnabled reports whether an agent may ask gleann_sync to convert
 // documents (Config.DisableDocIngest or GLEANN_MCP_DOC_INGEST=off turns it off).
 func (s *Server) docIngestEnabled() bool {

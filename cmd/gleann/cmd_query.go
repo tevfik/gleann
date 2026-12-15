@@ -451,9 +451,20 @@ func cmdAsk(args []string) {
 			}
 
 			fmt.Print("\nAssistant: ")
-			_, err := chat.AskStream(ctx, input, func(token string) {
-				wrapper.Write(token)
-			})
+			var err error
+			if hasFlag(args, "--tree-search") {
+				tsCfg := gleann.TreeSearchConfig{
+					IndexDir:   config.IndexDir,
+					IndexNames: indexNames,
+				}
+				_, _, err = chat.AskStreamWithTreeSearch(ctx, input, tsCfg, func(token string) {
+					wrapper.Write(token)
+				})
+			} else {
+				_, err = chat.AskStream(ctx, input, func(token string) {
+					wrapper.Write(token)
+				})
+			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "\nerror: %v\n", err)
 				continue
@@ -531,6 +542,23 @@ func cmdAsk(args []string) {
 				answer.WriteString(token)
 				wrapper.Write(token)
 			})
+		} else if hasFlag(args, "--tree-search") {
+			tsCfg := gleann.TreeSearchConfig{
+				IndexDir:   config.IndexDir,
+				IndexNames: indexNames,
+			}
+			var choices []gleann.TreeSectionChoice
+			used, choices, err = chat.AskStreamWithTreeSearch(ctx, question, tsCfg, func(token string) {
+				answer.WriteString(token)
+				wrapper.Write(token)
+			})
+			if err == nil && len(choices) > 0 {
+				var labels []string
+				for _, ch := range choices {
+					labels = append(labels, fmt.Sprintf("%s#%s", ch.Path, ch.ID))
+				}
+				stderrf(args, "🌳 Tree search selected %d section(s): %s\n", len(choices), strings.Join(labels, ", "))
+			}
 		} else {
 			used, err = chat.AskStream(ctx, question, func(token string) {
 				answer.WriteString(token)
@@ -807,6 +835,7 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --smart-context      Compress the context sent to the LLM")
 	fmt.Fprintln(os.Stderr, "  --compress-context   Alias for --smart-context")
 	fmt.Fprintln(os.Stderr, "  --graph              Add code-graph context (callers/callees) to the retrieved passages")
+	fmt.Fprintln(os.Stderr, "  --tree-search        Two-stage hybrid + LLM TOC tree navigation for long documents")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
 	fmt.Fprintln(os.Stderr, "  --rerank             Rerank retrieved passages with a cross-encoder")
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")

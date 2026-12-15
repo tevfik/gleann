@@ -1155,6 +1155,9 @@ type askRequest struct {
 	// Expand enables HyDE query expansion for the retrieval step (see
 	// searchRequest.Expand); the expand setting turns it on by default.
 	Expand bool `json:"expand,omitempty"`
+	// TreeSearch enables two-stage hybrid + LLM TOC tree navigation for long
+	// structured documents (opt-in).
+	TreeSearch bool `json:"tree_search,omitempty"`
 }
 
 type askResponse struct {
@@ -1316,6 +1319,12 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	var errAsk error
 	if len(visionImages) > 0 {
 		answer, errAsk = chat.AskWithImages(r.Context(), req.Question, visionImages, opts...)
+	} else if req.TreeSearch {
+		tsCfg := gleann.TreeSearchConfig{
+			IndexDir:   s.cfg().IndexDir,
+			IndexNames: []string{name},
+		}
+		answer, _, _, errAsk = chat.AskWithTreeSearch(r.Context(), req.Question, tsCfg, opts...)
 	} else {
 		answer, errAsk = chat.Ask(r.Context(), req.Question, opts...)
 	}
@@ -1414,6 +1423,13 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 	var err error
 	if len(visionImages) > 0 {
 		sources, err = chat.AskStreamWithImages(r.Context(), req.Question, visionImages, callback, opts...)
+	} else if req.TreeSearch {
+		sendStatus("Navigating document table of contents...")
+		tsCfg := gleann.TreeSearchConfig{
+			IndexDir:   s.cfg().IndexDir,
+			IndexNames: []string{indexName},
+		}
+		sources, _, err = chat.AskStreamWithTreeSearch(r.Context(), req.Question, tsCfg, callback, opts...)
 	} else {
 		sources, err = chat.AskStream(r.Context(), req.Question, callback, opts...)
 	}

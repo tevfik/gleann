@@ -32,7 +32,11 @@ gleann search manuals "safety requirements for braking system"
 gleann doc list --index manuals --type pdf
 gleann doc info scans/brake_test_1987.pdf
 gleann doc read scans/brake_test_1987.pdf --mode map
+gleann doc read scans/brake_test_1987.pdf --section s0.1
 gleann doc read scans/brake_test_1987.pdf --mode task --query "braking distance"
+
+# Ask deep or cross-referenced questions over long documents with opt-in tree search
+gleann ask manuals "What are the braking distance limits referenced in Appendix B?" --tree-search
 
 # A file added after the build: convert and index just that file
 gleann index sync manuals --files scans/new_report.pdf

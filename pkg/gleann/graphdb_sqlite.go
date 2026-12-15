@@ -39,7 +39,13 @@ func symbolToInfo(s graphstore.Symbol) SymbolInfo {
 // headingToItem converts the graphstore heading tree (single-parent schema)
 // to the DocumentHeadingItem tree consumers see.
 func headingToItem(h graphstore.Heading) DocumentHeadingItem {
-	item := DocumentHeadingItem{ID: h.ID, Title: h.Title, Level: h.Level}
+	item := DocumentHeadingItem{
+		ID:      h.ID,
+		Title:   h.Title,
+		Level:   h.Level,
+		Summary: h.Summary,
+		Tokens:  h.Tokens,
+	}
 	if len(h.Children) > 0 {
 		item.Children = make([]DocumentHeadingItem, 0, len(h.Children))
 		for _, c := range h.Children {

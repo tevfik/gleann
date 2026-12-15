@@ -63,6 +63,7 @@ func openAPISchemasSearch() map[string]any {
 				"vision_rag":      map[string]any{"type": "boolean", "default": false, "description": "Enable Deep Vision RAG. When true, dynamically extracts specific page images from PDF context and passes them to the VLM during generation."},
 				"cite":            map[string]any{"type": "boolean", "default": false, "description": "Link each answer sentence to the source passage it is closest to (embedding similarity, no prompt change) and return them in `citations`. Non-streaming only."},
 				"expand":          map[string]any{"type": "boolean", "default": false, "description": "HyDE query expansion for the retrieval step (see the search endpoint)"},
+				"tree_search":     map[string]any{"type": "boolean", "default": false, "description": "Two-stage hybrid + LLM TOC tree navigation for long structured documents (opt-in)"},
 			},
 		},
 		"AskResponse": map[string]any{

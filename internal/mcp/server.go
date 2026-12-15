@@ -1738,15 +1738,54 @@ func (s *Server) handleDocumentTOC(ctx context.Context, request mcp.CallToolRequ
 		sb.WriteString("*(No headings indexed)*\n")
 	} else {
 		formatHeadingsOutline(&sb, toc.Headings, 0)
+		if hasEnrichedHeadings(toc.Headings) {
+			fmt.Fprintf(&sb, "\n*Tip: Read any section directly with `gleann_read(path=%q, section=\"<id>\")`.*\n", toc.VPath)
+		}
 	}
 
 	return mcp.NewToolResultText(sb.String()), nil
 }
 
+func hasEnrichedHeadings(headings []gleann.DocumentHeadingItem) bool {
+	for _, h := range headings {
+		if h.Summary != "" || h.Tokens > 0 || hasEnrichedHeadings(h.Children) {
+			return true
+		}
+	}
+	return false
+}
+
+func shortSectionID(id string) string {
+	if strings.HasPrefix(id, "doc:") {
+		if idx := strings.LastIndexByte(id, ':'); idx >= 0 && idx+1 < len(id) {
+			return id[idx+1:]
+		}
+	}
+	return id
+}
+
 func formatHeadingsOutline(sb *strings.Builder, headings []gleann.DocumentHeadingItem, indent int) {
 	prefix := strings.Repeat("  ", indent)
 	for _, h := range headings {
-		fmt.Fprintf(sb, "%s- [H%d] %s\n", prefix, h.Level, h.Title)
+		if h.Summary != "" || h.Tokens > 0 {
+			var meta []string
+			if sid := shortSectionID(h.ID); sid != "" {
+				meta = append(meta, "`"+sid+"`")
+			}
+			if h.Tokens > 0 {
+				meta = append(meta, fmt.Sprintf("~%d tok", h.Tokens))
+			}
+			line := fmt.Sprintf("%s- [H%d] %s", prefix, h.Level, h.Title)
+			if len(meta) > 0 {
+				line += " (" + strings.Join(meta, ", ") + ")"
+			}
+			if h.Summary != "" {
+				line += " — " + strings.ReplaceAll(h.Summary, "\n", " ")
+			}
+			sb.WriteString(line + "\n")
+		} else {
+			fmt.Fprintf(sb, "%s- [H%d] %s\n", prefix, h.Level, h.Title)
+		}
 		if len(h.Children) > 0 {
 			formatHeadingsOutline(sb, h.Children, indent+1)
 		}

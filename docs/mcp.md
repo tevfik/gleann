@@ -181,7 +181,7 @@ model before the first tool call. They describe the intended routing:
 | `gleann_ask` | RAG Q&A with an index |
 | `gleann_graph_neighbors` | Query callers/callees of a symbol |
 | `gleann_document_links` | Get document structure links |
-| `gleann_document_toc` | Table of contents / heading outline of an indexed document, or the list of indexed documents |
+| `gleann_document_toc` | Table of contents / heading outline of an indexed document (with short section IDs like `s0.1`, token estimates, extractive summaries, `[p. N-M]` page ranges, and auto-split sub-parts for sections >12,000 chars), or the list of indexed documents |
 | `gleann_graph_stats` | Code graph statistics for an index: file count, symbol count, edge counts by type, and the health record (which graph extractor wrote it, exact or syntactic Go resolution and why, tree-sitter, when, dirty files, edges by confidence) with a rebuild hint when the graph is older |
 | `gleann_symbols_in_file` | List the symbols (functions, methods, types) defined in one source file |
 | `gleann_impact` | Blast radius analysis for a symbol |
@@ -269,7 +269,7 @@ gleann serves the text instead:
 | Tool | What it does for documents |
 |------|----------------------------|
 | `gleann_search` | Finds passages in documents and transcripts like in code |
-| `gleann_read` | For a binary file returns the **extracted text**, never the bytes. Modes: `full`/`auto` (capped at about 6000 tokens, with a `mode=lines lines='N:M'` hint to continue), `lines`, `task`, `entropy`, `aggressive`, `map` (headings, and `--- Page N ---` markers where the index knows the page of a passage, with line numbers; `signatures` and `reference` also give the outline), not `diff`. A binary file with no extracted text is an error that says so, and names the `gleann_sync` call that converts it. Plain text files (`.md`, `.txt`, `.html`, code) are read from disk as before |
+| `gleann_read` | For a binary file returns the **extracted text**, never the bytes. Modes: `full`/`auto` (capped at about 6000 tokens, with a `mode=lines lines='N:M'` hint to continue), `lines`, `task`, `entropy`, `aggressive`, `map` (headings, and `--- Page N ---` markers where the index knows the page of a passage, with line numbers; `signatures` and `reference` also give the outline), not `diff`. Pass `section` (a short TOC ID like `s0.1`, full node ID, or heading title) to extract one section and its nested subsections directly (with token savings recorded in `gleann_gain`). A binary file with no extracted text is an error that says so, and names the `gleann_sync` call that converts it. Plain text files (`.md`, `.txt`, `.html`, code) are read from disk as before |
 | `gleann_doc_info` | With `path`: type, how the text was obtained (text layer or OCR via a document plugin, built-in extraction, speech-to-text, vision model), plugin and version, pages, title, size, passage count, when it was indexed, whether the file changed since (`stale`). Without `path`: a paginated list of an index's documents, filter `type` (`converted` default, `all`, `pdf`, `office`, `audio`, `video`, `image`, or an extension) and `prefix`, `limit` (default 50, max 200) and `offset`; `format: json` for machines |
 | `gleann_read_full_document` | Same text for a document, never raw bytes (`--tools full`) |
 
@@ -310,7 +310,7 @@ a code-mode sync (it converts nothing, even for a directory in `files`) and read
 The same from the command line, on the same index data and without an embedding server:
 `gleann doc list [--index <name>] [--type <t>] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]`,
 `gleann doc info <path> [--index <name>] [--json]` and
-`gleann doc read <path> [--index <name>] [--mode <m>] [--lines a:b] [--query <q>] [--max-lines <n>] [--max-tokens <n>]`
+`gleann doc read <path> [--index <name>] [--section <id|title>] [--mode <m>] [--lines a:b] [--query <q>] [--max-lines <n>] [--max-tokens <n>]`
 (the CLI does not cap the output unless `--max-tokens` is given, and refuses binary files with no stored text
 with the `gleann index sync <name> --files <path>` command that converts them).
 

@@ -36,10 +36,14 @@ type DocNode struct {
 // Heading is one node of a table of contents (mirrors
 // gleann.DocumentHeadingItem).
 type Heading struct {
-	ID       string
-	Title    string
-	Level    int
-	Children []Heading
+	ID        string
+	Title     string
+	Level     int
+	Summary   string
+	Tokens    int
+	StartChar int64
+	EndChar   int64
+	Children  []Heading
 }
 
 // DocumentTOC is a document's metadata plus its heading tree (mirrors
@@ -189,9 +193,9 @@ func (g *SQLite) DocumentContext(path string) (*DocumentContext, error) {
 	var hs []heading
 	for rows.Next() {
 		var id, parent string
-		var name sql.NullString
-		var level sql.NullInt64
-		if err := rows.Scan(&id, &parent, &name, &level); err != nil {
+		var name, summary sql.NullString
+		var level, startChar, endChar sql.NullInt64
+		if err := rows.Scan(&id, &parent, &name, &level, &summary, &startChar, &endChar); err != nil {
 			return nil, fmt.Errorf("document context for %q: listing headings: %w", path, err)
 		}
 		if name.String != "" {
@@ -240,14 +244,14 @@ func (g *SQLite) DocumentContext(path string) (*DocumentContext, error) {
 // maxDocTreeDepth) bounds the walk as RFC 003 section 3.7 requires. The seed
 // sits at depth 0, like callersSQL, so the cap keeps depths 0..maxDocTreeDepth.
 const tocTreeSQL = `
-WITH RECURSIVE tree(id, parent, name, level, depth) AS (
-  SELECT id, parent, name, level, 0 FROM doc_nodes WHERE parent = ? AND type = 'heading'
+WITH RECURSIVE tree(id, parent, name, level, summary, start_char, end_char, depth) AS (
+  SELECT id, parent, name, level, summary, start_char, end_char, 0 FROM doc_nodes WHERE parent = ? AND type = 'heading'
   UNION
-  SELECT n.id, n.parent, n.name, n.level, t.depth + 1
+  SELECT n.id, n.parent, n.name, n.level, n.summary, n.start_char, n.end_char, t.depth + 1
   FROM doc_nodes n JOIN tree t ON n.parent = t.id
   WHERE n.type = 'heading' AND t.depth < ?
 )
-SELECT id, parent, name, level FROM tree`
+SELECT id, parent, name, level, summary, start_char, end_char FROM tree`
 
 // DocumentTOC returns the document's heading tree (the port of
 // kuzu.DocumentTOC): roots are the headings directly under the document,
@@ -278,12 +282,24 @@ func (g *SQLite) DocumentTOC(path string) (*DocumentTOC, error) {
 	parentOf := make(map[string]string)
 	for rows.Next() {
 		var id, parent string
-		var name sql.NullString
-		var level sql.NullInt64
-		if err := rows.Scan(&id, &parent, &name, &level); err != nil {
+		var name, summary sql.NullString
+		var level, startChar, endChar sql.NullInt64
+		if err := rows.Scan(&id, &parent, &name, &level, &summary, &startChar, &endChar); err != nil {
 			return nil, fmt.Errorf("document TOC for %q: listing headings: %w", path, err)
 		}
-		nodes[id] = &tocNode{id: id, h: Heading{ID: id, Title: name.String, Level: int(level.Int64)}}
+		tokens := 0
+		if endChar.Int64 > startChar.Int64 {
+			tokens = int((endChar.Int64 - startChar.Int64 + 3) / 4)
+		}
+		nodes[id] = &tocNode{id: id, h: Heading{
+			ID:        id,
+			Title:     name.String,
+			Level:     int(level.Int64),
+			Summary:   summary.String,
+			Tokens:    tokens,
+			StartChar: startChar.Int64,
+			EndChar:   endChar.Int64,
+		}}
 		parentOf[id] = parent
 	}
 	if err := rows.Err(); err != nil {
@@ -303,6 +319,9 @@ func (g *SQLite) DocumentTOC(path string) (*DocumentTOC, error) {
 	var build func(ns []*tocNode) []Heading
 	build = func(ns []*tocNode) []Heading {
 		sort.SliceStable(ns, func(i, j int) bool {
+			if ns[i].h.StartChar != ns[j].h.StartChar && (ns[i].h.StartChar > 0 || ns[j].h.StartChar > 0) {
+				return ns[i].h.StartChar < ns[j].h.StartChar
+			}
 			if ns[i].h.Level != ns[j].h.Level {
 				return ns[i].h.Level < ns[j].h.Level
 			}

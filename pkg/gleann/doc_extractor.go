@@ -107,8 +107,28 @@ func (de *DocExtractor) ExtractWithCLI(filePath string) (*PluginResult, error) {
 // Edge types:
 //   - HAS_SECTION:    Document → top-level Section
 //   - HAS_SUBSECTION: Section → child Section
+//
+// LargeSectionThresholdChars is the character budget above which a section (or
+// an unheaded long document) is automatically split into navigable child
+// sub-sections ("Part 1", "Part 2", ...) at page or paragraph boundaries without
+// requiring any LLM call (~12,000 chars ≈ 3,000 tokens).
+const LargeSectionThresholdChars = 12000
+
+// ExtractedSection is one section (including its nested subsections) returned
+// by ExtractMarkdownSection.
+type ExtractedSection struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Level     int    `json:"level"`
+	Summary   string `json:"summary,omitempty"`
+	StartPage int    `json:"start_page,omitempty"`
+	EndPage   int    `json:"end_page,omitempty"`
+	Text      string `json:"text"`
+	Tokens    int    `json:"tokens"`
+}
+
 func MarkdownToPluginResult(markdown, sourcePath string) *PluginResult {
-	sections := parseHeadings(markdown)
+	sections := parseHeadingsWithSplits(markdown, LargeSectionThresholdChars)
 	docID := "doc:" + sourcePath
 
 	// Infer title from first H1 heading, or filename.
@@ -154,18 +174,27 @@ func MarkdownToPluginResult(markdown, sourcePath string) *PluginResult {
 	// Section nodes + edges.
 	for _, sec := range sections {
 		sectionID := docID + ":" + sec.id
+		secSummary := formatSectionSummary(sec)
+
+		data := map[string]any{
+			"_type":      "Section",
+			"id":         sectionID,
+			"heading":    sec.heading,
+			"level":      sec.level,
+			"content":    sec.content,
+			"summary":    secSummary,
+			"order":      sec.order,
+			"start_char": sec.startChar,
+			"end_char":   sec.endChar,
+		}
+		if sec.startPage > 0 {
+			data["start_page"] = sec.startPage
+			data["end_page"] = sec.endPage
+		}
 
 		result.Nodes = append(result.Nodes, PluginNode{
 			Type: "Section",
-			Data: map[string]any{
-				"_type":   "Section",
-				"id":      sectionID,
-				"heading": sec.heading,
-				"level":   sec.level,
-				"content": sec.content,
-				"summary": firstParagraph(sec.content, 200),
-				"order":   sec.order,
-			},
+			Data: data,
 		})
 
 		// Edge: parent → this section.
@@ -192,17 +221,37 @@ func MarkdownToPluginResult(markdown, sourcePath string) *PluginResult {
 // --- internal heading parser (mirrors ParseMarkdownHeadings but builds local IDs) ---
 
 type parsedSection struct {
-	id       string
-	heading  string
-	level    int
-	content  string
-	parentID string
-	order    int
+	id        string
+	heading   string
+	level     int
+	content   string
+	parentID  string
+	order     int
+	startChar int
+	endChar   int
+	startPage int
+	endPage   int
+}
+
+// parseHeadingsWithSplits extracts Markdown headings and automatically subdivides
+// oversized sections (or unheaded documents exceeding maxChars) into navigable
+// child parts along page markers ("--- Page N ---") or paragraph boundaries.
+func parseHeadingsWithSplits(markdown string, maxChars int) []parsedSection {
+	sections := parseHeadings(markdown)
+	if maxChars <= 0 {
+		return sections
+	}
+	return splitLargeSections(markdown, sections, maxChars)
 }
 
 // parseHeadings extracts sections from markdown, assigning IDs like "s0", "s0.0", "s0.0.1".
 func parseHeadings(markdown string) []parsedSection {
 	lines := strings.Split(markdown, "\n")
+	lineOffsets := make([]int, len(lines)+1)
+	for i, l := range lines {
+		lineOffsets[i+1] = lineOffsets[i] + len(l) + 1
+	}
+	totalLen := len(markdown)
 
 	type hdr struct {
 		lineIdx int
@@ -260,6 +309,15 @@ func parseHeadings(markdown string) []parsedSection {
 			contentEnd = hdrs[idx+1].lineIdx
 		}
 		content := strings.TrimSpace(strings.Join(lines[contentStart:contentEnd], "\n"))
+		startChar := lineOffsets[h.lineIdx]
+		endChar := lineOffsets[contentEnd]
+		if endChar > totalLen {
+			endChar = totalLen
+		}
+		if endChar < startChar {
+			endChar = startChar
+		}
+		sp, ep := extractPageRange(content)
 
 		// Find parent.
 		for len(parentStack) > 0 && parentStack[len(parentStack)-1].level >= h.level {
@@ -281,12 +339,16 @@ func parseHeadings(markdown string) []parsedSection {
 		}
 
 		sections = append(sections, parsedSection{
-			id:       sectionID,
-			heading:  h.title,
-			level:    h.level,
-			content:  content,
-			parentID: parentID,
-			order:    order,
+			id:        sectionID,
+			heading:   h.title,
+			level:     h.level,
+			content:   content,
+			parentID:  parentID,
+			order:     order,
+			startChar: startChar,
+			endChar:   endChar,
+			startPage: sp,
+			endPage:   ep,
 		})
 
 		parentStack = append(parentStack, struct {
@@ -298,21 +360,341 @@ func parseHeadings(markdown string) []parsedSection {
 	return sections
 }
 
-// firstParagraph returns the first non-empty paragraph, truncated to maxLen.
-func firstParagraph(text string, maxLen int) string {
-	for _, para := range strings.Split(text, "\n\n") {
-		para = strings.TrimSpace(para)
-		if para == "" || strings.HasPrefix(para, "#") {
+func splitLargeSections(markdown string, sections []parsedSection, maxChars int) []parsedSection {
+	if len(sections) == 0 {
+		if len(markdown) <= maxChars {
+			return nil
+		}
+		parts := splitTextIntoParts(markdown, maxChars, 0)
+		out := make([]parsedSection, 0, len(parts))
+		for i, p := range parts {
+			title := "Part " + smallItoa(i+1)
+			if p.startPage > 0 {
+				title += " " + formatPageTag(p.startPage, p.endPage)
+			}
+			out = append(out, parsedSection{
+				id:        "s" + smallItoa(i),
+				heading:   title,
+				level:     1,
+				content:   p.text,
+				order:     i,
+				startChar: p.startChar,
+				endChar:   p.endChar,
+				startPage: p.startPage,
+				endPage:   p.endPage,
+			})
+		}
+		return out
+	}
+
+	out := make([]parsedSection, 0, len(sections))
+	for _, sec := range sections {
+		if len(sec.content) <= maxChars {
+			out = append(out, sec)
 			continue
 		}
-		if len(para) > maxLen {
-			cut := para[:maxLen]
+		parts := splitTextIntoParts(sec.content, maxChars, sec.startChar)
+		if len(parts) <= 1 {
+			out = append(out, sec)
+			continue
+		}
+		// Keep parent section node (preserving its summary & span) and attach
+		// navigable child sub-parts under it.
+		parentSec := sec
+		parentSec.content = firstParagraph(sec.content, 200)
+		out = append(out, parentSec)
+		childLevel := sec.level + 1
+		if childLevel > 6 {
+			childLevel = 6
+		}
+		for i, p := range parts {
+			title := sec.heading + " — Part " + smallItoa(i+1)
+			if p.startPage > 0 {
+				title += " " + formatPageTag(p.startPage, p.endPage)
+			}
+			out = append(out, parsedSection{
+				id:        sec.id + ".p" + smallItoa(i),
+				heading:   title,
+				level:     childLevel,
+				content:   p.text,
+				parentID:  sec.id,
+				order:     i,
+				startChar: p.startChar,
+				endChar:   p.endChar,
+				startPage: p.startPage,
+				endPage:   p.endPage,
+			})
+		}
+	}
+	return out
+}
+
+type textPart struct {
+	text      string
+	startChar int
+	endChar   int
+	startPage int
+	endPage   int
+}
+
+func splitTextIntoParts(text string, maxChars, baseOffset int) []textPart {
+	paras := strings.Split(text, "\n\n")
+	var parts []textPart
+	var cur strings.Builder
+	curStart := baseOffset
+	cursor := baseOffset
+
+	flush := func() {
+		body := strings.TrimSpace(cur.String())
+		if body == "" {
+			cur.Reset()
+			return
+		}
+		sp, ep := extractPageRange(body)
+		parts = append(parts, textPart{
+			text:      body,
+			startChar: curStart,
+			endChar:   curStart + cur.Len(),
+			startPage: sp,
+			endPage:   ep,
+		})
+		cur.Reset()
+	}
+
+	for _, raw := range paras {
+		para := strings.TrimSpace(raw)
+		step := len(raw) + 2
+		if para == "" {
+			cursor += step
+			continue
+		}
+		// Start a new part cleanly before a page marker if current buffer is already substantial.
+		startsPage := isPageMarkerLine(para)
+		if cur.Len() > 0 && (cur.Len()+len(para)+2 > maxChars || (startsPage && cur.Len() >= maxChars/2)) {
+			flush()
+			curStart = cursor
+		}
+		if cur.Len() > 0 {
+			cur.WriteString("\n\n")
+		} else {
+			curStart = cursor
+		}
+		cur.WriteString(para)
+		cursor += step
+	}
+	flush()
+	return parts
+}
+
+func isPageMarkerLine(s string) bool {
+	return parsePageMarkerNum(s) > 0
+}
+
+func parsePageMarkerNum(line string) int {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "--- Page ") || !strings.HasSuffix(t, " ---") {
+		return 0
+	}
+	mid := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(t, "--- Page "), " ---"))
+	n := 0
+	if len(mid) == 0 {
+		return 0
+	}
+	for i := 0; i < len(mid); i++ {
+		if mid[i] < '0' || mid[i] > '9' {
+			return 0
+		}
+		n = n*10 + int(mid[i]-'0')
+	}
+	return n
+}
+
+func extractPageRange(text string) (int, int) {
+	first, last := 0, 0
+	for _, line := range strings.Split(text, "\n") {
+		if n := parsePageMarkerNum(line); n > 0 {
+			if first == 0 || n < first {
+				first = n
+			}
+			if n > last {
+				last = n
+			}
+		}
+	}
+	return first, last
+}
+
+func formatPageTag(startPage, endPage int) string {
+	if startPage <= 0 {
+		return ""
+	}
+	if endPage <= startPage {
+		return "(p. " + smallItoa(startPage) + ")"
+	}
+	return "(p. " + smallItoa(startPage) + "-" + smallItoa(endPage) + ")"
+}
+
+func formatSectionSummary(sec parsedSection) string {
+	base := firstParagraph(sec.content, 200)
+	if sec.startPage <= 0 {
+		return base
+	}
+	tag := "[p. " + smallItoa(sec.startPage)
+	if sec.endPage > sec.startPage {
+		tag += "-" + smallItoa(sec.endPage)
+	}
+	tag += "]"
+	if base == "" {
+		return tag
+	}
+	return tag + " " + base
+}
+
+// ExtractMarkdownSection locates a section by short ID (e.g. "s0.1", "s0.p0"),
+// full graph node ID ("doc:path:s0.1"), exact case-insensitive heading title,
+// or unambiguous case-insensitive title substring, and returns the section text
+// together with all of its nested descendant sections in document order.
+func ExtractMarkdownSection(markdown, sectionRef string) (*ExtractedSection, error) {
+	ref := strings.TrimSpace(sectionRef)
+	if ref == "" {
+		return nil, fmt.Errorf("section reference is empty")
+	}
+	// Strip full graph ID prefix "doc:<path>:<id>" -> "<id>".
+	shortRef := ref
+	if strings.HasPrefix(shortRef, "doc:") {
+		if idx := strings.LastIndexByte(shortRef, ':'); idx >= 0 && idx+1 < len(shortRef) {
+			shortRef = shortRef[idx+1:]
+		}
+	}
+
+	sections := parseHeadingsWithSplits(markdown, LargeSectionThresholdChars)
+	if len(sections) == 0 {
+		return nil, fmt.Errorf("document has no sections matching %q", sectionRef)
+	}
+
+	matchIdx := -1
+	// 1. Exact ID match.
+	for i, s := range sections {
+		if s.id == shortRef {
+			matchIdx = i
+			break
+		}
+	}
+	// 2. Exact case-insensitive heading title match.
+	if matchIdx < 0 {
+		for i, s := range sections {
+			if strings.EqualFold(s.heading, ref) {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	// 3. Unambiguous case-insensitive substring match on heading title.
+	if matchIdx < 0 {
+		lower := strings.ToLower(ref)
+		var hits []int
+		for i, s := range sections {
+			if strings.Contains(strings.ToLower(s.heading), lower) {
+				hits = append(hits, i)
+			}
+		}
+		if len(hits) == 1 {
+			matchIdx = hits[0]
+		} else if len(hits) > 1 {
+			var names []string
+			for _, idx := range hits {
+				names = append(names, fmt.Sprintf("%s (%s)", sections[idx].id, sections[idx].heading))
+			}
+			return nil, fmt.Errorf("section %q matches multiple headings: %s", sectionRef, strings.Join(names, ", "))
+		}
+	}
+	if matchIdx < 0 {
+		return nil, fmt.Errorf("section %q not found", sectionRef)
+	}
+
+	root := sections[matchIdx]
+	// Collect root + all descendant sections (parentID chain rooted at root.id).
+	included := map[string]bool{root.id: true}
+	var parts []string
+	appendSec := func(s parsedSection) {
+		var sb strings.Builder
+		if s.level >= 1 && s.level <= 6 {
+			sb.WriteString(strings.Repeat("#", s.level))
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(s.heading)
+		if body := strings.TrimSpace(s.content); body != "" {
+			sb.WriteString("\n\n")
+			sb.WriteString(body)
+		}
+		parts = append(parts, sb.String())
+	}
+
+	sp, ep := root.startPage, root.endPage
+	hasSplitChildren := false
+	for i := matchIdx + 1; i < len(sections); i++ {
+		if sections[i].parentID == root.id && strings.HasPrefix(sections[i].id, root.id+".p") {
+			hasSplitChildren = true
+			break
+		}
+	}
+	if !hasSplitChildren {
+		appendSec(root)
+	} else {
+		parts = append(parts, strings.Repeat("#", max(1, min(root.level, 6)))+" "+root.heading)
+	}
+
+	for i := matchIdx + 1; i < len(sections); i++ {
+		s := sections[i]
+		if included[s.parentID] {
+			included[s.id] = true
+			appendSec(s)
+			if s.startPage > 0 && (sp == 0 || s.startPage < sp) {
+				sp = s.startPage
+			}
+			if s.endPage > ep {
+				ep = s.endPage
+			}
+		}
+	}
+
+	joined := strings.Join(parts, "\n\n")
+	return &ExtractedSection{
+		ID:        root.id,
+		Title:     root.heading,
+		Level:     root.level,
+		Summary:   formatSectionSummary(root),
+		StartPage: sp,
+		EndPage:   ep,
+		Text:      joined,
+		Tokens:    (len(joined) + 3) / 4,
+	}, nil
+}
+
+// firstParagraph returns the first non-empty prose paragraph (skipping headings
+// and "--- Page N ---" page-marker lines), truncated to maxLen.
+func firstParagraph(text string, maxLen int) string {
+	for _, para := range strings.Split(text, "\n\n") {
+		var proseLines []string
+		for _, line := range strings.Split(para, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") || isPageMarkerLine(trimmed) {
+				continue
+			}
+			proseLines = append(proseLines, trimmed)
+		}
+		cleaned := strings.TrimSpace(strings.Join(proseLines, " "))
+		if cleaned == "" {
+			continue
+		}
+		if len(cleaned) > maxLen {
+			cut := cleaned[:maxLen]
 			if idx := strings.LastIndex(cut, " "); idx > 0 {
 				cut = cut[:idx]
 			}
 			return cut + "..."
 		}
-		return para
+		return cleaned
 	}
 	return ""
 }

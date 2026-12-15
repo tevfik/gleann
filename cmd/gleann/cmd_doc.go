@@ -20,7 +20,7 @@ var docFlagSets = map[string]flagSet{
 	"info": configFlags.union(flagSet{"--index": true, "--json": false}),
 	"read": configFlags.union(flagSet{
 		"--index": true, "--mode": true, "--lines": true, "--query": true,
-		"--max-lines": true, "--max-tokens": true,
+		"--section": true, "--max-lines": true, "--max-tokens": true,
 	}),
 }
 
@@ -50,6 +50,7 @@ Options:
   --mode <m>           read: full (default), auto, lines, task, map, entropy, aggressive
   --lines <a:b[,c:d]>  read: line ranges of the extracted text (with --mode lines)
   --query <text>       read: what to look for (with --mode task)
+  --section <id|title> read: extract one TOC section by ID (e.g. s0.1) or heading title
   --max-lines <n>      read: at most n lines
   --max-tokens <n>     read: cut the output at about n tokens (default: no cut)
   -h, --help           Show this help
@@ -302,6 +303,7 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 	ctx := context.Background()
 	mode := gleann.ReadMode(getFlag(args, "--mode"))
 	lines, query := getFlag(args, "--lines"), getFlag(args, "--query")
+	section := getFlag(args, "--section")
 	maxLines, maxTokens := docIntFlag(args, "--max-lines"), docIntFlag(args, "--max-tokens")
 
 	meta, mErr := gleann.GetIndexMeta(config.IndexDir, index)
@@ -335,25 +337,61 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 			docFail("%s is a binary file and the index %q holds no extracted text for it, so it cannot be read as text.\nIndex it with: gleann index sync %s --files %q", source, index, index, source)
 			return
 		}
-		out, _, note, err = gleann.ReadDocumentText(source, text, mode, lines, query, maxLines, maxTokens)
-		if err != nil {
-			docFail("%v", err)
-			return
+		if section != "" {
+			sec, sErr := gleann.ExtractMarkdownSection(text, section)
+			if sErr != nil {
+				docFail("%v", sErr)
+				return
+			}
+			secText := trimToMaxLines(sec.Text, maxLines)
+			out, note = gleann.LimitTokens(secText, maxTokens)
+		} else {
+			out, _, note, err = gleann.ReadDocumentText(source, text, mode, lines, query, maxLines, maxTokens)
+			if err != nil {
+				docFail("%v", err)
+				return
+			}
 		}
 	} else {
 		// A text file: the same read modes as the gleann_read tool.
-		if mode == "" {
-			mode = gleann.ReadModeFull
+		if section != "" {
+			raw, rErr := os.ReadFile(full)
+			if rErr != nil {
+				docFail("%v", rErr)
+				return
+			}
+			sec, sErr := gleann.ExtractMarkdownSection(string(raw), section)
+			if sErr != nil {
+				docFail("%v", sErr)
+				return
+			}
+			secText := trimToMaxLines(sec.Text, maxLines)
+			out, note = gleann.LimitTokens(secText, maxTokens)
+		} else {
+			if mode == "" {
+				mode = gleann.ReadModeFull
+			}
+			text, err := gleann.ReadFileWithMode(full, gleann.ReadModeOptions{Mode: mode, LineRanges: lines, TaskQuery: query, MaxLines: maxLines})
+			if err != nil {
+				docFail("%v", err)
+				return
+			}
+			out, note = gleann.LimitTokens(text, maxTokens)
 		}
-		text, err := gleann.ReadFileWithMode(full, gleann.ReadModeOptions{Mode: mode, LineRanges: lines, TaskQuery: query, MaxLines: maxLines})
-		if err != nil {
-			docFail("%v", err)
-			return
-		}
-		out, note = gleann.LimitTokens(text, maxTokens)
 	}
 	fmt.Println(strings.TrimRight(out, "\n"))
 	if note != "" {
 		fmt.Fprintln(os.Stderr, note)
 	}
+}
+
+func trimToMaxLines(text string, maxLines int) string {
+	if maxLines <= 0 {
+		return text
+	}
+	ls := strings.Split(text, "\n")
+	if len(ls) <= maxLines {
+		return text
+	}
+	return strings.Join(ls[:maxLines], "\n") + fmt.Sprintf("\n... (%d more lines truncated)", len(ls)-maxLines)
 }

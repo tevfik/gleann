@@ -608,6 +608,7 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `role` | string | — | Named role (e.g. `code`, `shell`). Resolves to a system prompt from the role registry. |
 | `conversation_id` | string | — | Continue an existing conversation by ID. Restores message history. |
 | `stream` | boolean | false | Enable SSE streaming |
+| `tree_search` | boolean | false | Opt-in two-stage hybrid + LLM TOC tree navigation for long structured documents |
 
 ### Ask with SSE Streaming
 

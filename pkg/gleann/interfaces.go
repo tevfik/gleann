@@ -233,6 +233,8 @@ type DocumentHeadingItem struct {
 	ID       string                `json:"id"`
 	Title    string                `json:"title"`
 	Level    int                   `json:"level"`
+	Summary  string                `json:"summary,omitempty"`
+	Tokens   int                   `json:"tokens,omitempty"`
 	Children []DocumentHeadingItem `json:"children,omitempty"`
 }
 

@@ -69,7 +69,7 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--cite": false, "--no-cache": false, "--no-limit": false,
 	"--word-wrap": true, "--repeat-penalty": true, "--repetition-penalty": true,
 	"--classic": false, "--modular": false, "--smart-context": false,
-	"--compress-context": false, "--graph": false,
+	"--compress-context": false, "--graph": false, "--tree-search": false,
 	"--base-url": true, "--api-key": true,
 	"--filter": true,
 })

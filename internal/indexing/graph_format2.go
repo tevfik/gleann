@@ -1018,13 +1018,28 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 				parent = p
 			}
 			heading := strValOr(node.Data, "heading", "")
+			body := strings.TrimSpace(strValOr(node.Data, "content", ""))
+			summary := strings.TrimSpace(strValOr(node.Data, "summary", ""))
+			if summary == "" && body != "" {
+				summary = gleann.ExtractSummary(body)
+			}
+			startChar := int64(intVal(node.Data, "start_char"))
+			endChar := int64(intVal(node.Data, "end_char"))
+			if endChar == 0 && body != "" {
+				endChar = startChar + int64(len(body))
+			}
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
-				ID: id, Type: "heading", Parent: parent,
-				Name:  heading,
-				Level: intVal(node.Data, "level"),
-				RPath: pd.SourcePath,
+				ID:        id,
+				Type:      "heading",
+				Parent:    parent,
+				Name:      heading,
+				Level:     intVal(node.Data, "level"),
+				RPath:     pd.SourcePath,
+				Summary:   summary,
+				StartChar: startChar,
+				EndChar:   endChar,
 			})
-			if body := strings.TrimSpace(strValOr(node.Data, "content", "")); body != "" {
+			if body != "" {
 				text := body
 				if heading != "" {
 					text = heading + "\n" + body
