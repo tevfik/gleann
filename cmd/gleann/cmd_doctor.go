@@ -223,7 +223,7 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 	if cfg != nil && cfg.EmbeddingModel != "" {
 		embModel = cfg.EmbeddingModel
 	}
-	if cfg != nil && (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "llamacpp" || strings.HasSuffix(embModel, ".gguf") || strings.HasSuffix(embModel, ".eifm") || filepath.IsAbs(embModel)) {
+	if cfg != nil && (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm" || cfg.EmbeddingProvider == "llamacpp" || strings.HasSuffix(embModel, ".gguf") || strings.HasSuffix(embModel, ".eifm") || filepath.IsAbs(embModel)) {
 		path := embModel
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(tui.DefaultModelsDir(), path)
@@ -233,6 +233,8 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		} else {
 			fail(fmt.Sprintf("Embedding model file not found at %s", path))
 		}
+	} else if cfg != nil && cfg.EmbeddingProvider != "" && cfg.EmbeddingProvider != "ollama" {
+		ok(fmt.Sprintf("Embedding model '%s' configured for %s provider", embModel, cfg.EmbeddingProvider))
 	} else if available[embModel] || available[embModel+":latest"] {
 		ok(fmt.Sprintf("Embedding model '%s' available", embModel))
 	} else {
@@ -244,7 +246,7 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 	if cfg != nil && cfg.LLMModel != "" {
 		llmModel = cfg.LLMModel
 	}
-	if cfg != nil && (cfg.LLMProvider == "eif" || cfg.LLMProvider == "llamacpp" || strings.HasSuffix(llmModel, ".gguf") || strings.HasSuffix(llmModel, ".eifm") || filepath.IsAbs(llmModel)) {
+	if cfg != nil && (cfg.LLMProvider == "eif" || cfg.LLMProvider == "bitllm" || cfg.LLMProvider == "llamacpp" || strings.HasSuffix(llmModel, ".gguf") || strings.HasSuffix(llmModel, ".eifm") || filepath.IsAbs(llmModel)) {
 		path := llmModel
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(tui.DefaultModelsDir(), path)
@@ -268,6 +270,8 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		}
 	} else if cfg != nil && cfg.LLMProvider == "anthropic" {
 		ok(fmt.Sprintf("LLM model '%s' via Anthropic API", llmModel))
+	} else if cfg != nil && cfg.LLMProvider != "" && cfg.LLMProvider != "ollama" {
+		ok(fmt.Sprintf("LLM model '%s' configured for %s provider", llmModel, cfg.LLMProvider))
 	} else if available[llmModel] || available[llmModel+":latest"] {
 		ok(fmt.Sprintf("LLM model '%s' available", llmModel))
 	} else {

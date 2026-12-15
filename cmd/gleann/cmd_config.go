@@ -156,6 +156,12 @@ func cmdConfigValidate() {
 	fmt.Printf("   Path:      %s\n", p)
 	fmt.Printf("   Provider:  %s\n", valueOrDefault(cfg.EmbeddingProvider, "(default)"))
 	fmt.Printf("   Model:     %s\n", valueOrDefault(cfg.EmbeddingModel, "(default)"))
+	if cfg.CodeEmbeddingModel != "" || cfg.CodeEmbeddingProvider != "" {
+		fmt.Printf("   Code Emb:  %s (%s)\n", valueOrDefault(cfg.CodeEmbeddingModel, "(default)"), valueOrDefault(cfg.CodeEmbeddingProvider, "inherit"))
+	}
+	if cfg.DocEmbeddingModel != "" || cfg.DocEmbeddingProvider != "" {
+		fmt.Printf("   Docs Emb:  %s (%s)\n", valueOrDefault(cfg.DocEmbeddingModel, "(default)"), valueOrDefault(cfg.DocEmbeddingProvider, "inherit"))
+	}
 	fmt.Printf("   LLM Model: %s\n", valueOrDefault(cfg.LLMModel, "(default)"))
 	fmt.Printf("   Host:      %s\n", valueOrDefault(cfg.OllamaHost, "(default)"))
 	if cfg.OllamaAPIKey != "" {
@@ -192,7 +198,7 @@ func cmdConfigValidate() {
 	}
 
 	// Verify Ollama connectivity.
-	if cfg.EmbeddingProvider == "ollama" || cfg.LLMProvider == "ollama" {
+	if cfg.EmbeddingProvider == "ollama" || cfg.LLMProvider == "ollama" || cfg.CodeEmbeddingProvider == "ollama" || cfg.DocEmbeddingProvider == "ollama" {
 		host := gleann.ResolveOllamaHost("", cfg.OllamaHost)
 		client := http.Client{
 			Timeout: 2 * time.Second,

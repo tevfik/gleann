@@ -58,7 +58,7 @@
     },
     {
       "id": "bilge-embedding-1b-nanoquant",
-      "name": "Bilge Embedding 1B NanoQuant 1-bit (Turkish + EN, 279 MB; bitllm/eif only)",
+      "name": "Bilge Embedding 1B NanoQuant 1-bit (Turkish + EN; bitllm/eif only)",
       "kind": "embedding",
       "file": "Bilge-embedding-1B-NanoQuant-1bit.gguf",
       "url": "https://huggingface.co/tevfikk/Bilge-embedding-1B-NanoQuant-GGUF/resolve/main/Bilge-embedding-1B-NanoQuant-1bit.gguf",

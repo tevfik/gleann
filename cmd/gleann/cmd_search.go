@@ -71,8 +71,12 @@ Embeddings (must match the index):
   --model <m>             Embedding model (default: bge-m3 or the saved config)
   --code-model, --code-embedding-model <m>
                           Code embedding model
+  --code-provider, --code-embedding-provider <p>
+                          Embedding provider override for code indexes
   --doc-model, --docs-model, --doc-embedding-model <m>
                           Documentation embedding model
+  --doc-provider, --docs-provider, --doc-embedding-provider <p>
+                          Embedding provider override for documentation indexes
   --provider <p>          Embedding provider: ollama (default), openai, llamacpp, eif (-tags eif), gemini, native (-tags native)
   --host <url>            Ollama server URL (default: saved config / OLLAMA_HOST)
   --ollama-api-key <key>  Optional Ollama API key (env: OLLAMA_API_KEY)
