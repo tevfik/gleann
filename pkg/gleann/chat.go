@@ -86,6 +86,32 @@ func ollamaContextWindow(maxTokens int) int {
 	return DefaultOllamaContextWindow
 }
 
+// ollamaContextWindowForMessages returns the num_ctx to send to Ollama for a
+// specific prompt. It preserves ollamaContextWindow(maxTokens) when non-zero
+// (--no-limit or GLEANN_OLLAMA_NUM_CTX), and in budgeted mode automatically
+// widens num_ctx only when the prompt + maxTokens would overflow Ollama's 4096
+// default and silently truncate the top-ranked RAG passages.
+func ollamaContextWindowForMessages(maxTokens int, messages []ChatMessage) int {
+	if n := ollamaContextWindow(maxTokens); n > 0 {
+		return n
+	}
+	totalChars := 0
+	for _, m := range messages {
+		totalChars += len(m.Content)
+	}
+	// Conservative ~3 chars/token estimate plus generation budget and headroom.
+	needed := totalChars/3 + maxTokens + 512
+	if needed <= 4096 {
+		return 0
+	}
+	// Round up to a multiple of 4096, capped at DefaultOllamaContextWindow.
+	rounded := ((needed + 4095) / 4096) * 4096
+	if rounded > DefaultOllamaContextWindow {
+		rounded = DefaultOllamaContextWindow
+	}
+	return rounded
+}
+
 // DefaultChatConfig returns default chat configuration.
 func DefaultChatConfig() ChatConfig {
 	var think *bool
@@ -244,6 +270,12 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 	if err != nil {
 		return "", nil, fmt.Errorf("search: %w", err)
 	}
+	if idxDir, idxNames := searcherIndexScope(c.searcher); idxDir != "" {
+		results = ExpandDocumentSections(ctx, results, SectionExpandConfig{
+			IndexDir:   idxDir,
+			IndexNames: idxNames,
+		})
+	}
 	c.notifyResults(results)
 
 	// Step 2: Build context from results.
@@ -310,6 +342,12 @@ func (c *LeannChat) AskStream(ctx context.Context, question string, callback Str
 	results, err := c.searchFresh(ctx, question, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
+	}
+	if idxDir, idxNames := searcherIndexScope(c.searcher); idxDir != "" {
+		results = ExpandDocumentSections(ctx, results, SectionExpandConfig{
+			IndexDir:   idxDir,
+			IndexNames: idxNames,
+		})
 	}
 	c.notifyResults(results)
 
@@ -761,7 +799,7 @@ func (c *LeannChat) chatOllama(ctx context.Context, messages []ChatMessage) (str
 	if c.config.MaxTokens != 0 {
 		reqBody.Options["num_predict"] = c.config.MaxTokens
 	}
-	if ctxWin := ollamaContextWindow(c.config.MaxTokens); ctxWin > 0 {
+	if ctxWin := ollamaContextWindowForMessages(c.config.MaxTokens, messages); ctxWin > 0 {
 		reqBody.Options["num_ctx"] = ctxWin
 	}
 
@@ -1154,7 +1192,7 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 	if c.config.MaxTokens != 0 {
 		reqBody.Options["num_predict"] = c.config.MaxTokens
 	}
-	if ctxWin := ollamaContextWindow(c.config.MaxTokens); ctxWin > 0 {
+	if ctxWin := ollamaContextWindowForMessages(c.config.MaxTokens, messages); ctxWin > 0 {
 		reqBody.Options["num_ctx"] = ctxWin
 	}
 

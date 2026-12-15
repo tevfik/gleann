@@ -87,7 +87,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 	var chunks []MarkdownChunk
 
 	for _, section := range doc.Sections {
-		if strings.TrimSpace(section.Content) == "" {
+		if !hasSubstantiveSectionContent(section.Content) {
 			continue
 		}
 
@@ -229,6 +229,22 @@ func buildContextHeader(path []string) string {
 		parts[i] = strings.Repeat("#", level) + " " + heading
 	}
 	return strings.Join(parts, " > ")
+}
+
+// hasSubstantiveSectionContent returns true if s contains at least one non-empty
+// line that is not a bare "--- Page N ---" page-marker divider.
+func hasSubstantiveSectionContent(s string) bool {
+	for _, line := range strings.Split(s, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- Page ") && strings.HasSuffix(trimmed, " ---") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // IsMarkdownFile checks if a filename is a markdown file.
