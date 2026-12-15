@@ -24,11 +24,50 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 
 	gopdf "github.com/ledongthuc/pdf"
 	"github.com/xuri/excelize/v2"
 )
+
+// maxNativePDFTextBytes caps the extracted plain text from a single PDF in the
+// pure-Go fallback parser to guard against corrupt/runaway PDF content streams.
+const maxNativePDFTextBytes = 32 << 20 // 32 MiB
+
+var (
+	nativePDFSemOnce sync.Once
+	nativePDFSem     chan struct{}
+)
+
+func nativePDFConcurrency() int {
+	if v := os.Getenv("GLEANN_NATIVE_PDF_WORKERS"); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+			if n > 8 {
+				n = 8
+			}
+			return n
+		}
+	}
+	n := runtime.GOMAXPROCS(0) / 2
+	if n < 1 {
+		n = 1
+	}
+	if n > 2 {
+		n = 2
+	}
+	return n
+}
+
+func acquireNativePDFSlot() func() {
+	nativePDFSemOnce.Do(func() {
+		nativePDFSem = make(chan struct{}, nativePDFConcurrency())
+	})
+	nativePDFSem <- struct{}{}
+	return func() { <-nativePDFSem }
+}
 
 // NativeExtractor provides pure-Go document extraction with zero external deps.
 type NativeExtractor struct{}
@@ -56,7 +95,16 @@ func (n *NativeExtractor) CanHandle(ext string) bool {
 }
 
 // Extract converts a file to markdown using pure-Go parsers.
-func (n *NativeExtractor) Extract(filePath string) (string, error) {
+// Recovers from panics inside third-party pure-Go parsers so a single malformed
+// document never crashes an indexing run.
+func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			text = ""
+			err = fmt.Errorf("native extractor panicked on %s: %v", filepath.Base(filePath), r)
+		}
+	}()
+
 	ext := strings.ToLower(filepath.Ext(filePath))
 
 	switch ext {
@@ -487,7 +535,17 @@ func extractXMLText(r io.Reader) string {
 // ── PDF ────────────────────────────────────────────────────────
 // Uses ledongthuc/pdf — pure Go, no CGo.
 
-func (n *NativeExtractor) extractPDF(filePath string) (string, error) {
+func (n *NativeExtractor) extractPDF(filePath string) (result string, err error) {
+	release := acquireNativePDFSlot()
+	defer release()
+
+	defer func() {
+		if r := recover(); r != nil {
+			result = ""
+			err = fmt.Errorf("open pdf panicked: %v", r)
+		}
+	}()
+
 	f, r, err := gopdf.Open(filePath)
 	if err != nil {
 		return "", fmt.Errorf("open pdf: %w", err)
@@ -497,28 +555,44 @@ func (n *NativeExtractor) extractPDF(filePath string) (string, error) {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("# %s\n\n", filepath.Base(filePath)))
 
+	// Share a single font cache across all pages so ledongthuc/pdf does not
+	// re-parse and retain duplicate font/CMap tables on every page.
+	fonts := make(map[string]*gopdf.Font)
+
 	totalPages := r.NumPage()
 	for i := 1; i <= totalPages; i++ {
-		page := r.Page(i)
-		if page.V.IsNull() {
-			continue
-		}
-
-		text, err := page.GetPlainText(nil)
-		if err != nil {
-			continue
-		}
-
-		text = strings.TrimSpace(text)
+		text := extractPDFPageSafe(r, i, fonts)
 		if text != "" {
 			if totalPages > 1 {
 				b.WriteString(fmt.Sprintf("## Page %d\n\n", i))
 			}
 			b.WriteString(text + "\n\n")
+			if b.Len() >= maxNativePDFTextBytes {
+				break
+			}
 		}
 	}
 
 	return b.String(), nil
+}
+
+// extractPDFPageSafe extracts plain text from a single PDF page while isolating
+// per-page panics inside ledongthuc/pdf so the remaining pages still succeed.
+func extractPDFPageSafe(r *gopdf.Reader, pageNum int, fonts map[string]*gopdf.Font) (text string) {
+	defer func() {
+		if recover() != nil {
+			text = ""
+		}
+	}()
+	page := r.Page(pageNum)
+	if page.V.IsNull() {
+		return ""
+	}
+	raw, err := page.GetPlainText(fonts)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(raw)
 }
 
 // ── Plain Text / Markdown ──────────────────────────────────────

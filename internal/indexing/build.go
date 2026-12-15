@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -315,44 +316,97 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	ro.Stats = &readStats
 	ro.RetryPluginStart = opts.StrictReads
 	ro.PluginErrorsFatal = opts.StrictReads
-	read := readDocuments
-	if opts.StrictReads {
-		read = readDocumentsStrict
-	}
-	items, pluginDocs, err := read(ctx, docsDir, ro, p)
-	if err != nil {
-		return nil, fmt.Errorf("reading documents: %w", err)
-	}
-	if len(items) == 0 {
-		return nil, ErrNoDocuments
-	}
 
-	p.Printf("📝 Found %d text chunks\n", len(items))
-	if cfg.ChunkConfig.SignaturesOnly {
-		p.Printf("✂️  Signatures-only chunking enabled (body implementations omitted for fast embedding)\n")
-	}
+	maxBatchFiles, maxBatchBytes, batchForced := buildBatchLimits()
+	useBatched := !opts.InstantOnly && (maxBatchFiles > 0 || maxBatchBytes > 0) &&
+		(batchForced || est.FileCount > maxBatchFiles || est.TotalBytes > maxBatchBytes)
 
 	start := time.Now()
-	if opts.InstantOnly {
-		p.Printf("⚡ Building instant lexical index %q (skipping vector embeddings)...\n", name)
-		if err := builder.BuildLexicalOnly(name, items); err != nil {
-			return nil, fmt.Errorf("building lexical index: %w", err)
-		}
-		p.Printf("✅ Instant lexical index ready for %q (%d chunks) in %s\n", name, len(items), time.Since(start).Round(time.Millisecond))
-	} else {
-		p.Printf("⚡ Phase 1: Storing instant lexical passages for %q...\n", name)
-		ids, err := builder.BuildPassages(name, items)
+	totalChunks := 0
+	var pluginDocs []*PluginDoc
+
+	if useBatched {
+		batchNum := 0
+		builtFirst := false
+		err := readDocumentsBatched(ctx, docsDir, ro, p, opts.StrictReads, maxBatchFiles, maxBatchBytes, func(batchItems []gleann.Item, batchDocs []*PluginDoc) error {
+			if len(batchItems) == 0 {
+				return nil
+			}
+			batchNum++
+			if !builtFirst {
+				p.Printf("⚡ Streaming batch %d: storing %d passages and computing embeddings...\n", batchNum, len(batchItems))
+				ids, err := builder.BuildPassages(name, batchItems)
+				if err != nil {
+					return fmt.Errorf("building passages (batch %d): %w", batchNum, err)
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := builder.BuildVectors(ctx, name, batchItems, ids); err != nil {
+					return fmt.Errorf("building vector index (batch %d): %w", batchNum, err)
+				}
+				builtFirst = true
+			} else {
+				p.Printf("⚡ Streaming batch %d: appending %d passages...\n", batchNum, len(batchItems))
+				if err := builder.UpdateIndex(ctx, name, batchItems, nil); err != nil {
+					return fmt.Errorf("updating index (batch %d): %w", batchNum, err)
+				}
+			}
+			totalChunks += len(batchItems)
+			if opts.Graph {
+				pluginDocs = append(pluginDocs, batchDocs...)
+			}
+			runtime.GC()
+			return nil
+		})
 		if err != nil {
-			return nil, fmt.Errorf("building passages: %w", err)
+			return nil, fmt.Errorf("reading/building documents: %w", err)
 		}
-		p.Printf("   ✅ Passages ready (%d chunks) — lexical BM25 search immediately active.\n", len(ids))
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if totalChunks == 0 {
+			return nil, ErrNoDocuments
 		}
-		p.Printf("🧠 Phase 2: Computing vector embeddings with model %s...\n", cfg.EmbeddingModel)
-		prog.emit("vector_index", 0, len(items), est.TotalBytes, est.TotalBytes, true)
-		if err := builder.BuildVectors(ctx, name, items, ids); err != nil {
-			return nil, fmt.Errorf("building vector index: %w", err)
+	} else {
+		read := readDocuments
+		if opts.StrictReads {
+			read = readDocumentsStrict
+		}
+		var items []gleann.Item
+		var err error
+		items, pluginDocs, err = read(ctx, docsDir, ro, p)
+		if err != nil {
+			return nil, fmt.Errorf("reading documents: %w", err)
+		}
+		if len(items) == 0 {
+			return nil, ErrNoDocuments
+		}
+		totalChunks = len(items)
+
+		p.Printf("📝 Found %d text chunks\n", len(items))
+		if cfg.ChunkConfig.SignaturesOnly {
+			p.Printf("✂️  Signatures-only chunking enabled (body implementations omitted for fast embedding)\n")
+		}
+
+		if opts.InstantOnly {
+			p.Printf("⚡ Building instant lexical index %q (skipping vector embeddings)...\n", name)
+			if err := builder.BuildLexicalOnly(name, items); err != nil {
+				return nil, fmt.Errorf("building lexical index: %w", err)
+			}
+			p.Printf("✅ Instant lexical index ready for %q (%d chunks) in %s\n", name, len(items), time.Since(start).Round(time.Millisecond))
+		} else {
+			p.Printf("⚡ Phase 1: Storing instant lexical passages for %q...\n", name)
+			ids, err := builder.BuildPassages(name, items)
+			if err != nil {
+				return nil, fmt.Errorf("building passages: %w", err)
+			}
+			p.Printf("   ✅ Passages ready (%d chunks) — lexical BM25 search immediately active.\n", len(ids))
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			p.Printf("🧠 Phase 2: Computing vector embeddings with model %s...\n", cfg.EmbeddingModel)
+			prog.emit("vector_index", 0, len(items), est.TotalBytes, est.TotalBytes, true)
+			if err := builder.BuildVectors(ctx, name, items, ids); err != nil {
+				return nil, fmt.Errorf("building vector index: %w", err)
+			}
 		}
 	}
 
@@ -378,14 +432,14 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	res := &BuildResult{
 		Name:       name,
 		DocsDir:    docsDir,
-		Chunks:     len(items),
+		Chunks:     totalChunks,
 		PluginDocs: pluginDocs,
 		Elapsed:    time.Since(start),
 		Estimate:   est,
 
 		NativeFallbacks: readStats.NativeFallbacks,
 	}
-	p.Printf("✅ Vector Index %q built: %d passages in %s\n", name, len(items), res.Elapsed.Round(time.Millisecond))
+	p.Printf("✅ Vector Index %q built: %d passages in %s\n", name, totalChunks, res.Elapsed.Round(time.Millisecond))
 
 	// Report embedding cache stats.
 	if cached != nil {
@@ -730,4 +784,37 @@ func fmtDur(d time.Duration) string {
 		return "<1ms"
 	}
 	return d.Round(time.Millisecond).String()
+}
+
+const (
+	defaultBuildBatchFiles = 64
+	defaultBuildBatchBytes = 64 << 20 // 64 MiB raw file bytes per streaming batch
+)
+
+// buildBatchLimits returns the per-batch file and raw-byte caps for streaming
+// large directory builds. Defaults to 64 files / 64 MiB; override with
+// GLEANN_BUILD_BATCH_FILES (0 disables batching) and GLEANN_BUILD_BATCH_MB.
+func buildBatchLimits() (maxFiles int, maxBytes int64, forced bool) {
+	maxFiles = defaultBuildBatchFiles
+	maxBytes = defaultBuildBatchBytes
+	if v := strings.TrimSpace(os.Getenv("GLEANN_BUILD_BATCH_FILES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			if n <= 0 {
+				return 0, 0, false
+			}
+			maxFiles = n
+			forced = true
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("GLEANN_BUILD_BATCH_MB")); v != "" {
+		if mb, err := strconv.Atoi(v); err == nil {
+			if mb <= 0 {
+				maxBytes = 0
+			} else {
+				maxBytes = int64(mb) << 20
+				forced = true
+			}
+		}
+	}
+	return maxFiles, maxBytes, forced
 }

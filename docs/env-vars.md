@@ -223,6 +223,8 @@ Every index is format 2: one SQLite database `<index_dir>/<name>/<name>.db` with
 |----------|---------|-------------|
 | `GLEANN_DELTA_MIN` / `GLEANN_DELTA_SHARE` | `4096` / `0.02` | Format-2 incremental updates (RFC 005): a sync keeps new vectors in a small delta file until it holds more than `max(GLEANN_DELTA_MIN, GLEANN_DELTA_SHARE x live passages)` entries; the sync that crosses the limit rebuilds the main vector file from the stored vectors (a merge, no re-embedding) |
 | `GLEANN_DEAD_SHARE` / `GLEANN_DEAD_SHARE_PRUNED` / `GLEANN_DEAD_MIN` | `0.05` / `0.05` / `256` | Share of dead vector slots (removed or replaced passages) that triggers the same rebuild with dense slots, and the number of dead slots below which it never does; an explicit share sets the minimum to 0 unless `GLEANN_DEAD_MIN` is given |
+| `GLEANN_BUILD_BATCH_FILES` / `GLEANN_BUILD_BATCH_MB` | `64` / `64` | Streaming batch limits for `gleann index build` on large corpora: files are read, embedded, and flushed in bounded batches (`Build` + `UpdateIndex`) to bound peak RAM. Set `GLEANN_BUILD_BATCH_FILES=0` to disable batching |
+| `GLEANN_NATIVE_PDF_WORKERS` | `min(GOMAXPROCS/2, 2)` | Maximum concurrent pure-Go fallback PDF extractions (`ledongthuc/pdf`) during indexing (clamped to `1..8`) to prevent parallel PDF memory spikes |
 
 ## LLM Context Window
 

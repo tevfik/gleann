@@ -1,0 +1,123 @@
+package indexing
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
+)
+
+type fakeFileInfo struct {
+	name string
+	size int64
+}
+
+func (f fakeFileInfo) Name() string       { return f.name }
+func (f fakeFileInfo) Size() int64        { return f.size }
+func (f fakeFileInfo) Mode() fs.FileMode  { return 0o644 }
+func (f fakeFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeFileInfo) IsDir() bool        { return false }
+func (f fakeFileInfo) Sys() any           { return nil }
+
+func TestWorkerCount_RespectsGOMAXPROCS(t *testing.T) {
+	prev := runtime.GOMAXPROCS(2)
+	defer runtime.GOMAXPROCS(prev)
+	if got := workerCount(); got != 2 {
+		t.Errorf("workerCount() with GOMAXPROCS=2 = %d, want 2", got)
+	}
+}
+
+func TestPartitionFileBatches(t *testing.T) {
+	files := make([]FileEntry, 5)
+	for i := range files {
+		files[i] = FileEntry{
+			Path: fmt.Sprintf("f%d.pdf", i),
+			Info: fakeFileInfo{name: fmt.Sprintf("f%d.pdf", i), size: 10 << 20}, // 10 MiB each
+		}
+	}
+
+	// Cap by file count (2 files per batch -> 3 batches: 2, 2, 1).
+	byFiles := partitionFileBatches(files, 2, 0)
+	if len(byFiles) != 3 || len(byFiles[0]) != 2 || len(byFiles[1]) != 2 || len(byFiles[2]) != 1 {
+		t.Fatalf("unexpected file-count batches: %v", len(byFiles))
+	}
+
+	// Cap by byte budget (25 MiB -> 20 MiB, 20 MiB, 10 MiB -> 3 batches).
+	byBytes := partitionFileBatches(files, 0, 25<<20)
+	if len(byBytes) != 3 || len(byBytes[0]) != 2 || len(byBytes[1]) != 2 || len(byBytes[2]) != 1 {
+		t.Fatalf("unexpected byte-cap batches: %v", len(byBytes))
+	}
+}
+
+type stubBatchEmbedder struct{}
+
+func (stubBatchEmbedder) Compute(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i := range texts {
+		out[i] = []float32{1, 0, 0, 0}
+	}
+	return out, nil
+}
+func (stubBatchEmbedder) ComputeSingle(_ context.Context, _ string) ([]float32, error) {
+	return []float32{1, 0, 0, 0}, nil
+}
+func (stubBatchEmbedder) Dimensions() int   { return 4 }
+func (stubBatchEmbedder) ModelName() string { return "stub-batch" }
+
+func TestBuild_StreamingBatchedMatchesAllFiles(t *testing.T) {
+	t.Setenv("GLEANN_BUILD_BATCH_FILES", "2")
+	t.Setenv("GLEANN_BUILD_BATCH_MB", "64")
+
+	docsDir := t.TempDir()
+	idxDir := t.TempDir()
+	for i := 0; i < 5; i++ {
+		p := filepath.Join(docsDir, fmt.Sprintf("doc_%d.md", i))
+		content := fmt.Sprintf("# Document %d\n\nUnique keyword token_%d for batch streaming verification.\n", i, i)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg := gleann.DefaultConfig()
+	cfg.IndexDir = idxDir
+	cfg.EmbeddingModel = "stub-batch"
+
+	res, err := Build(context.Background(), BuildOptions{
+		Options: Options{
+			Config:    cfg,
+			Embedder:  stubBatchEmbedder{},
+			NoPlugins: true,
+		},
+		Name:    "batched-test",
+		DocsDir: docsDir,
+	})
+	if err != nil {
+		t.Fatalf("batched Build: %v", err)
+	}
+	if res.Chunks < 5 {
+		t.Fatalf("expected >= 5 chunks across 5 files, got %d", res.Chunks)
+	}
+
+	// Verify every file's unique keyword is searchable in the built index.
+	s := gleann.NewSearcher(cfg, stubBatchEmbedder{})
+	if err := s.Load(context.Background(), "batched-test"); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	defer s.Close()
+
+	for i := 0; i < 5; i++ {
+		hits, err := s.Search(context.Background(), fmt.Sprintf("token_%d", i), gleann.WithTopK(5))
+		if err != nil {
+			t.Fatalf("Search token_%d: %v", i, err)
+		}
+		if len(hits) == 0 {
+			t.Errorf("missing search hit for token_%d", i)
+		}
+	}
+}

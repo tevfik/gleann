@@ -178,7 +178,7 @@ type indexedFile struct {
 }
 
 func workerCount() int {
-	n := runtime.NumCPU()
+	n := runtime.GOMAXPROCS(0)
 	if n > 16 {
 		n = 16
 	}
@@ -209,16 +209,72 @@ func readDocumentsStrict(ctx context.Context, dir string, ro ReadOptions, p *pri
 }
 
 func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *printer, strict bool) ([]gleann.Item, []*PluginDoc, error) {
+	var allItems []gleann.Item
+	var allDocs []*PluginDoc
+	err := readDocumentsBatched(ctx, dir, ro, p, strict, 0, 0, func(items []gleann.Item, docs []*PluginDoc) error {
+		allItems = append(allItems, items...)
+		allDocs = append(allDocs, docs...)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return allItems, allDocs, nil
+}
+
+// partitionFileBatches groups files into bounded batches by file count and
+// total raw byte size. When both limits are <= 0, all files stay in one batch.
+func partitionFileBatches(files []FileEntry, maxFiles int, maxBytes int64) [][]FileEntry {
+	if len(files) == 0 {
+		return nil
+	}
+	if maxFiles <= 0 && maxBytes <= 0 {
+		return [][]FileEntry{files}
+	}
+	var batches [][]FileEntry
+	start := 0
+	var curBytes int64
+	for i, f := range files {
+		var sz int64
+		if f.Info != nil {
+			sz = f.Info.Size()
+		}
+		overFiles := maxFiles > 0 && (i-start) >= maxFiles
+		overBytes := maxBytes > 0 && i > start && (curBytes+sz) > maxBytes
+		if overFiles || overBytes {
+			batches = append(batches, files[start:i])
+			start = i
+			curBytes = 0
+		}
+		curBytes += sz
+	}
+	if start < len(files) {
+		batches = append(batches, files[start:])
+	}
+	return batches
+}
+
+// readDocumentsBatched walks dir once, keeps the plugin manager alive across
+// all batches, and streams bounded slices of files to onBatch so large corpora
+// never hold every file's extracted text and chunks in memory at once.
+func readDocumentsBatched(
+	ctx context.Context,
+	dir string,
+	ro ReadOptions,
+	p *printer,
+	strict bool,
+	maxBatchFiles int,
+	maxBatchBytes int64,
+	onBatch func(items []gleann.Item, pluginDocs []*PluginDoc) error,
+) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
-	chunkSize, chunkOverlap, signaturesOnly := ro.ChunkSize, ro.ChunkOverlap, ro.SignaturesOnly
-	tracker, mmProcessor := ro.Tracker, ro.Multimodal
 
-	// Load plugins once and manage their lifecycles only when plugins are allowed
+	// Load plugins once and manage their lifecycles only when plugins are allowed.
 	pluginManager, closePlugins := openPluginManager(ro.NoPlugins, ro.Mode, ro.PluginStartTimeout)
 	defer closePlugins()
 	var nativeFallbacks atomic.Int64
@@ -232,15 +288,47 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 		IncludeSubmodules: ro.IncludeSubmodules,
 		PluginManager:     pluginManager,
 		NativeExtractor:   nativeExtractor,
-		Multimodal:        mmProcessor,
+		Multimodal:        ro.Multimodal,
 	})
 	if walkErr != nil {
-		return nil, nil, walkErr
+		return walkErr
 	}
 
 	if len(files) == 0 {
-		return nil, nil, nil
+		return nil
 	}
+
+	batches := partitionFileBatches(files, maxBatchFiles, maxBatchBytes)
+	for _, batch := range batches {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		items, docs, err := readFileBatch(ctx, dir, batch, ro, p, strict, pluginManager, nativeExtractor, &nativeFallbacks)
+		if err != nil {
+			return err
+		}
+		if err := onBatch(items, docs); err != nil {
+			return err
+		}
+	}
+
+	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
+	return nil
+}
+
+func readFileBatch(
+	ctx context.Context,
+	dir string,
+	files []FileEntry,
+	ro ReadOptions,
+	p *printer,
+	strict bool,
+	pluginManager *gleann.PluginManager,
+	nativeExtractor *gleann.NativeExtractor,
+	nativeFallbacks *atomic.Int64,
+) ([]gleann.Item, []*PluginDoc, error) {
+	chunkSize, chunkOverlap, signaturesOnly := ro.ChunkSize, ro.ChunkOverlap, ro.SignaturesOnly
+	tracker, mmProcessor := ro.Tracker, ro.Multimodal
 
 	// Phase 2: parallel read + chunk.
 	nWorkers := ro.Workers
@@ -615,7 +703,6 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	// Workers append plugin documents as they finish; restore file order.
 	sortPluginDocs(pluginDocs)
 
-	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
 	return allItems, pluginDocs, nil
 }
 
