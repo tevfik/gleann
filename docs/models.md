@@ -11,6 +11,9 @@ Embedding models map code passages and documentation into vector representations
 | Model | Dimensions | Provider | Strengths | Recommended For |
 |---|---|---|---|---|
 | **`bge-m3`** *(Default)* | 1024 | Ollama / LlamaCPP | Multi-lingual, dense + sparse synergy, 8192 context window | Production codebases, mixed Go/Rust/Python/TS |
+| **`granite-embedding-30m-english`** | 384 | Built-in `bitllm` (`eif`) / LlamaCPP | Tiny (34 MB), fast CPU & Vulkan GPU (`BITLLM_GPU=1`), strong code recall | Zero-daemon code search, dual-model code lane |
+| **`multilingual-e5-small`** | 384 | Built-in `bitllm` (`eif`) / LlamaCPP | Fast multilingual + Turkish (126 MB), auto `passage:`/`query:` prefixes | CPU / ARM64 edge devices, fast multilingual search |
+| **`bilge-embedding-1b-nanoquant`** | 2048 | Built-in `bitllm` (`eif`) | 1-bit NanoQuant (279 MB, 17.4× smaller than FP32), strong Turkish recall (`TurHistQuad R@100 0.823`), ~40 ms Vulkan GPU (`BITLLM_GPU=1`), auto Turkish `Yönerge:` prefix | Turkish & bilingual document corpora, dual-model docs lane |
 | **`nomic-embed-text`** | 768 | Ollama | Fast inference, low RAM consumption, 8192 context | Local laptops, fast iteration |
 | **`text-embedding-3-small`** | 1536 | OpenAI | High precision, cloud-managed, zero local GPU/RAM requirement | Cloud environments, CI/CD |
 | **`all-minilm-l6-v2`** | 384 | Ollama / HuggingFace | Minimal RAM (<500MB), ultra-fast CPU inference | Resource-constrained devices |
