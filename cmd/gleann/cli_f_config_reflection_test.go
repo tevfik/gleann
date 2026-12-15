@@ -193,8 +193,14 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"EmbeddingModel": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "EmbeddingModel", c.EmbeddingModel, s.EmbeddingModel)
 		},
+		"CodeEmbeddingProvider": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "CodeEmbeddingProvider", c.CodeEmbeddingProvider, s.CodeEmbeddingProvider)
+		},
 		"CodeEmbeddingModel": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "CodeEmbeddingModel", c.CodeEmbeddingModel, s.CodeEmbeddingModel)
+		},
+		"DocEmbeddingProvider": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "DocEmbeddingProvider", c.DocEmbeddingProvider, s.DocEmbeddingProvider)
 		},
 		"DocEmbeddingModel": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "DocEmbeddingModel", c.DocEmbeddingModel, s.DocEmbeddingModel)

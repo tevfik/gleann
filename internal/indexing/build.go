@@ -56,13 +56,16 @@ type BuildOptions struct {
 	Description string
 	MCPExposed  *bool
 
-	// CodeModel / DocModel select specialised embedding models. When Mode
-	// is ModeAll and both are set, Build produces two indexes,
-	// "<Name>-code" (ModeCode, CodeModel) and "<Name>-docs" (ModeDocs,
-	// DocModel). With ModeCode / ModeDocs the matching model replaces
-	// Config.EmbeddingModel.
-	CodeModel string
-	DocModel  string
+	// CodeModel / DocModel (and optional CodeProvider / DocProvider) select
+	// specialised embedding models and providers per role. When Mode is ModeAll
+	// and both roles are configured (either both models, or distinct providers),
+	// Build produces two indexes, "<Name>-code" (ModeCode) and "<Name>-docs"
+	// (ModeDocs). With ModeCode / ModeDocs the matching model and provider
+	// replace Config.EmbeddingModel / Config.EmbeddingProvider.
+	CodeModel    string
+	DocModel     string
+	CodeProvider string
+	DocProvider  string
 
 	// StrictReads makes a source that cannot be read, including one whose
 	// document plugin failed, fail the build instead of being read by the
@@ -137,16 +140,29 @@ func Build(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 
 	switch opts.mode() {
 	case ModeAll:
-		if opts.CodeModel != "" && opts.DocModel != "" {
+		if (opts.CodeModel != "" && opts.DocModel != "") ||
+			(opts.CodeProvider != "" && opts.DocProvider != "" && opts.CodeProvider != opts.DocProvider) {
 			return buildDual(ctx, opts)
 		}
 	case ModeCode:
 		if opts.CodeModel != "" {
 			opts.Config.EmbeddingModel = opts.CodeModel
 		}
+		if opts.CodeProvider != "" {
+			if opts.CodeProvider != opts.Config.EmbeddingProvider {
+				opts.Embedder = nil
+			}
+			opts.Config.EmbeddingProvider = opts.CodeProvider
+		}
 	case ModeDocs:
 		if opts.DocModel != "" {
 			opts.Config.EmbeddingModel = opts.DocModel
+		}
+		if opts.DocProvider != "" {
+			if opts.DocProvider != opts.Config.EmbeddingProvider {
+				opts.Embedder = nil
+			}
+			opts.Config.EmbeddingProvider = opts.DocProvider
 		}
 	}
 	return buildOne(ctx, opts)
@@ -154,10 +170,35 @@ func Build(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 
 // buildDual builds <name>-code and <name>-docs in two targeted passes.
 func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
+	codeModel := opts.CodeModel
+	if codeModel == "" {
+		codeModel = opts.Config.EmbeddingModel
+	}
+	docModel := opts.DocModel
+	if docModel == "" {
+		docModel = opts.Config.EmbeddingModel
+	}
+	codeProv := opts.CodeProvider
+	if codeProv == "" {
+		codeProv = opts.Config.EmbeddingProvider
+	}
+	docProv := opts.DocProvider
+	if docProv == "" {
+		docProv = opts.Config.EmbeddingProvider
+	}
+
 	p := opts.printer()
 	p.Printf("⚡ Dual-model mode active:\n")
-	p.Printf("   💻 Code model: %s\n", opts.CodeModel)
-	p.Printf("   📄 Docs model: %s\n\n", opts.DocModel)
+	if opts.CodeProvider != "" {
+		p.Printf("   💻 Code model: %s (%s)\n", codeModel, codeProv)
+	} else {
+		p.Printf("   💻 Code model: %s\n", codeModel)
+	}
+	if opts.DocProvider != "" {
+		p.Printf("   📄 Docs model: %s (%s)\n\n", docModel, docProv)
+	} else {
+		p.Printf("   📄 Docs model: %s\n\n", docModel)
+	}
 
 	start := time.Now()
 	res := &BuildResult{Name: opts.Name, DocsDir: opts.DocsDir}
@@ -165,8 +206,13 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	code := opts
 	code.Name = opts.Name + "-code"
 	code.Mode = ModeCode
-	code.Config.EmbeddingModel = opts.CodeModel
+	code.Config.EmbeddingModel = codeModel
+	if codeProv != opts.Config.EmbeddingProvider {
+		code.Embedder = nil
+	}
+	code.Config.EmbeddingProvider = codeProv
 	code.CodeModel, code.DocModel = "", ""
+	code.CodeProvider, code.DocProvider = "", ""
 	p.Printf("📦 Step 1/2: Building code index %q...\n", code.Name)
 	codeRes, err := buildOne(ctx, code)
 	if err != nil {
@@ -176,8 +222,13 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	docs := opts
 	docs.Name = opts.Name + "-docs"
 	docs.Mode = ModeDocs
-	docs.Config.EmbeddingModel = opts.DocModel
+	docs.Config.EmbeddingModel = docModel
+	if docProv != opts.Config.EmbeddingProvider {
+		docs.Embedder = nil
+	}
+	docs.Config.EmbeddingProvider = docProv
 	docs.CodeModel, docs.DocModel = "", ""
+	docs.CodeProvider, docs.DocProvider = "", ""
 	p.Printf("\n📦 Step 2/2: Building docs index %q...\n", docs.Name)
 	docsRes, err := buildOne(ctx, docs)
 	if err != nil {

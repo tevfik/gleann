@@ -93,7 +93,9 @@ Location: `~/.gleann/config.json`
 |-------|---------|-------------|
 | `embedding_provider` | `ollama` | Provider for embeddings: `ollama`, `openai`, `llamacpp`, `eif` (requires `-tags eif`), `gemini`, `native` (requires `-tags native`) |
 | `embedding_model` | `bge-m3` | Embedding model name |
+| `code_embedding_provider` | — (embedding provider) | Optional embedding provider override for source code indexing (e.g. `eif`/`bitllm`, `ollama`, `openai`). Empty uses `embedding_provider`. CLI: `--code-provider` |
 | `code_embedding_model` | — (embedding model) | Embedding model for source code in mixed indexes. Empty uses `embedding_model`. CLI: `--code-model` |
+| `doc_embedding_provider` | — (embedding provider) | Optional embedding provider override for document indexing (e.g. `eif`/`bitllm`, `ollama`, `openai`). Empty uses `embedding_provider`. CLI: `--doc-provider` |
 | `doc_embedding_model` | — (embedding model) | Embedding model for documents in mixed indexes. Empty uses `embedding_model`. CLI: `--doc-model` |
 | `ollama_host` | `http://localhost:11434` | Ollama server URL |
 | `ollama_api_key` | — | Optional API key for Ollama, sent as `Authorization: Bearer <key>` on every Ollama request (chat, embeddings, reranker, model listing, multimodal). Only needed when Ollama sits behind an auth proxy or is a hosted Ollama endpoint. Falls back to the `OLLAMA_API_KEY` environment variable. Never sent to OpenAI/Anthropic |

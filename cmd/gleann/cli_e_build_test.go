@@ -132,10 +132,22 @@ func TestCLIEBuildDualModelAndAgents(t *testing.T) {
 
 func TestCLEDualPassArgs(t *testing.T) {
 	args := []string{"repo", "--docs", "src", "--mode", "all", "--model", "m", "--code-model", "c", "--doc-model", "d", "--docs-model", "x", "--graph"}
-	got := dualPassArgs(args, "repo", "repo-code", "code", "granite")
+	got := dualPassArgs(args, "repo", "repo-code", "code", "granite", "")
 	want := []string{"repo-code", "--docs", "src", "--graph", "--mode", "code", "--model", "granite"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("dualPassArgs = %v, want %v", got, want)
+	}
+
+	argsProv := []string{"repo", "--docs", "src", "--provider", "ollama", "--code-provider", "bitllm", "--code-model", "granite.gguf", "--doc-provider", "openai", "--doc-model", "bilge-embedding-1b"}
+	gotCode := dualPassArgs(argsProv, "repo", "repo-code", "code", "granite.gguf", "bitllm")
+	wantCode := []string{"repo-code", "--docs", "src", "--mode", "code", "--model", "granite.gguf", "--provider", "bitllm"}
+	if strings.Join(gotCode, " ") != strings.Join(wantCode, " ") {
+		t.Errorf("dualPassArgs(code+provider) = %v, want %v", gotCode, wantCode)
+	}
+	gotDocs := dualPassArgs(argsProv, "repo", "repo-docs", "docs", "bilge-embedding-1b", "openai")
+	wantDocs := []string{"repo-docs", "--docs", "src", "--mode", "docs", "--model", "bilge-embedding-1b", "--provider", "openai"}
+	if strings.Join(gotDocs, " ") != strings.Join(wantDocs, " ") {
+		t.Errorf("dualPassArgs(docs+provider) = %v, want %v", gotDocs, wantDocs)
 	}
 }
 

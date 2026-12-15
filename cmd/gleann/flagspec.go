@@ -30,6 +30,8 @@ func (fs flagSet) union(more ...flagSet) flagSet {
 var configFlags = flagSet{
 	"--model": true, "--code-model": true, "--code-embedding-model": true,
 	"--doc-model": true, "--docs-model": true, "--doc-embedding-model": true,
+	"--code-provider": true, "--code-embedding-provider": true,
+	"--doc-provider": true, "--docs-provider": true, "--doc-embedding-provider": true,
 	"--provider": true, "--index-dir": true, "--top-k": true, "--ef-search": true,
 	"--chunk-size": true, "--chunk-overlap": true, "--batch-size": true,
 	"--concurrency": true, "--hybrid": true, "--metric": true, "--prune": true,

@@ -328,15 +328,27 @@ func settingsFields() []settings.Field[OnboardResult] {
 			OptionsFrom: func(c *OnboardResult) ([]settings.Option, error) { return modelOptions(c, provider(c), kind) }}
 	}
 	embProvider := func(c *OnboardResult) string { return c.EmbeddingProvider }
+	codeEmbProvider := func(c *OnboardResult) string {
+		if c.CodeEmbeddingProvider != "" {
+			return c.CodeEmbeddingProvider
+		}
+		return c.EmbeddingProvider
+	}
+	docEmbProvider := func(c *OnboardResult) string {
+		if c.DocEmbeddingProvider != "" {
+			return c.DocEmbeddingProvider
+		}
+		return c.EmbeddingProvider
+	}
 	llmProvider := func(c *OnboardResult) string { return c.LLMProvider }
 
 	emb := modelField("embedding_model", "Embedding model", "Model that turns passages and queries into vectors. "+
 		"Changing it requires rebuilding existing indexes. Multilingual / Turkish: multilingual-e5-small (fast) or bge-m3 (best, 5x slower).",
 		modelcatalog.Embedding, func(c *OnboardResult) any { return &c.EmbeddingModel }, embProvider)
 	code := modelField("code_embedding_model", "Code embedding model", "Used for source code in mixed indexes. Empty = the embedding model.",
-		modelcatalog.Embedding, func(c *OnboardResult) any { return &c.CodeEmbeddingModel }, embProvider)
+		modelcatalog.Embedding, func(c *OnboardResult) any { return &c.CodeEmbeddingModel }, codeEmbProvider)
 	docs := modelField("doc_embedding_model", "Docs embedding model", "Used for documents in mixed indexes. Empty = the embedding model.",
-		modelcatalog.Embedding, func(c *OnboardResult) any { return &c.DocEmbeddingModel }, embProvider)
+		modelcatalog.Embedding, func(c *OnboardResult) any { return &c.DocEmbeddingModel }, docEmbProvider)
 	llm := modelField("llm_model", "LLM model", "Model that writes answers in ask and chat.",
 		modelcatalog.LLM, func(c *OnboardResult) any { return &c.LLMModel }, llmProvider)
 	llm.Group = groupLLM
@@ -353,18 +365,32 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Bind:    func(c *OnboardResult) any { return &c.EmbeddingProvider },
 			Apply:   settings.Restart, // the server starts the embedded llama-server only at start-up
 			Check:   checkProvider("embedding")},
-		emb, code, docs,
+		emb,
+		{Key: "code_embedding_provider", Label: "Code embedding provider", Type: settings.Select, Group: groupEmbedding,
+			Help: "Optional provider override for source code indexing (e.g. built-in bitllm.c for code while docs use OpenAI or Ollama). " +
+				"Empty = use the default embedding provider.",
+			Options: roleEmbeddingProviderOptions(),
+			Bind:    func(c *OnboardResult) any { return &c.CodeEmbeddingProvider },
+			Apply:   settings.Restart,
+			Check:   checkProvider("embedding")},
+		code,
+		{Key: "doc_embedding_provider", Label: "Docs embedding provider", Type: settings.Select, Group: groupEmbedding,
+			Help: "Optional provider override for document indexing (e.g. OpenAI-compatible server for docs while code uses built-in bitllm.c). " +
+				"Empty = use the default embedding provider.",
+			Options: roleEmbeddingProviderOptions(),
+			Bind:    func(c *OnboardResult) any { return &c.DocEmbeddingProvider },
+			Apply:   settings.Restart,
+			Check:   checkProvider("embedding")},
+		docs,
 		{Key: "embedding_base_url", Label: "Embedding server URL", Type: settings.Text, Group: groupEmbedding,
-			Help: "A separate OpenAI-compatible server for embeddings (openai provider only). Empty = the OpenAI-compatible URL " +
+			Help: "A separate OpenAI-compatible server for embeddings (used when any embedding provider is openai). Empty = the OpenAI-compatible URL " +
 				"below, which then serves chat and embeddings. GLEANN_EMBEDDING_BASE_URL overrides it.",
-			VisibleIf: &settings.Cond{Key: "embedding_provider", Equals: "openai"},
-			Bind:      func(c *OnboardResult) any { return &c.EmbeddingBaseURL },
-			Check:     checkHTTPURL},
+			Bind:  func(c *OnboardResult) any { return &c.EmbeddingBaseURL },
+			Check: checkHTTPURL},
 		{Key: "embedding_api_key", Label: "Embedding server API key", Type: settings.Secret, Group: groupEmbedding,
 			Help: "Bearer key for the embedding server URL. It is the only key sent there: the OpenAI API key is not used for a " +
 				"separate embedding server. GLEANN_EMBEDDING_API_KEY overrides it.",
-			VisibleIf: &settings.Cond{Key: "embedding_provider", Equals: "openai"},
-			Bind:      func(c *OnboardResult) any { return &c.EmbeddingAPIKey }},
+			Bind: func(c *OnboardResult) any { return &c.EmbeddingAPIKey }},
 		{Key: "embedding_batch_size", Label: "Embedding batch size", Type: settings.Number, Group: groupEmbedding,
 			Help: "Texts per embedding request. 0 = the provider default (Ollama 256, llama.cpp 32, built-in 64, others 100).",
 			Min:  settings.F(0), Max: settings.F(EmbeddingBatchSizeMax), Step: settings.F(1),
@@ -834,6 +860,10 @@ func embeddingProviderOptions() []settings.Option {
 		opts = append(opts, settings.Option{Value: "native", Label: "Native Go"})
 	}
 	return opts
+}
+
+func roleEmbeddingProviderOptions() []settings.Option {
+	return append([]settings.Option{{Value: "", Label: "Same as default embedding provider"}}, embeddingProviderOptions()...)
 }
 
 func llmProviderOptions() []settings.Option {

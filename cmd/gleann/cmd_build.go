@@ -83,7 +83,9 @@ Options:
   --instant               Build instant lexical BM25 index only (skips vector embeddings)
   --lexical-only          Alias for --instant
   --code-model <m>        Model for code indexing (triggers dual-index build if --doc-model is also set)
+  --code-provider <p>     Embedding provider override for code indexing (e.g. bitllm, ollama, openai)
   --doc-model <m>         Model for documentation indexing (alias: --docs-model)
+  --doc-provider <p>      Embedding provider override for documentation indexing (alias: --docs-provider)
   --storage <store|recompute>  Keep vectors in the index (default, fast search) or recompute them per search (small index, slow search; HNSW only)
   --mode <code|docs|all>  Index mode:
                             code - fast source code & AST graph only
@@ -148,6 +150,10 @@ func cmdBuild(args []string) {
 	if codeModel == "" {
 		codeModel = getFlag(args, "--code-embedding-model")
 	}
+	codeProvider := getFlag(args, "--code-provider")
+	if codeProvider == "" {
+		codeProvider = getFlag(args, "--code-embedding-provider")
+	}
 	docModel := getFlag(args, "--doc-model")
 	if docModel == "" {
 		docModel = getFlag(args, "--docs-model")
@@ -155,24 +161,40 @@ func cmdBuild(args []string) {
 	if docModel == "" {
 		docModel = getFlag(args, "--doc-embedding-model")
 	}
+	docProvider := getFlag(args, "--doc-provider")
+	if docProvider == "" {
+		docProvider = getFlag(args, "--docs-provider")
+	}
+	if docProvider == "" {
+		docProvider = getFlag(args, "--doc-embedding-provider")
+	}
 
-	// Dual-model mode: If both code and doc models are specified (and mode is 'all'),
-	// automatically build <name>-code and <name>-docs in two targeted passes.
+	// Dual-model mode: If both code and doc models (or distinct per-role providers)
+	// are specified (and mode is 'all'), automatically build <name>-code and
+	// <name>-docs in two targeted passes.
 	// Each pass goes through the full CLI flow (estimate, decision gate, ...).
-	if !dryRun && mode == IndexModeAll && codeModel != "" && docModel != "" {
+	if !dryRun && mode == IndexModeAll && ((codeModel != "" && docModel != "") || (codeProvider != "" && docProvider != "" && codeProvider != docProvider)) {
 		if !quiet {
 			fmt.Printf("⚡ Dual-model mode active:\n")
-			fmt.Printf("   💻 Code model: %s\n", codeModel)
-			fmt.Printf("   📄 Docs model: %s\n\n", docModel)
+			if codeProvider != "" {
+				fmt.Printf("   💻 Code model: %s (%s)\n", codeModel, codeProvider)
+			} else {
+				fmt.Printf("   💻 Code model: %s\n", codeModel)
+			}
+			if docProvider != "" {
+				fmt.Printf("   📄 Docs model: %s (%s)\n\n", docModel, docProvider)
+			} else {
+				fmt.Printf("   📄 Docs model: %s\n\n", docModel)
+			}
 
 			fmt.Printf("📦 Step 1/2: Building code index %q...\n", name+"-code")
 		}
-		cmdBuild(dualPassArgs(args, name, name+"-code", "code", codeModel))
+		cmdBuild(dualPassArgs(args, name, name+"-code", "code", codeModel, codeProvider))
 
 		if !quiet {
 			fmt.Printf("\n📦 Step 2/2: Building docs index %q...\n", name+"-docs")
 		}
-		cmdBuild(dualPassArgs(args, name, name+"-docs", "docs", docModel))
+		cmdBuild(dualPassArgs(args, name, name+"-docs", "docs", docModel, docProvider))
 
 		if !quiet {
 			fmt.Printf("\n🎉 Dual-index build complete for %q!\n", name)
@@ -183,10 +205,20 @@ func cmdBuild(args []string) {
 		return
 	}
 
-	if mode == IndexModeCode && codeModel != "" && getFlag(args, "--model") == "" {
-		args = append(args, "--model", codeModel)
-	} else if mode == IndexModeDocs && docModel != "" && getFlag(args, "--model") == "" {
-		args = append(args, "--model", docModel)
+	if mode == IndexModeCode {
+		if codeModel != "" && getFlag(args, "--model") == "" {
+			args = append(args, "--model", codeModel)
+		}
+		if codeProvider != "" && getFlag(args, "--provider") == "" {
+			args = append(args, "--provider", codeProvider)
+		}
+	} else if mode == IndexModeDocs {
+		if docModel != "" && getFlag(args, "--model") == "" {
+			args = append(args, "--model", docModel)
+		}
+		if docProvider != "" && getFlag(args, "--provider") == "" {
+			args = append(args, "--provider", docProvider)
+		}
 	}
 	maxMinutesStr := getFlag(args, "--max-minutes")
 	var maxMinutes float64
@@ -269,6 +301,25 @@ func cmdBuild(args []string) {
 	config := getConfig(args)
 	applySavedConfig(&config, args)
 
+	// Honour saved per-role provider/model when building a single-role index
+	// without an explicit --provider / --model on the command line.
+	switch mode {
+	case IndexModeCode:
+		if getFlag(args, "--provider") == "" && config.CodeEmbeddingProvider != "" {
+			config.EmbeddingProvider = config.CodeEmbeddingProvider
+		}
+		if getFlag(args, "--model") == "" && config.CodeEmbeddingModel != "" {
+			config.EmbeddingModel = config.CodeEmbeddingModel
+		}
+	case IndexModeDocs:
+		if getFlag(args, "--provider") == "" && config.DocEmbeddingProvider != "" {
+			config.EmbeddingProvider = config.DocEmbeddingProvider
+		}
+		if getFlag(args, "--model") == "" && config.DocEmbeddingModel != "" {
+			config.EmbeddingModel = config.DocEmbeddingModel
+		}
+	}
+
 	if err := initLlamaCPPQuiet(context.Background(), &config, hasFlag(args, "--quiet")); err != nil {
 		fmt.Fprintf(os.Stderr, "error initializing llamacpp: %v\n", err)
 		exitFunc(1)
@@ -341,22 +392,38 @@ func cmdBuild(args []string) {
 
 // dualPassArgs rewrites build args for one pass of a dual-model build:
 // the index name is replaced and --model/--mode/--code-model/--doc-model
-// are swapped for the pass-specific mode and model.
-func dualPassArgs(args []string, name, passName, passMode, passModel string) []string {
-	out := make([]string, 0, len(args)+4)
+// (and optional --provider/--code-provider/--doc-provider) are swapped for the
+// pass-specific mode, model, and provider.
+func dualPassArgs(args []string, name, passName, passMode, passModel, passProvider string) []string {
+	out := make([]string, 0, len(args)+6)
 	for i := 0; i < len(args); i++ {
 		if args[i] == name {
 			out = append(out, passName)
 		} else if args[i] == "--model" || args[i] == "--mode" ||
+			(passProvider != "" && args[i] == "--provider") ||
 			strings.HasPrefix(args[i], "--code-model") ||
+			strings.HasPrefix(args[i], "--code-embedding-model") ||
+			strings.HasPrefix(args[i], "--code-provider") ||
+			strings.HasPrefix(args[i], "--code-embedding-provider") ||
 			strings.HasPrefix(args[i], "--doc-model") ||
-			strings.HasPrefix(args[i], "--docs-model") {
+			strings.HasPrefix(args[i], "--docs-model") ||
+			strings.HasPrefix(args[i], "--doc-embedding-model") ||
+			strings.HasPrefix(args[i], "--doc-provider") ||
+			strings.HasPrefix(args[i], "--docs-provider") ||
+			strings.HasPrefix(args[i], "--doc-embedding-provider") {
 			i++ // skip flag and value
 		} else {
 			out = append(out, args[i])
 		}
 	}
-	return append(out, "--mode", passMode, "--model", passModel)
+	out = append(out, "--mode", passMode)
+	if passModel != "" {
+		out = append(out, "--model", passModel)
+	}
+	if passProvider != "" {
+		out = append(out, "--provider", passProvider)
+	}
+	return out
 }
 
 // cmdRebuild removes an existing index and rebuilds it from scratch. Without

@@ -20,8 +20,10 @@ type BootstrapOptions struct {
 	// value keeps the default or the model picked from Ollama's list; a set
 	// value always wins.
 	Provider, Model, LLMProvider, LLMModel string
-	// CodeModel and DocModel are the dual embedding models.
-	CodeModel, DocModel string
+	// CodeModel and DocModel are the dual embedding models; CodeProvider and
+	// DocProvider optionally override Provider for each role.
+	CodeModel, DocModel       string
+	CodeProvider, DocProvider string
 	// Force overwrites a completed configuration (the previous file is kept as
 	// config.json.bak); without it a completed configuration is refused.
 	Force bool
@@ -128,7 +130,9 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 		TopK:        10,
 	}
 
+	result.CodeEmbeddingProvider = opts.CodeProvider
 	result.CodeEmbeddingModel = opts.CodeModel
+	result.DocEmbeddingProvider = opts.DocProvider
 	result.DocEmbeddingModel = opts.DocModel
 	if opts.Provider != "" {
 		result.EmbeddingProvider = opts.Provider
@@ -164,11 +168,19 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 	fmt.Println()
 	fmt.Println("📋 Bootstrap Configuration:")
 	fmt.Printf("  Embedding: %s (%s)\n", result.EmbeddingModel, result.EmbeddingProvider)
-	if result.CodeEmbeddingModel != "" {
-		fmt.Printf("  Code Model: %s\n", result.CodeEmbeddingModel)
+	if result.CodeEmbeddingModel != "" || result.CodeEmbeddingProvider != "" {
+		if result.CodeEmbeddingProvider != "" {
+			fmt.Printf("  Code Model: %s (%s)\n", result.CodeEmbeddingModel, result.CodeEmbeddingProvider)
+		} else {
+			fmt.Printf("  Code Model: %s\n", result.CodeEmbeddingModel)
+		}
 	}
-	if result.DocEmbeddingModel != "" {
-		fmt.Printf("  Docs Model: %s\n", result.DocEmbeddingModel)
+	if result.DocEmbeddingModel != "" || result.DocEmbeddingProvider != "" {
+		if result.DocEmbeddingProvider != "" {
+			fmt.Printf("  Docs Model: %s (%s)\n", result.DocEmbeddingModel, result.DocEmbeddingProvider)
+		} else {
+			fmt.Printf("  Docs Model: %s\n", result.DocEmbeddingModel)
+		}
 	}
 	fmt.Printf("  LLM:       %s (%s)\n", result.LLMModel, result.LLMProvider)
 	fmt.Printf("  Host:      %s\n", result.OllamaHost)

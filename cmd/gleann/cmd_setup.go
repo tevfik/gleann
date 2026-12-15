@@ -46,12 +46,23 @@ func cmdSetup(args []string) {
 		if codeModel == "" {
 			codeModel = getFlag(args, "--code-embedding-model")
 		}
+		codeProvider := getFlag(args, "--code-provider")
+		if codeProvider == "" {
+			codeProvider = getFlag(args, "--code-embedding-provider")
+		}
 		docModel := getFlag(args, "--doc-model")
 		if docModel == "" {
 			docModel = getFlag(args, "--docs-model")
 		}
 		if docModel == "" {
 			docModel = getFlag(args, "--doc-embedding-model")
+		}
+		docProvider := getFlag(args, "--doc-provider")
+		if docProvider == "" {
+			docProvider = getFlag(args, "--docs-provider")
+		}
+		if docProvider == "" {
+			docProvider = getFlag(args, "--doc-embedding-provider")
 		}
 		_, err := tui.Bootstrap(tui.BootstrapOptions{
 			OllamaHost:   host,
@@ -62,6 +73,8 @@ func cmdSetup(args []string) {
 			LLMModel:     getFlag(args, "--llm-model"),
 			CodeModel:    codeModel,
 			DocModel:     docModel,
+			CodeProvider: codeProvider,
+			DocProvider:  docProvider,
 			Force:        hasFlag(args, "--force"),
 		})
 		if err != nil {
@@ -330,7 +343,8 @@ Flags:
   --check              Exit 0 when setup is complete, 1 otherwise
   --bootstrap          Write a default configuration without the wizard (detects Ollama;
                        honours --model, --provider, --llm-model, --llm-provider,
-                       --code-model, --doc-model, --host, --ollama-api-key)
+                       --code-model, --code-provider, --doc-model, --doc-provider,
+                       --host, --ollama-api-key)
   --force              With --bootstrap: replace a completed configuration
                        (otherwise it is refused; the old file is kept as config.json.bak)
   --yes, -y            Confirm without asking (with --auto): save the config and download missing models. Without it, only a typed y or yes confirms; EOF or an empty answer exits 1

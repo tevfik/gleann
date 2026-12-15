@@ -327,8 +327,12 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		cfg.EmbeddingProvider = val
 	case "embedding_model", "emb_model":
 		cfg.EmbeddingModel = val
+	case "code_embedding_provider", "code_provider", "code-provider", "code-embedding-provider":
+		cfg.CodeEmbeddingProvider = val
 	case "code_embedding_model", "code_model", "code-model", "code-embedding-model":
 		cfg.CodeEmbeddingModel = val
+	case "doc_embedding_provider", "doc_provider", "doc-provider", "docs_provider", "docs-provider", "doc-embedding-provider", "docs-embedding-provider":
+		cfg.DocEmbeddingProvider = val
 	case "doc_embedding_model", "doc_model", "doc-model", "docs_model", "docs-model", "doc-embedding-model", "docs-embedding-model":
 		cfg.DocEmbeddingModel = val
 	case "llm_provider":

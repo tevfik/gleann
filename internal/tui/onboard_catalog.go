@@ -56,12 +56,24 @@ func catalogEntryFor(value string) (modelcatalog.Entry, bool) {
 // anything, so the caller can wait before redrawing the menu.
 func downloadChosenModels(ctx context.Context, r OnboardResult, out io.Writer) bool {
 	local := func(p string) bool { return p == "llamacpp" || p == "eif" || p == "bitllm" }
+	roleProv := func(override string) string {
+		if override != "" {
+			return override
+		}
+		return r.EmbeddingProvider
+	}
 	var chosen []string
 	if local(r.EmbeddingProvider) {
-		chosen = append(chosen, r.EmbeddingModel, r.CodeEmbeddingModel, r.DocEmbeddingModel)
+		chosen = append(chosen, r.EmbeddingModel)
 		if r.RerankEnabled {
 			chosen = append(chosen, r.RerankModel)
 		}
+	}
+	if local(roleProv(r.CodeEmbeddingProvider)) {
+		chosen = append(chosen, r.CodeEmbeddingModel)
+	}
+	if local(roleProv(r.DocEmbeddingProvider)) {
+		chosen = append(chosen, r.DocEmbeddingModel)
 	}
 	if local(r.LLMProvider) {
 		chosen = append(chosen, r.LLMModel)

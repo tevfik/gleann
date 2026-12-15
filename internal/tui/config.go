@@ -80,8 +80,14 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	if incoming.EmbeddingModel != "" {
 		merged.EmbeddingModel = incoming.EmbeddingModel
 	}
+	if incoming.CodeEmbeddingProvider != "" {
+		merged.CodeEmbeddingProvider = incoming.CodeEmbeddingProvider
+	}
 	if incoming.CodeEmbeddingModel != "" {
 		merged.CodeEmbeddingModel = incoming.CodeEmbeddingModel
+	}
+	if incoming.DocEmbeddingProvider != "" {
+		merged.DocEmbeddingProvider = incoming.DocEmbeddingProvider
 	}
 	if incoming.DocEmbeddingModel != "" {
 		merged.DocEmbeddingModel = incoming.DocEmbeddingModel

@@ -2570,8 +2570,10 @@ func (s *Server) defaultSyncRunner(ctx context.Context, opts SyncOptions) (strin
 		switch mode {
 		case indexing.ModeCode:
 			buildOpts.CodeModel = cfg.CodeEmbeddingModel
+			buildOpts.CodeProvider = cfg.CodeEmbeddingProvider
 		case indexing.ModeDocs:
 			buildOpts.DocModel = cfg.DocEmbeddingModel
+			buildOpts.DocProvider = cfg.DocEmbeddingProvider
 		}
 		res, err = indexing.Build(ctx, buildOpts)
 		if err == nil && res.Estimate != nil {

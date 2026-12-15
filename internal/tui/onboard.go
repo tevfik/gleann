@@ -68,15 +68,17 @@ type modelsFetchedMsg struct {
 // OnboardResult holds the onboarding output and persisted settings.
 // Saved to ~/.gleann/config.json.
 type OnboardResult struct {
-	EmbeddingProvider  string `json:"embedding_provider"`
-	EmbeddingModel     string `json:"embedding_model"`
-	CodeEmbeddingModel string `json:"code_embedding_model,omitempty"`
-	DocEmbeddingModel  string `json:"doc_embedding_model,omitempty"`
-	OllamaHost         string `json:"ollama_host,omitempty"`
-	OllamaAPIKey       string `json:"ollama_api_key,omitempty"` // optional Bearer key (auth proxy / hosted Ollama)
-	OpenAIKey          string `json:"openai_api_key,omitempty"`
-	OpenAIBaseURL      string `json:"openai_base_url,omitempty"`
-	AnthropicKey       string `json:"anthropic_api_key,omitempty"`
+	EmbeddingProvider     string `json:"embedding_provider"`
+	EmbeddingModel        string `json:"embedding_model"`
+	CodeEmbeddingProvider string `json:"code_embedding_provider,omitempty"`
+	CodeEmbeddingModel    string `json:"code_embedding_model,omitempty"`
+	DocEmbeddingProvider  string `json:"doc_embedding_provider,omitempty"`
+	DocEmbeddingModel     string `json:"doc_embedding_model,omitempty"`
+	OllamaHost            string `json:"ollama_host,omitempty"`
+	OllamaAPIKey          string `json:"ollama_api_key,omitempty"` // optional Bearer key (auth proxy / hosted Ollama)
+	OpenAIKey             string `json:"openai_api_key,omitempty"`
+	OpenAIBaseURL         string `json:"openai_base_url,omitempty"`
+	AnthropicKey          string `json:"anthropic_api_key,omitempty"`
 	// A separate OpenAI-compatible server for embeddings (see
 	// gleann.Config.EmbeddingBaseURL), batching and the character cut.
 	EmbeddingBaseURL     string `json:"embedding_base_url,omitempty"`
@@ -259,18 +261,20 @@ type OnboardModel struct {
 	ollamaKeyInput textinput.Model
 
 	// Model lists (fetched dynamically).
-	embModels          []ModelInfo
-	embModelIdx        int
-	embAllModels       []ModelInfo // unfiltered
-	embShowAll         bool
-	codeEmbeddingModel string
-	docEmbeddingModel  string
-	codeEmbModelIdx    int
-	docEmbModelIdx     int
-	llmModels          []ModelInfo
-	llmModelIdx        int
-	llmAllModels       []ModelInfo
-	llmShowAll         bool
+	embModels             []ModelInfo
+	embModelIdx           int
+	embAllModels          []ModelInfo // unfiltered
+	embShowAll            bool
+	codeEmbeddingProvider string
+	codeEmbeddingModel    string
+	docEmbeddingProvider  string
+	docEmbeddingModel     string
+	codeEmbModelIdx       int
+	docEmbModelIdx        int
+	llmModels             []ModelInfo
+	llmModelIdx           int
+	llmAllModels          []ModelInfo
+	llmShowAll            bool
 
 	// Loading.
 	spinner  spinner.Model
@@ -568,7 +572,9 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	if cfg.ServerAddr != "" {
 		m.serverAddrInput.SetValue(cfg.ServerAddr)
 	}
+	m.codeEmbeddingProvider = cfg.CodeEmbeddingProvider
 	m.codeEmbeddingModel = cfg.CodeEmbeddingModel
+	m.docEmbeddingProvider = cfg.DocEmbeddingProvider
 	m.docEmbeddingModel = cfg.DocEmbeddingModel
 
 	for i, b := range []string{"hnsw", "diskann", "faiss", "faiss-hybrid"} {
@@ -1464,14 +1470,17 @@ func (m *OnboardModel) buildResult() {
 		LlamaCPPConfig:     llamaCfg,
 	}
 
+	roleIsOllama := m.codeEmbeddingProvider == "ollama" || m.docEmbeddingProvider == "ollama"
+	roleIsOpenAI := m.codeEmbeddingProvider == "openai" || m.docEmbeddingProvider == "openai"
+
 	// Clean up fields if neither embedding nor LLM uses Ollama
-	if !embIsOllama && !llmIsOllama {
+	if !embIsOllama && !llmIsOllama && !roleIsOllama {
 		m.result.OllamaHost = ""
 		m.result.OllamaAPIKey = ""
 	}
 
 	// Clean up fields if neither embedding nor LLM uses OpenAI
-	if !embIsOpenAI && !llmIsOpenAI {
+	if !embIsOpenAI && !llmIsOpenAI && !roleIsOpenAI {
 		m.result.OpenAIKey = ""
 		m.result.OpenAIBaseURL = ""
 	}
@@ -1482,7 +1491,9 @@ func (m *OnboardModel) buildResult() {
 	}
 
 	// Set dual-model settings.
+	m.result.CodeEmbeddingProvider = m.codeEmbeddingProvider
 	m.result.CodeEmbeddingModel = m.codeEmbeddingModel
+	m.result.DocEmbeddingProvider = m.docEmbeddingProvider
 	m.result.DocEmbeddingModel = m.docEmbeddingModel
 
 	// Preserve chat and extra settings from existing config.

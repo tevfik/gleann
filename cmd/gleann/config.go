@@ -85,9 +85,19 @@ func getConfig(args []string) gleann.Config {
 				config.CodeEmbeddingModel = args[i+1]
 				i++
 			}
+		case "--code-provider", "--code-embedding-provider":
+			if i+1 < len(args) {
+				config.CodeEmbeddingProvider = args[i+1]
+				i++
+			}
 		case "--doc-model", "--docs-model", "--doc-embedding-model":
 			if i+1 < len(args) {
 				config.DocEmbeddingModel = args[i+1]
+				i++
+			}
+		case "--doc-provider", "--docs-provider", "--doc-embedding-provider":
+			if i+1 < len(args) {
+				config.DocEmbeddingProvider = args[i+1]
 				i++
 			}
 		case "--provider":
@@ -382,9 +392,15 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if getFlag(args, "--backend") == "" && savedCfg.Backend != "" {
 		config.Backend = savedCfg.Backend
 	}
-	// Dual embedding models from saved config.
+	// Dual embedding models & providers from saved config.
+	if config.CodeEmbeddingProvider == "" && savedCfg.CodeEmbeddingProvider != "" {
+		config.CodeEmbeddingProvider = savedCfg.CodeEmbeddingProvider
+	}
 	if config.CodeEmbeddingModel == "" && savedCfg.CodeEmbeddingModel != "" {
 		config.CodeEmbeddingModel = savedCfg.CodeEmbeddingModel
+	}
+	if config.DocEmbeddingProvider == "" && savedCfg.DocEmbeddingProvider != "" {
+		config.DocEmbeddingProvider = savedCfg.DocEmbeddingProvider
 	}
 	if config.DocEmbeddingModel == "" && savedCfg.DocEmbeddingModel != "" {
 		config.DocEmbeddingModel = savedCfg.DocEmbeddingModel
@@ -519,20 +535,29 @@ func newEmbedder(cfg gleann.Config) *embedding.Computer {
 }
 
 // defaultEmbedderResolver returns an EmbedderResolver that dynamically provides
-// specialized embedding computers per model (e.g. for multi-index code vs doc search).
+// specialized embedding computers per model (e.g. for multi-index code vs doc search,
+// including mixed per-role providers such as bitllm for code + openai for docs).
 func defaultEmbedderResolver(cfg gleann.Config) gleann.EmbedderResolver {
 	var mu sync.Mutex
 	cache := make(map[string]gleann.EmbeddingComputer)
 	return gleann.EmbedderResolverFunc(func(ctx context.Context, modelName string, dims int) (gleann.EmbeddingComputer, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if c, ok := cache[modelName]; ok {
-			return c, nil
-		}
 		subCfg := cfg
 		subCfg.EmbeddingModel = modelName
+		if modelName != "" {
+			if cfg.CodeEmbeddingProvider != "" && cfg.CodeEmbeddingModel != "" && modelName == cfg.CodeEmbeddingModel {
+				subCfg.EmbeddingProvider = cfg.CodeEmbeddingProvider
+			} else if cfg.DocEmbeddingProvider != "" && cfg.DocEmbeddingModel != "" && modelName == cfg.DocEmbeddingModel {
+				subCfg.EmbeddingProvider = cfg.DocEmbeddingProvider
+			}
+		}
+		key := subCfg.EmbeddingProvider + "\x00" + modelName
+		if c, ok := cache[key]; ok {
+			return c, nil
+		}
 		emb := newEmbedder(subCfg)
-		cache[modelName] = emb
+		cache[key] = emb
 		return emb, nil
 	})
 }

@@ -342,8 +342,14 @@ type Config struct {
 	// EmbeddingModel is the model to use for embedding computation.
 	EmbeddingModel string `json:"embedding_model"`
 
+	// CodeEmbeddingProvider optionally overrides EmbeddingProvider for source code indexing.
+	CodeEmbeddingProvider string `json:"code_embedding_provider,omitempty"`
+
 	// CodeEmbeddingModel is the optional specialized model for source code indexing.
 	CodeEmbeddingModel string `json:"code_embedding_model,omitempty"`
+
+	// DocEmbeddingProvider optionally overrides EmbeddingProvider for documentation indexing.
+	DocEmbeddingProvider string `json:"doc_embedding_provider,omitempty"`
 
 	// DocEmbeddingModel is the optional specialized model for documentation indexing.
 	DocEmbeddingModel string `json:"doc_embedding_model,omitempty"`
