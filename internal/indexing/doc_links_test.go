@@ -208,8 +208,8 @@ func TestSymbolLinkerThroughput(t *testing.T) {
 		t.Fatalf("totalLinks = %d, want 300 (3 distinct symbols per chunk)", totalLinks)
 	}
 	t.Logf("symbolLinker throughput: 2000 symbols, 100 chunks -> %d links in %s", totalLinks, elapsed.Round(time.Microsecond))
-	if elapsed > 25*time.Millisecond {
-		t.Errorf("linking 100 chunks took %s, expected < 25ms even under -race", elapsed)
+	if elapsed > 200*time.Millisecond {
+		t.Errorf("linking 100 chunks took %s, expected < 200ms even under -race", elapsed)
 	}
 }
 

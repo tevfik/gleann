@@ -4,6 +4,36 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.28.0] — 2026-12-15
+
+### Added
+- **In-process `bitllm.c v1.1.0` backend with NanoQuant 1-bit `Bilge-embedding-1B` and opt-in Vulkan GPU (`BITLLM_GPU=1`):**
+  - Pinned `ext/bitllm.c` to `v1.1.0` (`5f5037a`), adding the bidirectional NanoQuant 1-bit Llama encoder (AVX-VNNI/int8 CPU kernel and optional baseline Vulkan 1.0 GPU compute backend) alongside inline ARM64 SDOT GEMM optimizations for dotprod CPUs.
+  - Added the `bitllm` provider alias across embedding (`ProviderBitLLM`), LLM (`LLMBitLLM`), and reranker (`RerankerBitLLM`) configs, normalizing seamlessly to the in-process `eif` engine for 100% backward compatibility.
+  - Added `bilge-embedding-1b-nanoquant` (279 MiB, 2048d, Turkish + English) to the built-in model catalog (`internal/modelcatalog/models.json`) and TUI/Web model pickers, with automatic query instruction prefixes for `bilge-embedding` and `qwen3-embedding` models (`pkg/gleann/prefixes.go`).
+- **Per-role mixed embedding providers (`code_embedding_provider` / `doc_embedding_provider`):**
+  - Users can now configure different embedding providers for source code vs. documentation in `~/.gleann/config.json`, TUI/Web Settings, `gleann config set`, `gleann setup --bootstrap`, MCP `gleann_sync`, and CLI (`--code-provider`, `--doc-provider`) — for example, running in-process `bitllm` (`granite-30m`) for code while using an `openai` or `ollama` server (or `bilge-embedding-1b-nanoquant`) for documents in a single dual-model build and concurrent multi-index search.
+- **Hierarchical document TOC summaries, direct section reads, and opt-in tree search:**
+  - Enriched `DocumentTOC` entries with paragraph summaries, character offsets, `[p. N-M]` page tags, and automatic splitting for sections exceeding 12k characters without SQLite schema changes.
+  - Added direct section reading via `gleann doc read <path> --section <id|title>` and MCP `gleann_read(..., section=...)`.
+  - Added opt-in two-stage hybrid + LLM TOC tree search via `gleann ask --tree-search` (including `--interactive`) and `POST /api/indexes/{name}/ask` (`tree_search: bool`, SSE, OpenAPI).
+- **LLM-free parent-section expansion and deterministic cross-reference resolution (`pkg/gleann/section_expand.go`):**
+  - Automatically merges parent sections and resolves explicit intra-document cross-references without extra LLM calls, inserting cross-references right after the matching hit so fixed-context encoders preserve them.
+
+### Changed
+- **Batched streaming index builds and bounded native PDF extraction (Fixes #17):**
+  - Replaced all-in-memory corpus accumulation during large builds with batched streaming (`readDocumentsBatched`, `GLEANN_BUILD_BATCH_FILES=64`, `GLEANN_BUILD_BATCH_MB=64`), reducing peak RSS on large multi-hundred-PDF corpora from ~50 GB OOMs down to ~1 GB.
+  - Bounded native PDF worker concurrency (`GLEANN_NATIVE_PDF_WORKERS`), shared per-document font caches across pages, capped per-file extracted text at 32 MiB, and made `workerCount()` respect `runtime.GOMAXPROCS(0)`.
+- **Dependencies & docs:** Upgraded `github.com/tevfik/agenttui` to `v0.3.4-0.20261103083902-d9f4f787fa3e`, refreshed Quick Start `README.md`, `docs/models.md`, and `docs/configuration.md`.
+
+### Fixed
+- **Native PDF parser panic recovery (Fixes #17):** Added `recover()` guards to `NativeExtractor.Extract`, `extractPDF`, and per-page extraction so malformed PDFs are skipped gracefully instead of crashing index builds.
+- **Ollama silent top-of-prompt context truncation:** Dynamically sizes Ollama's `num_ctx` (`ollamaContextWindowForMessages`) so retrieved RAG passages are no longer silently truncated when prompts exceed 4096 tokens.
+- **Turkish dotted-I (`İ`) BM25 tokenization & empty page-marker chunks:** Fixed `İ` → `i\u0307` combining-mark folding in `modules/bm25/bm25.go` and filtered page-marker-only Markdown chunks in `modules/chunking/markdown_chunker.go`.
+- **Adaptive embedding context-overflow retry:** Added iterative context-length halving retry (`computeSingleWithOverflowRetry`) in `internal/embedding/compute.go` for long passages that exceed server token limits.
+- **`gleann doctor` non-Ollama provider checks:** Stopped checking Ollama `/api/tags` for embedding or LLM models when configured for `openai`, `bitllm`/`eif`, or other non-Ollama providers, and added `bitllm` local-file recognition.
+- **In-process EIF/bitllm model path resolution (`resolveEIFModelPath`):** Removed hardcoded `multilingual-e5-small-q8_0.gguf` / `minilm_bert.eifm` fallbacks from the explicit-model candidate list so catalog IDs such as `bilge-embedding-1b-nanoquant` always resolve to their own GGUF file even when `multilingual-e5-small` is also present in `~/.gleann/models` (preventing silent 384d vs 2048d dimension mismatches).
+
 ## [v1.27.0] — 2026-12-14
 
 ### Added
