@@ -2,6 +2,8 @@ package gleann
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -155,5 +157,30 @@ func TestExtractPDFWithPdftotextAbsentFromPATH(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := extractPDFWithPdftotext("nonexistent.pdf"); err == nil {
 		t.Fatal("expected error when pdftotext is absent from PATH")
+	}
+}
+
+func TestExtractPDFWithPdftotextFallbackMock(t *testing.T) {
+	// Mock pdftotext script on PATH: verify form-feed page splitting and clean markdown output.
+	binDir := t.TempDir()
+	script := filepath.Join(binDir, "pdftotext")
+	body := "#!/bin/sh\nprintf 'Item 7. Management Discussion\\n\\nRevenue rose 18%% in 2025.\\fNote 16. Leases\\n\\nLease liabilities totaled 42M.\\n'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	// Pass an invalid/empty PDF file so pure-Go fails and NativeExtractor falls back to pdftotext.
+	fakePDF := filepath.Join(t.TempDir(), "filing.pdf")
+	if err := os.WriteFile(fakePDF, []byte("not-a-valid-pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ext := NewNativeExtractor()
+	got, err := ext.Extract(fakePDF)
+	if err != nil {
+		t.Fatalf("Extract with pdftotext fallback failed: %v", err)
+	}
+	if !strings.Contains(got, "## Page 1") || !strings.Contains(got, "## Page 2") || !strings.Contains(got, "Note 16. Leases") {
+		t.Fatalf("unexpected pdftotext fallback markdown:\n%s", got)
 	}
 }

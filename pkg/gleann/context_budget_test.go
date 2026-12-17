@@ -240,3 +240,126 @@ func containsInt(s []int, x int) bool {
 	}
 	return false
 }
+
+func TestSelectBudgetedContextCELFVsBruteForceAndAblations(t *testing.T) {
+	// 10 items with varying token costs and overlapping topics -> brute-force all 2^10 subsets
+	// and verify CELF satisfies the exact CEF Theorem 3 bound: f(S_CELF) >= 0.5*(1 - 1/e) * f(S_OPT).
+	texts := []string{
+		"cloud revenue growth enterprise subscription",
+		"cloud revenue growth enterprise margin",
+		"operating lease liabilities maturity schedule",
+		"debt refinancing senior notes 2029",
+		"research development AI infrastructure spend",
+		"gross margin expansion software licensing",
+		"foreign currency hedging derivative risk",
+		"goodwill impairment testing segment allocation",
+		"free cash flow capital expenditure guidance",
+		"stock repurchase authorization dividend policy",
+	}
+	costs := []int{45, 50, 70, 60, 80, 40, 55, 65, 50, 45}
+	results := make([]SearchResult, len(texts))
+	for i, txt := range texts {
+		results[i] = SearchResult{
+			Text:  txt,
+			Score: float32(10-i) / 10.0,
+			Metadata: map[string]any{
+				"source":     "10k.pdf",
+				"section_id": fmt.Sprintf("s0.%d", i/3),
+			},
+		}
+	}
+	costOf := make(map[string]int, len(texts))
+	for i, txt := range texts {
+		costOf[txt] = costs[i]
+	}
+
+	budget := 180
+	overhead := 10
+	cfg := BudgetedSelectConfig{
+		TokenBudget:          budget,
+		PromptOverheadTokens: overhead,
+		Alpha:                1.0,
+		Gamma:                0.2,
+		DisableCrossRef:      true,
+		TokenCounter:         func(s string) int { return costOf[s] },
+	}
+	out, rep := SelectBudgetedContext(context.Background(), results, cfg)
+	if rep.TokensUsed > budget {
+		t.Fatalf("TokensUsed %d > budget %d", rep.TokensUsed, budget)
+	}
+	for _, r := range out {
+		if _, ok := r.Metadata["budget_tokens"]; !ok {
+			t.Errorf("missing budget_tokens metadata on selected result")
+		}
+	}
+
+	// Build identical node/sim structures for exact brute-force OPT over 2^10 subsets.
+	nodes := make([]budgetNode, len(texts))
+	for i, r := range results {
+		w := float64(r.Score) / 1.0
+		nodes[i] = budgetNode{
+			parentKey:  parentBucketKey("10k.pdf", fmt.Sprintf("s0.%d", i/3)),
+			propWeight: w,
+			tokens:     costs[i] + overhead,
+			tokenSet:   lexicalTokenSet(r.Text),
+		}
+	}
+	n := len(nodes)
+	sim := make([][]float64, n)
+	for i := range sim {
+		sim[i] = make([]float64, n)
+		for j := range sim[i] {
+			if i == j {
+				sim[i][j] = 1.0
+			} else {
+				sim[i][j] = jaccardSimilarity(nodes[i].tokenSet, nodes[j].tokenSet)
+			}
+		}
+	}
+	pw := map[string]float64{}
+	for _, nd := range nodes {
+		if nd.propWeight > pw[nd.parentKey] {
+			pw[nd.parentKey] = nd.propWeight
+		}
+	}
+
+	optVal := 0.0
+	for mask := 1; mask < (1 << n); mask++ {
+		var subset []int
+		toks := 0
+		for i := 0; i < n; i++ {
+			if mask&(1<<i) != 0 {
+				toks += nodes[i].tokens
+				subset = append(subset, i)
+			}
+		}
+		if toks > budget {
+			continue
+		}
+		if v := evaluateSubmodularObjective(subset, nodes, sim, pw, cfg); v > optVal {
+			optVal = v
+		}
+	}
+
+	// Theorem 3 bound: 0.5 * (1 - 1/e) ≈ 0.31606
+	minGuaranteed := 0.31606 * optVal
+	if rep.ObjectiveValue+1e-9 < minGuaranteed {
+		t.Fatalf("CELF objective %.4f below Theorem 3 bound %.4f (OPT=%.4f)", rep.ObjectiveValue, minGuaranteed, optVal)
+	}
+	t.Logf("CELF=%.4f vs BruteForce OPT=%.4f (ratio=%.1f%%, branch=%s)",
+		rep.ObjectiveValue, optVal, (rep.ObjectiveValue/optVal)*100.0, rep.ChosenBranch)
+
+	// Ablation switches: G2a (Gamma=0, DisableCrossRef=true) vs G2b (Gamma=0.2, DisableCrossRef=true).
+	_, repG2a := SelectBudgetedContext(context.Background(), results, BudgetedSelectConfig{
+		TokenBudget:          budget,
+		PromptOverheadTokens: overhead,
+		Alpha:                1.0,
+		Gamma:                0.0,
+		CrossRefLambda:       -1,
+		MaxCrossRefHops:      -1,
+		TokenCounter:         func(s string) int { return costOf[s] },
+	})
+	if repG2a.CrossRefAdded != 0 || repG2a.ObjectiveValue >= rep.ObjectiveValue {
+		t.Errorf("G2a (Gamma=0) should have strictly lower objective than G2b (Gamma=0.2): G2a=%.4f G2b=%.4f", repG2a.ObjectiveValue, rep.ObjectiveValue)
+	}
+}
