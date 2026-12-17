@@ -72,6 +72,11 @@ type BudgetedSelectConfig struct {
 	// CrossRef section candidates so the entire similarity matrix stays in
 	// pure vector mode.
 	EmbedCrossRef func(ctx context.Context, text string) ([]float32, error)
+
+	// PreserveTopM reserves the top-M base results by score before CELF runs,
+	// so relevance-maximizing diversity selection cannot drop the strongest
+	// evidence to save tokens. Default 0 = pure CELF (legacy behaviour).
+	PreserveTopM int
 }
 
 func (c BudgetedSelectConfig) withDefaults() BudgetedSelectConfig {
@@ -368,8 +373,36 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 	// 4. Solve knapsack-constrained submodular maximization via CELF:
 	//    run both unit-cost greedy and cost-benefit (density) greedy and pick
 	//    the higher-objective feasible set (Leskovec et al. 2007, Theorem 1).
-	unitSet, unitVal, unitTokens := runCELFKnapsack(nodes, sim, parentWeight, cfg, false)
-	densSet, densVal, densTokens := runCELFKnapsack(nodes, sim, parentWeight, cfg, true)
+	//    Optionally reserve the top-M highest-scoring base hits first so the
+	//    selector cannot drop the strongest evidence in favour of diversity.
+	var forced []int
+	forcedTokens := 0
+	if cfg.PreserveTopM > 0 {
+		order := make([]int, 0, n)
+		for i := range nodes {
+			if !nodes[i].isCrossRef && nodes[i].tokens <= cfg.TokenBudget {
+				order = append(order, i)
+			}
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			if nodes[order[i]].baseWeight != nodes[order[j]].baseWeight {
+				return nodes[order[i]].baseWeight > nodes[order[j]].baseWeight
+			}
+			return order[i] < order[j]
+		})
+		for _, idx := range order {
+			if len(forced) >= cfg.PreserveTopM {
+				break
+			}
+			if forcedTokens+nodes[idx].tokens > cfg.TokenBudget {
+				continue
+			}
+			forced = append(forced, idx)
+			forcedTokens += nodes[idx].tokens
+		}
+	}
+	unitSet, unitVal, unitTokens := runCELFKnapsack(nodes, sim, parentWeight, cfg, forced, forcedTokens, false)
+	densSet, densVal, densTokens := runCELFKnapsack(nodes, sim, parentWeight, cfg, forced, forcedTokens, true)
 
 	chosen := densSet
 	chosenVal := densVal
@@ -461,10 +494,27 @@ func (h *celfHeap) Pop() any {
 	return item
 }
 
-func runCELFKnapsack(nodes []budgetNode, sim [][]float64, parentWeight map[string]float64, cfg BudgetedSelectConfig, byDensity bool) ([]int, float64, int) {
+func runCELFKnapsack(nodes []budgetNode, sim [][]float64, parentWeight map[string]float64, cfg BudgetedSelectConfig, initial []int, initialTokens int, byDensity bool) ([]int, float64, int) {
 	n := len(nodes)
 	maxSim := make([]float64, n)
 	parentCnt := make(map[string]int)
+	selected := append([]int(nil), initial...)
+	inInitial := make(map[int]bool, len(initial))
+	for _, idx := range initial {
+		inInitial[idx] = true
+		for u := 0; u < n; u++ {
+			if sim[u][idx] > maxSim[u] {
+				maxSim[u] = sim[u][idx]
+			}
+		}
+		if pk := nodes[idx].parentKey; pk != "" {
+			parentCnt[pk]++
+		}
+	}
+	usedTokens := initialTokens
+	if usedTokens > cfg.TokenBudget {
+		usedTokens = cfg.TokenBudget
+	}
 
 	marginalGain := func(v int) float64 {
 		var dFL float64
@@ -488,7 +538,7 @@ func runCELFKnapsack(nodes []budgetNode, sim [][]float64, parentWeight map[strin
 	pq := &celfHeap{}
 	heap.Init(pq)
 	for i := 0; i < n; i++ {
-		if nodes[i].tokens > cfg.TokenBudget {
+		if inInitial[i] || nodes[i].tokens > cfg.TokenBudget {
 			continue
 		}
 		g := marginalGain(i)
@@ -499,9 +549,6 @@ func runCELFKnapsack(nodes []budgetNode, sim [][]float64, parentWeight map[strin
 		heap.Push(pq, celfItem{idx: i, score: sc, round: 0})
 	}
 
-	var selected []int
-	usedTokens := 0
-	totalVal := 0.0
 	round := 0
 
 	for pq.Len() > 0 {
@@ -517,7 +564,6 @@ func runCELFKnapsack(nodes []budgetNode, sim [][]float64, parentWeight map[strin
 			}
 			selected = append(selected, top.idx)
 			usedTokens += nodes[top.idx].tokens
-			totalVal += gain
 			for u := 0; u < n; u++ {
 				if sim[u][top.idx] > maxSim[u] {
 					maxSim[u] = sim[u][top.idx]
@@ -542,7 +588,7 @@ func runCELFKnapsack(nodes []budgetNode, sim [][]float64, parentWeight map[strin
 		heap.Push(pq, celfItem{idx: top.idx, score: sc, round: round})
 	}
 
-	return selected, totalVal, usedTokens
+	return selected, evaluateSubmodularObjective(selected, nodes, sim, parentWeight, cfg), usedTokens
 }
 
 // orderSelectedNodes orders the selected set to mitigate "lost in the middle":

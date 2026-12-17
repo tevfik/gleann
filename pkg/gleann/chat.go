@@ -198,12 +198,29 @@ func (c *LeannChat) prepareContextResults(ctx context.Context, results []SearchR
 	c.lastBudgetReport = nil
 	idxDir, idxNames, idxDirs := searcherIndexScope(c.searcher)
 	if c.config.ContextBudget > 0 {
-		selected, rep := SelectBudgetedContext(ctx, results, BudgetedSelectConfig{
-			TokenBudget: c.config.ContextBudget,
-			IndexDir:    idxDir,
-			IndexNames:  idxNames,
-			IndexDirs:   idxDirs,
-		})
+		cfg := BudgetedSelectConfig{
+			TokenBudget:  c.config.ContextBudget,
+			IndexDir:     idxDir,
+			IndexNames:   idxNames,
+			IndexDirs:    idxDirs,
+			PreserveTopM: 3,
+		}
+		// Use cached/indexed semantic similarity when the concrete searcher
+		// exposes an embedder; this keeps the facility-location redundancy term
+		// semantic instead of silently falling back to lexical Jaccard.
+		if ls, ok := c.searcher.(*LeannSearcher); ok && ls.embedder != nil && len(results) > 0 {
+			texts := make([]string, len(results))
+			for i := range results {
+				texts[i] = results[i].Text
+			}
+			if vecs, err := ls.embedder.Compute(ctx, texts); err == nil && len(vecs) == len(results) {
+				cfg.Embeddings = vecs
+				cfg.EmbedCrossRef = func(ctx context.Context, text string) ([]float32, error) {
+					return ls.embedder.ComputeSingle(ctx, text)
+				}
+			}
+		}
+		selected, rep := SelectBudgetedContext(ctx, results, cfg)
 		c.lastBudgetReport = &rep
 		return selected
 	}
