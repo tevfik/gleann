@@ -184,3 +184,59 @@ func TestExtractPDFWithPdftotextFallbackMock(t *testing.T) {
 		t.Fatalf("unexpected pdftotext fallback markdown:\n%s", got)
 	}
 }
+
+func TestPromoteSemanticHeadingsMarkdownIdempotentAndPreservesNormalMarkdown(t *testing.T) {
+	pageMD := `# annual-10k.pdf
+
+## Page 1
+
+Table of Contents
+
+Item 7. Management Discussion ........... 12
+
+## Page 2
+
+PART II
+
+Item 7. Management Discussion and Analysis
+
+Revenue grew 15% year over year.
+
+## Page 3
+
+Note 16. Leases
+
+Operating lease liabilities totaled $42.5 million.
+`
+
+	promoted := PromoteSemanticHeadingsMarkdown(pageMD)
+	for _, want := range []string{
+		"--- Page 1 ---",
+		"--- Page 2 ---",
+		"--- Page 3 ---",
+		"## PART II",
+		"## Item 7. Management Discussion and Analysis",
+		"### Note 16. Leases",
+	} {
+		if !strings.Contains(promoted, want) {
+			t.Errorf("promoted markdown missing %q:\n%s", want, promoted)
+		}
+	}
+	if strings.Contains(promoted, "## Page ") {
+		t.Errorf("promoted markdown still contains raw page headings:\n%s", promoted)
+	}
+	if strings.Contains(promoted, "## Item 7. Management Discussion ...........") {
+		t.Errorf("TOC dot-leader line wrongly promoted:\n%s", promoted)
+	}
+
+	// Repeated promotion must be strictly idempotent.
+	if second := PromoteSemanticHeadingsMarkdown(promoted); second != promoted {
+		t.Errorf("PromoteSemanticHeadingsMarkdown is not idempotent:\nfirst:\n%s\nsecond:\n%s", promoted, second)
+	}
+
+	// Normal Markdown with real headings must be returned byte-for-byte unchanged.
+	normal := "# Guide\n\n## Overview\n\nNote 16 is discussed here.\n"
+	if got := PromoteSemanticHeadingsMarkdown(normal); got != normal {
+		t.Errorf("normal markdown was modified:\ngot:\n%s\nwant:\n%s", got, normal)
+	}
+}

@@ -85,9 +85,13 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 	}
 
 	var chunks []MarkdownChunk
+	currentPage := 0
 
 	for _, section := range doc.Sections {
 		if !hasSubstantiveSectionContent(section.Content) {
+			if _, lastPage, _ := scanPageMarkers(section.Content); lastPage > 0 {
+				currentPage = lastPage
+			}
 			continue
 		}
 
@@ -100,6 +104,19 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 
 		for i, piece := range textPieces {
 			text := piece.text
+			firstPage, lastPage, startsWithMarker := scanPageMarkers(text)
+			chunkStartPage := currentPage
+			if firstPage > 0 && (chunkStartPage == 0 || startsWithMarker) {
+				chunkStartPage = firstPage
+			}
+			chunkEndPage := chunkStartPage
+			if lastPage > chunkEndPage {
+				chunkEndPage = lastPage
+			}
+			if lastPage > 0 {
+				currentPage = lastPage
+			}
+
 			// Prepend context header to each chunk for richer embedding.
 			enrichedText := text
 			if contextHeader != "" {
@@ -118,6 +135,12 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 				"kind":          "docs",
 				"is_test":       false,
 				"is_vendor":     false,
+			}
+			if chunkStartPage > 0 {
+				metadata["page"] = chunkStartPage
+				if chunkEndPage > chunkStartPage {
+					metadata["end_page"] = chunkEndPage
+				}
 			}
 			if section.Summary != "" {
 				metadata["section_summary"] = section.Summary
@@ -239,12 +262,57 @@ func hasSubstantiveSectionContent(s string) bool {
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "--- Page ") && strings.HasSuffix(trimmed, " ---") {
+		if _, ok := parsePageMarkerLine(trimmed); ok {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+// parsePageMarkerLine parses a "--- Page N ---" divider and returns N.
+func parsePageMarkerLine(trimmed string) (int, bool) {
+	if !strings.HasPrefix(trimmed, "--- Page ") || !strings.HasSuffix(trimmed, " ---") {
+		return 0, false
+	}
+	numStr := strings.TrimSpace(trimmed[len("--- Page ") : len(trimmed)-len(" ---")])
+	if numStr == "" {
+		return 0, false
+	}
+	n := 0
+	for _, r := range numStr {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// scanPageMarkers finds the first and last "--- Page N ---" marker numbers in s,
+// and reports whether the first non-empty line in s is itself a page marker.
+func scanPageMarkers(s string) (first, last int, startsWithMarker bool) {
+	seenNonEmpty := false
+	for _, line := range strings.Split(s, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if p, ok := parsePageMarkerLine(trimmed); ok {
+			if !seenNonEmpty {
+				startsWithMarker = true
+			}
+			if first == 0 {
+				first = p
+			}
+			last = p
+		}
+		seenNonEmpty = true
+	}
+	return first, last, startsWithMarker
 }
 
 // IsMarkdownFile checks if a filename is a markdown file.
@@ -491,12 +559,15 @@ func inferTitle(sections []MarkdownSection) string {
 	return "Untitled"
 }
 
-// extractSummary takes the first non-empty, non-heading paragraph.
+// extractSummary takes the first non-empty, non-heading, non-page-marker paragraph.
 func extractSummary(text string) string {
 	const maxChars = 200
 	for _, para := range strings.Split(text, "\n\n") {
 		para = strings.TrimSpace(para)
 		if para == "" || strings.HasPrefix(para, "#") {
+			continue
+		}
+		if _, ok := parsePageMarkerLine(para); ok {
 			continue
 		}
 		if len(para) > maxChars {

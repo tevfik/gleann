@@ -254,37 +254,7 @@ func parseHeadings(markdown string) []parsedSection {
 	}
 	totalLen := len(markdown)
 
-	var hdrs []parsedHdr
-	inFence := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if !strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		hashes := 0
-		for _, ch := range trimmed {
-			if ch == '#' {
-				hashes++
-			} else {
-				break
-			}
-		}
-		if hashes < 1 || hashes > 6 {
-			continue
-		}
-		rest := strings.TrimSpace(trimmed[hashes:])
-		if rest == "" {
-			continue
-		}
-		hdrs = append(hdrs, parsedHdr{lineIdx: i, level: hashes, title: rest})
-	}
+	hdrs := scanMarkdownHeadings(lines)
 
 	if len(hdrs) == 0 || isPageOnlyOutline(hdrs) {
 		if promoted, ok := promoteSemanticHeadings(lines, hdrs); ok {
@@ -506,6 +476,66 @@ func promoteSemanticHeadings(origLines []string, origHdrs []parsedHdr) (promoted
 	}
 	outHdrs = append(outHdrs, semantic...)
 	return promotedOutline{lines: lines, hdrs: outHdrs}, true
+}
+
+func scanMarkdownHeadings(lines []string) []parsedHdr {
+	var hdrs []parsedHdr
+	inFence := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence || !strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		hashes := 0
+		for _, ch := range trimmed {
+			if ch == '#' {
+				hashes++
+			} else {
+				break
+			}
+		}
+		if hashes < 1 || hashes > 6 {
+			continue
+		}
+		rest := strings.TrimSpace(trimmed[hashes:])
+		if rest == "" {
+			continue
+		}
+		hdrs = append(hdrs, parsedHdr{lineIdx: i, level: hashes, title: rest})
+	}
+	return hdrs
+}
+
+// PromoteSemanticHeadingsMarkdown rewrites page-delimited ("## Page N") or
+// headingless document markdown by promoting standalone structural headings
+// (PART, Item, Note, Appendix, Chapter, Section, Bölüm, Madde, Ek) into real
+// ATX Markdown headings ("## ..." / "### ...") while converting "## Page N"
+// into "--- Page N ---" markers. Markdown that already contains semantic
+// headings is returned unchanged, and repeated calls are idempotent.
+func PromoteSemanticHeadingsMarkdown(markdown string) string {
+	lines := strings.Split(markdown, "\n")
+	hdrs := scanMarkdownHeadings(lines)
+	if len(hdrs) > 0 && !isPageOnlyOutline(hdrs) {
+		return markdown
+	}
+	promoted, ok := promoteSemanticHeadings(lines, hdrs)
+	if !ok {
+		return markdown
+	}
+	for _, h := range promoted.hdrs {
+		if h.lineIdx < 0 || h.lineIdx >= len(promoted.lines) {
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(promoted.lines[h.lineIdx]), "#") {
+			continue
+		}
+		promoted.lines[h.lineIdx] = strings.Repeat("#", h.level) + " " + h.title
+	}
+	return strings.Join(promoted.lines, "\n")
 }
 
 func splitLargeSections(markdown string, sections []parsedSection, maxChars int) []parsedSection {

@@ -424,7 +424,7 @@ func readFileBatch(
 							// raw markdown is available (e.g. markitdown backend), use
 							// the markdown chunker's heading-based parser instead.
 							if len(mdChunks) == 0 && pResult.Markdown != "" {
-								mdChunks = mdChunker.ChunkMarkdown(pResult.Markdown, relPath)
+								mdChunks = mdChunker.ChunkMarkdown(gleann.PromoteSemanticHeadingsMarkdown(pResult.Markdown), relPath)
 							}
 
 							var items []gleann.Item
@@ -493,6 +493,7 @@ func readFileBatch(
 					}
 
 					relPath := sourceRel(dir, fe.Path)
+					md = gleann.PromoteSemanticHeadingsMarkdown(md)
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 
 					var items []gleann.Item
@@ -882,7 +883,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					doc := PluginResultToDoc(pResult)
 					mdChunks := mdChunker.ChunkDocument(doc)
 					if len(mdChunks) == 0 && pResult.Markdown != "" {
-						mdChunks = mdChunker.ChunkMarkdown(pResult.Markdown, relPath)
+						mdChunks = mdChunker.ChunkMarkdown(gleann.PromoteSemanticHeadingsMarkdown(pResult.Markdown), relPath)
 					}
 					for _, ch := range mdChunks {
 						ch.Metadata["source"] = relPath
@@ -926,6 +927,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			if nerr == nil {
 				md = strings.TrimSpace(md)
 				if md != "" {
+					md = gleann.PromoteSemanticHeadingsMarkdown(md)
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 					if len(mdChunks) == 0 {
 						textChunks := splitter.Chunk(md)

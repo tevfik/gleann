@@ -522,3 +522,58 @@ func TestSmallReadHelpers(t *testing.T) {
 		t.Error("a record without file info")
 	}
 }
+
+func TestNativePDFSemanticHeadingsPropagateToPassageMetadata(t *testing.T) {
+	// Mock pdftotext on PATH so native PDF extraction emits page-delimited markdown
+	// containing semantic headings (PART II, Item 7, Note 16) without any plugins or --graph.
+	binDir := t.TempDir()
+	script := filepath.Join(binDir, "pdftotext")
+	body := "#!/bin/sh\nprintf 'Table of Contents\\n\\nItem 7. Management Discussion ........... 2\\fPART II\\n\\nItem 7. Management Discussion\\n\\nConsolidated revenue grew 15%% year over year.\\fNote 16. Leases\\n\\nOperating lease liabilities totaled $42.5 million.\\n'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	docDir := t.TempDir()
+	pdfPath := filepath.Join(docDir, "filing-10k.pdf")
+	if err := os.WriteFile(pdfPath, []byte("not-a-valid-pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	items, _, err := ReadDocuments(context.Background(), docDir, ReadOptions{
+		NoPlugins: true,
+	})
+	if err != nil {
+		t.Fatalf("ReadDocuments failed: %v", err)
+	}
+	if len(items) == 0 {
+		t.Fatal("expected passage items from PDF")
+	}
+
+	var sawItem7, sawNote16 bool
+	for _, it := range items {
+		sp, _ := it.Metadata["section_path"].(string)
+		st, _ := it.Metadata["section_title"].(string)
+		if strings.Contains(sp, "> Page ") || strings.HasPrefix(st, "Page ") {
+			t.Errorf("passage still has flat Page section metadata: title=%q path=%q", st, sp)
+		}
+		if strings.HasPrefix(st, "Item 7.") {
+			sawItem7 = true
+			if it.Metadata["page"] != 2 {
+				t.Errorf("Item 7 page = %v, want 2", it.Metadata["page"])
+			}
+		}
+		if strings.HasPrefix(st, "Note 16.") {
+			sawNote16 = true
+			if !strings.Contains(sp, "Item 7.") {
+				t.Errorf("Note 16 section_path should include parent Item 7, got %q", sp)
+			}
+			if it.Metadata["page"] != 3 {
+				t.Errorf("Note 16 page = %v, want 3", it.Metadata["page"])
+			}
+		}
+	}
+	if !sawItem7 || !sawNote16 {
+		t.Fatalf("expected both Item 7 and Note 16 passages, got sawItem7=%v sawNote16=%v (items=%d)", sawItem7, sawNote16, len(items))
+	}
+}

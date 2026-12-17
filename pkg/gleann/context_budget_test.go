@@ -363,3 +363,22 @@ func TestSelectBudgetedContextCELFVsBruteForceAndAblations(t *testing.T) {
 		t.Errorf("G2a (Gamma=0) should have strictly lower objective than G2b (Gamma=0.2): G2a=%.4f G2b=%.4f", repG2a.ObjectiveValue, rep.ObjectiveValue)
 	}
 }
+
+func TestParentBucketKeyGroupsSubsectionsUnderTopLevelSection(t *testing.T) {
+	cases := []struct {
+		src, secID, want string
+	}{
+		{"10k.pdf", "s0", "10k.pdf:s0"},
+		{"10k.pdf", "s0.1", "10k.pdf:s0.1"},
+		{"10k.pdf", "s0.2", "10k.pdf:s0.2"},
+		{"10k.pdf", "s0.2.0", "10k.pdf:s0.2"},
+		{"10k.pdf", "s0.2.3.1", "10k.pdf:s0.2"},
+		{"10k.pdf", "", "10k.pdf"},
+		{"", "s0.1", ""},
+	}
+	for _, tc := range cases {
+		if got := parentBucketKey(tc.src, tc.secID); got != tc.want {
+			t.Errorf("parentBucketKey(%q, %q) = %q, want %q", tc.src, tc.secID, got, tc.want)
+		}
+	}
+}

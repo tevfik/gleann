@@ -593,9 +593,12 @@ func parentBucketKey(src, secID string) string {
 	if secID == "" {
 		return src
 	}
-	// Group subsections under their top-level section prefix (e.g. "s0.1.2" -> "s0.1").
-	if dot := strings.LastIndexByte(secID, '.'); dot > 0 {
-		return src + ":" + secID[:dot]
+	// Group subsections under their top-level section prefix (e.g. "s0.1.2" -> "s0.1"),
+	// while keeping distinct top-level sections ("s0.1", "s0.2") in separate buckets.
+	if first := strings.IndexByte(secID, '.'); first > 0 {
+		if second := strings.IndexByte(secID[first+1:], '.'); second >= 0 {
+			return src + ":" + secID[:first+1+second]
+		}
 	}
 	return src + ":" + secID
 }

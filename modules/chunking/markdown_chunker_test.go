@@ -657,3 +657,59 @@ func TestParseMarkdownHeadings_SliceBoundsRegression(t *testing.T) {
 		t.Fatalf("expected 3 sections, got %d", len(sections))
 	}
 }
+
+func TestChunkMarkdownTracksPageMarkersAndSkipsPageMarkerSummary(t *testing.T) {
+	md := `# annual-10k.pdf
+
+--- Page 1 ---
+
+## Item 7. Management Discussion
+
+--- Page 2 ---
+
+Consolidated revenue grew 15% year over year to $12.4 billion.
+
+--- Page 3 ---
+
+Operating margin improved by 120 basis points.
+
+### Note 16. Leases
+
+--- Page 4 ---
+
+Operating lease liabilities totaled $42.5 million at year-end.
+`
+
+	mc := NewMarkdownChunker(512, 32)
+	chunks := mc.ChunkMarkdown(md, "annual-10k.pdf")
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 chunks (Item 7 and Note 16), got %d", len(chunks))
+	}
+
+	// Item 7 chunk starts on page 2 and spans to page 3.
+	c0 := chunks[0]
+	if c0.Metadata["section_title"] != "Item 7. Management Discussion" {
+		t.Errorf("chunk 0 section_title = %v", c0.Metadata["section_title"])
+	}
+	if got := c0.Metadata["section_path"]; got != "annual-10k.pdf > Item 7. Management Discussion" {
+		t.Errorf("chunk 0 section_path = %v", got)
+	}
+	if c0.Metadata["page"] != 2 || c0.Metadata["end_page"] != 3 {
+		t.Errorf("chunk 0 page/end_page = %v/%v, want 2/3", c0.Metadata["page"], c0.Metadata["end_page"])
+	}
+	if sum, _ := c0.Metadata["section_summary"].(string); strings.Contains(sum, "--- Page") {
+		t.Errorf("chunk 0 section_summary should skip page marker, got %q", sum)
+	}
+
+	// Note 16 chunk is child of Item 7 and starts on page 4.
+	c1 := chunks[1]
+	if got := c1.Metadata["section_path"]; got != "annual-10k.pdf > Item 7. Management Discussion > Note 16. Leases" {
+		t.Errorf("chunk 1 section_path = %v", got)
+	}
+	if c1.Metadata["page"] != 4 {
+		t.Errorf("chunk 1 page = %v, want 4", c1.Metadata["page"])
+	}
+	if _, hasEnd := c1.Metadata["end_page"]; hasEnd {
+		t.Errorf("chunk 1 single-page chunk should not set end_page, got %v", c1.Metadata["end_page"])
+	}
+}
