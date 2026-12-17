@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -253,13 +254,7 @@ func parseHeadings(markdown string) []parsedSection {
 	}
 	totalLen := len(markdown)
 
-	type hdr struct {
-		lineIdx int
-		level   int
-		title   string
-	}
-
-	var hdrs []hdr
+	var hdrs []parsedHdr
 	inFence := false
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -288,7 +283,22 @@ func parseHeadings(markdown string) []parsedSection {
 		if rest == "" {
 			continue
 		}
-		hdrs = append(hdrs, hdr{lineIdx: i, level: hashes, title: rest})
+		hdrs = append(hdrs, parsedHdr{lineIdx: i, level: hashes, title: rest})
+	}
+
+	if len(hdrs) == 0 || isPageOnlyOutline(hdrs) {
+		if promoted, ok := promoteSemanticHeadings(lines, hdrs); ok {
+			lines = promoted.lines
+			lineOffsets = make([]int, len(lines)+1)
+			for i, l := range lines {
+				lineOffsets[i+1] = lineOffsets[i] + len(l) + 1
+			}
+			totalLen = 0
+			if len(lines) > 0 {
+				totalLen = lineOffsets[len(lines)] - 1
+			}
+			hdrs = promoted.hdrs
+		}
 	}
 
 	if len(hdrs) == 0 {
@@ -358,6 +368,144 @@ func parseHeadings(markdown string) []parsedSection {
 	}
 
 	return sections
+}
+
+type parsedHdr struct {
+	lineIdx int
+	level   int
+	title   string
+}
+
+type promotedOutline struct {
+	lines []string
+	hdrs  []parsedHdr
+}
+
+var (
+	rePageHeading     = regexp.MustCompile(`(?i)^page\s+\d+$`)
+	reSemanticLevel2  = regexp.MustCompile(`(?i)^(?:part\s+[ivxlcdm0-9]+|item\s+\d+[a-z]?|chapter\s+\d+|appendix\s+[a-z0-9]+|annex\s+[a-z0-9]+|exhibit\s+\d+(?:\.\d+)*|bölüm\s+\d+|ek\s+[a-z0-9]+)(?:[\s.:–—-].*)?$`)
+	reSemanticLevel3  = regexp.MustCompile(`(?i)^(?:note\s+\d+(?:\.\d+)*|section\s+\d+(?:\.\d+)*|madde\s+\d+(?:\.\d+)*)(?:[\s.:–—-].*)?$`)
+	reLeadingRefProse = regexp.MustCompile(`(?i)^(?:see|refer\s+to|as\s+described|in\s+|for\s+|the\s+|this\s+|bkz\.?|bakınız)`)
+)
+
+// isPageOnlyOutline reports whether hdrs contains only an optional H1 document
+// title plus flat "## Page N" headings (typical of raw PDF-to-Markdown output).
+func isPageOnlyOutline(hdrs []parsedHdr) bool {
+	if len(hdrs) == 0 {
+		return false
+	}
+	pageCount := 0
+	for i, h := range hdrs {
+		if i == 0 && h.level == 1 {
+			continue
+		}
+		if rePageHeading.MatchString(strings.TrimSpace(h.title)) {
+			pageCount++
+			continue
+		}
+		return false
+	}
+	return pageCount > 0
+}
+
+// matchSemanticHeading checks whether a standalone plain-text line is a genuine
+// structural heading (e.g. "Item 7A. Quantitative...", "Note 16 — Leases",
+// "Appendix B", "Bölüm 3") and returns its heading level (2 or 3).
+func matchSemanticHeading(line string) int {
+	t := strings.TrimSpace(strings.Trim(line, "*_ "))
+	if len(t) < 4 || len(t) > 140 {
+		return 0
+	}
+	// Reject TOC dot-leader entries and sentence-like prose references.
+	if strings.Contains(t, "....") || strings.Contains(t, ". . .") {
+		return 0
+	}
+	if reLeadingRefProse.MatchString(t) {
+		return 0
+	}
+	// Reject full prose sentences ending with a period after many words.
+	if strings.HasSuffix(t, ".") && len(strings.Fields(t)) > 12 {
+		return 0
+	}
+	if reSemanticLevel2.MatchString(t) {
+		return 2
+	}
+	if reSemanticLevel3.MatchString(t) {
+		return 3
+	}
+	return 0
+}
+
+// promoteSemanticHeadings scans page-delimited or headingless text for genuine
+// structural headings (Item/Note/Part/Appendix/Section/Bölüm/Madde). When at
+// least one semantic heading is found, "## Page N" lines are converted to
+// "--- Page N ---" markers so every promoted section retains [p. N-M] page
+// ranges while forming a real hierarchical TOC.
+func promoteSemanticHeadings(origLines []string, origHdrs []parsedHdr) (promotedOutline, bool) {
+	lines := make([]string, len(origLines))
+	copy(lines, origLines)
+
+	var rootHdr *parsedHdr
+	if len(origHdrs) > 0 && origHdrs[0].level == 1 {
+		h := origHdrs[0]
+		rootHdr = &h
+	}
+
+	// Convert "## Page N" headings to "--- Page N ---" so extractPageRange tracks pages.
+	pageLineSet := make(map[int]bool)
+	for _, h := range origHdrs {
+		if h.level > 1 && rePageHeading.MatchString(strings.TrimSpace(h.title)) {
+			fields := strings.Fields(h.title)
+			if len(fields) == 2 {
+				lines[h.lineIdx] = "--- Page " + fields[1] + " ---"
+				pageLineSet[h.lineIdx] = true
+			}
+		}
+	}
+
+	var semantic []parsedHdr
+	inFence := false
+	for i, raw := range lines {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence || pageLineSet[i] {
+			continue
+		}
+		if rootHdr != nil && i == rootHdr.lineIdx {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		// Require a boundary before the line (start of doc, blank line, page marker, or previous heading).
+		if i > 0 {
+			prev := strings.TrimSpace(lines[i-1])
+			if prev != "" && !isPageMarkerLine(prev) && !strings.HasPrefix(prev, "#") {
+				continue
+			}
+		}
+		if lvl := matchSemanticHeading(trimmed); lvl > 0 {
+			semantic = append(semantic, parsedHdr{
+				lineIdx: i,
+				level:   lvl,
+				title:   strings.TrimSpace(strings.Trim(trimmed, "*_ ")),
+			})
+		}
+	}
+
+	if len(semantic) == 0 {
+		return promotedOutline{}, false
+	}
+
+	var outHdrs []parsedHdr
+	if rootHdr != nil {
+		outHdrs = append(outHdrs, *rootHdr)
+	}
+	outHdrs = append(outHdrs, semantic...)
+	return promotedOutline{lines: lines, hdrs: outHdrs}, true
 }
 
 func splitLargeSections(markdown string, sections []parsedSection, maxChars int) []parsedSection {
@@ -671,9 +819,24 @@ func ExtractMarkdownSection(markdown, sectionRef string) (*ExtractedSection, err
 	}, nil
 }
 
-// firstParagraph returns the first non-empty prose paragraph (skipping headings
-// and "--- Page N ---" page-marker lines), truncated to maxLen.
+// firstParagraph returns the first substantive prose paragraph (skipping
+// headings, "--- Page N ---" page markers, and boilerplate lines such as
+// "Table of Contents" or dot-leader TOC entries), truncated to maxLen.
+// If only boilerplate paragraphs exist, it falls back to the first non-empty
+// non-heading paragraph so summaries are never unexpectedly blank.
 func firstParagraph(text string, maxLen int) string {
+	truncate := func(s string) string {
+		if len(s) > maxLen {
+			cut := s[:maxLen]
+			if idx := strings.LastIndex(cut, " "); idx > 0 {
+				cut = cut[:idx]
+			}
+			return cut + "..."
+		}
+		return s
+	}
+
+	var fallback string
 	for _, para := range strings.Split(text, "\n\n") {
 		var proseLines []string
 		for _, line := range strings.Split(para, "\n") {
@@ -687,16 +850,45 @@ func firstParagraph(text string, maxLen int) string {
 		if cleaned == "" {
 			continue
 		}
-		if len(cleaned) > maxLen {
-			cut := cleaned[:maxLen]
-			if idx := strings.LastIndex(cut, " "); idx > 0 {
-				cut = cut[:idx]
-			}
-			return cut + "..."
+		if fallback == "" {
+			fallback = cleaned
 		}
-		return cleaned
+		if isBoilerplateSummary(cleaned) {
+			continue
+		}
+		return truncate(cleaned)
+	}
+	if fallback != "" {
+		return truncate(fallback)
 	}
 	return ""
+}
+
+// isBoilerplateSummary reports whether s is a non-informative header/TOC/
+// separator line (e.g. "Table of Contents", "Page 4", "Item 1 ..... 5") that
+// should be skipped in favor of substantive prose when extracting summaries.
+func isBoilerplateSummary(s string) bool {
+	lower := strings.ToLower(strings.TrimSpace(strings.Trim(s, "*_:-–—|•· ")))
+	if lower == "" {
+		return true
+	}
+	switch lower {
+	case "table of contents", "contents", "index", "içindekiler", "icindekiler",
+		"page", "confidential", "proprietary", "draft", "appendix", "references":
+		return true
+	}
+	// Dot-leader TOC entries (e.g. "Item 1. Business ........ 4")
+	if strings.Contains(s, "....") || strings.Contains(s, ". . . .") {
+		return true
+	}
+	// Purely numeric / punctuation / page-number lines (e.g. "42", "- 4 -", "F-12")
+	letters := 0
+	for _, r := range lower {
+		if (r >= 'a' && r <= 'z') || r > 127 {
+			letters++
+		}
+	}
+	return letters < 3
 }
 
 // smallItoa converts int to string without strconv.

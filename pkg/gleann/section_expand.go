@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -12,6 +13,9 @@ import (
 type SectionExpandConfig struct {
 	IndexDir   string
 	IndexNames []string
+	// IndexDirs optionally maps each index name to its own directory (for
+	// MultiSearcher spanning multiple index directories).
+	IndexDirs map[string]string
 
 	// MaxSectionChars is the maximum size of an expanded section (default: 6000 chars ~1500 tok).
 	// Sections larger than this keep their original focused chunk(s) to avoid context bloat.
@@ -96,6 +100,7 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 	tsCfg := TreeSearchConfig{
 		IndexDir:     cfg.IndexDir,
 		IndexNames:   cfg.IndexNames,
+		IndexDirs:    cfg.IndexDirs,
 		LoadDocument: cfg.LoadDocument,
 	}
 
@@ -256,30 +261,30 @@ func resultSectionRef(r SearchResult) string {
 	return ""
 }
 
-// searcherIndexScope extracts IndexDir and IndexNames from a concrete Searcher
-// when available so LLM-free section expansion can load full document text.
-func searcherIndexScope(s Searcher) (string, []string) {
+// searcherIndexScope extracts IndexDir, deterministic sorted IndexNames, and
+// per-index IndexDirs from a concrete Searcher so LLM-free section expansion
+// can load full document text even when MultiSearcher spans multiple dirs.
+func searcherIndexScope(s Searcher) (string, []string, map[string]string) {
 	switch v := s.(type) {
 	case *LeannSearcher:
 		if v != nil && v.config.IndexDir != "" && v.name != "" {
-			return v.config.IndexDir, []string{v.name}
+			return v.config.IndexDir, []string{v.name}, map[string]string{v.name: v.config.IndexDir}
 		}
 	case *MultiSearcher:
 		if v != nil && len(v.searchers) > 0 {
-			var dir string
 			var names []string
+			dirs := make(map[string]string, len(v.searchers))
 			for name, sub := range v.searchers {
-				if sub != nil {
-					if dir == "" {
-						dir = sub.config.IndexDir
-					}
+				if sub != nil && sub.config.IndexDir != "" {
 					names = append(names, name)
+					dirs[name] = sub.config.IndexDir
 				}
 			}
-			if dir != "" && len(names) > 0 {
-				return dir, names
+			sort.Strings(names)
+			if len(names) > 0 {
+				return dirs[names[0]], names, dirs
 			}
 		}
 	}
-	return "", nil
+	return "", nil, nil
 }

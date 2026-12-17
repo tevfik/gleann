@@ -489,9 +489,9 @@ func TestRerankStageWarnsPerSearchWithCount(t *testing.T) {
 	got = nil
 	resetLlamaInfo(t)
 	bad := newLlamaServer(t, llamaOpts{nCtx: 4096, ubatch: 4096, rerankCode: 401})
-	res := rerankStage(context.Background(), newLlamaReranker(bad), "a question here", wordDocs(1, 2), 2, SearchConfig{OnRerankWarning: func(s string) { got = append(got, s) }})
-	if len(got) != 1 || !strings.Contains(got[0], "first-stage order") || strings.Contains(got[0], "secret-internal-detail") || len(res) != 2 {
-		t.Errorf("failure callback = %q, results %d", got, len(res))
+	res, err := rerankStage(context.Background(), newLlamaReranker(bad), "a question here", wordDocs(1, 2), 2, SearchConfig{OnRerankWarning: func(s string) { got = append(got, s) }})
+	if err != nil || len(got) != 1 || !strings.Contains(got[0], "first-stage order") || strings.Contains(got[0], "secret-internal-detail") || len(res) != 2 {
+		t.Errorf("failure callback = %q, results %d, err %v", got, len(res), err)
 	}
 }
 

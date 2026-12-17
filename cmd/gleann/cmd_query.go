@@ -307,6 +307,11 @@ func cmdAsk(args []string) {
 	defer searcher.Close()
 
 	chatConfig := buildChatConfig(args, config)
+	if cbStr := getFlag(args, "--context-budget"); cbStr != "" {
+		if cb, err := strconv.Atoi(cbStr); err == nil && cb > 0 {
+			chatConfig.ContextBudget = cb
+		}
+	}
 
 	applyLlamaChatOverride(&chatConfig)
 	chat := gleann.NewChat(searcher, chatConfig)
@@ -548,22 +553,48 @@ func cmdAsk(args []string) {
 				IndexNames: indexNames,
 			}
 			var choices []gleann.TreeSectionChoice
+			var askStatus gleann.SearchStatus
 			used, choices, err = chat.AskStreamWithTreeSearch(ctx, question, tsCfg, func(token string) {
 				answer.WriteString(token)
 				wrapper.Write(token)
-			})
+			}, gleann.WithSearchStatus(&askStatus))
 			if err == nil && len(choices) > 0 {
 				var labels []string
 				for _, ch := range choices {
 					labels = append(labels, fmt.Sprintf("%s#%s", ch.Path, ch.ID))
 				}
 				stderrf(args, "🌳 Tree search selected %d section(s): %s\n", len(choices), strings.Join(labels, ", "))
+			} else if err == nil && len(used) > 0 {
+				if reason, _ := used[0].Metadata["tree_fallback_reason"].(string); reason != "" {
+					stderrf(args, "⚠  Tree search fell back to hybrid retrieval (%s)\n", reason)
+				}
+			}
+			if err == nil && askStatus.IsLexical() && hasFlag(args, "--strict-embedding") {
+				fmt.Fprintf(os.Stderr, "error: embedding fallback rejected (--strict-embedding): %s\n", askStatus.LexicalWarning())
+				exitFunc(1)
+			}
+			if err == nil {
+				if rep := chat.LastBudgetReport(); rep != nil {
+					stderrf(args, "📐 Budgeted context (CELF/%s, %s): %d/%d candidates, %d/%d tokens (xref+%d)\n",
+						rep.ChosenBranch, rep.SimilarityMode, rep.SelectedCount, rep.CandidateCount, rep.TokensUsed, rep.TokenBudget, rep.CrossRefAdded)
+				}
 			}
 		} else {
+			var askStatus gleann.SearchStatus
 			used, err = chat.AskStream(ctx, question, func(token string) {
 				answer.WriteString(token)
 				wrapper.Write(token)
-			})
+			}, gleann.WithSearchStatus(&askStatus))
+			if err == nil && askStatus.IsLexical() && hasFlag(args, "--strict-embedding") {
+				fmt.Fprintf(os.Stderr, "error: embedding fallback rejected (--strict-embedding): %s\n", askStatus.LexicalWarning())
+				exitFunc(1)
+			}
+			if err == nil {
+				if rep := chat.LastBudgetReport(); rep != nil {
+					stderrf(args, "📐 Budgeted context (CELF/%s, %s): %d/%d candidates, %d/%d tokens (xref+%d)\n",
+						rep.ChosenBranch, rep.SimilarityMode, rep.SelectedCount, rep.CandidateCount, rep.TokensUsed, rep.TokenBudget, rep.CrossRefAdded)
+				}
+			}
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -836,6 +867,9 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --compress-context   Alias for --smart-context")
 	fmt.Fprintln(os.Stderr, "  --graph              Add code-graph context (callers/callees) to the retrieved passages")
 	fmt.Fprintln(os.Stderr, "  --tree-search        Two-stage hybrid + LLM TOC tree navigation for long documents")
+	fmt.Fprintln(os.Stderr, "  --context-budget N   Enable strictly submodular CELF-knapsack context selection under N tokens")
+	fmt.Fprintln(os.Stderr, "  --strict-rerank      Fail with exit code 1 if reranking errors instead of falling back")
+	fmt.Fprintln(os.Stderr, "  --strict-embedding   Fail with exit code 1 if embeddings fall back to BM25-only")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
 	fmt.Fprintln(os.Stderr, "  --rerank             Rerank retrieved passages with a cross-encoder")
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")
@@ -890,6 +924,9 @@ func createAskSearcher(ctx context.Context, name string, args []string, config g
 	if wantRerank(config, args) {
 		config.SearchConfig.UseReranker = true
 		config.SearchConfig.CustomReranker = gleann.NewReranker(rerankerConfigFromFlags(config, args))
+		if hasFlag(args, "--strict-rerank") {
+			config.SearchConfig.StrictRerank = true
+		}
 	}
 	applyAskRerankPool(&config, args)
 	if hasFlag(args, "--graph") {

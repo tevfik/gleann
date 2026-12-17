@@ -754,7 +754,11 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 
 	// Truncate to topK if not reranking (reranker handles topK internally).
 	if activeReranker != nil && searchOpts.UseReranker {
-		results = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
+		var rerr error
+		results, rerr = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
+		if rerr != nil {
+			return nil, rerr
+		}
 	} else if len(results) > topK {
 		results = results[:topK]
 	}
@@ -1041,6 +1045,14 @@ func WithRerankWarnings(fn func(string)) SearchOption {
 func WithRerankPool(n int) SearchOption {
 	return func(c *SearchConfig) {
 		c.RerankPool = n
+	}
+}
+
+// WithStrictRerank makes a reranker failure return an error instead of
+// silently falling back to first-stage order.
+func WithStrictRerank(strict bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.StrictRerank = strict
 	}
 }
 
@@ -1779,7 +1791,7 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 		}
 	}
 	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
-		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts), nil
+		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
 	}
 	if len(results) > topK {
 		results = results[:topK]
@@ -2268,7 +2280,7 @@ func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searc
 		results = onePerFile(results)
 	}
 	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
-		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts), nil
+		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
 	}
 	if len(results) > topK {
 		results = results[:topK]

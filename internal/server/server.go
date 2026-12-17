@@ -1158,15 +1158,31 @@ type askRequest struct {
 	// TreeSearch enables two-stage hybrid + LLM TOC tree navigation for long
 	// structured documents (opt-in).
 	TreeSearch bool `json:"tree_search,omitempty"`
+	// Rerank overrides the saved reranker setting for this request: true enables
+	// reranking, false disables it, nil inherits config.SearchConfig.UseReranker.
+	Rerank         *bool            `json:"rerank,omitempty"`
+	RerankModel    string           `json:"rerank_model,omitempty"`
+	RerankPool     int              `json:"rerank_pool,omitempty"`
+	RerankerConfig *rerankerRequest `json:"reranker_config,omitempty"`
+	// StrictRerank fails the request if reranking fails instead of falling back
+	// to first-stage ranking.
+	StrictRerank bool `json:"strict_rerank,omitempty"`
+	// ContextBudget enables strictly submodular CELF-knapsack budgeted context
+	// selection with the given token budget (> 0).
+	ContextBudget int `json:"context_budget,omitempty"`
 }
 
 type askResponse struct {
 	Answer string `json:"answer"`
 	// Sources are exactly the passages given to the LLM as context, in the
 	// [1]..[n] order of the prompt.
-	Sources   []gleann.SearchResult `json:"sources"`
-	Citations *gleann.Citations     `json:"citations,omitempty"`
-	QueryMs   int64                 `json:"query_ms"`
+	Sources            []gleann.SearchResult        `json:"sources"`
+	Citations          *gleann.Citations            `json:"citations,omitempty"`
+	RetrievalPath      string                       `json:"retrieval_path,omitempty"`
+	TreeFallbackReason string                       `json:"tree_fallback_reason,omitempty"`
+	BudgetReport       *gleann.BudgetedSelectReport `json:"budget_report,omitempty"`
+	Warnings           []string                     `json:"warnings,omitempty"`
+	QueryMs            int64                        `json:"query_ms"`
 }
 
 func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
@@ -1230,6 +1246,9 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if req.Format != nil {
 		chatConfig.Format = req.Format
 	}
+	if req.ContextBudget > 0 {
+		chatConfig.ContextBudget = req.ContextBudget
+	}
 
 	// Resolve named role to system prompt.
 	if req.Role != "" && req.SystemPrompt == "" {
@@ -1260,9 +1279,31 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if req.TopK > 0 {
 		opts = append(opts, gleann.WithTopK(req.TopK))
 	}
-	if cfg := s.cfg(); req.Expand || cfg.SearchConfig.Expand {
+	notes := &rerankNotes{}
+	useRerank := cfg.SearchConfig.UseReranker
+	if req.Rerank != nil {
+		useRerank = *req.Rerank
+	}
+	if useRerank {
+		rcfg := cfg
+		if err := req.RerankerConfig.apply(&rcfg, callerIsAdmin(r)); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		rerankerCfg := gleann.ResolveRerankerConfig(rcfg, req.RerankModel)
+		opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(rerankerCfg)), gleann.WithRerankWarnings(notes.add))
+		if req.RerankPool > 0 {
+			opts = append(opts, gleann.WithRerankPool(req.RerankPool))
+		}
+		if req.StrictRerank {
+			opts = append(opts, gleann.WithStrictRerank(true))
+		}
+	}
+	if req.Expand || cfg.SearchConfig.Expand {
 		opts = append(opts, gleann.WithQueryExpander(s.queryExpander(cfg)))
 	}
+	var searchStatus gleann.SearchStatus
+	opts = append(opts, gleann.WithSearchStatus(&searchStatus))
 
 	serverMetrics.RecordAsk()
 
@@ -1334,7 +1375,23 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := askResponse{Answer: answer, Sources: sources}
+	resp := askResponse{Answer: answer, Sources: sources, BudgetReport: chat.LastBudgetReport()}
+	if req.TreeSearch && len(sources) > 0 && sources[0].Metadata != nil {
+		if rp, ok := sources[0].Metadata["retrieval_path"].(string); ok {
+			resp.RetrievalPath = rp
+		}
+		if fr, ok := sources[0].Metadata["tree_fallback_reason"].(string); ok {
+			resp.TreeFallbackReason = fr
+		}
+	}
+	var warnings []string
+	if lw := searchStatus.LexicalWarning(); lw != "" {
+		warnings = append(warnings, lw)
+	}
+	warnings = append(warnings, notes.all()...)
+	if len(warnings) > 0 {
+		resp.Warnings = warnings
+	}
 	if req.Cite {
 		pp, qp := searcher.EmbeddingPrefixes()
 		if c, err := gleann.AttributeWithPrefixes(r.Context(), searcher.Embedder(), qp, pp, answer, sources, 0); err == nil {

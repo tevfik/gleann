@@ -45,7 +45,10 @@ func ids(rs []SearchResult) []int64 {
 
 func TestRerankStage_ReplacePoolAndTopK(t *testing.T) {
 	rr := &reverseReranker{}
-	got := rerankStage(context.Background(), rr, "how does search work", stageInput(10), 3, SearchConfig{RerankPool: 5})
+	got, err := rerankStage(context.Background(), rr, "how does search work", stageInput(10), 3, SearchConfig{RerankPool: 5})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
 	if len(rr.got) != 5 {
 		t.Fatalf("pool = %d, want 5", len(rr.got))
 	}
@@ -56,7 +59,7 @@ func TestRerankStage_ReplacePoolAndTopK(t *testing.T) {
 
 func TestRerankStage_PoolNeverBelowTopK(t *testing.T) {
 	rr := &reverseReranker{}
-	rerankStage(context.Background(), rr, "a natural question here", stageInput(10), 6, SearchConfig{RerankPool: 2})
+	_, _ = rerankStage(context.Background(), rr, "a natural question here", stageInput(10), 6, SearchConfig{RerankPool: 2})
 	if len(rr.got) != 6 {
 		t.Fatalf("pool = %d, want topK 6", len(rr.got))
 	}
@@ -64,7 +67,10 @@ func TestRerankStage_PoolNeverBelowTopK(t *testing.T) {
 
 func TestRerankStage_SkipIdentifiers(t *testing.T) {
 	rr := &reverseReranker{}
-	got := rerankStage(context.Background(), rr, "LeannSearcher", stageInput(5), 3, SearchConfig{RerankSkipIdentifiers: true})
+	got, err := rerankStage(context.Background(), rr, "LeannSearcher", stageInput(5), 3, SearchConfig{RerankSkipIdentifiers: true})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
 	if rr.got != nil {
 		t.Fatal("reranker called for an identifier query")
 	}
@@ -72,7 +78,7 @@ func TestRerankStage_SkipIdentifiers(t *testing.T) {
 		t.Fatalf("got %v, want first-stage %v", ids(got), want)
 	}
 	// Without the gate the reranker runs.
-	rerankStage(context.Background(), rr, "LeannSearcher", stageInput(5), 3, SearchConfig{})
+	_, _ = rerankStage(context.Background(), rr, "LeannSearcher", stageInput(5), 3, SearchConfig{})
 	if rr.got == nil {
 		t.Fatal("reranker not called without the gate")
 	}
@@ -80,9 +86,23 @@ func TestRerankStage_SkipIdentifiers(t *testing.T) {
 
 func TestRerankStage_ErrorKeepsOrder(t *testing.T) {
 	rr := &reverseReranker{err: errors.New("down")}
-	got := rerankStage(context.Background(), rr, "why is it slow", stageInput(5), 2, SearchConfig{})
+	got, err := rerankStage(context.Background(), rr, "why is it slow", stageInput(5), 2, SearchConfig{})
+	if err != nil {
+		t.Fatalf("non-strict rerank should not return error: %v", err)
+	}
 	if want := []int64{0, 1}; !equalIDs(ids(got), want) {
 		t.Fatalf("got %v, want %v", ids(got), want)
+	}
+}
+
+func TestRerankStage_StrictErrorReturnsErr(t *testing.T) {
+	rr := &reverseReranker{err: errors.New("model missing")}
+	got, err := rerankStage(context.Background(), rr, "why is it slow", stageInput(5), 2, SearchConfig{StrictRerank: true})
+	if err == nil {
+		t.Fatalf("strict rerank must return error, got results %+v", got)
+	}
+	if !strings.Contains(err.Error(), "strict mode") {
+		t.Errorf("unexpected error message: %v", err)
 	}
 }
 
@@ -118,14 +138,20 @@ func equalIDs(a, b []int64) bool {
 }
 
 func TestRerankStage_MarksReranked(t *testing.T) {
-	got := rerankStage(context.Background(), &reverseReranker{}, "how does it work", stageInput(5), 3, SearchConfig{})
+	got, err := rerankStage(context.Background(), &reverseReranker{}, "how does it work", stageInput(5), 3, SearchConfig{})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
 	for _, r := range got {
 		if !r.Reranked {
 			t.Fatalf("result %d not marked reranked", r.ID)
 		}
 	}
 	// Identifier queries skip the reranker and stay unmarked.
-	got = rerankStage(context.Background(), &reverseReranker{}, "LeannSearcher", stageInput(5), 3, SearchConfig{RerankSkipIdentifiers: true})
+	got, err = rerankStage(context.Background(), &reverseReranker{}, "LeannSearcher", stageInput(5), 3, SearchConfig{RerankSkipIdentifiers: true})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
 	if got[0].Reranked {
 		t.Fatal("first-stage results marked reranked")
 	}
@@ -142,9 +168,9 @@ func TestRerankStageWarnsOncePerProcess(t *testing.T) {
 	rr := NewReranker(RerankerConfig{Provider: RerankerOllama, Model: "m"})
 	in := []SearchResult{{ID: 1, Text: "a", Score: 2}, {ID: 2, Text: "b", Score: 1}}
 	for i := 0; i < 3; i++ {
-		out := rerankStage(context.Background(), rr, "what is a", in, 2, SearchConfig{})
-		if len(out) != 2 || out[0].ID != 1 || out[0].Reranked {
-			t.Fatalf("call %d: first-stage order not kept: %+v", i, out)
+		out, err := rerankStage(context.Background(), rr, "what is a", in, 2, SearchConfig{})
+		if err != nil || len(out) != 2 || out[0].ID != 1 || out[0].Reranked {
+			t.Fatalf("call %d: first-stage order not kept: %+v err=%v", i, out, err)
 		}
 	}
 	got := buf.String()

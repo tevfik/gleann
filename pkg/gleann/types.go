@@ -653,6 +653,10 @@ type SearchConfig struct {
 	// trained on natural-language questions and demote exact symbol hits.
 	RerankSkipIdentifiers bool `json:"rerank_skip_identifiers,omitempty"`
 
+	// StrictRerank makes a reranker error fail the search instead of silently
+	// falling back to first-stage order.
+	StrictRerank bool `json:"strict_rerank,omitempty"`
+
 	// Expand adds an LLM-written hypothetical code snippet to
 	// natural-language queries before retrieval (HyDE). Needs an expander.
 	Expand bool `json:"expand,omitempty"`

@@ -18,16 +18,22 @@ package gleann
 
 import (
 	"archive/zip"
+	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	gopdf "github.com/ledongthuc/pdf"
 	"github.com/xuri/excelize/v2"
@@ -539,6 +545,29 @@ func (n *NativeExtractor) extractPDF(filePath string) (result string, err error)
 	release := acquireNativePDFSlot()
 	defer release()
 
+	pureText, pureErr := extractPDFPureGo(filePath)
+	if pureErr == nil {
+		if ok, _ := isPDFTextQualityAcceptable(pureText); ok {
+			return pureText, nil
+		}
+	}
+
+	// Pure-Go extraction either failed or produced garbled/mojibake output
+	// (common with complex CMap/Type0 fonts in financial PDFs). Try pdftotext
+	// automatically if installed on PATH.
+	if fallbackText, fbErr := extractPDFWithPdftotext(filePath); fbErr == nil {
+		if ok, _ := isPDFTextQualityAcceptable(fallbackText); ok || pureErr != nil {
+			return fallbackText, nil
+		}
+	}
+
+	if pureErr != nil {
+		return "", pureErr
+	}
+	return pureText, nil
+}
+
+func extractPDFPureGo(filePath string) (result string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			result = ""
@@ -573,6 +602,93 @@ func (n *NativeExtractor) extractPDF(filePath string) (result string, err error)
 		}
 	}
 
+	return b.String(), nil
+}
+
+// isPDFTextQualityAcceptable checks extracted PDF markdown for common pure-Go
+// CMap/font decoding failures (replacement characters, control characters,
+// private-use-area glyphs, or near-empty output).
+func isPDFTextQualityAcceptable(markdown string) (bool, string) {
+	// Strip the synthetic "# filename.pdf" and "## Page N" headings we added.
+	var bodyLines []string
+	for _, line := range strings.Split(markdown, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "## Page ") {
+			continue
+		}
+		bodyLines = append(bodyLines, trimmed)
+	}
+	body := strings.Join(bodyLines, "\n")
+	if len(body) == 0 {
+		return false, "empty"
+	}
+
+	totalRunes := 0
+	nonSpace := 0
+	badRunes := 0
+	alnumRunes := 0
+	for _, r := range body {
+		totalRunes++
+		if unicode.IsSpace(r) {
+			continue
+		}
+		nonSpace++
+		if r == utf8.RuneError || (r < 0x20 && r != '\t' && r != '\n' && r != '\r' && r != '\f') || r == 0x7f || (r >= 0xE000 && r <= 0xF8FF) {
+			badRunes++
+			continue
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			alnumRunes++
+		}
+	}
+	if nonSpace < 20 {
+		return false, "too_short"
+	}
+	if float64(badRunes)/float64(nonSpace) > 0.02 {
+		return false, "high_control_or_replacement_ratio"
+	}
+	if float64(alnumRunes)/float64(nonSpace) < 0.45 {
+		return false, "low_alphanumeric_ratio"
+	}
+	return true, ""
+}
+
+// extractPDFWithPdftotext invokes poppler's pdftotext CLI when present on PATH
+// as an automatic fallback for PDFs whose fonts pure-Go ledongthuc/pdf cannot decode.
+func extractPDFWithPdftotext(filePath string) (string, error) {
+	bin, err := exec.LookPath("pdftotext")
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, bin, filePath, "-")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("pdftotext: %w", err)
+	}
+
+	raw := stdout.String()
+	if len(raw) > maxNativePDFTextBytes {
+		raw = raw[:maxNativePDFTextBytes]
+	}
+	pages := strings.Split(raw, "\f")
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("# %s\n\n", filepath.Base(filePath)))
+	pageNum := 0
+	for _, p := range pages {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		pageNum++
+		if len(pages) > 1 {
+			b.WriteString(fmt.Sprintf("## Page %d\n\n", pageNum))
+		}
+		b.WriteString(trimmed + "\n\n")
+	}
 	return b.String(), nil
 }
 

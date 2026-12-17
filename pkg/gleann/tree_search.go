@@ -12,9 +12,12 @@ import (
 // TreeSearchConfig configures two-stage hybrid + TOC tree-search retrieval.
 type TreeSearchConfig struct {
 	// IndexDir and IndexNames locate stored extracted documents (PDF/DOCX/etc.)
-	// and index metadata (SourceDir) for candidate sources.
+	// and index metadata (SourceDir) for candidate sources. IndexDirs optionally
+	// maps each index name to its own directory (for MultiSearcher spanning
+	// multiple index directories).
 	IndexDir   string
 	IndexNames []string
+	IndexDirs  map[string]string
 
 	// MaxCandidateDocs is the maximum number of unique documents from Stage 1
 	// hybrid search whose TOCs are sent to the LLM in Stage 2 (default: 3).
@@ -274,7 +277,7 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		})
 	}
 	if len(docs) == 0 {
-		return stage1Results, nil, nil
+		return markTreeFallback(stage1Results, "no_toc_sections"), nil, nil
 	}
 
 	// Stage 2: Ask the LLM to pick the exact sections that answer the question.
@@ -291,12 +294,12 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 	})
 	if err != nil {
 		// Graceful fallback to Stage 1 hybrid results.
-		return stage1Results, nil, nil
+		return markTreeFallback(stage1Results, "llm_error"), nil, nil
 	}
 
 	choices := ParseTreeSelection(llmResp, cfg.MaxSelectedSections)
 	if len(choices) == 0 {
-		return stage1Results, nil, nil
+		return markTreeFallback(stage1Results, "invalid_json"), nil, nil
 	}
 
 	// Stage 3: Extract full grounded text for each selected section.
@@ -339,18 +342,40 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 			Text:  header + content,
 			Score: float32(1.0) - float32(i)*0.01,
 			Metadata: map[string]any{
-				"source":        doc.Path,
-				"section_id":    sec.ID,
-				"section_title": sec.Title,
-				"tree_reason":   ch.Reason,
+				"source":         doc.Path,
+				"section_id":     sec.ID,
+				"section_title":  sec.Title,
+				"tree_reason":    ch.Reason,
+				"retrieval_path": "tree",
 			},
 		})
 	}
 
 	if len(sectionResults) == 0 {
-		return stage1Results, nil, nil
+		return markTreeFallback(stage1Results, "no_matching_sections"), nil, nil
 	}
 	return sectionResults, resolvedChoices, nil
+}
+
+// markTreeFallback clones each result's Metadata and annotates it with
+// retrieval_path="fallback_hybrid" and tree_fallback_reason so callers and
+// benchmarks can distinguish tree-navigated answers from Stage 1 fallbacks.
+func markTreeFallback(results []SearchResult, reason string) []SearchResult {
+	if len(results) == 0 {
+		return results
+	}
+	out := make([]SearchResult, len(results))
+	for i, r := range results {
+		metaCopy := make(map[string]any, len(r.Metadata)+2)
+		for k, v := range r.Metadata {
+			metaCopy[k] = v
+		}
+		metaCopy["retrieval_path"] = "fallback_hybrid"
+		metaCopy["tree_fallback_reason"] = reason
+		r.Metadata = metaCopy
+		out[i] = r
+	}
+	return out
 }
 
 // AskWithTreeSearch performs two-stage hybrid + tree-search RAG and returns
@@ -469,16 +494,26 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 	if cfg.LoadDocument != nil {
 		return cfg.LoadDocument(ctx, source)
 	}
+	dirFor := func(idx string) string {
+		if cfg.IndexDirs != nil {
+			if d := cfg.IndexDirs[idx]; d != "" {
+				return d
+			}
+		}
+		return cfg.IndexDir
+	}
 	// 1. Check stored extracted document text (PDF/DOCX/Office) across active indexes.
-	if cfg.IndexDir != "" {
-		for _, idx := range cfg.IndexNames {
-			idx = strings.TrimSpace(idx)
-			if idx == "" {
-				continue
-			}
-			if text, _, found, err := StoredDocumentText(ctx, cfg.IndexDir, idx, source); err == nil && found && text != "" {
-				return text, true
-			}
+	for _, idx := range cfg.IndexNames {
+		idx = strings.TrimSpace(idx)
+		if idx == "" {
+			continue
+		}
+		dir := dirFor(idx)
+		if dir == "" {
+			continue
+		}
+		if text, _, found, err := StoredDocumentText(ctx, dir, idx, source); err == nil && found && text != "" {
+			return text, true
 		}
 	}
 	// 2. Check direct file on disk (e.g. absolute path or relative to cwd).
@@ -486,13 +521,19 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 		return string(data), true
 	}
 	// 3. Check relative to each index's recorded SourceDir.
-	if cfg.IndexDir != "" {
-		for _, idx := range cfg.IndexNames {
-			idx = strings.TrimSpace(idx)
-			if idx == "" {
-				continue
-			}
-			metaPath := filepath.Join(cfg.IndexDir, idx+".meta.json")
+	for _, idx := range cfg.IndexNames {
+		idx = strings.TrimSpace(idx)
+		if idx == "" {
+			continue
+		}
+		dir := dirFor(idx)
+		if dir == "" {
+			continue
+		}
+		for _, metaPath := range []string{
+			filepath.Join(dir, idx, idx+".meta.json"),
+			filepath.Join(dir, idx+".meta.json"),
+		} {
 			raw, err := os.ReadFile(metaPath)
 			if err != nil {
 				continue

@@ -268,8 +268,8 @@ func TestExtractSummaryWithoutContentWords(t *testing.T) {
 
 func TestRerankStageNoResults(t *testing.T) {
 	rr := &countingReranker{}
-	if got := rerankStage(context.Background(), rr, "q", nil, 3, SearchConfig{}); len(got) != 0 || rr.calls != 0 {
-		t.Errorf("got %v with %d reranker calls", got, rr.calls)
+	if got, err := rerankStage(context.Background(), rr, "q", nil, 3, SearchConfig{}); err != nil || len(got) != 0 || rr.calls != 0 {
+		t.Errorf("got %v, err %v with %d reranker calls", got, err, rr.calls)
 	}
 }
 

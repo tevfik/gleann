@@ -46,6 +46,7 @@ type ChatConfig struct {
 	Think           *bool         `json:"think,omitempty"`            // Ollama: nil=model default, false=disable thinking
 	Format          any           `json:"format,omitempty"`           // Native structured output (JSON schema/format)
 	CompressContext bool          `json:"compress_context,omitempty"` // Smart AST-guided context compression
+	ContextBudget   int           `json:"context_budget,omitempty"`   // Optional token budget for submodular CELF context selection (0 = default expansion)
 }
 
 // DefaultChatTimeout is the default HTTP timeout for LLM chat requests.
@@ -181,6 +182,39 @@ type LeannChat struct {
 	// resultsHandler, when set, receives the retrieved passages as soon as the
 	// search finishes, before generation starts.
 	resultsHandler func([]SearchResult)
+
+	// lastBudgetReport records telemetry from the most recent CELF budgeted
+	// context selection (when config.ContextBudget > 0).
+	lastBudgetReport *BudgetedSelectReport
+}
+
+// LastBudgetReport returns telemetry from the most recent budgeted CELF context
+// selection, or nil if ContextBudget was not enabled.
+func (c *LeannChat) LastBudgetReport() *BudgetedSelectReport {
+	return c.lastBudgetReport
+}
+
+func (c *LeannChat) prepareContextResults(ctx context.Context, results []SearchResult) []SearchResult {
+	c.lastBudgetReport = nil
+	idxDir, idxNames, idxDirs := searcherIndexScope(c.searcher)
+	if c.config.ContextBudget > 0 {
+		selected, rep := SelectBudgetedContext(ctx, results, BudgetedSelectConfig{
+			TokenBudget: c.config.ContextBudget,
+			IndexDir:    idxDir,
+			IndexNames:  idxNames,
+			IndexDirs:   idxDirs,
+		})
+		c.lastBudgetReport = &rep
+		return selected
+	}
+	if idxDir != "" {
+		return ExpandDocumentSections(ctx, results, SectionExpandConfig{
+			IndexDir:   idxDir,
+			IndexNames: idxNames,
+			IndexDirs:  idxDirs,
+		})
+	}
+	return results
 }
 
 // SetResultsHandler registers a callback invoked with the retrieved passages
@@ -274,12 +308,7 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 	if err != nil {
 		return "", nil, fmt.Errorf("search: %w", err)
 	}
-	if idxDir, idxNames := searcherIndexScope(c.searcher); idxDir != "" {
-		results = ExpandDocumentSections(ctx, results, SectionExpandConfig{
-			IndexDir:   idxDir,
-			IndexNames: idxNames,
-		})
-	}
+	results = c.prepareContextResults(ctx, results)
 	c.notifyResults(results)
 
 	// Step 2: Build context from results.
@@ -347,12 +376,7 @@ func (c *LeannChat) AskStream(ctx context.Context, question string, callback Str
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
 	}
-	if idxDir, idxNames := searcherIndexScope(c.searcher); idxDir != "" {
-		results = ExpandDocumentSections(ctx, results, SectionExpandConfig{
-			IndexDir:   idxDir,
-			IndexNames: idxNames,
-		})
-	}
+	results = c.prepareContextResults(ctx, results)
 	c.notifyResults(results)
 
 	// Step 2: Build context from results.

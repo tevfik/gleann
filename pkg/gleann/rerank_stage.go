@@ -56,10 +56,11 @@ func (w *rerankWarner) line(msg string) {
 
 // rerankStage applies the reranker to the first-stage results according to
 // opts (pool size, identifier gate) and returns the top-k in reranker order.
-// On a reranker error the first-stage order is kept. (Fusing the reranker
-// with the first-stage order by RRF or a score blend was measured and did
-// not beat plain replacement; see docs/retrieval-experiments.md.)
-func rerankStage(ctx context.Context, rr Reranker, query string, results []SearchResult, topK int, opts SearchConfig) []SearchResult {
+// On a reranker error the first-stage order is kept unless opts.StrictRerank
+// is true, in which case the error is returned. (Fusing the reranker with the
+// first-stage order by RRF or a score blend was measured and did not beat plain
+// replacement; see docs/retrieval-experiments.md.)
+func rerankStage(ctx context.Context, rr Reranker, query string, results []SearchResult, topK int, opts SearchConfig) ([]SearchResult, error) {
 	cut := func(rs []SearchResult) []SearchResult {
 		if len(rs) > topK {
 			return rs[:topK]
@@ -67,10 +68,10 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 		return rs
 	}
 	if len(results) == 0 {
-		return results
+		return results, nil
 	}
 	if opts.RerankSkipIdentifiers && IsIdentifierQuery(query) {
-		return cut(results)
+		return cut(results), nil
 	}
 	pool := results
 	p := opts.RerankPool
@@ -95,7 +96,10 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 	if err != nil {
 		rerankWarnings.warn(err)
 		opts.warnRerank(fmt.Sprintf("the reranker failed, results are in first-stage order: %s", PublicRerankError(err)))
-		return cut(results)
+		if opts.StrictRerank {
+			return nil, fmt.Errorf("reranker failed (strict mode): %w", err)
+		}
+		return cut(results), nil
 	}
 	if rep.Skipped == 0 {
 		for i := range reranked {
@@ -107,7 +111,7 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 		rerankWarnings.line(msg + ": " + rep.Detail)
 		opts.warnRerank(msg)
 	}
-	return cut(reranked)
+	return cut(reranked), nil
 }
 
 // warnRerank passes a per-search reranker warning to the caller's callback.

@@ -47,7 +47,7 @@ var configFlags = flagSet{
 // rerankExpandFlags are shared by search and ask (wantRerank,
 // rerankerConfigFromFlags, wantExpand, newQueryExpander).
 var rerankExpandFlags = flagSet{
-	"--rerank": false, "--no-rerank": false, "--rerank-model": true,
+	"--rerank": false, "--no-rerank": false, "--strict-rerank": false, "--rerank-model": true,
 	"--rerank-url": true, "--rerank-chars": true, "--rerank-pool": true, "--rerank-provider": true,
 	"--expand": false, "--no-expand": false, "--expand-model": true,
 }
@@ -58,7 +58,7 @@ var rerankExpandFlags = flagSet{
 var searchFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--all": false, "--json": false, "--no-hybrid": false, "--hybrid-alpha": true,
 	"--graph": false, "--one-per-file": false, "--include-tests": false,
-	"--explain": false, "--kind": true,
+	"--explain": false, "--kind": true, "--strict-embedding": false,
 	"--top": true, "--base-url": true, "--api-key": true,
 	"--filter": true,
 })
@@ -72,6 +72,7 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--word-wrap": true, "--repeat-penalty": true, "--repetition-penalty": true,
 	"--classic": false, "--modular": false, "--smart-context": false,
 	"--compress-context": false, "--graph": false, "--tree-search": false,
+	"--strict-embedding": false, "--context-budget": true,
 	"--base-url": true, "--api-key": true,
 	"--filter": true,
 })

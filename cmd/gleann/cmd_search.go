@@ -54,6 +54,7 @@ Hybrid ranking:
 Reranking:
   --rerank                Rerank results with a cross-encoder
   --no-rerank             Do not rerank, even when the saved settings enable it
+  --strict-rerank         Fail with exit code 1 if the reranker errors instead of falling back
   --rerank-model <m>      Reranker model (default: saved reranker settings)
   --rerank-url <url>      Rerank through a /v1/rerank server (e.g. llama-server --reranking)
   --rerank-chars <N>      Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)
@@ -78,6 +79,7 @@ Embeddings (must match the index):
   --doc-provider, --docs-provider, --doc-embedding-provider <p>
                           Embedding provider override for documentation indexes
   --provider <p>          Embedding provider: ollama (default), openai, llamacpp, eif (-tags eif), gemini, native (-tags native)
+  --strict-embedding      Fail with exit code 1 if embeddings are unavailable and search falls back to BM25-only
   --host <url>            Ollama server URL (default: saved config / OLLAMA_HOST)
   --ollama-api-key <key>  Optional Ollama API key (env: OLLAMA_API_KEY)
   --openai-base-url <url> OpenAI-compatible endpoint for --provider openai and --expand
@@ -205,6 +207,9 @@ func cmdSearch(args []string) {
 			searchOpts = append(searchOpts, gleann.WithRerankPool(n))
 		}
 	}
+	if hasFlag(args, "--strict-rerank") {
+		searchOpts = append(searchOpts, gleann.WithStrictRerank(true))
+	}
 	if hasFlag(args, "--one-per-file") {
 		searchOpts = append(searchOpts, gleann.WithOnePerFile(true))
 	}
@@ -290,6 +295,11 @@ func cmdSearch(args []string) {
 	elapsed := time.Since(start)
 	if lw := searchStatus.LexicalWarning(); lw != "" {
 		fmt.Fprintf(os.Stderr, "note: %s\n", lw)
+		if hasFlag(args, "--strict-embedding") {
+			fmt.Fprintf(os.Stderr, "error: embedding fallback rejected (--strict-embedding)\n")
+			exitFunc(1)
+			return
+		}
 	}
 
 	// --explain: occlusion-based segment importance + BM25 term breakdown.
