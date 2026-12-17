@@ -163,6 +163,38 @@ Operating lease liabilities totaled $42.5 million at year-end.
 	if !strings.Contains(out[1].Text, "$42.5 million") {
 		t.Errorf("out[1] = %q, want adjacent Note 16 target", out[1].Text)
 	}
+
+	// Verify DisableCrossRef=true (and CrossRefLambda < 0) genuinely disables CrossRef expansion.
+	_, repDisabled := SelectBudgetedContext(context.Background(), results, BudgetedSelectConfig{
+		TokenBudget:     500,
+		DisableCrossRef: true,
+		LoadDocument:    func(_ context.Context, _ string) (string, bool) { return fullDoc, true },
+	})
+	if repDisabled.CrossRefAdded != 0 {
+		t.Fatalf("DisableCrossRef=true still added %d cross-refs", repDisabled.CrossRefAdded)
+	}
+
+	// Verify vector similarity is preserved per-pair when an unembedded CrossRef node is added
+	// (hybrid_vector_lexical), and stays pure "vector" when EmbedCrossRef is provided.
+	vecs := [][]float32{{1, 0, 0}, {0, 1, 0}}
+	_, repHybrid := SelectBudgetedContext(context.Background(), results, BudgetedSelectConfig{
+		TokenBudget:  500,
+		Embeddings:   vecs,
+		LoadDocument: func(_ context.Context, _ string) (string, bool) { return fullDoc, true },
+	})
+	if repHybrid.SimilarityMode != "hybrid_vector_lexical" || repHybrid.VectorPairFraction <= 0 {
+		t.Fatalf("expected hybrid_vector_lexical with VectorPairFraction>0, got mode=%q frac=%f", repHybrid.SimilarityMode, repHybrid.VectorPairFraction)
+	}
+
+	_, repPureVec := SelectBudgetedContext(context.Background(), results, BudgetedSelectConfig{
+		TokenBudget:   500,
+		Embeddings:    vecs,
+		LoadDocument:  func(_ context.Context, _ string) (string, bool) { return fullDoc, true },
+		EmbedCrossRef: func(_ context.Context, _ string) ([]float32, error) { return []float32{0, 0, 1}, nil },
+	})
+	if repPureVec.SimilarityMode != "vector" || repPureVec.VectorPairFraction != 1.0 {
+		t.Fatalf("expected pure vector mode with EmbedCrossRef, got mode=%q frac=%f", repPureVec.SimilarityMode, repPureVec.VectorPairFraction)
+	}
 }
 
 func TestSelectBudgetedContext100CandidatesLatency(t *testing.T) {

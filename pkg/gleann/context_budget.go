@@ -31,16 +31,21 @@ type BudgetedSelectConfig struct {
 	Gamma float64
 
 	// CrossRefLambda is the static relevance propagation factor from a referring
-	// node to its cross-referenced target(s) prior to optimization (0 disables).
-	// Keeping weights static preserves strict monotone submodularity. Default: 0.5.
+	// node to its cross-referenced target(s) prior to optimization. Keeping
+	// weights static preserves strict monotone submodularity. Default: 0.5.
+	// Set DisableCrossRef=true (or CrossRefLambda < 0) to disable CrossRef.
 	CrossRefLambda float64
+
+	// DisableCrossRef explicitly turns off cross-reference candidate expansion
+	// and weight propagation (for component-isolated ablations).
+	DisableCrossRef bool
 
 	// CrossRefDecay is the per-hop geometric decay η ∈ (0, 1] for multi-hop
 	// cross-reference weight propagation. Default: 0.6.
 	CrossRefDecay float64
 
 	// MaxCrossRefHops limits multi-hop cross-reference expansion (cycle-guarded).
-	// Default: 2.
+	// Default: 2. Set DisableCrossRef=true (or MaxCrossRefHops < 0) to disable.
 	MaxCrossRefHops int
 
 	// IndexDir / IndexNames / IndexDirs locate stored extracted documents when
@@ -58,8 +63,15 @@ type BudgetedSelectConfig struct {
 
 	// Embeddings optionally supplies pre-computed L2-normalized vectors per
 	// candidate index (matching input results order) for cosine similarity.
-	// When nil or incomplete, lexical Jaccard similarity is used and logged.
+	// Pairs where both nodes have vectors use cosine similarity; pairs missing
+	// a vector fall back to lexical Jaccard per-pair (never downgrading pairs
+	// that already have vectors).
 	Embeddings [][]float32
+
+	// EmbedCrossRef optionally computes an embedding vector for newly added
+	// CrossRef section candidates so the entire similarity matrix stays in
+	// pure vector mode.
+	EmbedCrossRef func(ctx context.Context, text string) ([]float32, error)
 }
 
 func (c BudgetedSelectConfig) withDefaults() BudgetedSelectConfig {
@@ -79,14 +91,20 @@ func (c BudgetedSelectConfig) withDefaults() BudgetedSelectConfig {
 	if c.Gamma < 0 {
 		c.Gamma = 0
 	}
-	if c.CrossRefLambda == 0 {
-		c.CrossRefLambda = 0.5
+	if c.DisableCrossRef || c.CrossRefLambda < 0 || c.MaxCrossRefHops < 0 {
+		c.DisableCrossRef = true
+		c.CrossRefLambda = 0
+		c.MaxCrossRefHops = 0
+	} else {
+		if c.CrossRefLambda == 0 {
+			c.CrossRefLambda = 0.5
+		}
+		if c.MaxCrossRefHops == 0 {
+			c.MaxCrossRefHops = 2
+		}
 	}
 	if c.CrossRefDecay <= 0 || c.CrossRefDecay > 1 {
 		c.CrossRefDecay = 0.6
-	}
-	if c.MaxCrossRefHops <= 0 {
-		c.MaxCrossRefHops = 2
 	}
 	return c
 }
@@ -94,15 +112,16 @@ func (c BudgetedSelectConfig) withDefaults() BudgetedSelectConfig {
 // BudgetedSelectReport summarizes the execution of SelectBudgetedContext for
 // experiment telemetry and ablations.
 type BudgetedSelectReport struct {
-	CandidateCount int           `json:"candidate_count"`
-	SelectedCount  int           `json:"selected_count"`
-	TokensUsed     int           `json:"tokens_used"`
-	TokenBudget    int           `json:"token_budget"`
-	ObjectiveValue float64       `json:"objective_value"`
-	ChosenBranch   string        `json:"chosen_branch"`   // "unit" or "density"
-	SimilarityMode string        `json:"similarity_mode"` // "vector" or "lexical_jaccard"
-	CrossRefAdded  int           `json:"crossref_added"`
-	Elapsed        time.Duration `json:"elapsed"`
+	CandidateCount     int           `json:"candidate_count"`
+	SelectedCount      int           `json:"selected_count"`
+	TokensUsed         int           `json:"tokens_used"`
+	TokenBudget        int           `json:"token_budget"`
+	ObjectiveValue     float64       `json:"objective_value"`
+	ChosenBranch       string        `json:"chosen_branch"`        // "unit" or "density"
+	SimilarityMode     string        `json:"similarity_mode"`      // "vector", "hybrid_vector_lexical", or "lexical_jaccard"
+	VectorPairFraction float64       `json:"vector_pair_fraction"` // fraction of off-diagonal pairs scored by vector cosine
+	CrossRefAdded      int           `json:"crossref_added"`
+	Elapsed            time.Duration `json:"elapsed"`
 }
 
 type budgetNode struct {
@@ -184,7 +203,7 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 
 	// 2. Expand candidate pool with cycle-guarded multi-hop CrossRef targets and
 	//    propagate static query weights w_q^prop(v) BEFORE optimization.
-	if cfg.CrossRefLambda > 0 && cfg.MaxCrossRefHops > 0 && (cfg.LoadDocument != nil || cfg.IndexDir != "" || len(cfg.IndexDirs) > 0) {
+	if !cfg.DisableCrossRef && cfg.CrossRefLambda > 0 && cfg.MaxCrossRefHops > 0 && (cfg.LoadDocument != nil || cfg.IndexDir != "" || len(cfg.IndexDirs) > 0) {
 		tsCfg := TreeSearchConfig{
 			IndexDir:     cfg.IndexDir,
 			IndexNames:   cfg.IndexNames,
@@ -259,6 +278,12 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 							"section_cross_ref": true,
 						},
 					}
+					var xrefVec []float32
+					if cfg.EmbedCrossRef != nil {
+						if v, verr := cfg.EmbedCrossRef(ctx, sec.Text); verr == nil && len(v) > 0 {
+							xrefVec = v
+						}
+					}
 					nodes = append(nodes, budgetNode{
 						result:     xrefRes,
 						source:     src,
@@ -267,6 +292,7 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 						baseWeight: 0,
 						propWeight: 0,
 						tokens:     cost,
+						vector:     xrefVec,
 						tokenSet:   lexicalTokenSet(sec.Text),
 						isCrossRef: true,
 					})
@@ -291,37 +317,41 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 		}
 	}
 
-	// 3. Precompute symmetric similarity matrix sim(u, v) ∈ [0, 1].
+	// 3. Precompute symmetric similarity matrix sim(u, v) ∈ [0, 1] per pair:
+	//    any pair where both nodes carry vectors uses cosine similarity, so
+	//    adding an unembedded CrossRef target never downgrades existing vector pairs.
 	n := len(nodes)
-	useVectors := true
-	for i := range nodes {
-		if len(nodes[i].vector) == 0 {
-			useVectors = false
-			break
-		}
-	}
-	if useVectors {
-		rep.SimilarityMode = "vector"
-	} else {
-		rep.SimilarityMode = "lexical_jaccard"
-	}
-
 	sim := make([][]float64, n)
 	for i := range sim {
 		sim[i] = make([]float64, n)
 		sim[i][i] = 1.0
 	}
+	totalPairs := 0
+	vectorPairs := 0
 	for i := 0; i < n; i++ {
 		for j := i + 1; j < n; j++ {
+			totalPairs++
 			var s float64
-			if useVectors {
+			if len(nodes[i].vector) > 0 && len(nodes[i].vector) == len(nodes[j].vector) {
 				s = clampedCosine(nodes[i].vector, nodes[j].vector)
+				vectorPairs++
 			} else {
 				s = jaccardSimilarity(nodes[i].tokenSet, nodes[j].tokenSet)
 			}
 			sim[i][j] = s
 			sim[j][i] = s
 		}
+	}
+	if totalPairs > 0 {
+		rep.VectorPairFraction = float64(vectorPairs) / float64(totalPairs)
+	}
+	switch {
+	case vectorPairs > 0 && vectorPairs == totalPairs:
+		rep.SimilarityMode = "vector"
+	case vectorPairs > 0:
+		rep.SimilarityMode = "hybrid_vector_lexical"
+	default:
+		rep.SimilarityMode = "lexical_jaccard"
 	}
 
 	// Compute static parent-group weights w_p = max propWeight in group p.
