@@ -62,6 +62,12 @@ type Config struct {
 	// describing already indexed documents is not affected. The environment
 	// variable GLEANN_MCP_DOC_INGEST=off has the same effect.
 	DisableDocIngest bool
+	// MaxUploadBytes caps content_base64/path uploads through
+	// gleann_index_file. Zero uses the built-in 64 MiB default.
+	MaxUploadBytes int64
+	// UploadInboxDir is the optional directory from which gleann_index_file
+	// accepts a path instead of content_base64. Empty disables path uploads.
+	UploadInboxDir string
 }
 
 // maxCachedSearchers is the maximum number of searchers to keep in memory.
@@ -105,6 +111,10 @@ type Server struct {
 	docIngestOff bool
 	// maxIngestBytes overrides maxIngestFileBytes (tests); 0 = the default.
 	maxIngestBytes int64
+	// maxUploadBytes caps gleann_index_file inputs (0 = 64 MiB default).
+	maxUploadBytes int64
+	// uploadInboxDir optionally enables the path form of gleann_index_file.
+	uploadInboxDir string
 }
 
 // chatConfig returns the LLM settings of the server configuration.
@@ -221,6 +231,8 @@ func NewServer(cfg Config) *Server {
 		syncTasks:      make(map[string]*syncTask),
 		buildConfig:    cfg.BuildConfig,
 		docIngestOff:   cfg.DisableDocIngest || strings.EqualFold(strings.TrimSpace(os.Getenv("GLEANN_MCP_DOC_INGEST")), "off"),
+		maxUploadBytes: cfg.MaxUploadBytes,
+		uploadInboxDir: cfg.UploadInboxDir,
 	}
 
 	// Wire the VectorSyncer factory (every build).
@@ -236,6 +248,8 @@ func NewServer(cfg Config) *Server {
 	srv.addTool(srv.buildPassagesTool(), srv.handlePassages)
 	srv.addTool(srv.buildSectionsTool(), srv.handleSections)
 	srv.addTool(srv.buildRetrieveTool(), srv.handleRetrieve)
+	srv.addTool(srv.buildIndexDeleteTool(), srv.handleIndexDelete)
+	srv.addTool(srv.buildIndexFileTool(), srv.handleIndexFile)
 	srv.addTool(srv.buildAskTool(), srv.handleAsk)
 	srv.addTool(srv.buildGraphNeighborsTool(), srv.handleGraphNeighbors)
 	srv.addTool(srv.buildDocumentLinksTool(), srv.handleDocumentLinks)

@@ -81,15 +81,18 @@ var toolAnnotations = map[string]mcpsdk.ToolAnnotation{
 	"gleann_get":        annotate("Resolve Citation", true, false, true, false),
 	// Falls back to passage search (and therefore the embedder) when the code
 	// graph has no declaration for the symbol.
-	"gleann_def":       annotate("Go to Definition", true, false, true, true),
-	"gleann_list":      annotate("List Indexes", true, false, true, false),
-	"gleann_health":    annotate("Health", true, false, true, false),
-	"gleann_storage":   annotate("Storage Usage", true, false, true, false),
-	"gleann_passages":  annotate("List Stored Passages", true, false, true, false),
-	"gleann_sections":  annotate("List Stored Sections", true, false, true, false),
-	"gleann_retrieve":  annotate("Retrieve Context", true, false, true, true),
-	"gleann_ask":       annotate("Ask Indexed Data", true, false, true, true),
-	"gleann_batch_ask": annotate("Batch Ask", true, false, true, true),
+	"gleann_def":      annotate("Go to Definition", true, false, true, true),
+	"gleann_list":     annotate("List Indexes", true, false, true, false),
+	"gleann_health":   annotate("Health", true, false, true, false),
+	"gleann_storage":  annotate("Storage Usage", true, false, true, false),
+	"gleann_passages": annotate("List Stored Passages", true, false, true, false),
+	"gleann_sections": annotate("List Stored Sections", true, false, true, false),
+	"gleann_retrieve": annotate("Retrieve Context", true, false, true, true),
+	// Creates a new index from one uploaded file; embeds and may invoke a
+	// document conversion plugin over HTTP. Refuses non-empty indexes.
+	"gleann_index_file": annotate("Index Uploaded File", false, false, false, true),
+	"gleann_ask":        annotate("Ask Indexed Data", true, false, true, true),
+	"gleann_batch_ask":  annotate("Batch Ask", true, false, true, true),
 
 	// ── Read-only code graph and document queries ──────────────────────
 	"gleann_graph_neighbors":    annotate("Callers and Callees", true, false, true, false),
@@ -153,6 +156,7 @@ var toolAnnotations = map[string]mcpsdk.ToolAnnotation{
 	// gleann REST server.
 	"memory_forget":       annotate("Forget Memory", false, true, true, true),
 	"delete_graph_entity": annotate("Delete Graph Entity", false, true, true, false),
+	"gleann_index_delete": annotate("Delete Index", false, true, true, false),
 }
 
 // allToolNames returns every canonical tool name the server can register, in

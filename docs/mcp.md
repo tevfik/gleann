@@ -183,6 +183,8 @@ model before the first tool call. They describe the intended routing:
 | `gleann_passages` | List stored passages of an index with offset/limit (structured) |
 | `gleann_sections` | List stored section groups of an index with limit/offset (structured) |
 | `gleann_retrieve` | Proxy-compatible multi-index retrieval with per-call ranking/cover/context options; returns structured passages, the exact context block, ordered sources and skipped indexes |
+| `gleann_index_file` | Upload one base64 file (or a path inside the configured upload inbox) and build it as a new index with the REST upload lifecycle |
+| `gleann_index_delete` | Delete an index and its files with the REST delete lifecycle |
 | `gleann_ask` | RAG Q&A with an index |
 | `gleann_graph_neighbors` | Query callers/callees of a symbol |
 | `gleann_document_links` | Get document structure links |

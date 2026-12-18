@@ -233,6 +233,8 @@ var mcp06ExpectedAnnotations = map[string]struct {
 	"gleann_passages":           {true, false, true, false},
 	"gleann_sections":           {true, false, true, false},
 	"gleann_retrieve":           {true, false, true, true},
+	"gleann_index_file":         {false, false, false, true},
+	"gleann_index_delete":       {false, true, true, false},
 	"gleann_ask":                {true, false, true, true},
 	"gleann_batch_ask":          {true, false, true, true},
 	"gleann_graph_neighbors":    {true, false, true, false},
@@ -313,6 +315,8 @@ var mcp06AuditedOpenWorld = map[string]bool{
 	"gleann_passages":           false,
 	"gleann_sections":           false,
 	"gleann_retrieve":           true, // embedder + optional rerank
+	"gleann_index_file":         true, // embedder + document conversion plugin
+	"gleann_index_delete":       false,
 	"gleann_ask":                true, // LLM
 	"gleann_batch_ask":          true, // LLM
 	"gleann_graph_neighbors":    false,
@@ -654,6 +658,11 @@ func TestMCP06_EveryToolCallable(t *testing.T) {
 		{"gleann_risk_analysis", map[string]any{"index": idx, "top": 10.0}},
 		{"gleann_repo_map", map[string]any{"index": idx, "top_k": 10.0}},
 		{"gleann_navigate_symbol", map[string]any{"index": idx, "symbol": "Hub"}},
+		{"gleann_index_file", map[string]any{
+			"index": "mcp06-upload", "source_name": "notes.md",
+			"content_base64": "IyBVcGxvYWQKCk1DUC0wNiB1cGxvYWQgYm9keSB0ZXh0Lg==",
+		}},
+		{"gleann_index_delete", map[string]any{"index": "mcp06-upload"}},
 	}
 
 	seen := make(map[string]bool, len(valid))
@@ -696,6 +705,8 @@ func TestMCP06_BadArgumentsAreRejected(t *testing.T) {
 		{"gleann_passages", map[string]any{}},
 		{"gleann_sections", map[string]any{"index": "does-not-exist"}},
 		{"gleann_retrieve", map[string]any{}},
+		{"gleann_index_file", map[string]any{}},
+		{"gleann_index_delete", map[string]any{}},
 		{"gleann_ask", map[string]any{}},
 		{"gleann_batch_ask", map[string]any{}},
 		{"gleann_graph_neighbors", map[string]any{}},

@@ -19,7 +19,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -36,6 +35,7 @@ import (
 	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/fsretry"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/internal/multimodal"
@@ -1934,65 +1934,50 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A missing index is 404 (a restricted client never gets here: the access
-	// check above answers 403 for it).
-	if _, err := os.Lstat(filepath.Join(s.cfg().IndexDir, name)); indexMissing(err) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found", name))
-		return
-	}
-
-	// Stop the auto-sync first: unwatch the index, drop its pending batch and
-	// cancel / wait for a sync already running, so nothing rewrites the index
-	// while it is being removed and no later edit recreates it.
-	// A delete that does not happen (409, failure) must leave the watch as it
-	// was, so the directory is remembered and watched again on those paths.
-	deleted := false
-	if ai := s.getAutoIndexer(); ai != nil {
-		watchedDir := ai.WatchedDir(name)
-		defer func() {
-			if !deleted && watchedDir != "" {
+	existed, err := indexadmin.DeleteIndex(r.Context(), s.cfg().IndexDir, name, indexadmin.DeleteHooks{
+		StopWatch: func(ctx context.Context) (func(), error) {
+			ai := s.getAutoIndexer()
+			if ai == nil {
+				return nil, nil
+			}
+			watchedDir := ai.WatchedDir(name)
+			wctx, wcancel := context.WithTimeout(ctx, deleteLockTimeout)
+			werr := ai.UnwatchAndWait(wctx, name)
+			wcancel()
+			if werr != nil {
+				if watchedDir != "" {
+					if err := ai.Watch(name, watchedDir); err != nil {
+						log.Printf("delete %q: could not restore the watch on %s: %v", name, watchedDir, err)
+					}
+				}
+				return nil, fmt.Errorf("index is being synced, retry shortly: %w", werr)
+			}
+			return func() {
+				if watchedDir == "" {
+					return
+				}
 				if err := ai.Watch(name, watchedDir); err != nil {
 					log.Printf("delete %q: could not restore the watch on %s: %v", name, watchedDir, err)
 				}
+			}, nil
+		},
+		MarkDeleting: func() func() { return s.markDeleting(name) },
+		BeforeRemove: func() {
+			if s.deleteHook != nil {
+				s.deleteHook(name)
 			}
-		}()
-		wctx, wcancel := context.WithTimeout(r.Context(), deleteLockTimeout)
-		err := ai.UnwatchAndWait(wctx, name)
-		wcancel()
-		if err != nil {
-			writeError(w, http.StatusConflict, "index is being synced, retry shortly: "+err.Error())
-			return
-		}
-	}
-
-	// Take the index lock (the one builds and syncs hold) for the whole
-	// removal, so no sync or build can run against a half-deleted index.
-	lctx, lcancel := context.WithTimeout(r.Context(), deleteLockTimeout)
-	release, lerr := indexing.LockIndexRemovable(lctx, s.cfg().IndexDir, name)
-	lcancel()
-	if lerr != nil {
-		writeError(w, http.StatusConflict, fmt.Sprintf("index %q is busy (a build or sync holds its lock), retry shortly: %v", name, lerr))
+		},
+		Invalidate: func() { s.invalidateSearcher(name) },
+	})
+	if !existed {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found", name))
 		return
 	}
-
-	// From here the index is gone for searches (404), not busy and not
-	// half-removed: see acquireSearcher.
-	unmark := s.markDeleting(name)
-	defer unmark()
-	if s.deleteHook != nil {
-		s.deleteHook(name)
-	}
-
-	// Drop the cached searcher; it is closed once in-flight requests that
-	// still use it have released it.
-	s.invalidateSearcher(name)
-
-	err := s.removeIndexRetrying(name)
-	release(err == nil) // the lock file goes under the lock, with the index
-	// A request may have re-loaded the index while it was being removed;
-	// drop anything cached in the meantime.
-	s.invalidateSearcher(name)
 	if err != nil {
+		if errors.Is(err, indexadmin.ErrBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		what := "delete failed"
 		if errors.Is(err, gleann.ErrNotAnIndex) {
 			what = "delete failed: the directory is not a gleann index (it holds files gleann did not write); remove it by hand"
@@ -2001,7 +1986,6 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deleted = true
 	serverMetrics.RecordDelete()
 
 	// Notify webhooks.
@@ -3099,14 +3083,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The upload is indexed with a full build from a temp dir that holds only
-	// the new file. On an existing index that would replace all of its content,
-	// so refuse instead of silently destroying it.
-	if meta, merr := gleann.GetIndexMeta(s.cfg().IndexDir, name); merr == nil && meta.NumPassages > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("index %q already has %d passages; uploading would replace them. Upload into a new index name, or add the file to the index's source directory and run sync", name, meta.NumPassages))
-		return
-	}
-
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid file upload")
@@ -3114,108 +3090,79 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	// Never trust the client-supplied filename as a path.
-	// path (not filepath): on Windows filepath.Clean("/..") is `\`, which the
-	// checks below would let through.
-	fileName := path.Base(path.Clean("/" + strings.ReplaceAll(header.Filename, `\`, "/")))
-	if fileName == "" || fileName == "." || fileName == ".." || fileName == "/" {
-		writeError(w, http.StatusBadRequest, "invalid file name")
-		return
-	}
-
-	tmpDir, err := os.MkdirTemp("", uploadTempPrefix+"*")
-	if err != nil {
-		log.Printf("handleUpload error %s: creating the temp dir: %v", errID, err)
-		writeError(w, http.StatusInternalServerError, "failed to create temp dir (error id "+errID+"): see the server log")
-		return
-	}
-	// The build below runs synchronously, so the upload can always be
-	// cleaned up when the handler returns (success or failure).
-	defer os.RemoveAll(tmpDir)
-
-	destPath := filepath.Join(tmpDir, fileName)
-	dest, err := os.Create(destPath)
-	if err != nil {
-		log.Printf("handleUpload error %s: creating the upload copy: %v", errID, err)
-		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
-		return
-	}
-	nBytes, err := io.Copy(dest, file)
-	if err != nil {
-		dest.Close()
-		log.Printf("handleUpload error %s: copying the upload: %v", errID, err)
-		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
-		return
-	}
-	if err := dest.Close(); err != nil {
-		log.Printf("handleUpload error %s: closing the upload copy: %v", errID, err)
-		writeError(w, http.StatusInternalServerError, "failed to save file (error id "+errID+"): see the server log")
-		return
-	}
-
-	// Build in-process, bound to the server lifetime (Stop cancels it). The
-	// document then lives only in its index: no vault record of the temporary
-	// folder and no embedding cache files, so deleting the index removes it all.
-	opts := s.buildOptions(name, tmpDir)
-	opts.NoTracker = true
-	opts.NoEmbeddingDiskCache = true
-	// One explicit file: a document plugin that fails must fail the request
-	// (503 or 422), not leave a title-only index behind with a 200.
-	opts.StrictReads = true
-	// The index is created by this upload only, and removed again if the
-	// upload fails: decided under the build's index lock, so an index another
-	// request built meanwhile is never replaced or deleted.
-	opts.NewIndexOnly = true
-	opts.BeforeDiscard = func() {
-		s.invalidateSearcher(name)
-		if s.graphPool != nil {
-			s.graphPool.close(name)
-		}
-	}
-	// The build ends with the request: when its deadline passes or the client
-	// leaves, the plugin call, the embedding and the write stop, and the
-	// half-built index is removed under the index lock. So a 504 always means
-	// "no index was created" and the same upload can be sent again (never a
-	// 409 for work the client was told had failed). It also ends with the
-	// server (Stop).
 	buildCtx, cancelBuild := context.WithCancel(s.lifetime())
 	defer cancelBuild()
 	stopWatch := context.AfterFunc(r.Context(), cancelBuild)
 	defer stopWatch()
-	// Last step of a successful build, still under the lock: a request that
-	// ended meanwhile takes the index back with it. claimResponse also keeps
-	// the deadline middleware from answering 504 once the build has committed.
-	opts.BeforeCommit = func() error {
-		if !claimResponse(r.Context(), w) {
-			return fmt.Errorf("the request ended before the upload was committed: %w", context.Cause(r.Context()))
+
+	res, errUpload := indexadmin.UploadFile(buildCtx, indexadmin.UploadRequest{
+		IndexDir:   s.cfg().IndexDir,
+		Index:      name,
+		SourceName: header.Filename,
+		Content:    file,
+		Config:     s.cfg(),
+		Hooks: indexadmin.UploadHooks{
+			BeforeBuild: func() {
+				if s.graphPool != nil {
+					for _, n := range []string{name, name + "-code", name + "-docs"} {
+						s.graphPool.close(n)
+					}
+				}
+			},
+			BeforeDiscard: func() {
+				s.invalidateSearcher(name)
+				if s.graphPool != nil {
+					s.graphPool.close(name)
+				}
+			},
+			BeforeCommit: func() error {
+				if !claimResponse(r.Context(), w) {
+					return fmt.Errorf("the request ended before the upload was committed: %w", context.Cause(r.Context()))
+				}
+				return nil
+			},
+			Invalidate: func() { s.invalidateSearcher(name) },
+		},
+	})
+	if errUpload != nil {
+		var ue *indexadmin.UploadError
+		if !errors.As(errUpload, &ue) {
+			writeInternalError(w, http.StatusInternalServerError, "failed to index file", errUpload)
+			return
 		}
-		return nil
-	}
-	if errBuild := s.runBuild(buildCtx, opts); errBuild != nil {
-		log.Printf("handleUpload error %s: index build for %q failed: %v", errID, name, errBuild)
-		// A build that failed after creating the index removed it again (see
-		// BuildOptions.NewIndexOnly); drop anything cached meanwhile.
-		s.invalidateSearcher(name)
-		if rerr := r.Context().Err(); rerr != nil {
-			// The deadline passed or the client left: nothing was created. The
-			// middleware has already answered 504 (and drops this write); a
-			// client that is gone gets nothing.
-			if errors.Is(errBuild, indexing.ErrIndexLeftBehind) {
+		log.Printf("handleUpload error %s: index build for %q failed: %v", errID, name, ue.Err)
+		switch ue.Kind {
+		case indexadmin.UploadErrInvalidName, indexadmin.UploadErrInvalidFilename:
+			writeError(w, http.StatusBadRequest, ue.Message)
+		case indexadmin.UploadErrAlreadyExists:
+			writeError(w, http.StatusConflict, ue.Message)
+		case indexadmin.UploadErrNoText:
+			writeError(w, http.StatusUnprocessableEntity, ue.Message)
+		case indexadmin.UploadErrUnsupportedFormat:
+			writeError(w, http.StatusUnsupportedMediaType, ue.Message)
+		case indexadmin.UploadErrPluginBusy:
+			w.Header().Set("Retry-After", strconv.Itoa(ue.RetryAfterS))
+			writeError(w, http.StatusServiceUnavailable, ue.Message)
+		case indexadmin.UploadErrExtractFailed:
+			writeError(w, http.StatusUnprocessableEntity, ue.Message)
+		case indexadmin.UploadErrBusy:
+			w.Header().Set("Retry-After", strconv.Itoa(ue.RetryAfterS))
+			writeError(w, http.StatusServiceUnavailable, ue.Message)
+		case indexadmin.UploadErrTooLarge:
+			writeError(w, http.StatusRequestEntityTooLarge, ue.Message)
+		case indexadmin.UploadErrCanceled:
+			if errors.Is(ue.Err, indexing.ErrIndexLeftBehind) {
 				writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled, but a partly built index could not be removed (error id "+errID+", see the server log). If the index directory holds files gleann did not write, remove them by hand; otherwise delete the index. Then upload again")
 				return
 			}
 			writeError(w, http.StatusGatewayTimeout, "the upload did not finish in time and was cancelled; no index was created, you can upload again")
-			return
+		default:
+			writeInternalError(w, http.StatusInternalServerError, ue.Stage, ue.Err)
 		}
-		if errors.Is(errBuild, indexing.ErrNoDocuments) {
-			writeUploadNoDocumentsError(w, fileName, destPath, nBytes)
-			return
-		}
-		writeUploadBuildError(w, fileName, errID, errBuild)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"status": "indexed", "file": fileName})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "indexed", "file": res.Source})
 }
 
 func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
