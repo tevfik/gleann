@@ -182,6 +182,7 @@ model before the first tool call. They describe the intended routing:
 | `gleann_storage` | Index directory and gleann data folder disk usage (structured) |
 | `gleann_passages` | List stored passages of an index with offset/limit (structured) |
 | `gleann_sections` | List stored section groups of an index with limit/offset (structured) |
+| `gleann_retrieve` | Proxy-compatible multi-index retrieval with per-call ranking/cover/context options; returns structured passages, the exact context block, ordered sources and skipped indexes |
 | `gleann_ask` | RAG Q&A with an index |
 | `gleann_graph_neighbors` | Query callers/callees of a symbol |
 | `gleann_document_links` | Get document structure links |

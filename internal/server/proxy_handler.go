@@ -12,13 +12,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tevfik/gleann/internal/a2a"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/internal/retrieval"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -461,46 +461,19 @@ func (s *Server) buildProxyMessages(
 	return append([]oaiMessage{systemMsg}, messages...), nil
 }
 
-// proxySource describes one retrieved passage for the pass-through mode's X-Gleann-Sources header: its index, its
-// document (metadata "source", "" when unknown) and its search score.
-type proxySource struct {
-	Index  string  `json:"index"`
-	Source string  `json:"source,omitempty"`
-	Score  float32 `json:"score"`
-}
+// proxySource is the shared source entry written to X-Gleann-Sources.
+type proxySource = retrieval.Source
 
-// proxyHit is one search result with the index it came from.
+// proxyHit is one search result with the index it came from (kept for
+// server tests; the shared type is retrieval.Hit).
 type proxyHit struct {
 	index  string
 	result gleann.SearchResult
 }
 
-// rankProxyHits ranks the results of several indexes together: by their raw relevance when they carry it
-// (gleann.CrossIndexScores: each index's own Score puts its best passages on top whatever their relevance, alpha
-// weighs vector against BM25), else by score (highest first; equal scores keep the order of names, then each
-// index's own order). It returns every hit of every index, best first.
+// rankProxyHits delegates to the shared multi-index ranking.
 func rankProxyHits(perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []proxyHit {
-	var hits []proxyHit
-	indexes := 0
-	for _, name := range names {
-		if len(perIndex[name]) > 0 {
-			indexes++
-		}
-		for _, r := range perIndex[name] {
-			hits = append(hits, proxyHit{index: name, result: r})
-		}
-	}
-	plain := make([]gleann.SearchResult, len(hits))
-	for i, h := range hits {
-		plain[i] = h.result
-	}
-	if scores, ok := gleann.CrossIndexScores(plain, indexes, alpha); ok {
-		for i := range hits {
-			hits[i].result.Score = scores[i]
-		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].result.Score > hits[j].result.Score })
-	return hits
+	return retrievalHitsToProxy(retrieval.RankHits(perIndex, names, alpha))
 }
 
 // hybridAlphaOption reads X-Gleann-Hybrid-Alpha: the weight of the vector leg against the lexical (BM25) leg, a
@@ -637,7 +610,6 @@ func (s *Server) retrieveProxyContextLimited(
 		perIndex[name] = results
 	}
 
-	var contextParts []string
 	k := 0 // one index: its own top-k as searched
 	if !single {
 		k = proxyTopK(searchOpts)
@@ -646,25 +618,16 @@ func (s *Server) retrieveProxyContextLimited(
 	if single {
 		cover = nil
 	}
-	for i, h := range selectProxyHits(rankProxyHits(perIndex, resolvedNames, alpha), k, maxChars, cover, alpha) {
-		source := ""
-		if v, ok := h.result.Metadata["source"]; ok {
-			source = fmt.Sprint(v)
-		}
-		label := ""
-		switch {
-		case single && source != "":
-			label = fmt.Sprintf(" (source: %s)", source)
-		case !single && source != "":
-			label = fmt.Sprintf(" (index: %s, source: %s)", h.index, source)
-		case !single:
-			label = fmt.Sprintf(" (index: %s)", h.index)
-		}
-		contextParts = append(contextParts, fmt.Sprintf("[%d]%s %s", i+1, label, h.result.Text))
-		sources = append(sources, proxySource{Index: h.index, Source: source, Score: h.result.Score})
-	}
-
-	return strings.Join(contextParts, "\n\n"), sources, skipped, nil
+	built := retrieval.Build(retrieval.BuildInput{
+		PerIndex: perIndex,
+		Names:    resolvedNames,
+		Single:   single,
+		Alpha:    alpha,
+		K:        k,
+		MaxChars: maxChars,
+		Cover:    cover,
+	})
+	return built.Context, built.Sources, skipped, nil
 }
 
 // lastUserContent returns the content of the last user message.

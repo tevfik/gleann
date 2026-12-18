@@ -232,6 +232,7 @@ var mcp06ExpectedAnnotations = map[string]struct {
 	"gleann_storage":            {true, false, true, false},
 	"gleann_passages":           {true, false, true, false},
 	"gleann_sections":           {true, false, true, false},
+	"gleann_retrieve":           {true, false, true, true},
 	"gleann_ask":                {true, false, true, true},
 	"gleann_batch_ask":          {true, false, true, true},
 	"gleann_graph_neighbors":    {true, false, true, false},
@@ -311,6 +312,7 @@ var mcp06AuditedOpenWorld = map[string]bool{
 	"gleann_storage":            false,
 	"gleann_passages":           false,
 	"gleann_sections":           false,
+	"gleann_retrieve":           true, // embedder + optional rerank
 	"gleann_ask":                true, // LLM
 	"gleann_batch_ask":          true, // LLM
 	"gleann_graph_neighbors":    false,
@@ -610,6 +612,7 @@ func TestMCP06_EveryToolCallable(t *testing.T) {
 		{"gleann_storage", map[string]any{}},
 		{"gleann_passages", map[string]any{"index": idx, "limit": 2.0}},
 		{"gleann_sections", map[string]any{"index": idx}},
+		{"gleann_retrieve", map[string]any{"indexes": []any{idx}, "query": "hub", "top_k": 2.0}},
 		{"gleann_ask", map[string]any{"index": idx, "question": "what is Hub?"}},
 		{"gleann_graph_neighbors", map[string]any{"index": idx, "node_fqn": "pkg.Hub"}},
 		{"gleann_document_links", map[string]any{"index": idx, "doc_path": "docs/guide.md"}},
@@ -692,6 +695,7 @@ func TestMCP06_BadArgumentsAreRejected(t *testing.T) {
 		{"gleann_def", map[string]any{}},
 		{"gleann_passages", map[string]any{}},
 		{"gleann_sections", map[string]any{"index": "does-not-exist"}},
+		{"gleann_retrieve", map[string]any{}},
 		{"gleann_ask", map[string]any{}},
 		{"gleann_batch_ask", map[string]any{}},
 		{"gleann_graph_neighbors", map[string]any{}},

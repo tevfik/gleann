@@ -235,6 +235,7 @@ func NewServer(cfg Config) *Server {
 	srv.addTool(srv.buildStorageTool(), srv.handleStorage)
 	srv.addTool(srv.buildPassagesTool(), srv.handlePassages)
 	srv.addTool(srv.buildSectionsTool(), srv.handleSections)
+	srv.addTool(srv.buildRetrieveTool(), srv.handleRetrieve)
 	srv.addTool(srv.buildAskTool(), srv.handleAsk)
 	srv.addTool(srv.buildGraphNeighborsTool(), srv.handleGraphNeighbors)
 	srv.addTool(srv.buildDocumentLinksTool(), srv.handleDocumentLinks)
