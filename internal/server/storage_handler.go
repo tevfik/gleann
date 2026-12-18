@@ -124,31 +124,27 @@ func (c *dataUsageCache) get(dir string) (gleann.DirUsage, error) {
 	return u, nil
 }
 
-// storageReport is the body of GET /api/storage: the index directory (IndexUsage) and the whole gleann data
-// folder (configuration, models, memory, indexes) with the bytes of each top-level entry.
-type storageReport struct {
-	gleann.IndexUsage
-	DataDir     string           `json:"data_dir"`
-	DataBytes   int64            `json:"data_bytes"`
-	DataFolders map[string]int64 `json:"data_folders"`
-}
+// storageReport is kept as an alias for existing server tests; the shared
+// shape lives in pkg/gleann so REST and MCP return the same JSON.
+type storageReport = gleann.StorageReport
 
 // handleStorage reports the disk space of the index directory (every index's files, how many indexes and
 // passages there are, the space of the file system that holds them) and of the whole gleann data folder.
 func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
-	usage, err := gleann.MeasureIndexUsage(s.cfg().IndexDir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	rep := storageReport{IndexUsage: usage, DataFolders: map[string]int64{}}
-	if home, err := configpath.GetConfigDir(); err == nil {
-		du, err := s.dataUsage.get(home)
+	home, _ := configpath.GetConfigDir()
+	var du *gleann.DirUsage
+	if home != "" {
+		cached, err := s.dataUsage.get(home)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		rep.DataDir, rep.DataBytes, rep.DataFolders = du.Dir, du.Bytes, du.Folders
+		du = &cached
+	}
+	rep, err := gleann.BuildStorageReport(s.cfg().IndexDir, home, du)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, rep)
 }

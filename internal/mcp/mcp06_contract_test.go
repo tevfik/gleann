@@ -48,6 +48,7 @@ func mcp06Server(t *testing.T) *mcp06Fixture {
 	// memory path off so a developer's running `gleann serve` (or a stale
 	// ~/.gleann/server.pid) can never change what the test observes.
 	t.Setenv("GLEANN_REMOTE_ADDR", "off")
+	t.Setenv("GLEANN_CONFIG_DIR", t.TempDir())
 	memory.ResetRemoteForTesting()
 	dir := t.TempDir()
 	embedder := &testBudgetEmbedder{dim: 4}
@@ -227,6 +228,10 @@ var mcp06ExpectedAnnotations = map[string]struct {
 	// when the code graph has no declaration for the symbol.
 	"gleann_def":                {true, false, true, true},
 	"gleann_list":               {true, false, true, false},
+	"gleann_health":             {true, false, true, false},
+	"gleann_storage":            {true, false, true, false},
+	"gleann_passages":           {true, false, true, false},
+	"gleann_sections":           {true, false, true, false},
 	"gleann_ask":                {true, false, true, true},
 	"gleann_batch_ask":          {true, false, true, true},
 	"gleann_graph_neighbors":    {true, false, true, false},
@@ -302,6 +307,10 @@ var mcp06AuditedOpenWorld = map[string]bool{
 	"gleann_get":                false,
 	"gleann_def":                true, // semantic fallback embeds the symbol
 	"gleann_list":               false,
+	"gleann_health":             false,
+	"gleann_storage":            false,
+	"gleann_passages":           false,
+	"gleann_sections":           false,
 	"gleann_ask":                true, // LLM
 	"gleann_batch_ask":          true, // LLM
 	"gleann_graph_neighbors":    false,
@@ -597,6 +606,10 @@ func TestMCP06_EveryToolCallable(t *testing.T) {
 		{"gleann_search_multi", map[string]any{"query": "hub", "indexes": idx, "top_k": 2.0}},
 		{"gleann_def", map[string]any{"index": idx, "symbol": "Hub", "top_k": 3.0}},
 		{"gleann_list", map[string]any{}},
+		{"gleann_health", map[string]any{}},
+		{"gleann_storage", map[string]any{}},
+		{"gleann_passages", map[string]any{"index": idx, "limit": 2.0}},
+		{"gleann_sections", map[string]any{"index": idx}},
 		{"gleann_ask", map[string]any{"index": idx, "question": "what is Hub?"}},
 		{"gleann_graph_neighbors", map[string]any{"index": idx, "node_fqn": "pkg.Hub"}},
 		{"gleann_document_links", map[string]any{"index": idx, "doc_path": "docs/guide.md"}},
@@ -677,6 +690,8 @@ func TestMCP06_BadArgumentsAreRejected(t *testing.T) {
 		{"gleann_fetch", map[string]any{"index": idx, "ids": []any{}}},
 		{"gleann_get", map[string]any{"ref": "not-a-ref"}},
 		{"gleann_def", map[string]any{}},
+		{"gleann_passages", map[string]any{}},
+		{"gleann_sections", map[string]any{"index": "does-not-exist"}},
 		{"gleann_ask", map[string]any{}},
 		{"gleann_batch_ask", map[string]any{}},
 		{"gleann_graph_neighbors", map[string]any{}},

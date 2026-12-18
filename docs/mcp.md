@@ -177,7 +177,11 @@ model before the first tool call. They describe the intended routing:
 | `gleann_search` | Hybrid semantic + lexical search; prefer it over grep for conceptual or cross-file questions |
 | `gleann_search_multi` | Fan-out search across multiple indexes |
 | `gleann_def` | Go-to-definition for symbols (functions, methods, types, structs) |
-| `gleann_list` | List all available indexes |
+| `gleann_list` | List available indexes with structured metadata (optional `all` includes private indexes subject to `GLEANN_TAGS`) |
+| `gleann_health` | Server health, version and capability features (structured) |
+| `gleann_storage` | Index directory and gleann data folder disk usage (structured) |
+| `gleann_passages` | List stored passages of an index with offset/limit (structured) |
+| `gleann_sections` | List stored section groups of an index with limit/offset (structured) |
 | `gleann_ask` | RAG Q&A with an index |
 | `gleann_graph_neighbors` | Query callers/callees of a symbol |
 | `gleann_document_links` | Get document structure links |

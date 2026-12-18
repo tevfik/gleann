@@ -759,13 +759,7 @@ func (s *Server) dropIfGone(indexName string, err error) bool {
 // handleWatch toggles watch state for an index
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"version": s.version,
-		"engine":  "gleann-go",
-		// What this server supports beyond the base API: upstream_header = X-Gleann-Upstream (pass-through mode).
-		"features": []string{"upstream_header"},
-	})
+	writeJSON(w, http.StatusOK, gleann.BuildHealthInfo(s.version))
 }
 
 func (s *Server) handleListIndexes(w http.ResponseWriter, r *http.Request) {

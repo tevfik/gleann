@@ -73,6 +73,7 @@ type Server struct {
 	mcpServer       *server.MCPServer
 	embedder        gleann.EmbeddingComputer
 	config          gleann.Config
+	version         string
 	cleanToolNames  bool
 	toolsProfile    string
 	searcherMu      sync.Mutex
@@ -210,6 +211,7 @@ func NewServer(cfg Config) *Server {
 	srv := &Server{
 		mcpServer:      s,
 		config:         glCfg,
+		version:        version,
 		cleanToolNames: cfg.CleanToolNames,
 		toolsProfile:   toolsProfile,
 		embedder:       embedder,
@@ -229,6 +231,10 @@ func NewServer(cfg Config) *Server {
 	srv.addTool(srv.buildSearchMultiTool(), srv.handleSearchMulti)
 	srv.addTool(srv.buildDefTool(), srv.handleDef)
 	srv.addTool(srv.buildListTool(), srv.handleList)
+	srv.addTool(srv.buildHealthTool(), srv.handleHealth)
+	srv.addTool(srv.buildStorageTool(), srv.handleStorage)
+	srv.addTool(srv.buildPassagesTool(), srv.handlePassages)
+	srv.addTool(srv.buildSectionsTool(), srv.handleSections)
 	srv.addTool(srv.buildAskTool(), srv.handleAsk)
 	srv.addTool(srv.buildGraphNeighborsTool(), srv.handleGraphNeighbors)
 	srv.addTool(srv.buildDocumentLinksTool(), srv.handleDocumentLinks)
@@ -1209,46 +1215,38 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 // --- List Tool ---
 
 func (s *Server) buildListTool() mcp.Tool {
-	return mcp.Tool{
-		Name:        "gleann_list",
-		Description: "List all available gleann indexes with their metadata (name, backend, model, passage count, tags, description).",
-		InputSchema: mcp.ToolInputSchema{
-			Type:       "object",
-			Properties: map[string]interface{}{},
-		},
-	}
+	return mcp.NewTool("gleann_list",
+		mcp.WithDescription("List available gleann indexes with their metadata (name, backend, model, passage count, tags, description). Returns structured index metadata with a readable text fallback; set all=true to include private/non-exposed indexes."),
+		mcp.WithBoolean("all", mcp.Description("Include indexes not exposed to MCP. Operator GLEANN_TAGS filtering still applies. Default false.")),
+		mcp.WithOutputSchema[indexListPayload](),
+	)
 }
 
 func (s *Server) handleList(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	indexes, err := gleann.ListIndexes(s.config.IndexDir)
+	args, _ := request.Params.Arguments.(map[string]interface{})
+	all := false
+	if args != nil {
+		if v, ok := args["all"]; ok && v != nil {
+			b, ok := v.(bool)
+			if !ok {
+				return newStructuredError(mcpErrInvalidArgument, "all must be a boolean", 0), nil
+			}
+			all = b
+		}
+	}
+	raw, indexes, err := s.listIndexesForMCP(all)
 	if err != nil {
-		return mcp.NewToolResultError(fmt.Sprintf("Error listing indexes: %v", err)), nil
+		return structuredError(err, "Error listing indexes"), nil
 	}
-
-	if len(indexes) == 0 {
-		return mcp.NewToolResultText("No indexes found."), nil
+	payload := indexListPayload{Indexes: indexes, Count: len(indexes)}
+	if indexes == nil {
+		payload.Indexes = []gleann.IndexMeta{}
 	}
-
-	tagEnv := os.Getenv("GLEANN_TAGS")
-
+	if len(raw) == 0 {
+		return mcp.NewToolResultStructured(payload, "No indexes found."), nil
+	}
 	var sb strings.Builder
 	for _, idx := range indexes {
-		if !idx.IsMCPExposed() {
-			continue
-		}
-		if tagEnv != "" {
-			matched := false
-			for _, t := range strings.Split(tagEnv, ",") {
-				if idx.HasTag(t) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-
 		tagStr := ""
 		if len(idx.Tags) > 0 {
 			tagStr = fmt.Sprintf(", tags=[%s]", strings.Join(idx.Tags, ", "))
@@ -1259,12 +1257,10 @@ func (s *Server) handleList(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 		sb.WriteString(fmt.Sprintf("- %s: %d passages, backend=%s, model=%s%s%s\n", idx.Name, idx.NumPassages, idx.Backend, idx.EmbeddingModel, tagStr, descStr))
 	}
-
 	if sb.Len() == 0 {
-		return mcp.NewToolResultText("No accessible indexes found for MCP."), nil
+		return mcp.NewToolResultStructured(payload, "No accessible indexes found for MCP."), nil
 	}
-
-	return mcp.NewToolResultText(sb.String()), nil
+	return mcp.NewToolResultStructured(payload, sb.String()), nil
 }
 
 // --- Ask Tool ---

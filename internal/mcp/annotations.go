@@ -83,6 +83,10 @@ var toolAnnotations = map[string]mcpsdk.ToolAnnotation{
 	// graph has no declaration for the symbol.
 	"gleann_def":       annotate("Go to Definition", true, false, true, true),
 	"gleann_list":      annotate("List Indexes", true, false, true, false),
+	"gleann_health":    annotate("Health", true, false, true, false),
+	"gleann_storage":   annotate("Storage Usage", true, false, true, false),
+	"gleann_passages":  annotate("List Stored Passages", true, false, true, false),
+	"gleann_sections":  annotate("List Stored Sections", true, false, true, false),
 	"gleann_ask":       annotate("Ask Indexed Data", true, false, true, true),
 	"gleann_batch_ask": annotate("Batch Ask", true, false, true, true),
 
