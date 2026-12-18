@@ -31,7 +31,8 @@ Options:
   --port, -p <port>     Port number (shorthand for --addr 127.0.0.1:<port>, loopback only)
   --host <url>          Ollama host URL
   --quiet               Suppress model bootstrap output
-  --ollama-api-key <k>  API key for Ollama / proxy authentication`)
+  --ollama-api-key <k>  API key for Ollama / proxy authentication
+  --mcp-tools <profile> Enable Streamable HTTP MCP at /mcp (core, full, or comma-separated tools)`)
 		return
 	}
 
@@ -135,6 +136,9 @@ Options:
 
 	config.EmbedderResolver = defaultEmbedderResolver(config)
 	srv := server.NewServer(config, addr, version)
+	if tools := getFlag(args, "--mcp-tools"); tools != "" {
+		srv.SetMCPTools(tools)
+	}
 	// Remember what start-up changed in memory so a UI Save cannot persist it.
 	overrides := gleann.ChangedKeys(configAsLoaded, config)
 	srv.SetRuntimeOverrides(overrides)

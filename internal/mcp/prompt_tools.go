@@ -58,7 +58,7 @@ func (s *Server) handleDeepRefactorPrompt(ctx context.Context, request mcp.GetPr
 		return nil, fmt.Errorf("component argument is required")
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load index %q: %v", indexName, err)
 	}
@@ -110,7 +110,7 @@ func (s *Server) handleBugHunterPrompt(ctx context.Context, request mcp.GetPromp
 		return nil, fmt.Errorf("error_description argument is required")
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load index %q: %v", indexName, err)
 	}

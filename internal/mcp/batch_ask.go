@@ -125,7 +125,7 @@ func (s *Server) handleBatchAsk(ctx context.Context, req mcpsdk.CallToolRequest)
 	}
 
 	// Load searcher.
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return mcpsdk.NewToolResultError(fmt.Sprintf("index %q not found: %v", indexName, err)), nil
 	}

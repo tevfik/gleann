@@ -149,6 +149,23 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
+## Streamable HTTP MCP (`gleann serve`)
+
+The existing REST server can expose the same MCP server on its listener instead of
+spawning a stdio child process:
+
+```bash
+gleann serve --mcp-tools full
+# MCP endpoint: http://127.0.0.1:8081/mcp
+```
+
+`--mcp-tools` accepts the same `core` / `full` / comma-separated profile syntax as
+`gleann mcp --tools`. The endpoint is off unless the flag is given, sits behind the
+normal Host/CORS/auth middleware, shares the server's searcher cache and index
+invalidation path, and uses per-tool scopes over HTTP: read tools accept query-scope
+tokens while upload/delete/sync/memory-write tools require an admin token. Stdio
+`gleann mcp` keeps its local-process trust model.
+
 ## Server Instructions & Routing (gleann vs grep)
 
 The `initialize` response includes server instructions that clients show to the

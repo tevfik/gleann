@@ -37,6 +37,7 @@ import (
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/indexing"
+	mcpbackend "github.com/tevfik/gleann/internal/mcp"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/internal/multimodal"
 	"github.com/tevfik/gleann/internal/pathpolicy"
@@ -68,6 +69,10 @@ type Server struct {
 
 	// settingsHandler serves GET/PUT /api/settings (see SetSettingsHandler).
 	settingsHandler http.Handler
+	// Optional Streamable HTTP MCP endpoint mounted at /mcp.
+	mcpMu           sync.Mutex
+	mcpToolsProfile string
+	mcpBackend      *mcpbackend.Server
 	// storageSwitcher converts an index's vector storage (SetStorageSwitcher).
 	storageSwitcher StorageSwitcher
 	// dataUsage caches the measurement of the gleann data folder (GET /api/storage).
@@ -405,6 +410,11 @@ func (s *Server) buildMux() *http.ServeMux {
 	// Knowledge Packs (curated reference data: crops, pests, regional facts...).
 	s.mountPacks(mux)
 
+	// Optional Streamable HTTP MCP endpoint (RFC 012).
+	if s.mcpToolsProfileEnabled() {
+		s.mountMCP(mux)
+	}
+
 	// Serve /assets from embedded "dist/assets"
 	if sub, err := fs.Sub(webFS, "dist/assets"); err == nil {
 		mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(sub))))
@@ -412,8 +422,9 @@ func (s *Server) buildMux() *http.ServeMux {
 
 	// Root Handler (SPA Fallback)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// If it's an API request that wasn't found, return 404
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/a2a/") {
+		// If it's an API/MCP request that wasn't found, return 404
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/") ||
+			strings.HasPrefix(r.URL.Path, "/a2a/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -529,8 +540,21 @@ func (s *Server) Stop(ctx context.Context) error {
 	srv, stopCh := s.server, s.stopCh
 	s.stopped = true
 	s.startMu.Unlock()
+	s.mcpMu.Lock()
+	mcpBackend := s.mcpBackend
+	s.mcpBackend = nil
+	s.mcpMu.Unlock()
+	if mcpBackend != nil {
+		// Cancel in-flight MCP builds before draining HTTP requests so a
+		// blocked upload or sync returns promptly; close the pools only after
+		// the HTTP server has drained.
+		mcpBackend.CancelInFlight()
+	}
 	if srv != nil {
 		shutdownErr = srv.Shutdown(ctx)
+	}
+	if mcpBackend != nil {
+		mcpBackend.Close()
 	}
 	s.altTransport.closeIdle()
 

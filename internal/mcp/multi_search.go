@@ -72,7 +72,7 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		opts = append(opts, gleann.WithOnePerFile(true))
 	}
 
-	results, err := gleann.SearchMultiple(ctx, s.config, s.embedder, names, query, opts...)
+	results, err := gleann.SearchMultiple(ctx, s.currentConfig(), s.currentEmbedder(), names, query, opts...)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("multi-search failed: %v", err)), nil
 	}

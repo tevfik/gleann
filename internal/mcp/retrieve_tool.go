@@ -376,7 +376,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 			}
 			continue
 		}
-		searcher, release, serr := s.acquireSearcher(name)
+		searcher, release, serr := s.acquireSearcherCtx(ctx, name)
 		if serr != nil {
 			if single {
 				return structuredError(serr, fmt.Sprintf("loading index %q", name)), nil

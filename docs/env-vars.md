@@ -127,6 +127,8 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_MCP_DOC_INGEST` | on | Set to `off` to make the MCP server refuse `gleann_sync` calls that convert documents: document files (PDF, office, audio, ...) in `files`, and the modes `docs` and `all`; a code-mode sync (which converts nothing) and reading indexed documents and code syncs are unaffected |
 | `GLEANN_MCP_CLEAN_NAMES` | — | Set to `1` to strip the `gleann_` prefix from tool names (same as `--clean-names`) |
 | `GLEANN_MCP_STRIP_PREFIX` | — | Alias for `GLEANN_MCP_CLEAN_NAMES` (`1`) |
+| `GLEANN_MCP_MAX_UPLOAD_BYTES` | `67108864` (64 MiB) | Maximum decoded size of a `gleann_index_file` upload (`content_base64` or the inbox path form). Larger input is rejected before decoding |
+| `GLEANN_MCP_UPLOAD_INBOX` | — | Directory allowed for the `path` form of `gleann_index_file`; unset disables path uploads (use `content_base64`) |
 
 ## A2A Protocol (Agent-to-Agent)
 

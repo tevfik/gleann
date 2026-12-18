@@ -78,6 +78,11 @@ func requiredScope(method, path string) (auth.Scope, bool) {
 		path == "/api/openapi.json" && isGet,
 		path == "/api/docs" && isGet:
 		return "", true
+	case path == "/mcp" && (method == http.MethodPost || method == http.MethodGet ||
+		method == http.MethodDelete || method == http.MethodHead):
+		// MCP transport is query-level; individual write tools enforce admin
+		// scope inside their registered handler.
+		return auth.ScopeQuery, false
 	case !strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/v1/") &&
 		!strings.HasPrefix(path, "/a2a/") && path != "/metrics" &&
 		!strings.HasPrefix(path, "/.well-known/") && isGet:
@@ -214,8 +219,10 @@ func securityMiddleware(sc *securityConfig, h http.Handler) http.Handler {
 
 		if sc.store == nil {
 			// Auth disabled (loopback only): callers hold full privileges,
-			// so A2A skill handlers see the admin scope.
-			h.ServeHTTP(w, r.WithContext(a2a.WithScope(r.Context(), string(auth.ScopeAdmin))))
+			// so A2A and MCP tool handlers see the admin scope.
+			ctx := a2a.WithScope(r.Context(), string(auth.ScopeAdmin))
+			ctx = auth.WithScope(ctx, auth.ScopeAdmin)
+			h.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 
@@ -254,7 +261,9 @@ func securityMiddleware(sc *securityConfig, h http.Handler) http.Handler {
 			return
 		}
 		// Carry the verified scope to handlers that authorise per-operation,
-		// e.g. A2A skills (memory writes and local-file reads need admin).
-		h.ServeHTTP(w, r.WithContext(a2a.WithScope(r.Context(), string(have))))
+		// e.g. A2A skills and HTTP MCP write tools.
+		ctx := a2a.WithScope(r.Context(), string(have))
+		ctx = auth.WithScope(ctx, have)
+		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

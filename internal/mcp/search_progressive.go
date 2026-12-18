@@ -112,7 +112,7 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 		topK = int(limit)
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -230,7 +230,7 @@ func (s *Server) handleFetch(ctx context.Context, request mcp.CallToolRequest) (
 		}
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -294,7 +294,7 @@ func (s *Server) handleGet(ctx context.Context, request mcp.CallToolRequest) (*m
 		return mcp.NewToolResultError("invalid passage ID in ref: " + ref), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}

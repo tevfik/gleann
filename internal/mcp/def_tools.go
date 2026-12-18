@@ -55,7 +55,7 @@ func (s *Server) handleDef(ctx context.Context, request mcp.CallToolRequest) (*m
 		indexName = s.resolveIndexName()
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}

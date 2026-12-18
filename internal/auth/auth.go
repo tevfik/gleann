@@ -8,6 +8,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -32,6 +33,21 @@ const (
 	ScopeQuery Scope = "query" // search, ask, chat, A2A, memory read
 	ScopeAdmin Scope = "admin" // everything else
 )
+
+type scopeContextKey struct{}
+
+// WithScope carries a verified token scope in a request context.
+func WithScope(ctx context.Context, scope Scope) context.Context {
+	return context.WithValue(ctx, scopeContextKey{}, scope)
+}
+
+// ScopeFromContext returns the verified scope carried by ctx and whether one
+// was set (HTTP requests behind the auth middleware carry one; stdio/local
+// calls do not).
+func ScopeFromContext(ctx context.Context) (Scope, bool) {
+	s, ok := ctx.Value(scopeContextKey{}).(Scope)
+	return s, ok && s != ""
+}
 
 // EnvToken lets a client supply its token without touching the token file.
 const EnvToken = "GLEANN_API_TOKEN"

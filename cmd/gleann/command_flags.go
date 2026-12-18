@@ -139,7 +139,7 @@ var chatFlags = configFlags.union(flagSet{
 	"--api-key": true, "--session": true,
 })
 
-var serveFlags = configFlags.union(flagSet{"--addr": true, "--port": true})
+var serveFlags = configFlags.union(flagSet{"--addr": true, "--port": true, "--mcp-tools": true})
 
 var tasksFlags = flagSet{"--json": false, "--status": true, "--addr": true}
 

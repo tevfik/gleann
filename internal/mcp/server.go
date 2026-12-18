@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,9 @@ type Config struct {
 	// UploadInboxDir is the optional directory from which gleann_index_file
 	// accepts a path instead of content_base64. Empty disables path uploads.
 	UploadInboxDir string
+	// Runtime optionally supplies a shared searcher cache/invalidation path
+	// (used when mounted inside gleann serve over Streamable HTTP).
+	Runtime Runtime
 }
 
 // maxCachedSearchers is the maximum number of searchers to keep in memory.
@@ -115,6 +119,8 @@ type Server struct {
 	maxUploadBytes int64
 	// uploadInboxDir optionally enables the path form of gleann_index_file.
 	uploadInboxDir string
+	// runtime, when set, delegates searcher cache/invalidation to the host.
+	runtime Runtime
 }
 
 // chatConfig returns the LLM settings of the server configuration.
@@ -208,6 +214,17 @@ func NewServer(cfg Config) *Server {
 
 	embedder := embedding.NewComputer(embedding.OptionsFromConfig(glCfg, cfg.EmbeddingModel))
 
+	if cfg.MaxUploadBytes <= 0 {
+		if v := strings.TrimSpace(os.Getenv("GLEANN_MCP_MAX_UPLOAD_BYTES")); v != "" {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+				cfg.MaxUploadBytes = n
+			}
+		}
+	}
+	if cfg.UploadInboxDir == "" {
+		cfg.UploadInboxDir = strings.TrimSpace(os.Getenv("GLEANN_MCP_UPLOAD_INBOX"))
+	}
+
 	// Resolve the effective profile before the SDK server is built: the
 	// initialize instructions must describe the tools this server actually
 	// registers, including when the profile comes from GLEANN_TOOLS.
@@ -233,6 +250,7 @@ func NewServer(cfg Config) *Server {
 		docIngestOff:   cfg.DisableDocIngest || strings.EqualFold(strings.TrimSpace(os.Getenv("GLEANN_MCP_DOC_INGEST")), "off"),
 		maxUploadBytes: cfg.MaxUploadBytes,
 		uploadInboxDir: cfg.UploadInboxDir,
+		runtime:        cfg.Runtime,
 	}
 
 	// Wire the VectorSyncer factory (every build).
@@ -389,11 +407,12 @@ func (s *Server) addTool(tool mcp.Tool, handler server.ToolHandlerFunc) {
 	}
 	// Annotations are keyed by the canonical name, so attach them before
 	// --clean-names strips a prefix.
+	canonical := tool.Name
 	annotateTool(&tool)
 	if s.cleanToolNames {
 		tool.Name = strings.TrimPrefix(tool.Name, "gleann_")
 	}
-	s.mcpServer.AddTool(tool, handler)
+	s.mcpServer.AddTool(tool, s.authorizeTool(canonical, handler))
 }
 
 func (s *Server) Run() {
@@ -444,11 +463,40 @@ func (s *Server) Close() {
 	s.closeGraphPool()
 }
 
+// currentConfig returns the effective config for operations that build or
+// search outside the cached searcher path. Embedded hosts supply a live
+// snapshot of the REST server config; standalone keeps its own.
+func (s *Server) currentConfig() gleann.Config {
+	if s.runtime != nil {
+		return s.runtime.Config()
+	}
+	return s.config
+}
+
+// currentEmbedder returns the embedding computer matching currentConfig.
+func (s *Server) currentEmbedder() gleann.EmbeddingComputer {
+	if s.runtime != nil {
+		if e := s.runtime.Embedder(); e != nil {
+			return e
+		}
+	}
+	return s.embedder
+}
+
 // acquireSearcher returns the cached searcher for name (loading it when
 // needed) and a release func the caller must call exactly once when done. A
 // searcher replaced or evicted while borrowed stays open until its last
 // borrower releases it.
 func (s *Server) acquireSearcher(name string) (*gleann.LeannSearcher, func(), error) {
+	return s.acquireSearcherCtx(context.Background(), name)
+}
+
+// acquireSearcherCtx is acquireSearcher bound to a request context so an
+// embedding host can abort a load or leave the request while waiting.
+func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.LeannSearcher, func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Auto-resolve index name if empty
 	if name == "" {
 		if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
@@ -506,6 +554,9 @@ func (s *Server) acquireSearcher(name string) (*gleann.LeannSearcher, func(), er
 			}
 		}
 	}
+	if s.runtime != nil {
+		return s.runtime.AcquireSearcher(ctx, name)
+	}
 
 	s.searcherMu.Lock()
 	if searcher, ok := s.searchers[name]; ok {
@@ -517,7 +568,6 @@ func (s *Server) acquireSearcher(name string) (*gleann.LeannSearcher, func(), er
 		// change (an incremental sync) is absorbed in place; anything else
 		// replaces the searcher, which closes when its last borrower releases
 		// it.
-		ctx := context.Background()
 		change, serr := searcher.Change(ctx)
 		if change == gleann.IndexDeltaChanged && serr == nil {
 			if rerr := searcher.RefreshDelta(ctx); rerr == nil {
@@ -560,7 +610,6 @@ func (s *Server) acquireSearcher(name string) (*gleann.LeannSearcher, func(), er
 		searcher.SetReranker(gleann.NewReranker(gleann.ResolveRerankerConfig(cfg, "")))
 	}
 
-	ctx := context.Background()
 	if err := searcher.Load(ctx, name); err != nil {
 		return nil, nil, err
 	}
@@ -732,6 +781,10 @@ func (s *Server) evictOldest() *gleann.LeannSearcher {
 
 // evictIndex closes and removes any cached searcher and graph database handle for the given index.
 func (s *Server) evictIndex(name string) {
+	if s.runtime != nil {
+		s.runtime.InvalidateIndex(name)
+		return
+	}
 	s.searcherMu.Lock()
 	var toClose *gleann.LeannSearcher
 	if searcher, ok := s.searchers[name]; ok {
@@ -830,7 +883,7 @@ func (s *Server) handleReadResource(ctx context.Context, request mcp.ReadResourc
 		}
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load index %q: %v", indexName, err)
 	}
@@ -1108,7 +1161,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		}
 
 		for _, name := range targetNames {
-			searcher, release, err := s.acquireSearcher(name)
+			searcher, release, err := s.acquireSearcherCtx(ctx, name)
 			if err != nil {
 				continue
 			}
@@ -1140,7 +1193,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 			results = results[:topK]
 		}
 	} else {
-		searcher, release, err := s.acquireSearcher(indexName)
+		searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 		if err != nil {
 			return s.indexBusyError(indexName, err), nil
 		}
@@ -1334,7 +1387,7 @@ func (s *Server) handleAsk(ctx context.Context, request mcp.CallToolRequest) (*m
 		return mcp.NewToolResultError("index and question are required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -1399,7 +1452,7 @@ func (s *Server) handleGraphNeighbors(ctx context.Context, request mcp.CallToolR
 		return mcp.NewToolResultError("index and node_fqn are required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -1547,7 +1600,7 @@ func (s *Server) handleDocumentLinks(ctx context.Context, request mcp.CallToolRe
 		return mcp.NewToolResultError("index and doc_path are required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -1614,7 +1667,7 @@ func (s *Server) handleReadFullDocument(ctx context.Context, request mcp.CallToo
 		return mcp.NewToolResultError("index and vpath are required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err == nil && searcher != nil {
 		db := searcher.GraphDB()
 		if db != nil {
@@ -1697,7 +1750,7 @@ func (s *Server) handleDocumentTOC(ctx context.Context, request mcp.CallToolRequ
 		return mcp.NewToolResultError("index is required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -1860,7 +1913,7 @@ func (s *Server) handleImpact(ctx context.Context, request mcp.CallToolRequest) 
 		return mcp.NewToolResultError("index and symbol are required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -2002,7 +2055,7 @@ func (s *Server) handleGraphStats(ctx context.Context, request mcp.CallToolReque
 		return mcp.NewToolResultError("index is required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -2086,7 +2139,7 @@ func (s *Server) handleSymbolsInFile(ctx context.Context, request mcp.CallToolRe
 		return mcp.NewToolResultError("index and file_path are required"), nil
 	}
 
-	searcher, release, err := s.acquireSearcher(indexName)
+	searcher, release, err := s.acquireSearcherCtx(ctx, indexName)
 	if err != nil {
 		return s.indexBusyError(indexName, err), nil
 	}
@@ -2548,7 +2601,11 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 func (s *Server) defaultSyncRunner(ctx context.Context, opts SyncOptions) (string, error) {
 	// The graph database admits one writer process; release the pooled
 	// handle so the update below can open it.
-	s.evictGraph(opts.IndexName)
+	if s.runtime != nil {
+		s.runtime.InvalidateIndex(opts.IndexName)
+	} else {
+		s.evictGraph(opts.IndexName)
+	}
 	out := &syncWriter{}
 	pacer := gleann.NewPacer(gleann.SurfacePlain, out)
 
@@ -2720,7 +2777,7 @@ func (s *Server) focusResults(ctx context.Context, indexName, query string, resu
 		if idx, ok := r.Metadata["_index"].(string); ok && idx != "" {
 			name = idx
 		}
-		searcher, release, err := s.acquireSearcher(name)
+		searcher, release, err := s.acquireSearcherCtx(ctx, name)
 		if err != nil {
 			continue
 		}

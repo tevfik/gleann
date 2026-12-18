@@ -89,6 +89,9 @@ func (s *Server) buildIndexFileTool() mcp.Tool {
 }
 
 func (s *Server) uploadBuildConfig() gleann.Config {
+	if s.runtime != nil {
+		return s.runtime.Config()
+	}
 	cfg := s.config
 	if s.buildConfig != nil {
 		cfg = *s.buildConfig
@@ -187,7 +190,7 @@ func (s *Server) handleIndexFile(ctx context.Context, request mcp.CallToolReques
 		SourceName: sourceName,
 		Content:    reader,
 		Config:     s.uploadBuildConfig(),
-		Embedder:   s.embedder,
+		Embedder:   s.currentEmbedder(),
 		MaxBytes:   maxBytes,
 		Hooks: indexadmin.UploadHooks{
 			BeforeBuild:   func() { s.evictIndex(index) },
