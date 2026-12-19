@@ -163,8 +163,14 @@ gleann serve --mcp-tools full
 `gleann mcp --tools`. The endpoint is off unless the flag is given, sits behind the
 normal Host/CORS/auth middleware, shares the server's searcher cache and index
 invalidation path, and uses per-tool scopes over HTTP: read tools accept query-scope
-tokens while upload/delete/sync/memory-write tools require an admin token. Stdio
-`gleann mcp` keeps its local-process trust model.
+tokens while upload/delete/sync/memory-write tools (and `gleann_list` with `all: true`)
+require an admin token. Stdio `gleann mcp` keeps its local-process trust model.
+
+`gleann_index_file` caps decoded uploads with `GLEANN_MCP_MAX_UPLOAD_BYTES` (default
+64 MiB) and only accepts the `path` form from `GLEANN_MCP_UPLOAD_INBOX` when that
+directory is configured; see `docs/env-vars.md`. Without an inbox, send
+`content_base64`. Uploading refuses a non-empty index and uses the same strict-read,
+new-index-only build as `POST /api/indexes/{name}/upload`.
 
 ## Server Instructions & Routing (gleann vs grep)
 
