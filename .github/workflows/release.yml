@@ -242,202 +242,6 @@ jobs:
           retention-days: 1
 
 
-  # ── FAISS + Tree-sitter build (Linux & macOS, requires CGo) ──
-  release-full:
-    name: Build Full (FAISS + Native) (${{ matrix.suffix }})
-    needs: test
-    runs-on: ${{ matrix.os }}
-    # macOS: explicit cap, 60 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || 360 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            goos: linux
-            goarch: amd64
-            suffix: linux-amd64
-          - os: ubuntu-22.04-arm
-            goos: linux
-            goarch: arm64
-            suffix: linux-arm64
-          - os: macos-latest
-            goos: darwin
-            goarch: arm64
-            suffix: darwin-arm64
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install Task
-        shell: bash
-        run: |
-          # Pinned version and no remote installer piped into a root shell.
-          GOTOOLCHAIN=auto go install github.com/go-task/task/v3/cmd/task@v3.54.0
-          # `go install` already put the binary in $(go env GOPATH)/bin, which
-          # differs per runner (Linux: /home/runner/go/bin, Apple Silicon
-          # macOS: /Users/runner/go/bin) and is not on PATH by default. Export
-          # that directory for the following steps instead of copying into
-          # /usr/local/bin (which need not exist and needs sudo to create).
-          task_bin="$(go env GOPATH)/bin"
-          echo "${task_bin}" >> "$GITHUB_PATH"
-          "${task_bin}/task" --version
-
-      - name: Verify task is on PATH
-        shell: bash
-        run: |
-          # Proves the $GITHUB_PATH entry works; the build step below calls
-          # `task full` without an absolute path.
-          set -euo pipefail
-          command -v task
-          task --version
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install FAISS Dependencies
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            sudo apt-get update
-            # Added libomp-dev and patchelf for Linux
-            sudo apt-get install -y cmake build-essential libopenblas-dev libomp-dev swig patchelf
-          elif [ "$RUNNER_OS" == "macOS" ]; then
-            # libomp openblas swig added for macOS CXX OpenMP compatibility (AppleClang missing it by default)
-            brew install cmake libomp openblas swig
-          fi
-
-      - name: Build and install FAISS from source
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" == "macOS" ]; then
-            export CC=/usr/bin/clang
-            export CXX=/usr/bin/clang++
-          fi
-          git clone --depth 1 --branch v1.9.0 https://github.com/facebookresearch/faiss.git /tmp/faiss
-          cd /tmp/faiss
-
-          # macOS AppleClang doesn't bundle OpenMP. Tell CMake where libomp is.
-          EXTRA_CMAKE_ARGS=()
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            EXTRA_CMAKE_ARGS+=("-DCMAKE_C_FLAGS=-fno-tree-vectorize -fmath-errno")
-            EXTRA_CMAKE_ARGS+=("-DCMAKE_CXX_FLAGS=-fno-tree-vectorize -fmath-errno")
-          elif [ "$RUNNER_OS" == "macOS" ]; then
-            EXTRA_CMAKE_ARGS+=("-DOpenMP_ROOT=$(brew --prefix libomp)")
-          fi
-
-          cmake -B build \
-            -DFAISS_ENABLE_GPU=OFF \
-            -DFAISS_ENABLE_PYTHON=OFF \
-            -DFAISS_ENABLE_C_API=ON \
-            -DBUILD_SHARED_LIBS=ON \
-            -DBUILD_TESTING=OFF \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/usr/local \
-            "${EXTRA_CMAKE_ARGS[@]}"
-          
-          NCORES=2
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            NCORES=$(nproc)
-          elif [ "$RUNNER_OS" == "macOS" ]; then
-            NCORES=$(sysctl -n hw.logicalcpu)
-          fi
-          
-          cmake --build build -j$NCORES -- faiss faiss_c
-          sudo cmake --install build
-
-          # Build FAISS C API wrapper (not built by cmake)
-          cd /tmp/faiss
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            g++ -shared -fPIC -fno-tree-vectorize -fmath-errno -Wl,-rpath,'$ORIGIN' -o libfaiss_c.so \
-              c_api/*.cpp \
-              -I. -I/usr/local/include \
-              -L/usr/local/lib -lfaiss \
-              -lstdc++ -lgomp -lopenblas
-            sudo cp libfaiss_c.so /usr/local/lib/
-            sudo mkdir -p /usr/local/include/faiss/c_api/impl
-            sudo cp c_api/*.h /usr/local/include/faiss/c_api/
-            sudo cp c_api/impl/*.h /usr/local/include/faiss/c_api/impl/
-            sudo ldconfig
-          elif [ "$RUNNER_OS" == "macOS" ]; then
-            # Using Accelerate framework + libomp for OpenMP support
-            clang++ -shared -fPIC -Wl,-rpath,@loader_path -o libfaiss_c.dylib \
-              c_api/*.cpp \
-              -I. -I/usr/local/include \
-              -Xpreprocessor -fopenmp -I$(brew --prefix libomp)/include \
-              -L/usr/local/lib -lfaiss \
-              -L$(brew --prefix libomp)/lib -lomp \
-              -lc++ -framework Accelerate
-            sudo cp libfaiss_c.dylib /usr/local/lib/
-            sudo mkdir -p /usr/local/include/faiss/c_api/impl
-            sudo cp c_api/*.h /usr/local/include/faiss/c_api/
-            sudo cp c_api/impl/*.h /usr/local/include/faiss/c_api/impl/
-          fi
-
-      - name: Determine version
-        id: version
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build gleann-full (FAISS + Tree-sitter + Native)
-        env:
-          CGO_ENABLED: "1"
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          LD_LIBRARY_PATH: "/usr/local/lib"
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if [ "$RUNNER_OS" == "macOS" ]; then
-            export CGO_CXXFLAGS="-Xpreprocessor -fopenmp -I$(brew --prefix libomp)/include"
-            export CGO_LDFLAGS="-L$(brew --prefix libomp)/lib -lomp"
-          else
-            export CGO_CFLAGS="-fno-tree-vectorize -fmath-errno"
-            export CGO_CXXFLAGS="-fno-tree-vectorize -fmath-errno"
-          fi
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            # task full checks the staged binary and every bundled .so against this floor.
-            export GLEANN_GLIBC_FLOOR="$GLIBC_FLOOR"
-          fi
-          task full FAISS_LIB_DIR=/usr/local/lib FAISS_INC_DIR=/usr/local/include
-
-      - name: Smoke test gleann-full
-        # The launcher unpacks FAISS and the other bundled libraries on first
-        # run, so this proves the bundle loads on the build runner (the glibc
-        # floor of the bundle itself was checked inside `task full`).
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          HOME="$RUNNER_TEMP/smoke-home" build/gleann-full version
-
-      - name: Rename and compress binary
-        shell: bash
-        run: |
-          mkdir -p dist
-          SUFFIX="gleann-full-${{ steps.version.outputs.version }}-${{ matrix.suffix }}"
-          # 1. Standalone single executable (zero external dependencies, self-extracting runtime)
-          cp build/gleann-full "dist/${SUFFIX}"
-          # 2. Compressed archive
-          tar czf "dist/${SUFFIX}.tar.gz" -C dist "${SUFFIX}"
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: gleann-full-${{ matrix.suffix }}
-          path: dist/*
-          retention-days: 1
-
   # ── kuzu-memory-export (v1.9 memory entity exporter, nested module, CGo) ──
   # gleann itself has no Kùzu since v1.20; this one-shot tool reads the
   # <name>_memory Kùzu stores of v1.9.x so `gleann memory import-graph` can load
@@ -445,9 +249,7 @@ jobs:
   # its bundled libkuzu dynamically, so the archive carries the library next to
   # the binary and the binary looks for it there ($ORIGIN / @loader_path).
   # go-kuzu ships no Windows build that gleann used, hence no Windows asset.
-  # Staged after release-eif so a release run acquires at most 2 hosted
-  # macOS runners concurrently (release-eif + release-full) without lengthening
-  # the critical path (release-full takes longer than eif + kuzu-memory-export).
+  # Staged after release-eif so a release run avoids concurrent macOS runners.
   release-kuzu-memory-export:
     name: Build kuzu-memory-export (${{ matrix.suffix }})
     needs: [test, release-eif]
@@ -552,7 +354,7 @@ jobs:
   # ── Only publish to GitHub Releases for tags ──
   publish-release:
     name: Publish Release
-    needs: [release-pure, release-eif, release-full, release-kuzu-memory-export]
+    needs: [release-pure, release-eif, release-kuzu-memory-export]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Creates the release, removes stale assets and edits the release body.

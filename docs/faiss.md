@@ -36,9 +36,9 @@ sudo cp ../c_api/*.h /usr/local/include/faiss/c_api/
 sudo cp ../c_api/impl/*.h /usr/local/include/faiss/c_api/impl/
 ```
 
-> [!TIP]
-> **Pre-compiled Binary (gleann-full)**
-> If you download the `gleann-full` release `.tar.gz`, the shared libraries (`libfaiss_c.so`, `libfaiss.so`) are automatically bundled with the binary. Thanks to dynamic `$ORIGIN` linking, you just extract the archive and run `./gleann-full` immediately in place. No `sudo` or `/usr/local/lib` installation required!
+> [!NOTE]
+> **Optional Source Build Only**
+> FAISS (`-tags faiss` / `make full`) is kept as an optional source-build backend and is no longer shipped as a pre-compiled GitHub Release binary. Use the standard `gleann` (pure Go) or `gleann-eif` release binaries for pre-built downloads, or build with `scripts/build-faiss.sh && make full` when you need FAISS from source.
 
 ## Building with FAISS
 

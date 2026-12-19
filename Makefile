@@ -536,6 +536,27 @@ lint:
 	go mod tidy -diff
 	@echo "✅ lint passed"
 
+# Local pre-push gate mirroring CI's cheap Linux checks (doccheck, gofmt, vet,
+# staticcheck, go mod tidy -diff). Runs prchk if installed locally.
+.PHONY: pre-push
+pre-push:
+	@command -v staticcheck >/dev/null 2>&1 || { echo "installing staticcheck $(STATICCHECK_VERSION)..."; GOTOOLCHAIN=go1.27.0+auto go install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); }
+	@echo "── gofmt ──"
+	@UNFMT=$$(gofmt -l cmd internal pkg modules); if [ -n "$$UNFMT" ]; then echo "$$UNFMT"; exit 1; fi
+	@echo "── go vet ──"
+	go vet ./...
+	@echo "── staticcheck ──"
+	staticcheck ./...
+	@echo "── go mod tidy -diff ──"
+	go mod tidy -diff
+	@echo "── internal/doccheck ──"
+	GOTELEMETRY=off go test -count=1 ./internal/doccheck/...
+	@if command -v prchk >/dev/null 2>&1; then \
+		echo "── prchk ──"; \
+		prchk check --branch; \
+	fi
+	@echo "✅ pre-push checks passed"
+
 # ── Graph database benchmark (nested module, see bench/graphdb/README.md) ──
 # SQLite reference only by default. Candidates that need CGo are compiled in
 # with their build tag: make bench-graphdb GRAPHDB_TAGS=kuzu
