@@ -637,9 +637,8 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 			}
 		}
 
-		// Hybrid search with BM25 (RRF: Reciprocal Rank Fusion)
-		alpha := searchOpts.HybridAlpha
-		finalScores := make(map[int64]float32)
+		// Hybrid search with BM25 (RRF by default, optional convex combination)
+		alpha := effectiveHybridAlpha(query, searchOpts.HybridAlpha, searchOpts.AdaptiveAlpha)
 
 		// If BM25 scorer is configured and alpha < 1.0, perform full-corpus lexical retrieval
 		var bm25IDs []int64
@@ -656,35 +655,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 			}
 		}
 
-		if len(bm25IDs) > 0 && alpha < 1.0 {
-			// Reciprocal Rank Fusion (RRF with k = 60)
-			const kRRF = 60.0
-			rrfScores := make(map[int64]float32)
-
-			for i, id := range ids {
-				rank := float32(i + 1)
-				rrfScores[id] += alpha * (1.0 / (kRRF + rank))
-			}
-			for i, id := range bm25IDs {
-				rank := float32(i + 1)
-				rrfScores[id] += (1.0 - alpha) * (1.0 / (kRRF + rank))
-			}
-
-			// Normalize RRF scores relative to theoretical maximum rank 1 in both
-			maxRRFPossible := alpha*(1.0/(kRRF+1.0)) + (1.0-alpha)*(1.0/(kRRF+1.0))
-			if maxRRFPossible <= 0 {
-				maxRRFPossible = 1.0 / (kRRF + 1.0)
-			}
-			for id, rrf := range rrfScores {
-				normScore := rrf / maxRRFPossible
-				if normScore > 1.0 {
-					normScore = 1.0
-				}
-				finalScores[id] = normScore
-			}
-		} else {
-			finalScores = vectorScores
-		}
+		finalScores := fuseHybridScores(searchOpts.Fusion, alpha, ids, rawDistances, bm25IDs, bm25Raw, vectorScores)
 
 		results = s.buildBoostedResults(query, rq, searchOpts, finalScores, rawDistances, bm25Raw)
 		results = applyDocPrior(query, results, searchOpts)
@@ -1047,6 +1018,21 @@ func WithTopK(k int) SearchOption {
 func WithHybridAlpha(alpha float32) SearchOption {
 	return func(c *SearchConfig) {
 		c.HybridAlpha = alpha
+	}
+}
+
+// WithFusion selects the hybrid fusion method: "rrf" (default) or "convex" ("cc").
+func WithFusion(mode string) SearchOption {
+	return func(c *SearchConfig) {
+		c.Fusion = mode
+	}
+}
+
+// WithAdaptiveAlpha enables or disables query-adaptive lowering of HybridAlpha
+// for identifier and structured numeric queries.
+func WithAdaptiveAlpha(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.AdaptiveAlpha = enabled
 	}
 }
 
@@ -2142,7 +2128,7 @@ func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq st
 					}
 					finalScores := vectorScores
 					bm25Raw := map[int64]float32{}
-					alpha := searchOpts.HybridAlpha
+					alpha := effectiveHybridAlpha(query, searchOpts.HybridAlpha, searchOpts.AdaptiveAlpha)
 					if alpha < 1.0 {
 						if fts, ok := s.scorer.(*FTSScorer); ok {
 							// As in the main loop, fusion runs only when the
@@ -2161,8 +2147,6 @@ func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq st
 							}
 						}
 						if len(bm25Raw) > 0 {
-							// RRF fuse: vector ranks by distance asc, lexical by
-							// score desc (k=60), normalized as in the main loop.
 							vOrder := append([]int64(nil), slots...)
 							sort.Slice(vOrder, func(i, j int) bool {
 								if rawDistances[vOrder[i]] != rawDistances[vOrder[j]] {
@@ -2180,26 +2164,7 @@ func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq st
 								}
 								return bOrder[i] < bOrder[j]
 							})
-							const kRRF = 60.0
-							rrf := make(map[int64]float32)
-							for i, id := range vOrder {
-								rrf[id] += alpha * (1.0 / (kRRF + float32(i+1)))
-							}
-							for i, id := range bOrder {
-								rrf[id] += (1.0 - alpha) * (1.0 / (kRRF + float32(i+1)))
-							}
-							maxRRF := alpha*(1.0/(kRRF+1.0)) + (1.0-alpha)*(1.0/(kRRF+1.0))
-							if maxRRF <= 0 {
-								maxRRF = 1.0 / (kRRF + 1.0)
-							}
-							finalScores = make(map[int64]float32, len(rrf))
-							for id, r := range rrf {
-								ns := r / maxRRF
-								if ns > 1.0 {
-									ns = 1.0
-								}
-								finalScores[id] = ns
-							}
+							finalScores = fuseHybridScores(searchOpts.Fusion, alpha, vOrder, rawDistances, bOrder, bm25Raw, vectorScores)
 						}
 					}
 					// Like the unfiltered path, which builds results for its

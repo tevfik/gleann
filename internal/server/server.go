@@ -995,6 +995,10 @@ type searchRequest struct {
 	DocPrior bool `json:"doc_prior,omitempty"`
 	// DocPriorWeight sets the blend weight in [0, 0.5] when DocPrior is enabled.
 	DocPriorWeight *float32 `json:"doc_prior_weight,omitempty"`
+	// Fusion selects the hybrid fusion algorithm: "rrf" (default) or "convex" ("cc").
+	Fusion string `json:"fusion,omitempty"`
+	// AdaptiveAlpha enables query-adaptive lowering of hybrid_alpha.
+	AdaptiveAlpha bool `json:"adaptive_alpha,omitempty"`
 	// Expand enables HyDE query expansion: the LLM sketches code for the
 	// question and the search uses it too (+1-3 s; ignored for identifiers).
 	Expand bool `json:"expand,omitempty"`
@@ -1012,6 +1016,14 @@ func validHybridAlpha(a *float32) error {
 func validDocPriorWeight(w *float32) error {
 	if w != nil && (math.IsNaN(float64(*w)) || *w < 0 || *w > 0.5) {
 		return fmt.Errorf("doc_prior_weight must be between 0 and 0.5, got %v", *w)
+	}
+	return nil
+}
+
+// validFusion refuses an unknown hybrid fusion mode.
+func validFusion(mode string) error {
+	if mode != "" && !gleann.IsValidFusionMode(mode) {
+		return fmt.Errorf("fusion must be rrf or convex, got %q", mode)
 	}
 	return nil
 }
@@ -1066,6 +1078,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validFusion(req.Fusion); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := gleann.ValidateMetadataFilters(req.MetadataFilters); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1113,6 +1129,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DocPriorWeight != nil {
 		opts = append(opts, gleann.WithDocPriorWeight(*req.DocPriorWeight))
+	}
+	if req.Fusion != "" {
+		opts = append(opts, gleann.WithFusion(gleann.NormalizeFusionMode(req.Fusion)))
+	}
+	if req.AdaptiveAlpha {
+		opts = append(opts, gleann.WithAdaptiveAlpha(true))
 	}
 
 	// Set up per-request reranker if requested.

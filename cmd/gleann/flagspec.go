@@ -58,6 +58,7 @@ var rerankExpandFlags = flagSet{
 var searchFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--all": false, "--json": false, "--no-hybrid": false, "--hybrid-alpha": true,
 	"--doc-prior": false, "--doc-prior-weight": true,
+	"--fusion": true, "--adaptive-alpha": false,
 	"--graph": false, "--one-per-file": false, "--include-tests": false,
 	"--explain": false, "--kind": true, "--strict-embedding": false,
 	"--top": true, "--base-url": true, "--api-key": true,
@@ -76,6 +77,7 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--no-tree-search":   false,
 	"--strict-embedding": false, "--context-budget": true, "--context-mode": true, "--trace": false,
 	"--doc-prior": false, "--doc-prior-weight": true,
+	"--fusion": true, "--adaptive-alpha": false,
 	"--no-parent-merge": false, "--no-crossref": false, "--preserve-top-m": true,
 	"--base-url": true, "--api-key": true,
 	"--filter": true,

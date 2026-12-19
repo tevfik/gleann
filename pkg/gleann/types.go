@@ -652,6 +652,14 @@ type SearchConfig struct {
 	// HybridAlpha is the weight for vector vs BM25 (0.0 = BM25 only, 1.0 = vector only).
 	HybridAlpha float32 `json:"hybrid_alpha"`
 
+	// Fusion selects the hybrid score fusion algorithm: "" / "rrf" (default) or
+	// "convex" ("cc" alias).
+	Fusion string `json:"fusion,omitempty"`
+
+	// AdaptiveAlpha lowers HybridAlpha for identifier-like and structured numeric
+	// queries when 0 < HybridAlpha < 1. Default false preserves fixed-alpha behavior.
+	AdaptiveAlpha bool `json:"adaptive_alpha,omitempty"`
+
 	// MinScore is the minimum score threshold for results.
 	MinScore float32 `json:"min_score"`
 

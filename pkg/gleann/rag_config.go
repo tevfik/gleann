@@ -20,6 +20,8 @@ type RAGConfig struct {
 type RAGRetrievalConfig struct {
 	TopK            int              `json:"top_k"`
 	HybridAlpha     float64          `json:"hybrid_alpha"`
+	Fusion          string           `json:"fusion"`
+	AdaptiveAlpha   bool             `json:"adaptive_alpha"`
 	MinScore        float64          `json:"min_score"`
 	OnePerFile      bool             `json:"one_per_file"`
 	DocPrior        bool             `json:"doc_prior"`
@@ -90,6 +92,7 @@ func DefaultRAGConfig() RAGConfig {
 		Retrieval: RAGRetrievalConfig{
 			TopK:           10,
 			HybridAlpha:    0.7,
+			Fusion:         FusionRRF,
 			MinScore:       0,
 			DocPriorWeight: defaultDocPriorWeight,
 			FilterLogic:    "and",
@@ -157,6 +160,11 @@ func (c RAGConfig) Validate() RAGConfig {
 	if c.Retrieval.HybridAlpha > 1 {
 		c.Retrieval.HybridAlpha = 1
 	}
+	if IsValidFusionMode(c.Retrieval.Fusion) {
+		c.Retrieval.Fusion = NormalizeFusionMode(c.Retrieval.Fusion)
+	} else {
+		c.Retrieval.Fusion = FusionRRF
+	}
 	if c.Retrieval.DocPriorWeight < 0 {
 		c.Retrieval.DocPriorWeight = 0
 	}
@@ -210,6 +218,8 @@ func (c RAGConfig) ApplyTo(cfg *Config) {
 	sc := &cfg.SearchConfig
 	sc.TopK = c.Retrieval.TopK
 	sc.HybridAlpha = float32(c.Retrieval.HybridAlpha)
+	sc.Fusion = c.Retrieval.Fusion
+	sc.AdaptiveAlpha = c.Retrieval.AdaptiveAlpha
 	sc.MinScore = float32(c.Retrieval.MinScore)
 	sc.OnePerFile = c.Retrieval.OnePerFile
 	sc.DocPrior = c.Retrieval.DocPrior

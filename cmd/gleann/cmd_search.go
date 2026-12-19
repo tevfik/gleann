@@ -52,6 +52,8 @@ Hybrid ranking:
   --hybrid-alpha <alpha>  Alias of --hybrid for one request
   --doc-prior             Enable document-level prior fusion and title/source/year boost
   --doc-prior-weight <w>  Blend weight for --doc-prior in [0, 0.5] (default: 0.15)
+  --fusion <mode>         Hybrid fusion method: rrf (default) or convex (alias: cc)
+  --adaptive-alpha        Lower vector weight automatically for identifiers/numeric queries
 
 Reranking:
   --rerank                Rerank results with a cross-encoder
@@ -225,6 +227,16 @@ func cmdSearch(args []string) {
 			exitFunc(2)
 		}
 		searchOpts = append(searchOpts, gleann.WithDocPriorWeight(float32(w)))
+	}
+	if fusion := getFlag(args, "--fusion"); fusion != "" {
+		if !gleann.IsValidFusionMode(fusion) {
+			fmt.Fprintf(os.Stderr, "error: --fusion must be rrf or convex, got %q\n", fusion)
+			exitFunc(2)
+		}
+		searchOpts = append(searchOpts, gleann.WithFusion(gleann.NormalizeFusionMode(fusion)))
+	}
+	if hasFlag(args, "--adaptive-alpha") {
+		searchOpts = append(searchOpts, gleann.WithAdaptiveAlpha(true))
 	}
 	if hasFlag(args, "--include-tests") {
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(true))

@@ -33,6 +33,8 @@ type multiSearchRequest struct {
 	OnePerFile     bool                    `json:"one_per_file,omitempty"`
 	DocPrior       bool                    `json:"doc_prior,omitempty"`
 	DocPriorWeight *float32                `json:"doc_prior_weight,omitempty"`
+	Fusion         string                  `json:"fusion,omitempty"`
+	AdaptiveAlpha  bool                    `json:"adaptive_alpha,omitempty"`
 }
 
 // multiSearchResponse is the response for POST /api/search.
@@ -65,6 +67,10 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validDocPriorWeight(req.DocPriorWeight); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validFusion(req.Fusion); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -267,6 +273,12 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DocPriorWeight != nil {
 		opts = append(opts, gleann.WithDocPriorWeight(*req.DocPriorWeight))
+	}
+	if req.Fusion != "" {
+		opts = append(opts, gleann.WithFusion(gleann.NormalizeFusionMode(req.Fusion)))
+	}
+	if req.AdaptiveAlpha {
+		opts = append(opts, gleann.WithAdaptiveAlpha(true))
 	}
 
 	start := time.Now()

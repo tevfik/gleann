@@ -23,10 +23,12 @@ func openAPISchemasSearch() map[string]any {
 					"items":       metadataFilterSchema(),
 					"description": "Metadata filters for narrowing results",
 				},
-				"filter_logic": map[string]any{"type": "string", "enum": []string{"and", "or"}, "default": "and"},
+				"filter_logic":     map[string]any{"type": "string", "enum": []string{"and", "or"}, "default": "and"},
 				"one_per_file":     map[string]any{"type": "boolean", "default": false, "description": "Return at most one result per source file (widens retrieval first to keep the survivors relevant)"},
 				"doc_prior":        map[string]any{"type": "boolean", "default": false, "description": "Enable opt-in document-level prior fusion and title/source/year boost"},
 				"doc_prior_weight": map[string]any{"type": "number", "format": "float", "default": 0.15, "minimum": 0, "maximum": 0.5, "description": "Blend weight for document-level prior fusion when doc_prior is true"},
+				"fusion":           map[string]any{"type": "string", "enum": []string{"rrf", "convex"}, "default": "rrf", "description": "Hybrid score fusion algorithm: rrf (default) or convex (alias: cc)"},
+				"adaptive_alpha":   map[string]any{"type": "boolean", "default": false, "description": "Lower vector weight automatically for identifier and structured numeric queries"},
 			},
 		},
 		"SearchResponse": map[string]any{
@@ -132,6 +134,8 @@ func openAPISchemasSearch() map[string]any {
 				"one_per_file":     map[string]any{"type": "boolean", "default": false, "description": "Return at most one result per source file (widens retrieval first to keep the survivors relevant)"},
 				"doc_prior":        map[string]any{"type": "boolean", "default": false, "description": "Enable opt-in document-level prior fusion and title/source/year boost"},
 				"doc_prior_weight": map[string]any{"type": "number", "format": "float", "default": 0.15, "minimum": 0, "maximum": 0.5, "description": "Blend weight for document-level prior fusion when doc_prior is true"},
+				"fusion":           map[string]any{"type": "string", "enum": []string{"rrf", "convex"}, "default": "rrf", "description": "Hybrid score fusion algorithm: rrf (default) or convex (alias: cc)"},
+				"adaptive_alpha":   map[string]any{"type": "boolean", "default": false, "description": "Lower vector weight automatically for identifier and structured numeric queries"},
 			},
 		},
 		"MultiSearchResponse": map[string]any{
