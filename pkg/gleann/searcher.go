@@ -1867,6 +1867,45 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 	return results, nil
 }
 
+// isDocumentPassage reports whether a passage's metadata marks it as a
+// document (as opposed to source code).
+func isDocumentPassage(meta map[string]any) bool {
+	if meta == nil {
+		return false
+	}
+	if k, ok := meta["kind"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "doc", "docs", "documentation":
+			return true
+		case "code":
+			return false
+		}
+	}
+	if df, ok := meta["doc_format"].(string); ok && strings.TrimSpace(df) != "" {
+		return true
+	}
+	if ext, ok := meta["ext"].(string); ok && isDocumentExt(ext) {
+		return true
+	}
+	for _, key := range []string{"source", "file"} {
+		if path, ok := meta[key].(string); ok && isDocumentExt(filepath.Ext(path)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDocumentExt(ext string) bool {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".md", ".txt", ".rst", ".markdown",
+		".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt",
+		".epub", ".html", ".htm", ".odt", ".ods", ".odp", ".rtf", ".csv":
+		return true
+	default:
+		return false
+	}
+}
+
 // buildBoostedResults turns a score map into ranked results, applying the
 // symbol/FQN boosts, kind filter, test/vendor demotion and MinScore gate, then
 // sorting by score (stable pid tiebreak). It is shared by the widen-until-k
@@ -1896,17 +1935,7 @@ func (s *LeannSearcher) buildBoostedResults(query, rq string, searchOpts SearchC
 
 		// Kind filter: "code" vs "docs"
 		if searchOpts.Kind != "" && searchOpts.Kind != "all" {
-			isDoc := false
-			if k, ok := passage.Metadata["kind"].(string); ok && (k == "doc" || k == "documentation") {
-				isDoc = true
-			} else if ext, ok := passage.Metadata["ext"].(string); ok && (ext == ".md" || ext == ".txt" || ext == ".rst" || ext == ".markdown") {
-				isDoc = true
-			} else if src, ok := passage.Metadata["source"].(string); ok && (strings.HasSuffix(src, ".md") || strings.HasSuffix(src, ".txt") || strings.HasSuffix(src, ".rst") || strings.HasSuffix(src, ".markdown")) {
-				isDoc = true
-			} else if file, ok := passage.Metadata["file"].(string); ok && (strings.HasSuffix(file, ".md") || strings.HasSuffix(file, ".txt") || strings.HasSuffix(file, ".rst") || strings.HasSuffix(file, ".markdown")) {
-				isDoc = true
-			}
-
+			isDoc := isDocumentPassage(passage.Metadata)
 			if searchOpts.Kind == "code" && isDoc {
 				continue
 			}
