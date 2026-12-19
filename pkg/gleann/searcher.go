@@ -687,6 +687,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		}
 
 		results = s.buildBoostedResults(query, rq, searchOpts, finalScores, rawDistances, bm25Raw)
+		results = applyDocPrior(query, results, searchOpts)
 
 		candidateCount = len(finalScores)
 		preFilterCount = len(results)
@@ -1046,6 +1047,30 @@ func WithTopK(k int) SearchOption {
 func WithHybridAlpha(alpha float32) SearchOption {
 	return func(c *SearchConfig) {
 		c.HybridAlpha = alpha
+	}
+}
+
+// WithDocPrior enables or disables opt-in document-level prior fusion and
+// title/source/year boosting.
+func WithDocPrior(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.DocPrior = enabled
+	}
+}
+
+// WithDocPriorWeight sets the blend weight for document-level prior fusion
+// (clamped to [0, 0.5]; 0 selects the default 0.15).
+func WithDocPriorWeight(weight float32) SearchOption {
+	return func(c *SearchConfig) {
+		c.DocPriorWeight = weight
+	}
+}
+
+// WithDocTitleBoost sets the maximum additive boost for document title, source,
+// and year matches when DocPrior is enabled (0 = default 0.15, < 0 disables).
+func WithDocTitleBoost(boost float32) SearchOption {
+	return func(c *SearchConfig) {
+		c.DocTitleBoost = boost
 	}
 }
 
@@ -2183,6 +2208,7 @@ func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq st
 					// store, and a filter can match thousands.
 					finalScores = topScores(finalScores, max(4*topK, 50))
 					results := s.buildBoostedResults(query, rq, searchOpts, finalScores, rawDistances, bm25Raw)
+					results = applyDocPrior(query, results, searchOpts)
 					if searchOpts.OnePerFile {
 						results = onePerFile(results)
 					}

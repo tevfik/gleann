@@ -50,6 +50,8 @@ Hybrid ranking:
   --hybrid <alpha>        Vector vs BM25 weight: 0 = lexical only, 1 = vector only
                           (default: 0.7)
   --hybrid-alpha <alpha>  Alias of --hybrid for one request
+  --doc-prior             Enable document-level prior fusion and title/source/year boost
+  --doc-prior-weight <w>  Blend weight for --doc-prior in [0, 0.5] (default: 0.15)
 
 Reranking:
   --rerank                Rerank results with a cross-encoder
@@ -212,6 +214,17 @@ func cmdSearch(args []string) {
 	}
 	if hasFlag(args, "--one-per-file") {
 		searchOpts = append(searchOpts, gleann.WithOnePerFile(true))
+	}
+	if hasFlag(args, "--doc-prior") {
+		searchOpts = append(searchOpts, gleann.WithDocPrior(true))
+	}
+	if v := getFlag(args, "--doc-prior-weight"); v != "" {
+		w, err := strconv.ParseFloat(v, 32)
+		if err != nil || w < 0 || w > 0.5 {
+			fmt.Fprintf(os.Stderr, "error: --doc-prior-weight must be a number between 0 and 0.5, got %q\n", v)
+			exitFunc(2)
+		}
+		searchOpts = append(searchOpts, gleann.WithDocPriorWeight(float32(w)))
 	}
 	if hasFlag(args, "--include-tests") {
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(true))

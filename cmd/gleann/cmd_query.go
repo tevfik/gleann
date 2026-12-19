@@ -872,6 +872,8 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --preserve-top-m N   Reserve top-N results before CELF selection (default 3; 0 disables)")
 	fmt.Fprintln(os.Stderr, "  --strict-rerank      Fail with exit code 1 if reranking errors instead of falling back")
 	fmt.Fprintln(os.Stderr, "  --strict-embedding   Fail with exit code 1 if embeddings fall back to BM25-only")
+	fmt.Fprintln(os.Stderr, "  --doc-prior          Enable document-level prior fusion and title/source/year boost")
+	fmt.Fprintln(os.Stderr, "  --doc-prior-weight W Blend weight for --doc-prior in [0, 0.5] (default 0.15)")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
 	fmt.Fprintln(os.Stderr, "  --rerank             Rerank retrieved passages with a cross-encoder")
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")
@@ -933,6 +935,17 @@ func createAskSearcher(ctx context.Context, name string, args []string, config g
 	applyAskRerankPool(&config, args)
 	if hasFlag(args, "--graph") {
 		config.SearchConfig.UseGraphContext = true
+	}
+	if hasFlag(args, "--doc-prior") {
+		config.SearchConfig.DocPrior = true
+	}
+	if v := getFlag(args, "--doc-prior-weight"); v != "" {
+		w, err := strconv.ParseFloat(v, 32)
+		if err != nil || w < 0 || w > 0.5 {
+			fmt.Fprintf(os.Stderr, "error: --doc-prior-weight must be a number between 0 and 0.5, got %q\n", v)
+			exitFunc(2)
+		}
+		config.SearchConfig.DocPriorWeight = float32(w)
 	}
 	if wantExpand(config, args) {
 		config.SearchConfig.Expand = true

@@ -22,6 +22,8 @@ type RAGRetrievalConfig struct {
 	HybridAlpha     float64          `json:"hybrid_alpha"`
 	MinScore        float64          `json:"min_score"`
 	OnePerFile      bool             `json:"one_per_file"`
+	DocPrior        bool             `json:"doc_prior"`
+	DocPriorWeight  float64          `json:"doc_prior_weight"`
 	Kind            string           `json:"kind"`
 	IncludeTests    bool             `json:"include_tests"`
 	MaxBM25Passages int              `json:"max_bm25_passages"`
@@ -86,10 +88,11 @@ type RAGIngestionConfig struct {
 func DefaultRAGConfig() RAGConfig {
 	return RAGConfig{
 		Retrieval: RAGRetrievalConfig{
-			TopK:        10,
-			HybridAlpha: 0.7,
-			MinScore:    0,
-			FilterLogic: "and",
+			TopK:           10,
+			HybridAlpha:    0.7,
+			MinScore:       0,
+			DocPriorWeight: defaultDocPriorWeight,
+			FilterLogic:    "and",
 		},
 		Graph: RAGGraphConfig{
 			CrossRef:         true,
@@ -154,6 +157,12 @@ func (c RAGConfig) Validate() RAGConfig {
 	if c.Retrieval.HybridAlpha > 1 {
 		c.Retrieval.HybridAlpha = 1
 	}
+	if c.Retrieval.DocPriorWeight < 0 {
+		c.Retrieval.DocPriorWeight = 0
+	}
+	if c.Retrieval.DocPriorWeight > maxDocPriorWeight {
+		c.Retrieval.DocPriorWeight = maxDocPriorWeight
+	}
 	if c.Context.TokenBudget < 0 {
 		c.Context.TokenBudget = 0
 	}
@@ -203,6 +212,8 @@ func (c RAGConfig) ApplyTo(cfg *Config) {
 	sc.HybridAlpha = float32(c.Retrieval.HybridAlpha)
 	sc.MinScore = float32(c.Retrieval.MinScore)
 	sc.OnePerFile = c.Retrieval.OnePerFile
+	sc.DocPrior = c.Retrieval.DocPrior
+	sc.DocPriorWeight = float32(c.Retrieval.DocPriorWeight)
 	sc.Kind = c.Retrieval.Kind
 	sc.IncludeTests = c.Retrieval.IncludeTests
 	sc.MaxBM25Passages = c.Retrieval.MaxBM25Passages

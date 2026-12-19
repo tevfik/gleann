@@ -682,6 +682,19 @@ type SearchConfig struct {
 	// chunks of one file do not use up top-k slots other files could fill.
 	OnePerFile bool `json:"one_per_file,omitempty"`
 
+	// DocPrior enables opt-in document-level prior fusion and title/source/year
+	// boosting for multi-document corpora. Default false preserves existing ranking.
+	DocPrior bool `json:"doc_prior,omitempty"`
+
+	// DocPriorWeight is the weight w in (1-w)*passage + w*docPrior when DocPrior
+	// is enabled. Zero uses the default (0.15); values are clamped to [0, 0.5].
+	DocPriorWeight float32 `json:"doc_prior_weight,omitempty"`
+
+	// DocTitleBoost caps the additive boost from query-token matches against
+	// document title/source/year metadata when DocPrior is enabled. Zero uses the
+	// default (0.15); negative values disable title boosting.
+	DocTitleBoost float32 `json:"doc_title_boost,omitempty"`
+
 	// Status, when set, receives how the search was answered (WithSearchStatus).
 	Status *SearchStatus `json:"-"`
 

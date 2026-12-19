@@ -57,6 +57,7 @@ var rerankExpandFlags = flagSet{
 // read by the LLM client of --expand (buildChatConfig).
 var searchFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--all": false, "--json": false, "--no-hybrid": false, "--hybrid-alpha": true,
+	"--doc-prior": false, "--doc-prior-weight": true,
 	"--graph": false, "--one-per-file": false, "--include-tests": false,
 	"--explain": false, "--kind": true, "--strict-embedding": false,
 	"--top": true, "--base-url": true, "--api-key": true,
@@ -74,6 +75,7 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--compress-context": false, "--graph": false, "--tree-search": false,
 	"--no-tree-search":   false,
 	"--strict-embedding": false, "--context-budget": true, "--context-mode": true, "--trace": false,
+	"--doc-prior": false, "--doc-prior-weight": true,
 	"--no-parent-merge": false, "--no-crossref": false, "--preserve-top-m": true,
 	"--base-url": true, "--api-key": true,
 	"--filter": true,

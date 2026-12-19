@@ -991,6 +991,10 @@ type searchRequest struct {
 	// first so the surviving hits stay relevant (parity with the CLI's
 	// --one-per-file).
 	OnePerFile bool `json:"one_per_file,omitempty"`
+	// DocPrior enables opt-in document-level prior fusion and title/source/year boost.
+	DocPrior bool `json:"doc_prior,omitempty"`
+	// DocPriorWeight sets the blend weight in [0, 0.5] when DocPrior is enabled.
+	DocPriorWeight *float32 `json:"doc_prior_weight,omitempty"`
 	// Expand enables HyDE query expansion: the LLM sketches code for the
 	// question and the search uses it too (+1-3 s; ignored for identifiers).
 	Expand bool `json:"expand,omitempty"`
@@ -1000,6 +1004,14 @@ type searchRequest struct {
 func validHybridAlpha(a *float32) error {
 	if a != nil && (math.IsNaN(float64(*a)) || *a < 0 || *a > 1) {
 		return fmt.Errorf("hybrid_alpha must be between 0 and 1, got %v", *a)
+	}
+	return nil
+}
+
+// validDocPriorWeight refuses a doc_prior_weight outside [0, 0.5].
+func validDocPriorWeight(w *float32) error {
+	if w != nil && (math.IsNaN(float64(*w)) || *w < 0 || *w > 0.5) {
+		return fmt.Errorf("doc_prior_weight must be between 0 and 0.5, got %v", *w)
 	}
 	return nil
 }
@@ -1050,6 +1062,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validDocPriorWeight(req.DocPriorWeight); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := gleann.ValidateMetadataFilters(req.MetadataFilters); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1091,6 +1107,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.OnePerFile {
 		opts = append(opts, gleann.WithOnePerFile(true))
+	}
+	if req.DocPrior {
+		opts = append(opts, gleann.WithDocPrior(true))
+	}
+	if req.DocPriorWeight != nil {
+		opts = append(opts, gleann.WithDocPriorWeight(*req.DocPriorWeight))
 	}
 
 	// Set up per-request reranker if requested.
