@@ -132,6 +132,25 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 	}
 	seenExpanded := make(map[secKey]bool)
 
+	// loadSection resolves a section from doc_nodes first, then the loaded
+	// document text (stored extraction / disk) as fallback.
+	loadSection := func(src, ref string) (*ExtractedSection, bool) {
+		if cfg.IndexDir != "" || len(cfg.IndexNames) > 0 {
+			if sec, ok := indexedSectionFromIndexes(ctx, cfg.IndexDir, cfg.IndexNames, cfg.IndexDirs, src, ref); ok {
+				return sec, true
+			}
+		}
+		docText, ok := loadDoc(src)
+		if !ok {
+			return nil, false
+		}
+		sec, err := ExtractMarkdownSection(docText, ref)
+		if err != nil || sec == nil {
+			return nil, false
+		}
+		return sec, true
+	}
+
 	var out []SearchResult
 	totalChars := 0
 
@@ -150,15 +169,8 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 		}
 
 		// Try expanding/merging this chunk to its intact parent section.
-		docText, ok := loadDoc(src)
-		if !ok {
-			out = append(out, r)
-			totalChars += len(r.Text)
-			continue
-		}
-
-		sec, err := ExtractMarkdownSection(docText, secRef)
-		if err != nil || sec == nil || strings.TrimSpace(sec.Text) == "" {
+		sec, ok := loadSection(src, secRef)
+		if !ok || sec == nil || strings.TrimSpace(sec.Text) == "" {
 			out = append(out, r)
 			totalChars += len(r.Text)
 			continue
@@ -211,16 +223,12 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 		if len(refs) == 0 {
 			continue
 		}
-		docText, ok := loadDoc(src)
-		if !ok {
-			continue
-		}
 		for _, target := range refs {
 			if addedCrossRefs >= cfg.MaxCrossRefs {
 				break
 			}
-			sec, err := ExtractMarkdownSection(docText, target)
-			if err != nil || sec == nil || strings.TrimSpace(sec.Text) == "" {
+			sec, ok := loadSection(src, target)
+			if !ok || sec == nil || strings.TrimSpace(sec.Text) == "" {
 				continue
 			}
 			key := secKey{src: src, ref: sec.ID}

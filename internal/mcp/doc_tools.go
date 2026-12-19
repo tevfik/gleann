@@ -197,6 +197,15 @@ func (s *Server) renderDocumentSection(source, fullText, method, sectionRef stri
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("section read error: %v", err))
 	}
+	return s.renderExtractedSection(source, method, sec, maxLines)
+}
+
+// renderExtractedSection renders an already resolved section (doc_nodes or
+// disk parsed) with the same line/token limits and header.
+func (s *Server) renderExtractedSection(source, method string, sec *gleann.ExtractedSection, maxLines int) *mcp.CallToolResult {
+	if sec == nil {
+		return mcp.NewToolResultError("section read error: no section")
+	}
 	body := sec.Text
 	if maxLines > 0 {
 		if ls := strings.Split(body, "\n"); len(ls) > maxLines {
@@ -204,7 +213,7 @@ func (s *Server) renderDocumentSection(source, fullText, method, sectionRef stri
 		}
 	}
 	out, note := gleann.LimitTokens(body, docReadBudgetTokens)
-	s.recordGain(gleann.EstimateTokens(fullText), gleann.EstimateTokens(out))
+	s.recordGain(gleann.EstimateTokens(body), gleann.EstimateTokens(out))
 	if note != "" {
 		out += "\n" + note + "\n"
 	}

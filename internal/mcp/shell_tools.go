@@ -158,11 +158,21 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	if metas, mErr := s.docIndexes(""); mErr == nil {
 		if text, info, ref, blocked, ok := s.indexedDocument(ctx, locateDocs(path, metas)); ok {
 			if section != "" {
+				if sec, found, err := gleann.ReadIndexedSection(ctx, s.config.IndexDir, ref.Index, ref.Source, section); err == nil && found {
+					return s.renderExtractedSection(ref.Source, info.Method, sec, maxLines), nil
+				}
 				return s.renderDocumentSection(ref.Source, text, info.Method, section, maxLines), nil
 			}
 			return s.renderDocument(ref.Source, text, info, modeStr, lineRanges, query, maxLines), nil
 		} else if blocked != "" {
 			return mcp.NewToolResultError(blocked), nil
+		}
+		if section != "" {
+			for _, ref := range locateDocs(path, metas) {
+				if sec, found, err := gleann.ReadIndexedSection(ctx, s.config.IndexDir, ref.Index, ref.Source, section); err == nil && found {
+					return s.renderExtractedSection(ref.Source, "index", sec, maxLines), nil
+				}
+			}
 		}
 	}
 

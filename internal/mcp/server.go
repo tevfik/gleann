@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1150,11 +1149,25 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		for _, r := range results {
 			source, _ := r.Metadata["source"].(string)
 			structScore := 0.0
-			if r.GraphContext != nil {
-				// Degree centrality proxy: normalise caller+callee count.
-				deg := len(r.GraphContext.Symbols)
-				if deg > 0 {
-					structScore = math.Min(1.0, float64(deg)/10.0)
+			if gc := r.GraphContext; gc != nil {
+				// Measured structural signals of the chunk context: a resolved
+				// section locator, a real document breadcrumb, a related
+				// explaining section, or neighbour context. This replaces the
+				// old coarse symbol-count/10 proxy.
+				if gc.SectionContext != nil {
+					structScore += 0.5
+				}
+				if gc.DocumentContext != nil && gc.DocumentContext.Breadcrumb != "" {
+					structScore += 0.25
+				}
+				if len(gc.RelatedSections) > 0 {
+					structScore += 0.25
+				}
+				if len(gc.Symbols) > 0 {
+					structScore += 0.25
+				}
+				if structScore > 1 {
+					structScore = 1
 				}
 			}
 			signalMap[source] = gleann.ContextSignal{

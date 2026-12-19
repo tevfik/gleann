@@ -18,6 +18,7 @@ type sqliteGraphDB struct {
 }
 
 var _ GraphDB = (*sqliteGraphDB)(nil)
+var _ SectionContextQuerier = (*sqliteGraphDB)(nil)
 
 // hopToCallee maps a traversal hop to the Callee consumers see. The kuzu
 // Callee carries no depth, so the hop's Depth is dropped.
@@ -166,6 +167,30 @@ func (d *sqliteGraphDB) SymbolDocuments(fqn string) ([]SymbolDocRef, error) {
 		})
 	}
 	return out, nil
+}
+
+// SectionContextForPassage resolves the passage's section heading from
+// doc_nodes and walks its parent chain to folder > document > headings.
+func (d *sqliteGraphDB) SectionContextForPassage(source, sectionID, sectionNodeID string) (*SectionContext, error) {
+	c, err := d.g.SectionContext(source, sectionID, sectionNodeID)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, nil
+	}
+	return &SectionContext{
+		Source:      c.Source,
+		SectionID:   c.SectionID,
+		NodeID:      c.NodeID,
+		Title:       c.Title,
+		Summary:     c.Summary,
+		Breadcrumb:  c.Breadcrumb,
+		SectionPath: c.SectionPath,
+		Level:       c.Level,
+		StartChar:   c.StartChar,
+		EndChar:     c.EndChar,
+	}, nil
 }
 
 // DocumentContext returns the structural metadata and breadcrumb of a

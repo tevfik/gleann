@@ -276,6 +276,12 @@ type GraphDB interface {
 	Close()
 }
 
+// SectionContextQuerier is an optional extension of GraphDB implemented by
+// backends that resolve a passage's section location from doc_nodes.
+type SectionContextQuerier interface {
+	SectionContextForPassage(source, sectionID, sectionNodeID string) (*SectionContext, error)
+}
+
 // SymbolDocRef identifies a document chunk that explains a code symbol via the
 // document-code graph (EXPLAINS).
 type SymbolDocRef struct {

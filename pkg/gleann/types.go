@@ -28,6 +28,29 @@ type GraphContextInfo struct {
 	Symbols []SymbolNeighbors `json:"symbols,omitempty"`
 	// DocumentContext holds Folder, Document Name, Summary, etc.
 	DocumentContext *DocumentContextData `json:"document_context,omitempty"`
+	// SectionContext is the chunk-specific document location.
+	SectionContext *SectionContext `json:"section_context,omitempty"`
+	// RelatedSections are document sections that explain this file/symbol
+	// (max 1-2, with their locator), from doc_explains.
+	RelatedSections []SymbolDocRef `json:"related_sections,omitempty"`
+}
+
+// SectionContext is the document-graph location and locator of one passage's
+// section. The structural fields come from doc_nodes; the locator fields
+// identify the passage itself.
+type SectionContext struct {
+	Source      string `json:"source"`
+	SectionID   string `json:"section_id,omitempty"`
+	SectionPath string `json:"section_path,omitempty"`
+	ChunkNo     int    `json:"chunk_no,omitempty"`
+	PassagePID  string `json:"passage_pid,omitempty"`
+	NodeID      string `json:"node_id,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+	Breadcrumb  string `json:"breadcrumb,omitempty"`
+	Level       int    `json:"level,omitempty"`
+	StartChar   int64  `json:"start_char,omitempty"`
+	EndChar     int64  `json:"end_char,omitempty"`
 }
 
 // DocumentContextData holds hierarchical graph metadata about a document.

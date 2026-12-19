@@ -249,9 +249,14 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		}
 	}
 
-	// Load candidate documents and parse their hierarchical TOCs.
+	// Load candidate documents' TOCs: doc_nodes first, disk / stored-text
+	// parsing as fallback.
 	var docs []TreeSearchDoc
 	for _, src := range candidatePaths {
+		if nodes, found := indexedTOCFromIndexes(ctx, cfg.IndexDir, cfg.IndexNames, cfg.IndexDirs, src); found && len(nodes) > 0 {
+			docs = append(docs, TreeSearchDoc{Path: src, Nodes: nodes})
+			continue
+		}
 		text, ok := loadTreeSearchDoc(ctx, cfg, src)
 		if !ok || strings.TrimSpace(text) == "" {
 			continue
@@ -315,8 +320,15 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		if ref == "" {
 			ref = ch.Title
 		}
-		sec, err := ExtractMarkdownSection(doc.Text, ref)
-		if err != nil || sec == nil || strings.TrimSpace(sec.Text) == "" {
+		var sec *ExtractedSection
+		if indexed, found := indexedSectionFromIndexes(ctx, cfg.IndexDir, cfg.IndexNames, cfg.IndexDirs, doc.Path, ref); found {
+			sec = indexed
+		} else if strings.TrimSpace(doc.Text) != "" {
+			if parsed, err := ExtractMarkdownSection(doc.Text, ref); err == nil {
+				sec = parsed
+			}
+		}
+		if sec == nil || strings.TrimSpace(sec.Text) == "" {
 			continue
 		}
 		content := sec.Text

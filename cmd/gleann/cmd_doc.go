@@ -327,6 +327,19 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 		}
 	}
 	var out, note string
+	if section != "" {
+		// The document graph is the primary section source; if it holds no
+		// matching section, fall back to the stored/disk text below.
+		if sec, found, err := gleann.ReadIndexedSection(ctx, config.IndexDir, index, source, section); err == nil && found {
+			secText := trimToMaxLines(sec.Text, maxLines)
+			out, note = gleann.LimitTokens(secText, maxTokens)
+			fmt.Println(strings.TrimRight(out, "\n"))
+			if note != "" {
+				fmt.Fprintln(os.Stderr, note)
+			}
+			return
+		}
+	}
 	if bin {
 		text, _, found, err := gleann.StoredDocumentText(ctx, config.IndexDir, index, source)
 		if err != nil {
@@ -356,6 +369,12 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 		// A text file: the same read modes as the gleann_read tool.
 		if section != "" {
 			raw, rErr := os.ReadFile(full)
+			if rErr != nil {
+				// Disk gone: use the stored extracted text when the index has it.
+				if text, _, found, stErr := gleann.StoredDocumentText(ctx, config.IndexDir, index, source); stErr == nil && found {
+					raw, rErr = []byte(text), nil
+				}
+			}
 			if rErr != nil {
 				docFail("%v", rErr)
 				return

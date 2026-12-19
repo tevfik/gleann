@@ -1728,7 +1728,8 @@ func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 	}
 
 	if r.GraphContext != nil {
-		if dc := r.GraphContext.DocumentContext; dc != nil {
+		dc := r.GraphContext.DocumentContext
+		if dc != nil {
 			if dc.Breadcrumb != "" {
 				sb.WriteString(fmt.Sprintf("Location: %s\n", dc.Breadcrumb))
 			} else {
@@ -1736,6 +1737,14 @@ func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 			}
 			if dc.Summary != "" {
 				sb.WriteString(fmt.Sprintf("Summary: %s\n", dc.Summary))
+			}
+		}
+		if sc := r.GraphContext.SectionContext; sc != nil {
+			if (dc == nil || dc.Breadcrumb == "") && sc.Breadcrumb != "" {
+				sb.WriteString(fmt.Sprintf("Location: %s\n", sc.Breadcrumb))
+			}
+			if sc.Summary != "" {
+				sb.WriteString(fmt.Sprintf("Section Summary: %s\n", sc.Summary))
 			}
 		}
 
@@ -1749,6 +1758,23 @@ func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 				if len(sym.Callees) > 0 {
 					sb.WriteString(fmt.Sprintf("  Callees: %s\n", strings.Join(sym.Callees, ", ")))
 				}
+			}
+		}
+
+		if len(r.GraphContext.RelatedSections) > 0 {
+			sb.WriteString("Related Sections:\n")
+			for _, rel := range r.GraphContext.RelatedSections {
+				line := fmt.Sprintf("- %s", rel.RPath)
+				if rel.Title != "" {
+					line += fmt.Sprintf(" (%s)", rel.Title)
+				}
+				if rel.ChunkID != "" {
+					line += fmt.Sprintf(" [%s]", rel.ChunkID)
+				}
+				if rel.Snippet != "" {
+					line += fmt.Sprintf(" (~%d tokens): %s", EstimateTokens(rel.Snippet), rel.Snippet)
+				}
+				sb.WriteString(line + "\n")
 			}
 		}
 	}

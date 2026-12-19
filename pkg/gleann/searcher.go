@@ -817,18 +817,29 @@ func (s *LeannSearcher) vectorSearch(ctx context.Context, queryEmb []float32, fe
 	return s.backend.Search(ctx, queryEmb, fetch)
 }
 
-// enrichWithGraphContext enriches search results with graph-derived context.
-// For each result that has a "source" metadata field, it looks up symbols
-// declared in that file and fetches their callers/callees from the graph.
-// It also fetches the hierarchical document summary and folder name.
+// enrichWithGraphContext enriches search results with bounded, chunk-specific
+// graph-derived context: one document context plus the passage's real section
+// breadcrumb/locator, capped symbol neighbours (at most 5 symbols
+// with at most 5 callers and 5 callees each) and up to two related sections
+// explaining the file's symbols. Lookups are cached per query so repeated
+// sources/sections are queried once.
 func (s *LeannSearcher) enrichWithGraphContext(results []SearchResult) {
 	if s.graphDB == nil {
 		return
 	}
+	const (
+		maxSymbolsPerResult = 5
+		maxNeighborsPerSym  = 5
+		maxRelatedSections  = 2
+	)
 
-	// Cache lookups to avoid duplicate queries.
+	// Per-query caches: one query per distinct source/section instead of one
+	// per result.
 	fileSymbolCache := make(map[string][]Callee)
 	docContextCache := make(map[string]*DocumentContextData)
+	sectionCache := make(map[string]*SectionContext)
+	relatedCache := make(map[string][]SymbolDocRef)
+	symDocQuerier, _ := s.graphDB.(SymbolDocQuerier)
 
 	for i := range results {
 		source, _ := results[i].Metadata["source"].(string)
@@ -836,10 +847,8 @@ func (s *LeannSearcher) enrichWithGraphContext(results []SearchResult) {
 			continue
 		}
 
-		graphCtx := &GraphContextInfo{}
-		hasContext := false
-
-		// 1. Fetch Document Hierarchy Context
+		// 1. Document hierarchy context (cached, copied per result so a
+		// chunk-specific breadcrumb never mutates the shared entry).
 		docCtx, ok := docContextCache[source]
 		if !ok {
 			var err error
@@ -849,13 +858,31 @@ func (s *LeannSearcher) enrichWithGraphContext(results []SearchResult) {
 			}
 			docContextCache[source] = docCtx
 		}
-
+		var docCopy *DocumentContextData
 		if docCtx != nil {
-			graphCtx.DocumentContext = docCtx
+			dc := *docCtx
+			docCopy = &dc
+		}
+
+		graphCtx := &GraphContextInfo{}
+		hasContext := false
+
+		// 2. Chunk-specific section context: real heading breadcrumb/locator
+		// from doc_nodes, with passages.meta.section_path fallback.
+		sectionCtx := s.sectionContextForResult(results[i], source, docCtx, sectionCache)
+		if sectionCtx != nil {
+			graphCtx.SectionContext = sectionCtx
+			hasContext = true
+			if docCopy != nil && sectionCtx.Breadcrumb != "" {
+				docCopy.Breadcrumb = sectionCtx.Breadcrumb
+			}
+		}
+		if docCopy != nil {
+			graphCtx.DocumentContext = docCopy
 			hasContext = true
 		}
 
-		// 2. Fetch Symbol/Code Context
+		// 3. Symbol/code context (cached per file, bounded).
 		symbols, ok := fileSymbolCache[source]
 		if !ok {
 			var err error
@@ -865,39 +892,39 @@ func (s *LeannSearcher) enrichWithGraphContext(results []SearchResult) {
 			}
 			fileSymbolCache[source] = symbols
 		}
-
-		if len(symbols) > 0 {
-			maxSymbols := 5
-			if len(symbols) < maxSymbols {
-				maxSymbols = len(symbols)
-			}
-
-			graphCtx.Symbols = make([]SymbolNeighbors, 0, maxSymbols)
-
-			for _, sym := range symbols[:maxSymbols] {
-				sn := SymbolNeighbors{
-					FQN:  sym.FQN,
-					Kind: sym.Kind,
-				}
-
+		cappedSymbols := symbols
+		if len(cappedSymbols) > maxSymbolsPerResult {
+			cappedSymbols = cappedSymbols[:maxSymbolsPerResult]
+		}
+		if len(cappedSymbols) > 0 {
+			graphCtx.Symbols = make([]SymbolNeighbors, 0, len(cappedSymbols))
+			for _, sym := range cappedSymbols {
+				sn := SymbolNeighbors{FQN: sym.FQN, Kind: sym.Kind}
 				if callees, err := s.graphDB.Callees(sym.FQN); err == nil {
-					for _, c := range callees {
-						sn.Callees = append(sn.Callees, c.FQN)
-					}
+					sn.Callees = calleeFQNsCapped(callees, maxNeighborsPerSym)
 				}
-
 				if callers, err := s.graphDB.Callers(sym.FQN); err == nil {
-					for _, c := range callers {
-						sn.Callers = append(sn.Callers, c.FQN)
-					}
+					sn.Callers = calleeFQNsCapped(callers, maxNeighborsPerSym)
 				}
-
 				if len(sn.Callers) > 0 || len(sn.Callees) > 0 {
 					graphCtx.Symbols = append(graphCtx.Symbols, sn)
 				}
 			}
-
 			if len(graphCtx.Symbols) > 0 {
+				hasContext = true
+			}
+		}
+
+		// 4. Sections explaining this file/symbol (doc_explains reverse), at
+		// most two with locators, cached per source.
+		if symDocQuerier != nil && len(cappedSymbols) > 0 {
+			related, ok := relatedCache[source]
+			if !ok {
+				related = relatedSectionsForSymbols(cappedSymbols, symDocQuerier, maxRelatedSections)
+				relatedCache[source] = related
+			}
+			if len(related) > 0 {
+				graphCtx.RelatedSections = related
 				hasContext = true
 			}
 		}
@@ -906,6 +933,47 @@ func (s *LeannSearcher) enrichWithGraphContext(results []SearchResult) {
 			results[i].GraphContext = graphCtx
 		}
 	}
+}
+
+func calleeFQNsCapped(cs []Callee, max int) []string {
+	if max <= 0 || len(cs) == 0 {
+		return nil
+	}
+	n := len(cs)
+	if n > max {
+		n = max
+	}
+	out := make([]string, 0, n)
+	for _, c := range cs[:n] {
+		out = append(out, c.FQN)
+	}
+	return out
+}
+
+func relatedSectionsForSymbols(symbols []Callee, q SymbolDocQuerier, max int) []SymbolDocRef {
+	if max <= 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []SymbolDocRef
+	for _, sym := range symbols {
+		refs, err := q.SymbolDocuments(sym.FQN)
+		if err != nil {
+			continue
+		}
+		for _, ref := range refs {
+			key := ref.RPath + "\x00" + ref.ChunkID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, ref)
+			if len(out) >= max {
+				return out
+			}
+		}
+	}
+	return out
 }
 
 // Close releases resources.
