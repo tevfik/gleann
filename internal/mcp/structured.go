@@ -78,15 +78,6 @@ func structuredJSONResult(v any) *mcp.CallToolResult {
 	return mcp.NewToolResultStructuredOnly(v)
 }
 
-// jsonText renders v for human-readable text fallbacks.
-func jsonText(v any) string {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return fmt.Sprintf("%v", v)
-	}
-	return string(b)
-}
-
 // jsonInt reads an integer JSON argument. JSON numbers decode as float64;
 // non-integral values are rejected rather than silently truncated.
 func jsonInt(v any) (int, bool) {

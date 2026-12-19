@@ -1920,33 +1920,9 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// removeIndexTimeout bounds how long a delete waits for in-flight searches to
-// let go of the index files.
-const removeIndexTimeout = 5 * time.Second
-
 // deleteLockTimeout bounds how long a delete waits for a running auto-sync to
 // stop and for the index lock.
 const deleteLockTimeout = 30 * time.Second
-
-// removeIndexRetrying removes the index, retrying briefly while it fails.
-// invalidateSearcher only closes a searcher once the requests still using it
-// have released it, so for a moment after the cache drop the index files can
-// still be open. Linux unlinks open files without complaint; Windows refuses
-// ("being used by another process"). Each retry drops anything a concurrent
-// request re-loaded in the meantime. The first attempt succeeding is the
-// normal case and costs nothing extra.
-func (s *Server) removeIndexRetrying(name string) error {
-	deadline := time.Now().Add(removeIndexTimeout)
-	for {
-		// The caller holds <name>.lock, so the lock file itself stays.
-		err := gleann.RemoveIndexKeepingLock(s.cfg().IndexDir, name)
-		if err == nil || errors.Is(err, gleann.ErrNotAnIndex) || time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(25 * time.Millisecond)
-		s.invalidateSearcher(name)
-	}
-}
 
 func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -2919,97 +2895,6 @@ func (s *Server) uploadWriteWindow(path string) time.Duration {
 // answers for an unavailable document plugin.
 const uploadRetryAfter = "5"
 
-// writeUploadBuildError answers a failed upload build. A document plugin that
-// cannot be reached, or that is itself unavailable, is 503 with Retry-After;
-// a plugin that rejects the file is 422; the rest (embedding, writing the
-// index) is 500. The kinds are told apart by error type, never by message.
-//
-// A 500 never carries the error text: it can hold the build log, temporary and
-// index paths and plugin command lines. The detail goes to the server log
-// under errID, which the body names so that an operator can find it.
-func writeUploadBuildError(w http.ResponseWriter, fileName, errID string, err error) {
-	if errors.Is(err, indexing.ErrIndexExists) {
-		writeError(w, http.StatusConflict, "the index already has passages; uploading would replace them. Upload into a new index name, or add the file to the index's source directory and run sync")
-		return
-	}
-	var statusErr *gleann.PluginStatusError
-	if errors.As(err, &statusErr) {
-		if pluginStatusIsTransient(statusErr.StatusCode) {
-			w.Header().Set("Retry-After", uploadRetryAfterValue(statusErr.RetryAfter, time.Now()))
-			writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("plugin %s is unavailable: %s", statusErr.Plugin, statusErr.Message))
-			return
-		}
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("plugin %s could not read %s: %s", statusErr.Plugin, fileName, stripAbsPaths(statusErr.Message)))
-		return
-	}
-	if errors.Is(err, gleann.ErrPluginUnavailable) {
-		msg := "document plugin unavailable"
-		var un *gleann.PluginUnavailableError
-		if errors.As(err, &un) {
-			msg = un.Describe()
-		}
-		w.Header().Set("Retry-After", uploadRetryAfter)
-		writeError(w, http.StatusServiceUnavailable, msg)
-		return
-	}
-	if errors.Is(err, indexing.ErrNoDocuments) {
-		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
-		return
-	}
-	writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to index file (error id %s): see the server log", errID))
-}
-
-// writeUploadNoDocumentsError distinguishes an unsupported file type (415) from
-// a supported document/text file that simply had no extractable text (422).
-func writeUploadNoDocumentsError(w http.ResponseWriter, fileName, destPath string, nBytes int64) {
-	if nBytes == 0 {
-		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
-		return
-	}
-	ext := strings.ToLower(filepath.Ext(fileName))
-	// Known text/code/office/native extensions that produced no passages simply
-	// had no extractable text (e.g. whitespace-only or blank scan).
-	if ext != "" && (indexing.IsCodeExtension(ext) || indexing.IsOfficeDocExtension(ext) || isPlainTextExt(ext)) {
-		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
-		return
-	}
-	// Extensionless files that look like plain UTF-8 text (no NUL bytes) also
-	// report 422; binary or unknown extensions report 415 Unsupported Media Type.
-	if ext == "" && !fileLooksBinary(destPath) {
-		writeError(w, http.StatusUnprocessableEntity, "the file has no text to index")
-		return
-	}
-	if ext == "" {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported file type: the file name has no extension")
-		return
-	}
-	writeError(w, http.StatusUnsupportedMediaType, fmt.Sprintf("unsupported file type %s", ext))
-}
-
-func isPlainTextExt(ext string) bool {
-	switch ext {
-	case ".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".htm", ".log":
-		return true
-	}
-	return false
-}
-
-func fileLooksBinary(p string) bool {
-	f, err := os.Open(p)
-	if err != nil {
-		return true
-	}
-	defer f.Close()
-	var buf [8192]byte
-	n, _ := f.Read(buf[:])
-	for _, b := range buf[:n] {
-		if b == 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // writeInternalError answers status with a short message and a random error
 // id, and logs the full error under that id: the error text (builder, SQLite
 // and file system errors, build logs) carries local paths and must not reach a
@@ -3057,17 +2942,6 @@ var absPathRE = regexp.MustCompile(`(^|[\s"'(=])(?:[A-Za-z]:\\|/)(?:[^\s"'<>:;,(
 // stripAbsPaths reduces every absolute path in s to its file name.
 func stripAbsPaths(s string) string {
 	return absPathRE.ReplaceAllString(s, "$1$2")
-}
-
-// pluginStatusIsTransient reports whether a plugin's error status means "try
-// again later" (503, and the usual overload and gateway statuses) rather than
-// "this file cannot be read".
-func pluginStatusIsTransient(code int) bool {
-	switch code {
-	case http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusGatewayTimeout:
-		return true
-	}
-	return false
 }
 
 // uploadRetryAfterValue returns the Retry-After to send for a plugin's own
