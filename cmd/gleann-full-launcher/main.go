@@ -165,9 +165,20 @@ func launchEnv(env []string, runtimeDir, goos, self string) []string {
 // sibling .tmp directory renamed into place, so a crash mid-extraction never
 // leaves a directory with the marker file but missing libraries.
 func extractPayload(payload []byte, targetDir, markerFile string) error {
-	tmpDir := targetDir + ".tmp"
-	_ = os.RemoveAll(tmpDir)
-	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+	// Each concurrent first-run extracts into its own sibling temp directory;
+	// the completed directory is then published with one atomic rename. Never
+	// remove targetDir here: another process may have just published it and be
+	// exec'ing the binary from it.
+	parent := filepath.Dir(targetDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmpDir, err := os.MkdirTemp(parent, "."+filepath.Base(targetDir)+".tmp-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+	if err := os.Chmod(tmpDir, 0o755); err != nil {
 		return err
 	}
 
@@ -224,11 +235,20 @@ func extractPayload(payload []byte, targetDir, markerFile string) error {
 		return err
 	}
 
-	// Remove any existing partial targetDir and atomic rename
-	_ = os.RemoveAll(targetDir)
 	if err := os.Rename(tmpDir, targetDir); err != nil {
+		// Another concurrent launcher may have won the race. If the published
+		// directory has the completion marker, its content is complete.
 		if _, statErr := os.Stat(markerFile); statErr == nil {
 			return nil
+		}
+		// A stale incomplete targetDir (e.g. from a crashed older launcher) can
+		// still be replaced once; retry the rename after removing it.
+		if _, statErr := os.Stat(targetDir); statErr == nil {
+			if rmErr := os.RemoveAll(targetDir); rmErr == nil {
+				if retryErr := os.Rename(tmpDir, targetDir); retryErr == nil {
+					return nil
+				}
+			}
 		}
 		return err
 	}

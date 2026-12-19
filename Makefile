@@ -365,7 +365,8 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 			CGO_LDFLAGS='$(LINUX_RPATH_FLAGS) $(LINUX_ZNOW_FLAG) -L$(BUILD_DIR)/stage -L/app/deps/faiss_install/lib -lgleann_core_rs -lfaiss_c -lfaiss -lopenblas -lgomp -lstdc++ -lm' \
 			go build -buildvcs=false -tags '$(FULL_TAGS)' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/stage/gleann-full-bin $(CMD); \
 			cp -L /usr/lib/x86_64-linux-gnu/libopenblas.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
-			cp -L /usr/lib/x86_64-linux-gnu/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
+			cp -L /app/deps/faiss_install/lib/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
+			cp -L /app/deps/faiss_install/lib/libquadmath.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libquadmath.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 			cp -L /usr/lib/x86_64-linux-gnu/libgfortran.so.5 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 			patchelf --set-rpath '\$$ORIGIN:\$$ORIGIN/../lib' $(BUILD_DIR)/stage/gleann-full-bin 2>/dev/null || true; \
 			for so in $(BUILD_DIR)/stage/*.so*; do \
@@ -400,7 +401,8 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 		go build -tags "$(FULL_TAGS)" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/stage/gleann-full-bin $(CMD); \
 		if [ "$(UNAME_S)" != "Darwin" ]; then \
 			cp -L $(FAISS_LIB_DIR)/libopenblas.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libopenblas.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
-			cp -L /usr/lib/x86_64-linux-gnu/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
+			cp -L $(FAISS_LIB_DIR)/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
+			cp -L $(FAISS_LIB_DIR)/libquadmath.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libquadmath.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 			cp -L $(FAISS_LIB_DIR)/libgfortran.so.5 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libgfortran.so.5 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 			if command -v patchelf >/dev/null 2>&1; then \
 				patchelf --set-rpath '$$ORIGIN:$$ORIGIN/../lib' $(BUILD_DIR)/stage/gleann-full-bin 2>/dev/null || true; \
