@@ -477,6 +477,37 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	// Embedded llama.cpp engine settings (model storage directory, HF repos)
 	// were persisted by the wizard but never read back by the CLI/serve path.
 	applySavedLlamaCPP(config, savedCfg.LlamaCPPConfig)
+	// Shared RAG subtree: apply after flat saved keys so it is canonical; then
+	// restore explicit CLI flags that must win over the file.
+	if savedCfg.RAG != nil {
+		prev := config.SearchConfig
+		savedCfg.RAG.ApplyTo(config)
+		if getFlag(args, "--top-k") != "" {
+			config.SearchConfig.TopK = prev.TopK
+		}
+		if getFlag(args, "--hybrid") != "" {
+			config.SearchConfig.HybridAlpha = prev.HybridAlpha
+		}
+		if hasFlag(args, "--rerank") || hasFlag(args, "--no-rerank") {
+			config.SearchConfig.UseReranker = prev.UseReranker
+			config.SearchConfig.RerankerConfig = prev.RerankerConfig
+		}
+		// Legacy flat saved keys still win when they are explicitly set.
+		if savedCfg.TopK > 0 {
+			config.SearchConfig.TopK = prev.TopK
+		}
+		if savedCfg.RerankEnabled || savedCfg.RerankModel != "" || savedCfg.RerankProvider != "" || savedCfg.RerankURL != "" || savedCfg.RerankMaxChars != 0 {
+			config.SearchConfig.UseReranker = prev.UseReranker
+			config.SearchConfig.RerankerConfig = prev.RerankerConfig
+		}
+		if savedCfg.QueryExpand || savedCfg.ExpandModel != "" {
+			config.SearchConfig.Expand = prev.Expand
+			config.SearchConfig.ExpandModel = prev.ExpandModel
+		}
+		if hasFlag(args, "--graph") {
+			config.SearchConfig.UseGraphContext = true
+		}
+	}
 }
 
 // applySavedLlamaCPP merges the saved local-engine settings into config. Only

@@ -68,6 +68,19 @@ func stdOptions(config gleann.Config, mode IndexMode, noPlugins, includeSubmodul
 	}
 }
 
+// applyRAGIngestionEnv projects the rag.ingestion.semantic_headings config
+// switch onto the build-time env switch read by the indexing pipeline.
+func applyRAGIngestionEnv(cfg gleann.Config) {
+	if cfg.RAG == nil {
+		return
+	}
+	if cfg.RAG.Ingestion.SemanticHeadings {
+		os.Setenv("GLEANN_SEMANTIC_HEADINGS", "1")
+		return
+	}
+	os.Setenv("GLEANN_SEMANTIC_HEADINGS", "0")
+}
+
 func printBuildUsage() {
 	fmt.Println(`Usage: gleann index build <name> --docs <dir> [options]
 
@@ -300,6 +313,7 @@ func cmdBuild(args []string) {
 
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRAGIngestionEnv(config)
 
 	// Honour saved per-role provider/model when building a single-role index
 	// without an explicit --provider / --model on the command line.
@@ -461,6 +475,7 @@ Options:
 
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRAGIngestionEnv(config)
 	args = rebuildArgs(args, config.IndexDir, name)
 	if getFlag(args, "--docs") == "" {
 		fmt.Fprintf(os.Stderr, "error: index %q records no source directory; pass --docs <dir>\n", name)
@@ -573,6 +588,7 @@ Options:
 	args = withModeModel(args, mode)
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRAGIngestionEnv(config)
 
 	// --quiet silences the status lines and the embedded llama-server start,
 	// as on `index sync`; warnings and errors keep going to stderr.
@@ -767,6 +783,7 @@ func cmdSync(args []string) {
 
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRAGIngestionEnv(config)
 
 	instant := hasFlag(args, "--instant") || hasFlag(args, "--lexical-only")
 

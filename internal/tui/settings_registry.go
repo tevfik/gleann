@@ -81,7 +81,7 @@ func Settings() *settings.Registry[OnboardResult] {
 		// Install state, lists edited elsewhere (roles, format text in
 		// `gleann config`), the llama.cpp download defaults, and the
 		// first-run no-Ollama guidance (written by auto-setup/bootstrap).
-		Internal: []string{"completed", "llamacpp_config", "install_path", "install_completions", "roles", "format_text", "setup_notice"},
+		Internal: []string{"completed", "llamacpp_config", "install_path", "install_completions", "roles", "format_text", "setup_notice", "rag"},
 		Fields:   fields,
 	}
 }

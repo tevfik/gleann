@@ -25,6 +25,11 @@ type SectionExpandConfig struct {
 	// (default: 24000 chars ~6000 tok).
 	MaxTotalChars int
 
+	// DisableParentMerge skips parent-section auto-merging (for ablation).
+	DisableParentMerge bool
+	// DisableCrossRef skips deterministic cross-reference following (for ablation).
+	DisableCrossRef bool
+
 	// MaxCrossRefs caps how many cross-referenced sections may be appended (default: 2).
 	MaxCrossRefs int
 
@@ -131,6 +136,11 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 	totalChars := 0
 
 	for _, r := range results {
+		if cfg.DisableParentMerge {
+			out = append(out, r)
+			totalChars += len(r.Text)
+			continue
+		}
 		src := resultSourcePath(r)
 		secRef := resultSectionRef(r)
 		if src == "" || secRef == "" {
@@ -189,6 +199,9 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 		scanLimit = len(out)
 	}
 	addedCrossRefs := 0
+	if cfg.DisableCrossRef {
+		scanLimit = 0
+	}
 	for i := 0; i < scanLimit && addedCrossRefs < cfg.MaxCrossRefs; i++ {
 		src := resultSourcePath(out[i])
 		if src == "" {

@@ -315,6 +315,9 @@ func embeddingKeyToClear(key, val string) string {
 // the value to display (secrets are masked). key must already be lowercased.
 func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 	display := val
+	if strings.HasPrefix(key, "rag.") {
+		return applyRAGConfigSet(cfg, key, val)
+	}
 	switch key {
 	case "ollama_host", "ollama-host", "host", "port":
 		if !strings.Contains(val, "://") {
@@ -457,4 +460,78 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 	}
 	cfg.Completed = true
 	return display, nil
+}
+
+// applyRAGConfigSet updates one dotted key under the shared rag config subtree
+// (for example rag.context.token_budget or rag.graph.crossref). It validates
+// that the key exists before changing anything.
+func applyRAGConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
+	if cfg.RAG == nil {
+		r := gleann.DefaultRAGConfig()
+		cfg.RAG = &r
+	}
+	raw, err := json.Marshal(cfg.RAG)
+	if err != nil {
+		return "", err
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return "", err
+	}
+	path := strings.Split(strings.ReplaceAll(strings.TrimPrefix(key, "rag."), "-", "_"), ".")
+	cur := root
+	for i, part := range path {
+		if part == "" {
+			return "", fmt.Errorf("invalid RAG config key: %s", key)
+		}
+		if i == len(path)-1 {
+			if _, ok := cur[part]; !ok {
+				return "", fmt.Errorf("unknown RAG config key: %s", key)
+			}
+			cur[part] = parseConfigSetValue(val)
+			break
+		}
+		next, ok := cur[part].(map[string]any)
+		if !ok {
+			return "", fmt.Errorf("unknown RAG config key: %s", key)
+		}
+		cur = next
+	}
+	b, err := json.Marshal(root)
+	if err != nil {
+		return "", err
+	}
+	var out gleann.RAGConfig
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", fmt.Errorf("rag.%s: %w", strings.Join(path, "."), err)
+	}
+	out = out.Validate()
+	cfg.RAG = &out
+	if s, ok := cur[path[len(path)-1]]; ok {
+		return fmt.Sprint(s), nil
+	}
+	return val, nil
+}
+
+func parseConfigSetValue(val string) any {
+	v := strings.TrimSpace(val)
+	if v == "true" {
+		return true
+	}
+	if v == "false" {
+		return false
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		return n
+	}
+	if f, err := strconv.ParseFloat(v, 64); err == nil {
+		return f
+	}
+	if strings.HasPrefix(v, "[") || strings.HasPrefix(v, "{") {
+		var x any
+		if err := json.Unmarshal([]byte(v), &x); err == nil {
+			return x
+		}
+	}
+	return val
 }

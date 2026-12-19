@@ -34,19 +34,35 @@ const (
 
 // ChatConfig holds configuration for LLM chat.
 type ChatConfig struct {
-	Provider        LLMProvider   `json:"provider"`
-	Model           string        `json:"model"`
-	BaseURL         string        `json:"base_url,omitempty"`
-	APIKey          string        `json:"api_key,omitempty"`
-	Temperature     float64       `json:"temperature,omitempty"`
-	RepeatPenalty   float64       `json:"repeat_penalty,omitempty"`
-	MaxTokens       int           `json:"max_tokens,omitempty"`
-	SystemPrompt    string        `json:"system_prompt,omitempty"`
-	Timeout         time.Duration `json:"timeout,omitempty"`          // HTTP client timeout; 0 uses DefaultChatTimeout
-	Think           *bool         `json:"think,omitempty"`            // Ollama: nil=model default, false=disable thinking
-	Format          any           `json:"format,omitempty"`           // Native structured output (JSON schema/format)
-	CompressContext bool          `json:"compress_context,omitempty"` // Smart AST-guided context compression
-	ContextBudget   int           `json:"context_budget,omitempty"`   // Optional token budget for submodular CELF context selection (0 = default expansion)
+	Provider                LLMProvider   `json:"provider"`
+	Model                   string        `json:"model"`
+	BaseURL                 string        `json:"base_url,omitempty"`
+	APIKey                  string        `json:"api_key,omitempty"`
+	Temperature             float64       `json:"temperature,omitempty"`
+	RepeatPenalty           float64       `json:"repeat_penalty,omitempty"`
+	MaxTokens               int           `json:"max_tokens,omitempty"`
+	SystemPrompt            string        `json:"system_prompt,omitempty"`
+	Timeout                 time.Duration `json:"timeout,omitempty"`              // HTTP client timeout; 0 uses DefaultChatTimeout
+	Think                   *bool         `json:"think,omitempty"`                // Ollama: nil=model default, false=disable thinking
+	Format                  any           `json:"format,omitempty"`               // Native structured output (JSON schema/format)
+	CompressContext         bool          `json:"compress_context,omitempty"`     // Smart AST-guided context compression
+	ContextBudget           int           `json:"context_budget,omitempty"`       // Optional token budget for submodular CELF context selection (0 = default expansion)
+	ContextMode             string        `json:"context_mode,omitempty"`         // auto|expand|budget|none (empty = auto)
+	DisableParentMerge      bool          `json:"disable_parent_merge,omitempty"` // Turn off parent-section auto-merging
+	DisableCrossRef         bool          `json:"disable_crossref,omitempty"`     // Turn off deterministic CrossRef following
+	PreserveTopM            int           `json:"preserve_top_m,omitempty"`       // Reserve top-M base results in CELF (default 3; 0 disables)
+	PromptOverheadTokens    int           `json:"prompt_overhead_tokens,omitempty"`
+	CELFAlpha               float64       `json:"celf_alpha,omitempty"`
+	CELFGamma               float64       `json:"celf_gamma,omitempty"`
+	CELFCrossRefLambda      float64       `json:"celf_crossref_lambda,omitempty"`
+	CELFCrossRefDecay       float64       `json:"celf_crossref_decay,omitempty"`
+	CELFMaxCrossRefHops     int           `json:"celf_max_crossref_hops,omitempty"`
+	DisableVectorSimilarity bool          `json:"disable_vector_similarity,omitempty"`
+	MaxSectionChars         int           `json:"max_section_chars,omitempty"`
+	MaxTotalChars           int           `json:"max_total_chars,omitempty"`
+	CrossRefMaxRefs         int           `json:"crossref_max_refs,omitempty"`
+	CrossRefScanTopK        int           `json:"crossref_scan_top_k,omitempty"`
+	Trace                   bool          `json:"trace,omitempty"`
 }
 
 // DefaultChatTimeout is the default HTTP timeout for LLM chat requests.
@@ -137,13 +153,24 @@ func DefaultChatConfig() ChatConfig {
 	}
 
 	return ChatConfig{
-		Provider:      LLMOllama,
-		Model:         DefaultModelName,
-		BaseURL:       ResolveOllamaHost("", ""),
-		Temperature:   0.7,
-		RepeatPenalty: repPenalty,
-		MaxTokens:     2048,
-		Think:         think,
+		Provider:             LLMOllama,
+		Model:                DefaultModelName,
+		BaseURL:              ResolveOllamaHost("", ""),
+		Temperature:          0.7,
+		PreserveTopM:         3,
+		PromptOverheadTokens: 16,
+		CELFAlpha:            1.0,
+		CELFGamma:            0.15,
+		CELFCrossRefLambda:   0.5,
+		CELFCrossRefDecay:    0.6,
+		CELFMaxCrossRefHops:  2,
+		MaxSectionChars:      6000,
+		MaxTotalChars:        24000,
+		CrossRefMaxRefs:      2,
+		CrossRefScanTopK:     5,
+		RepeatPenalty:        repPenalty,
+		MaxTokens:            2048,
+		Think:                think,
 		SystemPrompt: "You are a helpful assistant. Answer questions based on the provided context. " +
 			"If the context doesn't contain enough information, say so clearly.",
 	}
@@ -186,6 +213,7 @@ type LeannChat struct {
 	// lastBudgetReport records telemetry from the most recent CELF budgeted
 	// context selection (when config.ContextBudget > 0).
 	lastBudgetReport *BudgetedSelectReport
+	lastTrace        *RAGTrace
 }
 
 // LastBudgetReport returns telemetry from the most recent budgeted CELF context
@@ -194,44 +222,147 @@ func (c *LeannChat) LastBudgetReport() *BudgetedSelectReport {
 	return c.lastBudgetReport
 }
 
+// LastTrace returns the stage trace from the most recent context construction
+// when ChatConfig.Trace is enabled.
+func (c *LeannChat) LastTrace() *RAGTrace {
+	return c.lastTrace
+}
+
+// annotateSearchTrace stamps retrieval/reranker telemetry onto the trace that
+// prepareContextResults created for this turn.
+func (c *LeannChat) annotateSearchTrace(retrievalMs int64, results []SearchResult) {
+	tr := c.lastTrace
+	if tr == nil {
+		return
+	}
+	tr.RetrievalMs = retrievalMs
+	for i := range results {
+		if results[i].Reranked {
+			tr.RerankerApplied = true
+			break
+		}
+	}
+	if ls, ok := c.searcher.(*LeannSearcher); ok {
+		tr.RerankerProvider = string(ls.config.SearchConfig.RerankerConfig.Provider)
+		tr.RerankerModel = ls.config.SearchConfig.RerankerConfig.Model
+	}
+}
+
+func (c *LeannChat) annotateLLMTrace(llmMs int64) {
+	if tr := c.lastTrace; tr != nil {
+		tr.LLMMs = llmMs
+	}
+}
+
 func (c *LeannChat) prepareContextResults(ctx context.Context, results []SearchResult) []SearchResult {
 	c.lastBudgetReport = nil
+	c.lastTrace = nil
+	start := time.Now()
+	strategy := "none"
 	idxDir, idxNames, idxDirs := searcherIndexScope(c.searcher)
-	if c.config.ContextBudget > 0 {
+	mode := strings.ToLower(strings.TrimSpace(c.config.ContextMode))
+	if mode == "" {
+		mode = "auto"
+	}
+	if mode == "none" {
+		return c.finishTrace(results, results, "none", start)
+	}
+	budgeted := false
+	switch mode {
+	case "budget":
+		budgeted = true
+	case "expand":
+		budgeted = false
+	default: // auto (and any unknown mode)
+		budgeted = c.config.ContextBudget > 0
+	}
+	if budgeted {
+		budget := c.config.ContextBudget
+		if budget <= 0 {
+			budget = 4000
+		}
 		cfg := BudgetedSelectConfig{
-			TokenBudget:  c.config.ContextBudget,
-			IndexDir:     idxDir,
-			IndexNames:   idxNames,
-			IndexDirs:    idxDirs,
-			PreserveTopM: 3,
+			TokenBudget:          budget,
+			IndexDir:             idxDir,
+			IndexNames:           idxNames,
+			IndexDirs:            idxDirs,
+			PreserveTopM:         c.config.PreserveTopM,
+			DisableCrossRef:      c.config.DisableCrossRef,
+			PromptOverheadTokens: c.config.PromptOverheadTokens,
+			Alpha:                c.config.CELFAlpha,
+			Gamma:                c.config.CELFGamma,
+			CrossRefLambda:       c.config.CELFCrossRefLambda,
+			CrossRefDecay:        c.config.CELFCrossRefDecay,
+			MaxCrossRefHops:      c.config.CELFMaxCrossRefHops,
 		}
 		// Use cached/indexed semantic similarity when the concrete searcher
 		// exposes an embedder; this keeps the facility-location redundancy term
 		// semantic instead of silently falling back to lexical Jaccard.
-		if ls, ok := c.searcher.(*LeannSearcher); ok && ls.embedder != nil && len(results) > 0 {
-			texts := make([]string, len(results))
-			for i := range results {
-				texts[i] = results[i].Text
-			}
-			if vecs, err := ls.embedder.Compute(ctx, texts); err == nil && len(vecs) == len(results) {
-				cfg.Embeddings = vecs
-				cfg.EmbedCrossRef = func(ctx context.Context, text string) ([]float32, error) {
-					return ls.embedder.ComputeSingle(ctx, text)
+		if !c.config.DisableVectorSimilarity {
+			if ls, ok := c.searcher.(*LeannSearcher); ok && ls.embedder != nil && len(results) > 0 {
+				texts := make([]string, len(results))
+				for i := range results {
+					texts[i] = results[i].Text
+				}
+				if vecs, err := ls.embedder.Compute(ctx, texts); err == nil && len(vecs) == len(results) {
+					cfg.Embeddings = vecs
+					cfg.EmbedCrossRef = func(ctx context.Context, text string) ([]float32, error) {
+						return ls.embedder.ComputeSingle(ctx, text)
+					}
 				}
 			}
 		}
 		selected, rep := SelectBudgetedContext(ctx, results, cfg)
 		c.lastBudgetReport = &rep
-		return selected
+		strategy = "budget"
+		return c.finishTrace(results, selected, strategy, start)
 	}
-	if idxDir != "" {
-		return ExpandDocumentSections(ctx, results, SectionExpandConfig{
-			IndexDir:   idxDir,
-			IndexNames: idxNames,
-			IndexDirs:  idxDirs,
+	if idxDir != "" && (mode == "auto" || mode == "expand") {
+		expanded := ExpandDocumentSections(ctx, results, SectionExpandConfig{
+			IndexDir:           idxDir,
+			IndexNames:         idxNames,
+			IndexDirs:          idxDirs,
+			DisableParentMerge: c.config.DisableParentMerge,
+			DisableCrossRef:    c.config.DisableCrossRef,
+			MaxSectionChars:    c.config.MaxSectionChars,
+			MaxTotalChars:      c.config.MaxTotalChars,
+			MaxCrossRefs:       c.config.CrossRefMaxRefs,
+			CrossRefScanTopK:   c.config.CrossRefScanTopK,
 		})
+		return c.finishTrace(results, expanded, "expand", start)
 	}
-	return results
+	return c.finishTrace(results, results, "none", start)
+}
+
+func (c *LeannChat) finishTrace(input, output []SearchResult, strategy string, start time.Time) []SearchResult {
+	if c.config.Trace {
+		chars := 0
+		for i := range output {
+			chars += len(output[i].Text)
+		}
+		inChars := 0
+		for i := range input {
+			inChars += len(input[i].Text)
+		}
+		elapsed := time.Since(start).Milliseconds()
+		c.lastTrace = &RAGTrace{
+			TraceVersion:  1,
+			Strategy:      strategy,
+			InputResults:  len(input),
+			OutputResults: len(output),
+			ContextChars:  chars,
+			ContextTokens: chars / 4,
+			InputTokens:   inChars / 4,
+			OutputTokens:  chars / 4,
+			ElapsedMs:     elapsed,
+			ContextMs:     elapsed,
+		}
+		if c.lastBudgetReport != nil {
+			rep := *c.lastBudgetReport
+			c.lastTrace.Budget = &rep
+		}
+	}
+	return output
 }
 
 // SetResultsHandler registers a callback invoked with the retrieved passages
@@ -321,11 +452,14 @@ func (c *LeannChat) Ask(ctx context.Context, question string, opts ...SearchOpti
 // the LLM as context, in the [1]..[n] order used in the prompt.
 func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ...SearchOption) (string, []SearchResult, error) {
 	// Step 1: Retrieve relevant context.
+	searchStart := time.Now()
 	results, err := c.searchFresh(ctx, question, opts...)
 	if err != nil {
 		return "", nil, fmt.Errorf("search: %w", err)
 	}
+	retrievalMs := time.Since(searchStart).Milliseconds()
 	results = c.prepareContextResults(ctx, results)
+	c.annotateSearchTrace(retrievalMs, results)
 	c.notifyResults(results)
 
 	// Step 2: Build context from results.
@@ -364,7 +498,9 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 
 	messages = append(messages, ChatMessage{Role: "user", Content: userPrompt})
 
+	genStart := time.Now()
 	answer, err := c.chat(ctx, messages)
+	c.annotateLLMTrace(time.Since(genStart).Milliseconds())
 
 	if err != nil {
 		return "", nil, fmt.Errorf("chat: %w", err)
@@ -389,11 +525,14 @@ type StreamCallback func(token string)
 // The full assembled answer is also appended to conversation history.
 func (c *LeannChat) AskStream(ctx context.Context, question string, callback StreamCallback, opts ...SearchOption) ([]SearchResult, error) {
 	// Step 1: Retrieve relevant context.
+	searchStart := time.Now()
 	results, err := c.searchFresh(ctx, question, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
 	}
+	retrievalMs := time.Since(searchStart).Milliseconds()
 	results = c.prepareContextResults(ctx, results)
+	c.annotateSearchTrace(retrievalMs, results)
 	c.notifyResults(results)
 
 	// Step 2: Build context from results.
@@ -436,8 +575,11 @@ func (c *LeannChat) AskStream(ctx context.Context, question string, callback Str
 		callback(token)
 	}
 
-	if err := c.chatStream(ctx, messages, wrappedCB); err != nil {
-		return nil, fmt.Errorf("chat stream: %w", err)
+	genStart := time.Now()
+	streamErr := c.chatStream(ctx, messages, wrappedCB)
+	c.annotateLLMTrace(time.Since(genStart).Milliseconds())
+	if streamErr != nil {
+		return nil, fmt.Errorf("chat stream: %w", streamErr)
 	}
 
 	// Save to history.

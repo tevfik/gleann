@@ -225,6 +225,8 @@ Every index is format 2: one SQLite database `<index_dir>/<name>/<name>.db` with
 | `GLEANN_DEAD_SHARE` / `GLEANN_DEAD_SHARE_PRUNED` / `GLEANN_DEAD_MIN` | `0.05` / `0.05` / `256` | Share of dead vector slots (removed or replaced passages) that triggers the same rebuild with dense slots, and the number of dead slots below which it never does; an explicit share sets the minimum to 0 unless `GLEANN_DEAD_MIN` is given |
 | `GLEANN_BUILD_BATCH_FILES` / `GLEANN_BUILD_BATCH_MB` | `64` / `64` | Streaming batch limits for `gleann index build` on large corpora: files are read, embedded, and flushed in bounded batches (`Build` + `UpdateIndex`) to bound peak RAM. Set `GLEANN_BUILD_BATCH_FILES=0` to disable batching |
 | `GLEANN_NATIVE_PDF_WORKERS` | `min(GOMAXPROCS/2, 2)` | Maximum concurrent pure-Go fallback PDF extractions (`ledongthuc/pdf`) during indexing (clamped to `1..8`) to prevent parallel PDF memory spikes |
+| `GLEANN_SEMANTIC_HEADINGS` | `1` (on) | Set to `0` to disable semantic heading promotion during indexing; projected from `rag.ingestion.semantic_headings` by CLI build/rebuild/sync commands |
+| `GLEANN_DISABLE_SEMANTIC_HEADINGS` | _(unset)_ | Set to `1` to disable semantic heading promotion during indexing (alias for `GLEANN_SEMANTIC_HEADINGS=0`) |
 
 ## LLM Context Window
 

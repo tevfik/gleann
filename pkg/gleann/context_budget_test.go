@@ -382,3 +382,54 @@ func TestParentBucketKeyGroupsSubsectionsUnderTopLevelSection(t *testing.T) {
 		}
 	}
 }
+
+func TestChatPrepareContextForwardsPreserveTopMAndDisableCrossRef(t *testing.T) {
+	// Construct a tight budget where top-1 is huge (cost 90) and two medium items
+	// (cost 45 each) have higher combined density than top-1 alone.
+	// With PreserveTopM=1, top-1 is forced in; with PreserveTopM=0, CELF is free
+	// to pick the two denser items instead.
+	bigTop := strings.Repeat("alpha ", 65) // ~85-90 tokens
+	medA := strings.Repeat("beta ", 28)    // ~37 tokens
+	medB := strings.Repeat("gamma ", 28)   // ~37 tokens
+
+	results := []SearchResult{
+		{Text: bigTop, Score: 0.99, Metadata: map[string]any{"source": "a.pdf", "section_id": "s0.1"}},
+		{Text: medA, Score: 0.90, Metadata: map[string]any{"source": "b.pdf", "section_id": "s0.1"}},
+		{Text: medB, Score: 0.88, Metadata: map[string]any{"source": "c.pdf", "section_id": "s0.1"}},
+	}
+
+	cfgKeep := DefaultChatConfig()
+	cfgKeep.ContextBudget = 120
+	cfgKeep.PreserveTopM = 1
+	chatKeep := NewChat(nil, cfgKeep)
+	outKeep := chatKeep.prepareContextResults(context.Background(), results)
+	if len(outKeep) == 0 || outKeep[0].Text != bigTop {
+		t.Fatalf("PreserveTopM=1 should force top-1 into selection, got %d items", len(outKeep))
+	}
+
+	cfgFree := DefaultChatConfig()
+	cfgFree.ContextBudget = 120
+	cfgFree.PreserveTopM = 0
+	chatFree := NewChat(nil, cfgFree)
+	outFree := chatFree.prepareContextResults(context.Background(), results)
+	if len(outFree) != 2 {
+		t.Fatalf("PreserveTopM=0 should allow CELF to select both medium items (2), got %d", len(outFree))
+	}
+	for _, r := range outFree {
+		if r.Text == bigTop {
+			t.Errorf("PreserveTopM=0 unexpectedly forced bigTop into tight budget")
+		}
+	}
+
+	// Verify DisableCrossRef is honored in CELF mode too.
+	cfgNoXRef := DefaultChatConfig()
+	cfgNoXRef.ContextBudget = 500
+	cfgNoXRef.DisableCrossRef = true
+	chatNoXRef := NewChat(nil, cfgNoXRef)
+	_ = chatNoXRef.prepareContextResults(context.Background(), []SearchResult{
+		{Text: "For lease obligations see Note 16.", Score: 0.95, Metadata: map[string]any{"source": "10k.pdf", "section_id": "s0.1"}},
+	})
+	if rep := chatNoXRef.LastBudgetReport(); rep == nil || rep.CrossRefAdded != 0 {
+		t.Fatalf("DisableCrossRef=true should produce CrossRefAdded=0, got %+v", rep)
+	}
+}

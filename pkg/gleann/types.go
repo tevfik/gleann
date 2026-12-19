@@ -440,6 +440,12 @@ type Config struct {
 	// Search parameters
 	SearchConfig SearchConfig `json:"search_config,omitempty"`
 
+	// Pipeline feature switches (legacy projection of RAG; prefer RAG)
+	Pipeline PipelineConfig `json:"pipeline,omitempty"`
+
+	// RAG is the shared retrieval/context pipeline config (config.json "rag").
+	RAG *RAGConfig `json:"rag,omitempty"`
+
 	// Chunk parameters
 	ChunkConfig ChunkConfig `json:"chunk_config,omitempty"`
 
@@ -587,6 +593,18 @@ type DiskANNConfig struct {
 	// UseMmap enables memory-mapped raw vector access (default: true).
 	// Deprecated: configure top-level Config.UseMmap instead.
 	UseMmap bool `json:"use_mmap,omitempty"`
+}
+
+// PipelineConfig holds feature switches for the retrieval/context pipeline.
+// They let experiments enable or disable individual stages without code edits.
+type PipelineConfig struct {
+	// DisableParentMerge turns off parent-section auto-merging in ExpandDocumentSections.
+	DisableParentMerge bool `json:"disable_parent_merge,omitempty"`
+	// DisableCrossRef turns off deterministic cross-reference following.
+	DisableCrossRef bool `json:"disable_crossref,omitempty"`
+	// PreserveTopM controls how many top-scoring base results are reserved before
+	// first pass CELF selection. nil = default 3; 0 disables; positive N preserves N.
+	PreserveTopM *int `json:"preserve_top_m,omitempty"`
 }
 
 // SearchConfig holds search-specific parameters.

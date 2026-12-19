@@ -102,6 +102,8 @@ func fillSavedSentinel(t *testing.T, v reflect.Value, path string) {
 		s := reflect.MakeSlice(v.Type(), 1, 1)
 		fillSavedSentinel(t, s.Index(0), path+"[0]")
 		v.Set(s)
+	case reflect.Interface:
+		v.Set(reflect.ValueOf("sentinel-" + path))
 	case reflect.Map:
 		m := reflect.MakeMap(v.Type())
 		k := reflect.New(v.Type().Key()).Elem()
@@ -252,6 +254,14 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		},
 		"TopK": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "TopK→SearchConfig.TopK", c.SearchConfig.TopK, s.TopK)
+		},
+		"RAG": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			if s.RAG == nil || c.RAG == nil {
+				t.Fatal("RAG subtree was not carried into gleann.Config")
+			}
+			eq(t, "RAG.Retrieval.TopK", c.RAG.Retrieval.TopK, s.RAG.Retrieval.TopK)
+			eq(t, "RAG.Graph.Context→SearchConfig.UseGraphContext", c.SearchConfig.UseGraphContext, s.RAG.Graph.Context)
+			eq(t, "RAG.Context.TokenBudget→RAG.Context.TokenBudget", c.RAG.Context.TokenBudget, s.RAG.Context.TokenBudget)
 		},
 		"Backend": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "Backend", c.Backend, s.Backend)

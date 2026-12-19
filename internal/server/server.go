@@ -1156,8 +1156,9 @@ type askRequest struct {
 	// searchRequest.Expand); the expand setting turns it on by default.
 	Expand bool `json:"expand,omitempty"`
 	// TreeSearch enables two-stage hybrid + LLM TOC tree navigation for long
-	// structured documents (opt-in).
-	TreeSearch bool `json:"tree_search,omitempty"`
+	// structured documents. nil inherits rag.context.tree_search.enabled from
+	// config; an explicit true/false overrides it for this request.
+	TreeSearch *bool `json:"tree_search,omitempty"`
 	// Rerank overrides the saved reranker setting for this request: true enables
 	// reranking, false disables it, nil inherits config.SearchConfig.UseReranker.
 	Rerank         *bool            `json:"rerank,omitempty"`
@@ -1170,6 +1171,15 @@ type askRequest struct {
 	// ContextBudget enables strictly submodular CELF-knapsack budgeted context
 	// selection with the given token budget (> 0).
 	ContextBudget int `json:"context_budget,omitempty"`
+	// ContextMode overrides rag.context.mode for this request:
+	// auto|expand|budget|none.
+	ContextMode string `json:"context_mode,omitempty"`
+	// Temperature optionally overrides the chat temperature for this request.
+	Temperature *float64 `json:"temperature,omitempty"`
+	// Pipeline ablation overrides for this request.
+	DisableParentMerge *bool `json:"disable_parent_merge,omitempty"`
+	DisableCrossRef    *bool `json:"disable_crossref,omitempty"`
+	PreserveTopM       *int  `json:"preserve_top_m,omitempty"`
 }
 
 type askResponse struct {
@@ -1181,6 +1191,7 @@ type askResponse struct {
 	RetrievalPath      string                       `json:"retrieval_path,omitempty"`
 	TreeFallbackReason string                       `json:"tree_fallback_reason,omitempty"`
 	BudgetReport       *gleann.BudgetedSelectReport `json:"budget_report,omitempty"`
+	Trace              *gleann.RAGTrace             `json:"trace,omitempty"`
 	Warnings           []string                     `json:"warnings,omitempty"`
 	QueryMs            int64                        `json:"query_ms"`
 }
@@ -1243,11 +1254,60 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if req.SystemPrompt != "" {
 		chatConfig.SystemPrompt = req.SystemPrompt
 	}
+	if req.Temperature != nil {
+		chatConfig.Temperature = *req.Temperature
+	}
 	if req.Format != nil {
 		chatConfig.Format = req.Format
 	}
+	// RAG pipeline defaults from saved config, then per-request ablation overrides.
+	rag := gleann.DefaultRAGConfig()
+	if cfg.RAG != nil {
+		rag = *cfg.RAG
+	}
+	chatConfig.DisableParentMerge = !rag.Graph.ParentMerge
+	chatConfig.DisableCrossRef = !rag.Graph.CrossRef
+	chatConfig.ContextMode = rag.Context.Mode
+	chatConfig.PreserveTopM = rag.Context.PreserveTopM
+	chatConfig.Trace = rag.Context.Trace
+	chatConfig.PromptOverheadTokens = rag.Context.PromptOverheadTokens
+	chatConfig.CELFAlpha = rag.Context.CELF.Alpha
+	chatConfig.CELFGamma = rag.Context.CELF.Gamma
+	chatConfig.CELFCrossRefLambda = rag.Context.CELF.CrossRefLambda
+	chatConfig.CELFCrossRefDecay = rag.Graph.CrossRefDecay
+	chatConfig.CELFMaxCrossRefHops = rag.Graph.CrossRefMaxHops
+	chatConfig.DisableVectorSimilarity = !rag.Context.CELF.VectorSimilarity
+	chatConfig.MaxSectionChars = rag.Graph.MaxSectionChars
+	chatConfig.MaxTotalChars = rag.Graph.MaxTotalChars
+	chatConfig.CrossRefMaxRefs = rag.Graph.CrossRefMaxRefs
+	chatConfig.CrossRefScanTopK = rag.Graph.CrossRefScanTopK
+	if rag.Context.TokenBudget > 0 {
+		chatConfig.ContextBudget = rag.Context.TokenBudget
+	}
+	// Legacy Pipeline projection (kept for older config files that used it).
+	if cfg.Pipeline.DisableParentMerge {
+		chatConfig.DisableParentMerge = true
+	}
+	if cfg.Pipeline.DisableCrossRef {
+		chatConfig.DisableCrossRef = true
+	}
+	if cfg.Pipeline.PreserveTopM != nil {
+		chatConfig.PreserveTopM = *cfg.Pipeline.PreserveTopM
+	}
 	if req.ContextBudget > 0 {
 		chatConfig.ContextBudget = req.ContextBudget
+	}
+	if req.ContextMode != "" {
+		chatConfig.ContextMode = req.ContextMode
+	}
+	if req.DisableParentMerge != nil {
+		chatConfig.DisableParentMerge = *req.DisableParentMerge
+	}
+	if req.DisableCrossRef != nil {
+		chatConfig.DisableCrossRef = *req.DisableCrossRef
+	}
+	if req.PreserveTopM != nil {
+		chatConfig.PreserveTopM = *req.PreserveTopM
 	}
 
 	// Resolve named role to system prompt.
@@ -1358,13 +1418,11 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 
 	var answer string
 	var errAsk error
+	treeSearch := effectiveTreeSearch(req, s.cfg())
 	if len(visionImages) > 0 {
 		answer, errAsk = chat.AskWithImages(r.Context(), req.Question, visionImages, opts...)
-	} else if req.TreeSearch {
-		tsCfg := gleann.TreeSearchConfig{
-			IndexDir:   s.cfg().IndexDir,
-			IndexNames: []string{name},
-		}
+	} else if treeSearch {
+		tsCfg := treeSearchConfigFor(s.cfg(), name)
 		answer, _, _, errAsk = chat.AskWithTreeSearch(r.Context(), req.Question, tsCfg, opts...)
 	} else {
 		answer, errAsk = chat.Ask(r.Context(), req.Question, opts...)
@@ -1375,8 +1433,8 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := askResponse{Answer: answer, Sources: sources, BudgetReport: chat.LastBudgetReport()}
-	if req.TreeSearch && len(sources) > 0 && sources[0].Metadata != nil {
+	resp := askResponse{Answer: answer, Sources: sources, BudgetReport: chat.LastBudgetReport(), Trace: chat.LastTrace()}
+	if treeSearch && len(sources) > 0 && sources[0].Metadata != nil {
 		if rp, ok := sources[0].Metadata["retrieval_path"].(string); ok {
 			resp.RetrievalPath = rp
 		}
@@ -1478,14 +1536,12 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 
 	var sources []gleann.SearchResult
 	var err error
+	treeSearch := effectiveTreeSearch(req, s.cfg())
 	if len(visionImages) > 0 {
 		sources, err = chat.AskStreamWithImages(r.Context(), req.Question, visionImages, callback, opts...)
-	} else if req.TreeSearch {
+	} else if treeSearch {
 		sendStatus("Navigating document table of contents...")
-		tsCfg := gleann.TreeSearchConfig{
-			IndexDir:   s.cfg().IndexDir,
-			IndexNames: []string{indexName},
-		}
+		tsCfg := treeSearchConfigFor(s.cfg(), indexName)
 		sources, _, err = chat.AskStreamWithTreeSearch(r.Context(), req.Question, tsCfg, callback, opts...)
 	} else {
 		sources, err = chat.AskStream(r.Context(), req.Question, callback, opts...)
@@ -1495,10 +1551,22 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 		errData, _ := json.Marshal(map[string]string{"error": err.Error()})
 		fmt.Fprintf(w, "data: %s\n\n", errData)
 		flusher.Flush()
-	} else if len(sources) > 0 {
-		srcData, _ := json.Marshal(map[string]any{"sources": sources})
-		fmt.Fprintf(w, "data: %s\n\n", srcData)
-		flusher.Flush()
+	} else {
+		payload := map[string]any{}
+		if len(sources) > 0 {
+			payload["sources"] = sources
+		}
+		if br := chat.LastBudgetReport(); br != nil {
+			payload["budget_report"] = br
+		}
+		if tr := chat.LastTrace(); tr != nil {
+			payload["trace"] = tr
+		}
+		if len(payload) > 0 {
+			srcData, _ := json.Marshal(payload)
+			fmt.Fprintf(w, "data: %s\n\n", srcData)
+			flusher.Flush()
+		}
 	}
 
 	// Save the conversation history.

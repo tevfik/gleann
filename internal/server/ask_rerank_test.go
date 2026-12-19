@@ -94,4 +94,21 @@ func TestHandleAskRerankParityAndStrictMode(t *testing.T) {
 	if bResp.BudgetReport == nil || bResp.BudgetReport.TokenBudget != 500 || bResp.BudgetReport.TokensUsed > 500 {
 		t.Fatalf("unexpected budget_report: %+v", bResp.BudgetReport)
 	}
+
+	// 4. Per-request context_budget must override saved rag.context.token_budget.
+	rag := gleann.DefaultRAGConfig()
+	rag.Context.TokenBudget = 400
+	s.config.RAG = &rag
+
+	wOverride := doJSON(h, "POST", "/api/indexes/idx/ask", `{"question":"explain the indexed topic","top_k":4,"rerank":false,"context_budget":750}`, nil)
+	if wOverride.Code != http.StatusOK {
+		t.Fatalf("POST /ask override context_budget: %d %s", wOverride.Code, wOverride.Body.String())
+	}
+	var oResp askResponse
+	if err := json.Unmarshal(wOverride.Body.Bytes(), &oResp); err != nil {
+		t.Fatalf("unmarshal override askResponse: %v", err)
+	}
+	if oResp.BudgetReport == nil || oResp.BudgetReport.TokenBudget != 750 {
+		t.Fatalf("per-request context_budget should override saved rag.context.token_budget=400, got %+v", oResp.BudgetReport)
+	}
 }

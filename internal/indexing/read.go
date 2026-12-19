@@ -424,7 +424,7 @@ func readFileBatch(
 							// raw markdown is available (e.g. markitdown backend), use
 							// the markdown chunker's heading-based parser instead.
 							if len(mdChunks) == 0 && pResult.Markdown != "" {
-								mdChunks = mdChunker.ChunkMarkdown(gleann.PromoteSemanticHeadingsMarkdown(pResult.Markdown), relPath)
+								mdChunks = mdChunker.ChunkMarkdown(promoteSemanticHeadings(pResult.Markdown), relPath)
 							}
 
 							var items []gleann.Item
@@ -493,7 +493,7 @@ func readFileBatch(
 					}
 
 					relPath := sourceRel(dir, fe.Path)
-					md = gleann.PromoteSemanticHeadingsMarkdown(md)
+					md = promoteSemanticHeadings(md)
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 
 					var items []gleann.Item
@@ -883,7 +883,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					doc := PluginResultToDoc(pResult)
 					mdChunks := mdChunker.ChunkDocument(doc)
 					if len(mdChunks) == 0 && pResult.Markdown != "" {
-						mdChunks = mdChunker.ChunkMarkdown(gleann.PromoteSemanticHeadingsMarkdown(pResult.Markdown), relPath)
+						mdChunks = mdChunker.ChunkMarkdown(promoteSemanticHeadings(pResult.Markdown), relPath)
 					}
 					for _, ch := range mdChunks {
 						ch.Metadata["source"] = relPath
@@ -927,7 +927,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			if nerr == nil {
 				md = strings.TrimSpace(md)
 				if md != "" {
-					md = gleann.PromoteSemanticHeadingsMarkdown(md)
+					md = promoteSemanticHeadings(md)
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 					if len(mdChunks) == 0 {
 						textChunks := splitter.Chunk(md)
@@ -1092,4 +1092,13 @@ func setPluginProvenance(md map[string]any, plugin *gleann.Plugin, pages *int) {
 	if pages != nil && *pages > 0 {
 		md["page_count"] = *pages
 	}
+}
+
+// promoteSemanticHeadings applies A5 semantic-heading promotion unless the
+// build-time ablation switch disables it (GLEANN_SEMANTIC_HEADINGS=0).
+func promoteSemanticHeadings(md string) string {
+	if os.Getenv("GLEANN_SEMANTIC_HEADINGS") == "0" || os.Getenv("GLEANN_DISABLE_SEMANTIC_HEADINGS") == "1" {
+		return md
+	}
+	return gleann.PromoteSemanticHeadingsMarkdown(md)
 }

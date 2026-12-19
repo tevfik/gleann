@@ -457,11 +457,8 @@ func cmdAsk(args []string) {
 
 			fmt.Print("\nAssistant: ")
 			var err error
-			if hasFlag(args, "--tree-search") {
-				tsCfg := gleann.TreeSearchConfig{
-					IndexDir:   config.IndexDir,
-					IndexNames: indexNames,
-				}
+			if useTreeSearch(args, config) {
+				tsCfg := treeSearchConfigFor(config, indexNames)
 				_, _, err = chat.AskStreamWithTreeSearch(ctx, input, tsCfg, func(token string) {
 					wrapper.Write(token)
 				})
@@ -474,6 +471,7 @@ func cmdAsk(args []string) {
 				fmt.Fprintf(os.Stderr, "\nerror: %v\n", err)
 				continue
 			}
+			printRAGTrace(chat, chatConfig)
 			if !rawMode {
 				wrapper.Flush()
 				renderMarkdown()
@@ -547,11 +545,8 @@ func cmdAsk(args []string) {
 				answer.WriteString(token)
 				wrapper.Write(token)
 			})
-		} else if hasFlag(args, "--tree-search") {
-			tsCfg := gleann.TreeSearchConfig{
-				IndexDir:   config.IndexDir,
-				IndexNames: indexNames,
-			}
+		} else if useTreeSearch(args, config) {
+			tsCfg := treeSearchConfigFor(config, indexNames)
 			var choices []gleann.TreeSectionChoice
 			var askStatus gleann.SearchStatus
 			used, choices, err = chat.AskStreamWithTreeSearch(ctx, question, tsCfg, func(token string) {
@@ -600,6 +595,7 @@ func cmdAsk(args []string) {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			exitFunc(1)
 		}
+		printRAGTrace(chat, chatConfig)
 		if !rawMode {
 			wrapper.Flush()
 			renderMarkdown()
@@ -867,7 +863,13 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --compress-context   Alias for --smart-context")
 	fmt.Fprintln(os.Stderr, "  --graph              Add code-graph context (callers/callees) to the retrieved passages")
 	fmt.Fprintln(os.Stderr, "  --tree-search        Two-stage hybrid + LLM TOC tree navigation for long documents")
+	fmt.Fprintln(os.Stderr, "  --no-tree-search     Disable tree navigation even when rag.context.tree_search.enabled=true")
 	fmt.Fprintln(os.Stderr, "  --context-budget N   Enable strictly submodular CELF-knapsack context selection under N tokens")
+	fmt.Fprintln(os.Stderr, "  --context-mode MODE  Pipeline context stage: auto|expand|budget|none (overrides rag.context.mode)")
+	fmt.Fprintln(os.Stderr, "  --trace              Print the RAG pipeline trace as JSON on stderr (overrides rag.context.trace)")
+	fmt.Fprintln(os.Stderr, "  --no-parent-merge    Disable parent-section auto-merging (pipeline ablation)")
+	fmt.Fprintln(os.Stderr, "  --no-crossref        Disable deterministic cross-reference following (pipeline ablation)")
+	fmt.Fprintln(os.Stderr, "  --preserve-top-m N   Reserve top-N results before CELF selection (default 3; 0 disables)")
 	fmt.Fprintln(os.Stderr, "  --strict-rerank      Fail with exit code 1 if reranking errors instead of falling back")
 	fmt.Fprintln(os.Stderr, "  --strict-embedding   Fail with exit code 1 if embeddings fall back to BM25-only")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
@@ -1079,6 +1081,49 @@ func resolveIndexName(name string, args []string, config gleann.Config, quiet bo
 	return ""
 }
 
+// printRAGTrace emits the RAG pipeline trace as one JSON line on stderr when
+// tracing is enabled (config rag.context.trace or --trace).
+func printRAGTrace(chat *gleann.LeannChat, cfg gleann.ChatConfig) {
+	if !cfg.Trace {
+		return
+	}
+	tr := chat.LastTrace()
+	if tr == nil {
+		return
+	}
+	data, err := json.Marshal(tr)
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "🧭 RAG trace: %s\n", data)
+}
+
+// useTreeSearch resolves the effective tree-navigation decision: explicit CLI
+// flags win, otherwise rag.context.tree_search.enabled from config applies.
+func useTreeSearch(args []string, config gleann.Config) bool {
+	if hasFlag(args, "--no-tree-search") {
+		return false
+	}
+	if hasFlag(args, "--tree-search") {
+		return true
+	}
+	return config.RAG != nil && config.RAG.Context.TreeSearch.Enabled
+}
+
+// treeSearchConfigFor projects the shared rag.context.tree_search settings
+// onto the runtime TreeSearchConfig (zero MaxSelectedSections keeps the
+// TreeSearchConfig default of 3).
+func treeSearchConfigFor(config gleann.Config, indexNames []string) gleann.TreeSearchConfig {
+	cfg := gleann.TreeSearchConfig{
+		IndexDir:   config.IndexDir,
+		IndexNames: indexNames,
+	}
+	if config.RAG != nil && config.RAG.Context.TreeSearch.MaxSections > 0 {
+		cfg.MaxSelectedSections = config.RAG.Context.TreeSearch.MaxSections
+	}
+	return cfg
+}
+
 func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 	chatConfig := gleann.DefaultChatConfig()
 	savedCfg := tui.LoadSavedConfig()
@@ -1138,6 +1183,55 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 
 	if hasFlag(args, "--smart-context") || hasFlag(args, "--compress-context") {
 		chatConfig.CompressContext = true
+	}
+	if config.RAG != nil {
+		rag := *config.RAG
+		chatConfig.DisableParentMerge = !rag.Graph.ParentMerge
+		chatConfig.DisableCrossRef = !rag.Graph.CrossRef
+		chatConfig.ContextMode = rag.Context.Mode
+		chatConfig.PreserveTopM = rag.Context.PreserveTopM
+		chatConfig.Trace = rag.Context.Trace
+		if hasFlag(args, "--trace") {
+			chatConfig.Trace = true
+		}
+		chatConfig.PromptOverheadTokens = rag.Context.PromptOverheadTokens
+		chatConfig.CELFAlpha = rag.Context.CELF.Alpha
+		chatConfig.CELFGamma = rag.Context.CELF.Gamma
+		chatConfig.CELFCrossRefLambda = rag.Context.CELF.CrossRefLambda
+		chatConfig.CELFCrossRefDecay = rag.Graph.CrossRefDecay
+		chatConfig.CELFMaxCrossRefHops = rag.Graph.CrossRefMaxHops
+		chatConfig.DisableVectorSimilarity = !rag.Context.CELF.VectorSimilarity
+		chatConfig.MaxSectionChars = rag.Graph.MaxSectionChars
+		chatConfig.MaxTotalChars = rag.Graph.MaxTotalChars
+		chatConfig.CrossRefMaxRefs = rag.Graph.CrossRefMaxRefs
+		chatConfig.CrossRefScanTopK = rag.Graph.CrossRefScanTopK
+		if rag.Context.TokenBudget > 0 {
+			chatConfig.ContextBudget = rag.Context.TokenBudget
+		}
+	}
+	// Pipeline feature switches: saved config defaults, then explicit CLI flags.
+	if config.Pipeline.DisableParentMerge {
+		chatConfig.DisableParentMerge = true
+	}
+	if config.Pipeline.DisableCrossRef {
+		chatConfig.DisableCrossRef = true
+	}
+	if config.Pipeline.PreserveTopM != nil {
+		chatConfig.PreserveTopM = *config.Pipeline.PreserveTopM
+	}
+	if hasFlag(args, "--no-parent-merge") {
+		chatConfig.DisableParentMerge = true
+	}
+	if hasFlag(args, "--no-crossref") {
+		chatConfig.DisableCrossRef = true
+	}
+	if v := getFlag(args, "--context-mode"); v != "" {
+		chatConfig.ContextMode = v
+	}
+	if v := getFlag(args, "--preserve-top-m"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			chatConfig.PreserveTopM = n
+		}
 	}
 
 	if roleName := getFlag(args, "--role"); roleName != "" {

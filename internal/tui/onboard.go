@@ -122,6 +122,9 @@ type OnboardResult struct {
 	RepeatPenalty float64 `json:"repeat_penalty,omitempty"`
 	MaxTokens     int     `json:"max_tokens,omitempty"`
 	TopK          int     `json:"top_k,omitempty"`
+	// RAG is the shared retrieval/context pipeline config subtree. nil keeps
+	// legacy flat keys and DefaultRAGConfig defaults.
+	RAG *gleann.RAGConfig `json:"rag,omitempty"`
 
 	// Vector backend.
 	Backend string `json:"backend,omitempty"`
