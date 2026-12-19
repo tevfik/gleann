@@ -4,8 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Unified RAG configuration, context modes, and `RAGTrace` telemetry:** added `rag.*` config support with CLI/config reflection, context mode switching (`auto`/`expand`/`budget`/`none`), `tree_search` wiring in CLI and `/ask`, `semantic_headings` / `trace` flags with OpenAPI schema updates, and enriched `RAGTrace` retrieval/LLM timings and reranker fields. Documented `GLEANN_SEMANTIC_HEADINGS` and `GLEANN_DISABLE_SEMANTIC_HEADINGS` in `docs/env-vars.md`.
+- **Passage section links and `doc_nodes`-first section context/TOC:** added nullable `passages.section_id` and `passages.section_node_id` with idempotent migration/backfill and metadata fallback, heading-parented document chunks (`chunk -> heading -> document`), and `doc_nodes`-first resolution for `SectionContext`, `gleann doc read --section`, MCP `gleann_read(section)`, tree search TOC/extraction, and `ExpandDocumentSections` with disk/stored-text fallback.
+- **RFC 012 MCP parity and opt-in Streamable HTTP transport (`/mcp`):** added structured tool results and machine-readable error envelopes, read-only parity tools (`gleann_health`, `gleann_storage`, `gleann_passages`, `gleann_sections`, and structured `gleann_list` with optional `all`), proxy-compatible `gleann_retrieve` backed by shared `internal/retrieval`, upload/delete lifecycle tools (`gleann_index_file`, `gleann_index_delete`) backed by shared `internal/indexadmin`, an embedded MCP runtime sharing `gleann serve`'s cache and invalidation path, and opt-in Streamable HTTP at `/mcp` via `gleann serve --mcp-tools` with per-tool bearer scope enforcement.
+
 ### Changed
 - **Documentation and tests aligned with verified measurements:** corrected the pure-Go binary size note (~70 MB on linux/amd64 with embedded UI), shell-compression pattern count (86, test floor raised from 70 to 86), bidirectional graph symbol-linker timing (~0.2 ms per 100 chunks with 2,000 symbols), and dimension-dependent CSR storage reduction (54–88%; 78% at 384d, with the test now checking >75% at 384d). Re-ran `TestFAISSvsPureGo` on i9-13900H (4.4–8.6x build, 1.7–2.2x search) and updated `docs/faiss.md` and `docs/architecture.md`; removed the unmeasured 86–98% section-token claim from `README.md`.
+
+### Fixed
+- **Race-safe `gleann-full-launcher` extraction and FAISS/OpenMP library bundling:** concurrent first-run extractions now use unique sibling temp directories with atomic rename instead of deleting a shared target directory mid-launch, and `Makefile` bundles `libgomp.so.1` and `libquadmath.so.0` from the FAISS install directory (using `/app/deps/faiss_install/lib` inside Docker) before falling back to system libraries.
 
 ## [v1.28.0] — 2026-12-15
 
