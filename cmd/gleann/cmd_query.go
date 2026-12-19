@@ -459,6 +459,13 @@ func cmdAsk(args []string) {
 			var err error
 			if useTreeSearch(args, config) {
 				tsCfg := treeSearchConfigFor(config, indexNames)
+				if m := getFlag(args, "--tree-search-mode"); m != "" {
+					if !gleann.IsValidTreeSearchMode(m) {
+						fmt.Fprintf(os.Stderr, "error: --tree-search-mode must be llm or deterministic, got %q\n", m)
+						exitFunc(2)
+					}
+					tsCfg.Mode = gleann.NormalizeTreeSearchMode(m)
+				}
 				_, _, err = chat.AskStreamWithTreeSearch(ctx, input, tsCfg, func(token string) {
 					wrapper.Write(token)
 				})
@@ -547,6 +554,13 @@ func cmdAsk(args []string) {
 			})
 		} else if useTreeSearch(args, config) {
 			tsCfg := treeSearchConfigFor(config, indexNames)
+			if m := getFlag(args, "--tree-search-mode"); m != "" {
+				if !gleann.IsValidTreeSearchMode(m) {
+					fmt.Fprintf(os.Stderr, "error: --tree-search-mode must be llm or deterministic, got %q\n", m)
+					exitFunc(2)
+				}
+				tsCfg.Mode = gleann.NormalizeTreeSearchMode(m)
+			}
 			var choices []gleann.TreeSectionChoice
 			var askStatus gleann.SearchStatus
 			used, choices, err = chat.AskStreamWithTreeSearch(ctx, question, tsCfg, func(token string) {
@@ -863,6 +877,7 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --compress-context   Alias for --smart-context")
 	fmt.Fprintln(os.Stderr, "  --graph              Add code-graph context (callers/callees) to the retrieved passages")
 	fmt.Fprintln(os.Stderr, "  --tree-search        Two-stage hybrid + LLM TOC tree navigation for long documents")
+	fmt.Fprintln(os.Stderr, "  --tree-search-mode M Tree selection mode: llm (default) or deterministic (0 LLM calls)")
 	fmt.Fprintln(os.Stderr, "  --no-tree-search     Disable tree navigation even when rag.context.tree_search.enabled=true")
 	fmt.Fprintln(os.Stderr, "  --context-budget N   Enable strictly submodular CELF-knapsack context selection under N tokens")
 	fmt.Fprintln(os.Stderr, "  --context-mode MODE  Pipeline context stage: auto|expand|budget|none (overrides rag.context.mode)")
@@ -876,12 +891,15 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --doc-prior-weight W Blend weight for --doc-prior in [0, 0.5] (default 0.15)")
 	fmt.Fprintln(os.Stderr, "  --fusion MODE        Hybrid fusion method: rrf (default) or convex (alias: cc)")
 	fmt.Fprintln(os.Stderr, "  --adaptive-alpha     Lower vector weight automatically for identifiers/numeric queries")
+	fmt.Fprintln(os.Stderr, "  --bm25f              Use field-weighted multi-column FTS5 BM25F scoring (title/section/body)")
+	fmt.Fprintln(os.Stderr, "  --neighbor-window N  Expand each top-K hit with ±N same-section neighbors (0-3, default 0)")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
 	fmt.Fprintln(os.Stderr, "  --rerank             Rerank retrieved passages with a cross-encoder")
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")
 	fmt.Fprintln(os.Stderr, "  --rerank-model M     Reranker model (default: saved reranker settings)")
 	fmt.Fprintln(os.Stderr, "  --rerank-url URL     Rerank through a /v1/rerank server")
 	fmt.Fprintln(os.Stderr, "  --rerank-chars N     Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)")
+	fmt.Fprintln(os.Stderr, "  --rerank-window      Center reranker truncation around highest-density query matches (default prefix)")
 	fmt.Fprintln(os.Stderr, "  --rerank-pool N      Candidates sent to the reranker")
 	fmt.Fprintln(os.Stderr, "  --rerank-provider P  Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage")
 	fmt.Fprintln(os.Stderr, "  --no-expand          Do not expand the query, even when the saved settings enable it")
@@ -958,6 +976,17 @@ func createAskSearcher(ctx context.Context, name string, args []string, config g
 	}
 	if hasFlag(args, "--adaptive-alpha") {
 		config.SearchConfig.AdaptiveAlpha = true
+	}
+	if hasFlag(args, "--bm25f") {
+		config.SearchConfig.BM25F = true
+	}
+	if v := getFlag(args, "--neighbor-window"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 3 {
+			fmt.Fprintf(os.Stderr, "error: --neighbor-window must be an integer between 0 and 3, got %q\n", v)
+			exitFunc(2)
+		}
+		config.SearchConfig.NeighborWindow = n
 	}
 	if wantExpand(config, args) {
 		config.SearchConfig.Expand = true
@@ -1145,6 +1174,7 @@ func treeSearchConfigFor(config gleann.Config, indexNames []string) gleann.TreeS
 		PreserveHybridAnchors: 3,
 	}
 	if config.RAG != nil {
+		cfg.Mode = config.RAG.Context.TreeSearch.Mode
 		cfg.PreserveHybridAnchors = config.RAG.Context.TreeSearch.HybridAnchors
 		if config.RAG.Context.TreeSearch.MaxSections > 0 {
 			cfg.MaxSelectedSections = config.RAG.Context.TreeSearch.MaxSections

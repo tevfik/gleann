@@ -585,6 +585,19 @@ flag is accepted by `POST /api/search` (multi-index), the MCP `gleann_search`,
 `gleann_search_multi` and `gleann_search_ids` tools, and the CLI's
 `--one-per-file`.
 
+**Opt-in retrieval quality fields** (accepted by both `POST /api/indexes/{name}/search` and `POST /api/search`; all default off to preserve baseline parity):
+
+| Field | Type | Default | Validation | Description |
+|-------|------|---------|------------|-------------|
+| `kind` | string | `"all"` | `"code"`, `"docs"`, `"all"` | Filter results by content kind (`"docs"` matches `doc`/`docs`/`documentation`, `doc_format`, and PDF/Office/Markdown extensions) |
+| `doc_prior` | boolean | `false` | — | Enable top-3 document score prior fusion and bounded title/source/year boost |
+| `doc_prior_weight` | float | `0.15` | `0 <= w <= 0.5` (`400` otherwise) | Blend weight `w` in `(1-w)*passage + w*doc_prior` |
+| `fusion` | string | `"rrf"` | `"rrf"`, `"convex"`, `"cc"` (`400` otherwise) | Hybrid fusion algorithm (`"rrf"` or convex combination) |
+| `adaptive_alpha` | boolean | `false` | — | Lower `hybrid_alpha` automatically for identifier (`<= 0.45`) and structured numeric/citation (`<= 0.55`) queries |
+| `bm25f` | boolean | `false` | — | Use multi-column FTS5 BM25F (`title_tokens`, `section_tokens`, `body_tokens`); falls back to `lex` when absent or empty |
+| `neighbor_window` | integer | `0` | `0 <= n <= 3` (`400` otherwise) | Expand each final top-K result with `±N` same-section chunks and trim overlap |
+| `reranker_config.query_biased_window` | boolean | `false` | — | Center reranker truncation around highest-density query matches (default `1200` chars when `max_doc_chars` is `0`) while keeping the header |
+
 ### Ask (RAG)
 
 ```bash
@@ -608,7 +621,8 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `role` | string | — | Named role (e.g. `code`, `shell`). Resolves to a system prompt from the role registry. |
 | `conversation_id` | string | — | Continue an existing conversation by ID. Restores message history. |
 | `stream` | boolean | false | Enable SSE streaming |
-| `tree_search` | boolean | false | Opt-in two-stage hybrid + LLM TOC tree navigation for long structured documents |
+| `tree_search` | boolean | false | Opt-in two-stage hybrid + TOC tree navigation for long structured documents |
+| `tree_search_mode` | string | `"llm"` | Tree section selector mode: `"llm"` (default) or `"deterministic"` (0 LLM calls; HTTP `400` on invalid value) |
 
 ### Ask with SSE Streaming
 

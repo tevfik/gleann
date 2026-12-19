@@ -104,8 +104,20 @@ func (f *FTSScorer) Score(query string, passages []Passage) []float32 {
 // TopK returns the top-k passage IDs and scores (higher is better) from the
 // persisted index. A store error degrades to no results.
 func (f *FTSScorer) TopK(query string, k int) ([]int64, []float32) {
+	return f.topKWithOpts(query, k, f.opts)
+}
+
+// TopKWithBM25F runs TopK with BM25F enabled or disabled per call without
+// mutating the scorer's shared options.
+func (f *FTSScorer) TopKWithBM25F(query string, k int, bm25f bool) ([]int64, []float32) {
+	opts := f.opts
+	opts.BM25F = bm25f
+	return f.topKWithOpts(query, k, opts)
+}
+
+func (f *FTSScorer) topKWithOpts(query string, k int, opts store.LexQueryOptions) ([]int64, []float32) {
 	ctx := context.Background()
-	hits, err := f.store.Search(ctx, store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts}, k)
+	hits, err := f.store.Search(ctx, store.LexQuery{Text: query, Analyzer: f.analyzer, Options: opts}, k)
 	if err != nil {
 		return nil, nil
 	}
@@ -157,10 +169,22 @@ func (f *FTSScorer) TopK(query string, k int) ([]int64, []float32) {
 // retrieving and translating a top-k list. A store error degrades to an empty
 // map rather than failing the search.
 func (f *FTSScorer) ScoreRowIDs(query string, rowids []int64) map[int64]float32 {
+	return f.scoreRowIDsWithOpts(query, rowids, f.opts)
+}
+
+// ScoreRowIDsWithBM25F runs ScoreRowIDs with BM25F enabled or disabled per call
+// without mutating the scorer's shared options.
+func (f *FTSScorer) ScoreRowIDsWithBM25F(query string, rowids []int64, bm25f bool) map[int64]float32 {
+	opts := f.opts
+	opts.BM25F = bm25f
+	return f.scoreRowIDsWithOpts(query, rowids, opts)
+}
+
+func (f *FTSScorer) scoreRowIDsWithOpts(query string, rowids []int64, opts store.LexQueryOptions) map[int64]float32 {
 	if len(rowids) == 0 {
 		return map[int64]float32{}
 	}
-	q := store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts}
+	q := store.LexQuery{Text: query, Analyzer: f.analyzer, Options: opts}
 	scores, err := f.store.ScoreIDs(context.Background(), q, rowids)
 	if err != nil {
 		return map[int64]float32{}

@@ -108,6 +108,10 @@ type RerankerConfig struct {
 	// autoChars is set when MaxDocChars is the built-in default, not the
 	// user's: the code reranker then uses DefaultEIFCodeRerankChars.
 	autoChars bool
+
+	// QueryBiasedWindow selects a query-density centered window instead of
+	// prefix truncation when cutting long candidates for reranking (opt-in).
+	QueryBiasedWindow bool `json:"query_biased_window,omitempty"`
 }
 
 // DefaultRerankerConfig returns a default config using Ollama with bge-reranker.
@@ -246,12 +250,14 @@ func (r *CrossEncoderReranker) RerankWithReport(ctx context.Context, query strin
 }
 
 // docText is the text of a candidate as the reranker scores it: cut to
-// MaxDocChars characters when that is set. The results keep their full text.
-func (r *CrossEncoderReranker) docText(text string) string {
-	if n := r.config.MaxDocChars; n > 0 {
-		return truncateRunes(text, n)
+// MaxDocChars characters when that is set (or defaultQueryBiasedRerankChars
+// when QueryBiasedWindow is true and MaxDocChars is 0). Results keep full text.
+func (r *CrossEncoderReranker) docText(query, text string) string {
+	cut := r.config.MaxDocChars
+	if r.config.QueryBiasedWindow && cut == 0 {
+		cut = defaultQueryBiasedRerankChars
 	}
-	return text
+	return selectRerankerText(query, text, cut, r.config.QueryBiasedWindow)
 }
 
 // truncateRunes returns at most n runes of s.
@@ -287,12 +293,12 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 			cut = DefaultEIFCodeRerankChars
 		}
 	}
+	if r.config.QueryBiasedWindow && cut == 0 {
+		cut = defaultQueryBiasedRerankChars
+	}
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = res.Text
-		if cut > 0 {
-			docs[i] = truncateRunes(res.Text, cut)
-		}
+		docs[i] = selectRerankerText(query, res.Text, cut, r.config.QueryBiasedWindow)
 	}
 	scores, err := eifRank(ctx, model, query, docs)
 	if err != nil {
@@ -388,7 +394,7 @@ func (r *CrossEncoderReranker) postJinaRerank(ctx context.Context, query string,
 func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res.Text)
+		docs[i] = r.docText(query, res.Text)
 	}
 	scored, err := r.postJinaRerank(ctx, query, docs, topN)
 	if err != nil {
@@ -440,7 +446,7 @@ type cohereResult struct {
 func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res.Text)
+		docs[i] = r.docText(query, res.Text)
 	}
 
 	reqBody := cohereRerankRequest{
@@ -518,7 +524,7 @@ type voyageResult struct {
 func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res.Text)
+		docs[i] = r.docText(query, res.Text)
 	}
 
 	reqBody := voyageRerankRequest{

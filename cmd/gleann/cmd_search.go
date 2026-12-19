@@ -54,6 +54,8 @@ Hybrid ranking:
   --doc-prior-weight <w>  Blend weight for --doc-prior in [0, 0.5] (default: 0.15)
   --fusion <mode>         Hybrid fusion method: rrf (default) or convex (alias: cc)
   --adaptive-alpha        Lower vector weight automatically for identifiers/numeric queries
+  --bm25f                 Use field-weighted multi-column FTS5 BM25F scoring (title/section/body)
+  --neighbor-window <N>   Expand each top-K hit with ±N same-section neighbors (0-3, default: 0)
 
 Reranking:
   --rerank                Rerank results with a cross-encoder
@@ -62,6 +64,7 @@ Reranking:
   --rerank-model <m>      Reranker model (default: saved reranker settings)
   --rerank-url <url>      Rerank through a /v1/rerank server (e.g. llama-server --reranking)
   --rerank-chars <N>      Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)
+  --rerank-window         Center reranker truncation around highest-density query matches (default: prefix)
   --rerank-provider <p>   Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage
   --rerank-pool <N>       Candidates sent to the reranker (default: 20 for the built-in
                           reranker, max(4*top-k, 50) for a server)
@@ -109,6 +112,7 @@ Index settings (shared with gleann index build):
   --diskann-alpha <a>     DiskANN graph pruning factor
   --signatures, --signatures-only
                           Index-time: embed only code signatures and docstrings
+  --enrich-doc-context    Index-time: prepend compact doc title and table caption/unit prefixes
   --chunk-size <N>        Index-time chunk size in characters
   --chunk-overlap <N>     Index-time chunk overlap in characters
   --batch-size <N>        Index-time embedding batch size
@@ -237,6 +241,17 @@ func cmdSearch(args []string) {
 	}
 	if hasFlag(args, "--adaptive-alpha") {
 		searchOpts = append(searchOpts, gleann.WithAdaptiveAlpha(true))
+	}
+	if hasFlag(args, "--bm25f") {
+		searchOpts = append(searchOpts, gleann.WithBM25F(true))
+	}
+	if v := getFlag(args, "--neighbor-window"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 3 {
+			fmt.Fprintf(os.Stderr, "error: --neighbor-window must be an integer between 0 and 3, got %q\n", v)
+			exitFunc(2)
+		}
+		searchOpts = append(searchOpts, gleann.WithNeighborWindow(n))
 	}
 	if hasFlag(args, "--include-tests") {
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(true))
@@ -466,6 +481,9 @@ func rerankerConfigFromFlags(config gleann.Config, args []string) gleann.Reranke
 		} else {
 			fmt.Fprintf(os.Stderr, "warning: --rerank-chars %q is not a whole number >= -1; ignored\n", v)
 		}
+	}
+	if hasFlag(args, "--rerank-window") {
+		rc.QueryBiasedWindow = true
 	}
 	return gleann.ResolveRerankerConfig(config, model)
 }

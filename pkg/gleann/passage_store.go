@@ -480,6 +480,10 @@ func (sp *storePassages) idSpan() (count int, maxID int64, err error) {
 	return count, maxID, nil
 }
 
+func (sp *storePassages) sourceChunkRange(ctx context.Context, source string, minChunk, maxChunk int) ([]store.Passage, error) {
+	return sp.st.SourceChunkRange(ctx, source, minChunk, maxChunk)
+}
+
 func (sp *storePassages) IsDense() (bool, error) {
 	ctx := context.Background()
 	count, maxSlot, slotless, err := sp.st.SlotSpan(ctx)
@@ -577,6 +581,7 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 			s := slot
 			slot++
 			ids[i] = s
+			titleText, sectionText := store.ExtractFieldTexts(src, metaJSON)
 			delta.Passages = append(delta.Passages, store.NewPassage{
 				Text:          it.Text,
 				Kind:          kind,
@@ -585,6 +590,8 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 				SectionID:     sectionID,
 				SectionNodeID: sectionNodeID,
 				Tokens:        sp.analyzer.TokenString(it.Text, analysis.Kind(kind)),
+				TitleTokens:   sp.analyzer.TokenString(titleText, analysis.KindProse),
+				SectionTokens: sp.analyzer.TokenString(sectionText, analysis.KindProse),
 			})
 		}
 		if _, err := sp.st.ApplySource(ctx, delta); err != nil {

@@ -72,6 +72,34 @@ func (s *Store) SourcePassages(ctx context.Context, source string) ([]Passage, e
 	return out, nil
 }
 
+// SourceChunkRange returns the passages of one source whose chunk_no lies in
+// [minChunk, maxChunk], inclusive, in ascending chunk order. It uses the
+// passages_source(source, chunk_no) index directly.
+func (s *Store) SourceChunkRange(ctx context.Context, source string, minChunk, maxChunk int) ([]Passage, error) {
+	if source == "" || maxChunk < minChunk {
+		return nil, nil
+	}
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT `+s.passageCols()+` FROM passages WHERE source = ? AND chunk_no BETWEEN ? AND ? ORDER BY chunk_no, id`,
+		source, minChunk, maxChunk)
+	if err != nil {
+		return nil, fmt.Errorf("reading chunk range [%d,%d] of %q: %w", minChunk, maxChunk, source, err)
+	}
+	defer rows.Close()
+	var out []Passage
+	for rows.Next() {
+		p, err := s.scanPassage(rows)
+		if err != nil {
+			return nil, fmt.Errorf("reading chunk range [%d,%d] of %q: %w", minChunk, maxChunk, source, err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading chunk range [%d,%d] of %q: %w", minChunk, maxChunk, source, err)
+	}
+	return out, nil
+}
+
 // escapeLike escapes the LIKE wildcards of s for use with ESCAPE '\'.
 func escapeLike(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)

@@ -54,6 +54,12 @@ type Store struct {
 	// migration) and probed on read-only opens of older databases, whose
 	// passage reads fall back to the meta JSON columns.
 	hasPassageSections bool
+
+	// hasLexBM25F reports whether the optional multi-column lex_bm25f virtual
+	// table exists. It is true after Open (fresh schema or migration) and
+	// probed on read-only opens of older databases.
+	hasLexBM25F  bool
+	lexBM25FRows atomic.Int64
 }
 
 var _ Passages = (*Store)(nil)
@@ -124,6 +130,7 @@ func Open(path string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("migrating %s: %w", path, err)
 	}
 	s.hasPassageSections = true
+	s.hasLexBM25F = true
 	return s, nil
 }
 
@@ -214,6 +221,15 @@ const (
 
 const migrationLexVocab = `CREATE VIRTUAL TABLE IF NOT EXISTS lex_vocab USING fts5vocab(lex, 'row');`
 
+const migrationLexBM25F = `CREATE VIRTUAL TABLE IF NOT EXISTS lex_bm25f USING fts5(
+  title_tokens,
+  section_tokens,
+  body_tokens,
+  content = '',
+  contentless_delete = 1,
+  tokenize = "unicode61 remove_diacritics 0 tokenchars '_'"
+);`
+
 // migrationDocNodesIndexes adds the document-lookup indexes to doc_nodes:
 // rpath serves findDocument's physical-path lookup (without it every lookup
 // scans the table) and type serves the type filters of findDocument and
@@ -235,6 +251,7 @@ var migrations = []migration{
 	{name: "edges_file_drop", format: "2", sql: migrationEdgesFileDrop},
 	{name: "graph_ids", format: "2", apply: migrateGraphIDs},
 	{name: "passages_section", format: "2", apply: migratePassagesSection},
+	{name: "lex_bm25f", format: "2", sql: migrationLexBM25F},
 }
 
 // migratePassagesSection adds the canonical section_id and section_node_id
@@ -676,6 +693,16 @@ CREATE VIRTUAL TABLE lex USING fts5(
 
 -- term vocabulary for document-frequency cut (RFC 003 section 4.2 step 3)
 CREATE VIRTUAL TABLE IF NOT EXISTS lex_vocab USING fts5vocab(lex, 'row');
+
+-- opt-in multi-column contentless FTS5 index for field-weighted BM25F
+CREATE VIRTUAL TABLE IF NOT EXISTS lex_bm25f USING fts5(
+  title_tokens,
+  section_tokens,
+  body_tokens,
+  content = '',
+  contentless_delete = 1,
+  tokenize = "unicode61 remove_diacritics 0 tokenchars '_'"
+);
 
 
 -- first-party declarations only; external symbols are never rows here

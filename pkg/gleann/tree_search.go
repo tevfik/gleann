@@ -9,8 +9,41 @@ import (
 	"strings"
 )
 
+const (
+	// TreeSearchModeLLM selects the default LLM-based TOC navigator.
+	TreeSearchModeLLM = "llm"
+	// TreeSearchModeDeterministic selects the zero-LLM deterministic TOC/section scorer.
+	TreeSearchModeDeterministic = "deterministic"
+)
+
+// NormalizeTreeSearchMode canonicalizes tree-search mode (""/"llm" -> "llm";
+// "deterministic" -> "deterministic"; other values lowercased/trimmed).
+func NormalizeTreeSearchMode(mode string) string {
+	switch m := strings.ToLower(strings.TrimSpace(mode)); m {
+	case "", TreeSearchModeLLM:
+		return TreeSearchModeLLM
+	case TreeSearchModeDeterministic:
+		return TreeSearchModeDeterministic
+	default:
+		return m
+	}
+}
+
+// IsValidTreeSearchMode reports whether mode is an accepted tree-search mode.
+func IsValidTreeSearchMode(mode string) bool {
+	switch NormalizeTreeSearchMode(mode) {
+	case TreeSearchModeLLM, TreeSearchModeDeterministic:
+		return true
+	default:
+		return false
+	}
+}
+
 // TreeSearchConfig configures two-stage hybrid + TOC tree-search retrieval.
 type TreeSearchConfig struct {
+	// Mode selects "llm" (default) or "deterministic" (zero LLM calls).
+	Mode string
+
 	// IndexDir and IndexNames locate stored extracted documents (PDF/DOCX/etc.)
 	// and index metadata (SourceDir) for candidate sources. IndexDirs optionally
 	// maps each index name to its own directory (for MultiSearcher spanning
@@ -291,26 +324,38 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		return markTreeFallback(stage1Results, "no_toc_sections"), nil, nil
 	}
 
-	// Stage 2: Ask the LLM to pick the exact sections that answer the question.
-	tocPrompt := BuildCompactTOCPrompt(docs, cfg.MaxTOCPromptChars)
-	selectorSystem := "You are a document tree navigator. Given a user question and the table of contents of candidate documents, select up to " +
-		fmt.Sprintf("%d", cfg.MaxSelectedSections) +
-		" sections whose full text is most likely to contain the answer (including referenced appendices, footnotes, or tables). " +
-		`Respond ONLY with valid JSON: {"sections":[{"path":"<doc path>","id":"<section id like s0.1>","reason":"<brief reason>"}]}.`
-	selectorUser := fmt.Sprintf("Question: %s\n\nDocument Trees:\n%s\nSelect the best section IDs as JSON:", question, tocPrompt)
+	// Stage 2: Select target sections — either deterministically (0 LLM calls)
+	// or through the LLM TOC navigator (default).
+	isDeterministic := strings.EqualFold(strings.TrimSpace(cfg.Mode), TreeSearchModeDeterministic)
+	var choices []TreeSectionChoice
+	retrievalPath := "tree"
+	if isDeterministic {
+		retrievalPath = "tree_deterministic"
+		choices = selectSectionsDeterministic(question, docs, stage1Results, cfg.MaxSelectedSections)
+		if len(choices) == 0 {
+			return markTreeFallback(stage1Results, "no_deterministic_matches"), nil, nil
+		}
+	} else {
+		tocPrompt := BuildCompactTOCPrompt(docs, cfg.MaxTOCPromptChars)
+		selectorSystem := "You are a document tree navigator. Given a user question and the table of contents of candidate documents, select up to " +
+			fmt.Sprintf("%d", cfg.MaxSelectedSections) +
+			" sections whose full text is most likely to contain the answer (including referenced appendices, footnotes, or tables). " +
+			`Respond ONLY with valid JSON: {"sections":[{"path":"<doc path>","id":"<section id like s0.1>","reason":"<brief reason>"}]}.`
+		selectorUser := fmt.Sprintf("Question: %s\n\nDocument Trees:\n%s\nSelect the best section IDs as JSON:", question, tocPrompt)
 
-	llmResp, err := c.Complete(ctx, []ChatMessage{
-		{Role: "system", Content: selectorSystem},
-		{Role: "user", Content: selectorUser},
-	})
-	if err != nil {
-		// Graceful fallback to Stage 1 hybrid results.
-		return markTreeFallback(stage1Results, "llm_error"), nil, nil
-	}
+		llmResp, err := c.Complete(ctx, []ChatMessage{
+			{Role: "system", Content: selectorSystem},
+			{Role: "user", Content: selectorUser},
+		})
+		if err != nil {
+			// Graceful fallback to Stage 1 hybrid results.
+			return markTreeFallback(stage1Results, "llm_error"), nil, nil
+		}
 
-	choices := ParseTreeSelection(llmResp, cfg.MaxSelectedSections)
-	if len(choices) == 0 {
-		return markTreeFallback(stage1Results, "invalid_json"), nil, nil
+		choices = ParseTreeSelection(llmResp, cfg.MaxSelectedSections)
+		if len(choices) == 0 {
+			return markTreeFallback(stage1Results, "invalid_json"), nil, nil
+		}
 	}
 
 	// Stage 3: Extract full grounded text for each selected section.
@@ -371,7 +416,7 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 				"section_id":     sec.ID,
 				"section_title":  sec.Title,
 				"tree_reason":    ch.Reason,
-				"retrieval_path": "tree",
+				"retrieval_path": retrievalPath,
 			},
 		})
 	}

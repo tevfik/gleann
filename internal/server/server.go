@@ -999,6 +999,10 @@ type searchRequest struct {
 	Fusion string `json:"fusion,omitempty"`
 	// AdaptiveAlpha enables query-adaptive lowering of hybrid_alpha.
 	AdaptiveAlpha bool `json:"adaptive_alpha,omitempty"`
+	// BM25F enables field-weighted multi-column FTS5 BM25F scoring (falls back to lex if absent/empty).
+	BM25F bool `json:"bm25f,omitempty"`
+	// NeighborWindow expands each top-K result with ±N same-section chunks (0-3).
+	NeighborWindow int `json:"neighbor_window,omitempty"`
 	// Expand enables HyDE query expansion: the LLM sketches code for the
 	// question and the search uses it too (+1-3 s; ignored for identifiers).
 	Expand bool `json:"expand,omitempty"`
@@ -1024,6 +1028,14 @@ func validDocPriorWeight(w *float32) error {
 func validFusion(mode string) error {
 	if mode != "" && !gleann.IsValidFusionMode(mode) {
 		return fmt.Errorf("fusion must be rrf or convex, got %q", mode)
+	}
+	return nil
+}
+
+// validNeighborWindow refuses a neighbor_window outside [0, 3].
+func validNeighborWindow(n int) error {
+	if n < 0 || n > 3 {
+		return fmt.Errorf("neighbor_window must be between 0 and 3, got %d", n)
 	}
 	return nil
 }
@@ -1082,6 +1094,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validNeighborWindow(req.NeighborWindow); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := gleann.ValidateMetadataFilters(req.MetadataFilters); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1135,6 +1151,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AdaptiveAlpha {
 		opts = append(opts, gleann.WithAdaptiveAlpha(true))
+	}
+	if req.BM25F {
+		opts = append(opts, gleann.WithBM25F(true))
+	}
+	if req.NeighborWindow > 0 {
+		opts = append(opts, gleann.WithNeighborWindow(req.NeighborWindow))
 	}
 
 	// Set up per-request reranker if requested.
@@ -1221,6 +1243,8 @@ type askRequest struct {
 	// structured documents. nil inherits rag.context.tree_search.enabled from
 	// config; an explicit true/false overrides it for this request.
 	TreeSearch *bool `json:"tree_search,omitempty"`
+	// TreeSearchMode selects "llm" (default) or "deterministic" (0 LLM calls).
+	TreeSearchMode string `json:"tree_search_mode,omitempty"`
 	// Rerank overrides the saved reranker setting for this request: true enables
 	// reranking, false disables it, nil inherits config.SearchConfig.UseReranker.
 	Rerank         *bool            `json:"rerank,omitempty"`
@@ -1484,7 +1508,14 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if len(visionImages) > 0 {
 		answer, errAsk = chat.AskWithImages(r.Context(), req.Question, visionImages, opts...)
 	} else if treeSearch {
+		if req.TreeSearchMode != "" && !gleann.IsValidTreeSearchMode(req.TreeSearchMode) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("tree_search_mode must be llm or deterministic, got %q", req.TreeSearchMode))
+			return
+		}
 		tsCfg := treeSearchConfigFor(s.cfg(), name)
+		if req.TreeSearchMode != "" {
+			tsCfg.Mode = gleann.NormalizeTreeSearchMode(req.TreeSearchMode)
+		}
 		answer, _, _, errAsk = chat.AskWithTreeSearch(r.Context(), req.Question, tsCfg, opts...)
 	} else {
 		answer, errAsk = chat.Ask(r.Context(), req.Question, opts...)
@@ -1602,8 +1633,15 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 	if len(visionImages) > 0 {
 		sources, err = chat.AskStreamWithImages(r.Context(), req.Question, visionImages, callback, opts...)
 	} else if treeSearch {
+		if req.TreeSearchMode != "" && !gleann.IsValidTreeSearchMode(req.TreeSearchMode) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("tree_search_mode must be llm or deterministic, got %q", req.TreeSearchMode))
+			return
+		}
 		sendStatus("Navigating document table of contents...")
 		tsCfg := treeSearchConfigFor(s.cfg(), indexName)
+		if req.TreeSearchMode != "" {
+			tsCfg.Mode = gleann.NormalizeTreeSearchMode(req.TreeSearchMode)
+		}
 		sources, _, err = chat.AskStreamWithTreeSearch(r.Context(), req.Question, tsCfg, callback, opts...)
 	} else {
 		sources, err = chat.AskStream(r.Context(), req.Question, callback, opts...)

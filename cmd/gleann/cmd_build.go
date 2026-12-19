@@ -93,6 +93,7 @@ Options:
   --docs <dir>            Source directory containing files to index (required)
   --graph                 Build the code graph (SQLite, in the index database)
   --signatures            Index only signatures & docstrings for code (70-80% faster embedding)
+  --enrich-doc-context    Prepend compact doc title and table caption/unit prefixes to doc chunks (reindex required)
   --instant               Build instant lexical BM25 index only (skips vector embeddings)
   --lexical-only          Alias for --instant
   --code-model <m>        Model for code indexing (triggers dual-index build if --doc-model is also set)

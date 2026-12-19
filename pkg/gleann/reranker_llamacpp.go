@@ -75,7 +75,7 @@ func llamaKey(baseURL string) string { return strings.TrimRight(baseURL, "/") }
 func (r *CrossEncoderReranker) rerankLlamacpp(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, RerankReport, error) {
 	base := make([]string, len(results))
 	for i, res := range results {
-		base[i] = r.docText(res.Text)
+		base[i] = r.docText(query, res.Text)
 	}
 	limit := r.pairLimit(ctx)
 	docs := r.fitDocs(ctx, query, base, limit)

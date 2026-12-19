@@ -402,6 +402,13 @@ func (s *LeannSearcher) Search(ctx context.Context, query string, opts ...Search
 	if err != nil {
 		return nil, err
 	}
+	nwCfg := s.config.SearchConfig
+	for _, opt := range opts {
+		opt(&nwCfg)
+	}
+	if nwCfg.NeighborWindow > 0 {
+		results = applyNeighborWindow(ctx, s.passages, results, nwCfg.NeighborWindow)
+	}
 	if stale, serr := s.mainChanged(ctx); stale {
 		if serr != nil {
 			return nil, fmt.Errorf("%w: %v", ErrIndexChanged, serr)
@@ -487,7 +494,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		if filterEngine != nil {
 			return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
 		}
-		return s.SearchBM25(ctx, rq, topK)
+		return s.searchBM25WithOpts(ctx, rq, topK, searchOpts.BM25F)
 	}
 	// degrade answers this search from the lexical index and tells the caller
 	// (WithSearchStatus) that it did.
@@ -644,13 +651,19 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		var bm25IDs []int64
 		bm25Raw := map[int64]float32{}
 		if s.scorer != nil && alpha < 1.0 {
-			if topKScorer, ok := s.scorer.(TopKScorer); ok {
-				var bm25Scores []float32
+			var bm25Scores []float32
+			if searchOpts.BM25F {
+				if fts, ok := s.scorer.(*FTSScorer); ok {
+					bm25IDs, bm25Scores = fts.TopKWithBM25F(rq, pool, true)
+				} else if topKScorer, ok := s.scorer.(TopKScorer); ok {
+					bm25IDs, bm25Scores = topKScorer.TopK(rq, pool)
+				}
+			} else if topKScorer, ok := s.scorer.(TopKScorer); ok {
 				bm25IDs, bm25Scores = topKScorer.TopK(rq, pool)
-				for i, id := range bm25IDs {
-					if i < len(bm25Scores) {
-						bm25Raw[id] = bm25Scores[i]
-					}
+			}
+			for i, id := range bm25IDs {
+				if i < len(bm25Scores) {
+					bm25Raw[id] = bm25Scores[i]
 				}
 			}
 		}
@@ -1036,6 +1049,13 @@ func WithAdaptiveAlpha(enabled bool) SearchOption {
 	}
 }
 
+// WithBM25F enables or disables opt-in multi-column FTS5 BM25F lexical scoring.
+func WithBM25F(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.BM25F = enabled
+	}
+}
+
 // WithDocPrior enables or disables opt-in document-level prior fusion and
 // title/source/year boosting.
 func WithDocPrior(enabled bool) SearchOption {
@@ -1057,6 +1077,14 @@ func WithDocPriorWeight(weight float32) SearchOption {
 func WithDocTitleBoost(boost float32) SearchOption {
 	return func(c *SearchConfig) {
 		c.DocTitleBoost = boost
+	}
+}
+
+// WithNeighborWindow expands each final top-K result with ±radius same-section
+// neighboring chunks (0 disables, clamped to [0, 3]).
+func WithNeighborWindow(radius int) SearchOption {
+	return func(c *SearchConfig) {
+		c.NeighborWindow = radius
 	}
 }
 
@@ -1789,16 +1817,31 @@ func cosineSimilarity(a, b []float32) float32 {
 // SearchBM25 performs pure lexical retrieval using the configured BM25 scorer across the entire corpus.
 // It directly retrieves the top-K matching passages without requiring vector embeddings.
 func (s *LeannSearcher) SearchBM25(ctx context.Context, query string, topK int) ([]SearchResult, error) {
+	return s.searchBM25WithOpts(ctx, query, topK, false)
+}
+
+func (s *LeannSearcher) searchBM25WithOpts(ctx context.Context, query string, topK int, bm25f bool) ([]SearchResult, error) {
 	if s.scorer == nil {
 		return nil, fmt.Errorf("BM25 scorer is not configured")
 	}
 
-	topKScorer, ok := s.scorer.(TopKScorer)
-	if !ok {
-		return nil, fmt.Errorf("configured scorer does not support direct TopK corpus retrieval")
+	var ids []int64
+	var scores []float32
+	if bm25f {
+		if fts, ok := s.scorer.(*FTSScorer); ok {
+			ids, scores = fts.TopKWithBM25F(query, topK, true)
+		} else if topKScorer, ok := s.scorer.(TopKScorer); ok {
+			ids, scores = topKScorer.TopK(query, topK)
+		} else {
+			return nil, fmt.Errorf("configured scorer does not support direct TopK corpus retrieval")
+		}
+	} else {
+		topKScorer, ok := s.scorer.(TopKScorer)
+		if !ok {
+			return nil, fmt.Errorf("configured scorer does not support direct TopK corpus retrieval")
+		}
+		ids, scores = topKScorer.TopK(query, topK)
 	}
-
-	ids, scores := topKScorer.TopK(query, topK)
 	results := make([]SearchResult, 0, len(ids))
 	for i, id := range ids {
 		p, err := s.passages.Get(id)
@@ -1840,7 +1883,7 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 	var results []SearchResult
 	hitCap := false
 	for {
-		raw, err := s.SearchBM25(ctx, rq, pool)
+		raw, err := s.searchBM25WithOpts(ctx, rq, pool, searchOpts.BM25F)
 		if err != nil {
 			return nil, err
 		}
@@ -2139,7 +2182,12 @@ func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq st
 							for _, rid := range allowed {
 								rowids = append(rowids, rid)
 							}
-							rowScores := fts.ScoreRowIDs(rq, rowids)
+							var rowScores map[int64]float32
+							if searchOpts.BM25F {
+								rowScores = fts.ScoreRowIDsWithBM25F(rq, rowids, true)
+							} else {
+								rowScores = fts.ScoreRowIDs(rq, rowids)
+							}
 							for id, rid := range allowed {
 								if sc, ok := rowScores[rid]; ok {
 									bm25Raw[id] = sc
@@ -2360,7 +2408,7 @@ func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searc
 	if filterEngine != nil {
 		return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
 	}
-	results, err := s.SearchBM25(ctx, rq, retrieveK)
+	results, err := s.searchBM25WithOpts(ctx, rq, retrieveK, searchOpts.BM25F)
 	if err != nil {
 		return nil, err
 	}

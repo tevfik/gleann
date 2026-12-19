@@ -154,6 +154,24 @@ Location: `~/.gleann/config.json`
 
 Every field above is also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks.
 
+### Retrieval & Ingestion Quality Controls (`rag.*`)
+
+All retrieval and ingestion quality controls below are **opt-in** and default to off / legacy behavior so baseline ranking parity is preserved. They require **no LLM calls**.
+
+| Config Key | Default | CLI Flag | REST Field | Reindex / Rebuild | Description |
+|-----------|---------|----------|------------|-------------------|-------------|
+| `rag.retrieval.doc_prior` | `false` | `--doc-prior` | `doc_prior` | No | Enable document-level prior fusion (top-3 document score blend) and bounded title/source/year/company boosting for multi-document corpora; single-document corpora are unchanged. |
+| `rag.retrieval.doc_prior_weight` | `0.15` | `--doc-prior-weight <w>` | `doc_prior_weight` | No | Blend weight `w` in `(1-w)*passage + w*doc_prior` when `doc_prior` is enabled (range `[0, 0.5]`). |
+| `rag.retrieval.fusion` | `"rrf"` | `--fusion <rrf\|convex>` | `fusion` | No | Hybrid score fusion algorithm: `"rrf"` (normalized Reciprocal Rank Fusion, default) or `"convex"` (`"cc"` alias: min-max dense + max-normalized BM25 convex combination). |
+| `rag.retrieval.adaptive_alpha` | `false` | `--adaptive-alpha` | `adaptive_alpha` | No | Automatically lower `hybrid_alpha` for identifier queries (cap `0.45`) and structured/numeric/year/citation queries (cap `0.55`) when `0 < hybrid_alpha < 1`. |
+| `rag.retrieval.neighbor_window` | `0` | `--neighbor-window <0-3>` | `neighbor_window` | No | Expand each final top-K result with `±N` neighboring chunks from the same `(source, section_id)` via `passages(source, chunk_no)`, trimming chunk overlap and skipping full parent-section auto-merge for that result. |
+| `rag.rerank.query_biased_window` | `false` | `--rerank-window` | `reranker_config.query_biased_window` | No | Replace prefix truncation before reranking with a query-term-density centered window (default `1200` chars when `max_chars` is `0`), preserving a compact breadcrumb/`[Doc: ...]` header. Original result text is unchanged. |
+| `rag.ingestion.enrich_doc_context` | `false` | `--enrich-doc-context` | — | **Reindex** | Index-time opt-in: prepend a compact `[Doc: ...]` title/source prefix to disambiguate colliding headings (e.g. `Item 7 > Results of Operations`) and repeat `[Table: ... \| ...]` caption/unit lines on every table sub-chunk. |
+| `rag.retrieval.bm25f` | `false` | `--bm25f` | `bm25f` | **Rebuild / Reindex** | Use field-weighted multi-column FTS5 scoring over `lex_bm25f(title_tokens, section_tokens, body_tokens)` (`bm25` weights `3.0, 2.0, 1.0`). Falls back gracefully to single-column `lex` on older read-only indexes or before `Rebuild`/reindex. |
+| `rag.context.tree_search.mode` | `"llm"` | `--tree-search-mode <llm\|deterministic>` | `tree_search_mode` | No | TOC tree section selection mode for `--tree-search`: `"llm"` (default) or `"deterministic"` (zero-LLM scoring over heading/summary/ref/year matches, Stage 1 passage support, and intra-document cross-references). |
+
+In addition, the `kind: "docs"` filter (`--kind docs`) now recognizes `"docs"`, `"doc"`, `"documentation"`, non-empty `doc_format`, and common document extensions (`.md`, `.txt`, `.rst`, `.markdown`, `.pdf`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.pptx`, `.ppt`, `.epub`, `.html`, `.htm`, `.odt`, `.ods`, `.odp`, `.rtf`, `.csv`), while an explicit `kind: "code"` always takes precedence.
+
 ### A separate embedding server
 
 Chat and embeddings can live on different OpenAI-compatible servers. Keep `openai_base_url` for chat and point the embeddings elsewhere:

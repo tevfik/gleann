@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -99,7 +100,23 @@ func openReadOnly(ctx context.Context, path string, busy time.Duration, retry bo
 	if has, err := dbHasColumn(ctx, reader, "passages", "section_id"); err == nil {
 		s.hasPassageSections = has
 	}
+	if has, err := dbHasTable(ctx, reader, "lex_bm25f"); err == nil {
+		s.hasLexBM25F = has
+	}
 	return s, nil
+}
+
+// dbHasTable reports whether table exists in sqlite_master without writing anything.
+func dbHasTable(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	var name string
+	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return name == table, nil
 }
 
 // dbHasColumn reports whether table has column, without writing anything.

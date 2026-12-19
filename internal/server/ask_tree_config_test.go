@@ -54,4 +54,9 @@ func TestEffectiveTreeSearchFromConfigAndRequest(t *testing.T) {
 	if def := treeSearchConfigFor(gleann.Config{}, "idx"); def.MaxSelectedSections != 0 || def.PreserveHybridAnchors != 3 {
 		t.Fatalf("no rag config must leave MaxSelectedSections=0 and PreserveHybridAnchors=3, got %+v", def)
 	}
+	rag.Context.TreeSearch.Mode = gleann.TreeSearchModeDeterministic
+	cfg.RAG = &rag
+	if ts := treeSearchConfigFor(cfg, "idx"); ts.Mode != gleann.TreeSearchModeDeterministic {
+		t.Fatalf("expected deterministic mode projected, got %q", ts.Mode)
+	}
 }

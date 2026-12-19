@@ -125,7 +125,9 @@ type NewPassage struct {
 	// never touches lex beyond deleting the lex rows of removed passages and
 	// inserting these tokens; the lexical package (step 2) fills tokens
 	// later, and Lexical.Rebuild can refill them from passages.text.
-	Tokens string
+	Tokens        string
+	TitleTokens   string
+	SectionTokens string
 }
 
 // SourceDelta is the complete new state of one source file. ApplySource
@@ -269,7 +271,7 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 		return nil, fmt.Errorf("applying source %q: manifest path %q differs from the source", d.Source, d.File.Path)
 	}
 
-	if err := deleteSourcePassages(ctx, tx, d.Source); err != nil {
+	if err := s.deleteSourcePassages(ctx, tx, d.Source); err != nil {
 		return nil, fmt.Errorf("applying source %q: %w", d.Source, err)
 	}
 
@@ -296,6 +298,14 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 		return nil, fmt.Errorf("applying source %q: preparing lex insert: %w", d.Source, err)
 	}
 	defer lexIns.Close()
+	var bm25fIns *sql.Stmt
+	if s.hasLexBM25F {
+		bm25fIns, err = tx.PrepareContext(ctx, `INSERT OR REPLACE INTO lex_bm25f(rowid, title_tokens, section_tokens, body_tokens) VALUES (?, ?, ?, ?)`)
+		if err != nil {
+			return nil, fmt.Errorf("applying source %q: preparing lex_bm25f insert: %w", d.Source, err)
+		}
+		defer bm25fIns.Close()
+	}
 
 	ids := make([]PassageID, 0, len(d.Passages))
 	for i, p := range d.Passages {
@@ -334,6 +344,11 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 				return nil, fmt.Errorf("applying source %q: inserting lex row for passage %d: %w", d.Source, i, err)
 			}
 		}
+		if bm25fIns != nil && (p.TitleTokens != "" || p.SectionTokens != "" || p.Tokens != "") {
+			if _, err := bm25fIns.ExecContext(ctx, id, p.TitleTokens, p.SectionTokens, p.Tokens); err != nil {
+				return nil, fmt.Errorf("applying source %q: inserting lex_bm25f row for passage %d: %w", d.Source, i, err)
+			}
+		}
 		ids = append(ids, id)
 	}
 
@@ -348,14 +363,15 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 		return nil, fmt.Errorf("applying source %q: %w", d.Source, err)
 	}
 	s.lexRows.Store(0)
+	s.lexBM25FRows.Store(0)
 	return ids, nil
 }
 
-// deleteSourcePassages removes the lex rows of a source's passages and then
-// the passages themselves, inside the caller's transaction. Deleting a lex
-// rowid that was never inserted is a no-op in a contentless_delete FTS5
-// table, so passages without tokens need no special case.
-func deleteSourcePassages(ctx context.Context, tx *sql.Tx, source string) error {
+// deleteSourcePassages removes the lex (and optional lex_bm25f) rows of a
+// source's passages and then the passages themselves, inside the caller's
+// transaction. Deleting a rowid that was never inserted is a no-op in a
+// contentless_delete FTS5 table, so passages without tokens need no special case.
+func (s *Store) deleteSourcePassages(ctx context.Context, tx *sql.Tx, source string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM passages WHERE source = ? ORDER BY id`, source)
 	if err != nil {
 		return fmt.Errorf("listing old passages: %w", err)
@@ -376,6 +392,11 @@ func deleteSourcePassages(ctx context.Context, tx *sql.Tx, source string) error 
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM lex WHERE rowid = ?`, id); err != nil {
 			return fmt.Errorf("deleting lex row %d: %w", id, err)
+		}
+		if s.hasLexBM25F {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM lex_bm25f WHERE rowid = ?`, id); err != nil {
+				return fmt.Errorf("deleting lex_bm25f row %d: %w", id, err)
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM passages WHERE source = ?`, source); err != nil {
@@ -417,7 +438,7 @@ func (s *Store) RemoveSourceTx(ctx context.Context, tx *sql.Tx, source string) (
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM passages WHERE source = ?`, source).Scan(&removed); err != nil {
 		return 0, fmt.Errorf("removing source %q: counting passages: %w", source, err)
 	}
-	if err := deleteSourcePassages(ctx, tx, source); err != nil {
+	if err := s.deleteSourcePassages(ctx, tx, source); err != nil {
 		return 0, fmt.Errorf("removing source %q: %w", source, err)
 	}
 	if err := deleteFile(ctx, tx, source); err != nil {

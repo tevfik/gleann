@@ -22,6 +22,9 @@ type rerankerRequest struct {
 	// MaxDocChars cuts each candidate to this many characters before the
 	// reranker reads it: 0 = the saved or built-in default, -1 = no cut.
 	MaxDocChars int `json:"max_doc_chars,omitempty"`
+	// QueryBiasedWindow selects a query-density centered window instead of
+	// prefix truncation when cutting long candidates.
+	QueryBiasedWindow bool `json:"query_biased_window,omitempty"`
 }
 
 // normURL is a base URL as compared: no trailing slash, scheme and host in
@@ -55,6 +58,9 @@ func (q *rerankerRequest) apply(cfg *gleann.Config, admin bool) error {
 	}
 	if q.MaxDocChars != 0 {
 		rc.MaxDocChars = q.MaxDocChars
+	}
+	if q.QueryBiasedWindow {
+		rc.QueryBiasedWindow = true
 	}
 	v := normURL(q.BaseURL)
 	if v == "" {

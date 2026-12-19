@@ -75,7 +75,7 @@ func (s *Store) ReplacePassagesTx(ctx context.Context, tx *sql.Tx, deltas []Sour
 		if fresh[src] {
 			continue
 		}
-		if err := deleteSourcePassages(ctx, tx, src); err != nil {
+		if err := s.deleteSourcePassages(ctx, tx, src); err != nil {
 			return nil, fmt.Errorf("dropping passages of %q: %w", src, err)
 		}
 		fate := SourceGone

@@ -22,10 +22,12 @@ type RAGRetrievalConfig struct {
 	HybridAlpha     float64          `json:"hybrid_alpha"`
 	Fusion          string           `json:"fusion"`
 	AdaptiveAlpha   bool             `json:"adaptive_alpha"`
+	BM25F           bool             `json:"bm25f"`
 	MinScore        float64          `json:"min_score"`
 	OnePerFile      bool             `json:"one_per_file"`
 	DocPrior        bool             `json:"doc_prior"`
 	DocPriorWeight  float64          `json:"doc_prior_weight"`
+	NeighborWindow  int              `json:"neighbor_window"`
 	Kind            string           `json:"kind"`
 	IncludeTests    bool             `json:"include_tests"`
 	MaxBM25Passages int              `json:"max_bm25_passages"`
@@ -48,13 +50,14 @@ type RAGGraphConfig struct {
 }
 
 type RAGRerankConfig struct {
-	Enabled         bool   `json:"enabled"`
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	Pool            int    `json:"pool"`
-	SkipIdentifiers bool   `json:"skip_identifiers"`
-	Strict          bool   `json:"strict"`
-	MaxChars        int    `json:"max_chars"`
+	Enabled           bool   `json:"enabled"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	Pool              int    `json:"pool"`
+	SkipIdentifiers   bool   `json:"skip_identifiers"`
+	Strict            bool   `json:"strict"`
+	MaxChars          int    `json:"max_chars"`
+	QueryBiasedWindow bool   `json:"query_biased_window"`
 }
 
 type RAGCELFConfig struct {
@@ -65,9 +68,10 @@ type RAGCELFConfig struct {
 }
 
 type RAGTreeSearchConfig struct {
-	Enabled       bool `json:"enabled"`
-	MaxSections   int  `json:"max_sections"`
-	HybridAnchors int  `json:"hybrid_anchors"`
+	Enabled       bool   `json:"enabled"`
+	Mode          string `json:"mode"`
+	MaxSections   int    `json:"max_sections"`
+	HybridAnchors int    `json:"hybrid_anchors"`
 }
 
 type RAGContextConfig struct {
@@ -82,6 +86,7 @@ type RAGContextConfig struct {
 
 type RAGIngestionConfig struct {
 	SemanticHeadings bool `json:"semantic_headings"`
+	EnrichDocContext bool `json:"enrich_doc_context"`
 	ChunkSize        int  `json:"chunk_size"`
 	ChunkOverlap     int  `json:"chunk_overlap"`
 }
@@ -124,7 +129,7 @@ func DefaultRAGConfig() RAGConfig {
 				CrossRefLambda:   0.5,
 				VectorSimilarity: true,
 			},
-			TreeSearch: RAGTreeSearchConfig{Enabled: false, MaxSections: 5, HybridAnchors: 3},
+			TreeSearch: RAGTreeSearchConfig{Enabled: false, Mode: TreeSearchModeLLM, MaxSections: 5, HybridAnchors: 3},
 			Trace:      false,
 		},
 		Ingestion: RAGIngestionConfig{
@@ -171,6 +176,12 @@ func (c RAGConfig) Validate() RAGConfig {
 	if c.Retrieval.DocPriorWeight > maxDocPriorWeight {
 		c.Retrieval.DocPriorWeight = maxDocPriorWeight
 	}
+	if c.Retrieval.NeighborWindow < 0 {
+		c.Retrieval.NeighborWindow = 0
+	}
+	if c.Retrieval.NeighborWindow > maxNeighborWindow {
+		c.Retrieval.NeighborWindow = maxNeighborWindow
+	}
 	if c.Context.TokenBudget < 0 {
 		c.Context.TokenBudget = 0
 	}
@@ -179,6 +190,11 @@ func (c RAGConfig) Validate() RAGConfig {
 	}
 	if c.Context.TreeSearch.HybridAnchors < 0 {
 		c.Context.TreeSearch.HybridAnchors = 0
+	}
+	if IsValidTreeSearchMode(c.Context.TreeSearch.Mode) {
+		c.Context.TreeSearch.Mode = NormalizeTreeSearchMode(c.Context.TreeSearch.Mode)
+	} else {
+		c.Context.TreeSearch.Mode = TreeSearchModeLLM
 	}
 	switch c.Context.Mode {
 	case "auto", "expand", "budget", "none":
@@ -220,10 +236,12 @@ func (c RAGConfig) ApplyTo(cfg *Config) {
 	sc.HybridAlpha = float32(c.Retrieval.HybridAlpha)
 	sc.Fusion = c.Retrieval.Fusion
 	sc.AdaptiveAlpha = c.Retrieval.AdaptiveAlpha
+	sc.BM25F = c.Retrieval.BM25F
 	sc.MinScore = float32(c.Retrieval.MinScore)
 	sc.OnePerFile = c.Retrieval.OnePerFile
 	sc.DocPrior = c.Retrieval.DocPrior
 	sc.DocPriorWeight = float32(c.Retrieval.DocPriorWeight)
+	sc.NeighborWindow = c.Retrieval.NeighborWindow
 	sc.Kind = c.Retrieval.Kind
 	sc.IncludeTests = c.Retrieval.IncludeTests
 	sc.MaxBM25Passages = c.Retrieval.MaxBM25Passages
@@ -247,11 +265,13 @@ func (c RAGConfig) ApplyTo(cfg *Config) {
 	if c.Rerank.MaxChars != 0 {
 		sc.RerankerConfig.MaxDocChars = c.Rerank.MaxChars
 	}
+	sc.RerankerConfig.QueryBiasedWindow = c.Rerank.QueryBiasedWindow
 
 	sc.UseGraphContext = c.Graph.Context
 
 	cfg.ChunkConfig.ChunkSize = c.Ingestion.ChunkSize
 	cfg.ChunkConfig.ChunkOverlap = c.Ingestion.ChunkOverlap
+	cfg.ChunkConfig.EnrichDocContext = c.Ingestion.EnrichDocContext
 
 	cfg.Pipeline.DisableParentMerge = !c.Graph.ParentMerge
 	cfg.Pipeline.DisableCrossRef = !c.Graph.CrossRef

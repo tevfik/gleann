@@ -19,6 +19,12 @@ func TestSearchRetrievalQualityParamsValidation(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "fusion must be rrf or convex") {
 			t.Errorf("%s fusion=bogus: status %d %s", path, w.Code, w.Body.String())
 		}
+		for _, nw := range []int{-1, 4} {
+			w := postObj(h, path, map[string]any{"query": "q", "neighbor_window": nw})
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "neighbor_window must be between 0 and 3") {
+				t.Errorf("%s neighbor_window=%d: status %d %s", path, nw, w.Code, w.Body.String())
+			}
+		}
 
 		body := map[string]any{
 			"query":            "q",
@@ -26,6 +32,8 @@ func TestSearchRetrievalQualityParamsValidation(t *testing.T) {
 			"doc_prior_weight": 0.2,
 			"fusion":           "convex",
 			"adaptive_alpha":   true,
+			"neighbor_window":  1,
+			"bm25f":            true,
 		}
 		if path == "/api/search" {
 			body["indexes"] = []string{"idx"}

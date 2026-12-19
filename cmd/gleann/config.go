@@ -138,6 +138,8 @@ func getConfig(args []string) gleann.Config {
 			}
 		case "--signatures", "--signatures-only":
 			config.ChunkConfig.SignaturesOnly = true
+		case "--enrich-doc-context":
+			config.ChunkConfig.EnrichDocContext = true
 		case "--batch-size":
 			if i+1 < len(args) {
 				scanNumberFlag("--batch-size", args[i+1], &config.BatchSize)

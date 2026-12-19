@@ -35,6 +35,8 @@ type multiSearchRequest struct {
 	DocPriorWeight *float32                `json:"doc_prior_weight,omitempty"`
 	Fusion         string                  `json:"fusion,omitempty"`
 	AdaptiveAlpha  bool                    `json:"adaptive_alpha,omitempty"`
+	BM25F          bool                    `json:"bm25f,omitempty"`
+	NeighborWindow int                     `json:"neighbor_window,omitempty"`
 }
 
 // multiSearchResponse is the response for POST /api/search.
@@ -71,6 +73,10 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validFusion(req.Fusion); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validNeighborWindow(req.NeighborWindow); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -279,6 +285,12 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AdaptiveAlpha {
 		opts = append(opts, gleann.WithAdaptiveAlpha(true))
+	}
+	if req.BM25F {
+		opts = append(opts, gleann.WithBM25F(true))
+	}
+	if req.NeighborWindow > 0 {
+		opts = append(opts, gleann.WithNeighborWindow(req.NeighborWindow))
 	}
 
 	start := time.Now()

@@ -160,6 +160,11 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 			totalChars += len(r.Text)
 			continue
 		}
+		if applied, _ := r.Metadata["neighbor_window_applied"].(bool); applied {
+			out = append(out, r)
+			totalChars += len(r.Text)
+			continue
+		}
 		src := resultSourcePath(r)
 		secRef := resultSectionRef(r)
 		if src == "" || secRef == "" {

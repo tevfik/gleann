@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -32,6 +34,92 @@ type LexQueryOptions struct {
 	// name), which a question names and the cut would drop; and a query over
 	// a small index is fast without the cut.
 	DocFreqCutMinRows int64
+
+	// BM25F enables opt-in field-weighted multi-column FTS5 scoring over
+	// lex_bm25f (title, section, body). When the table is absent or empty
+	// (e.g. an older read-only database before Rebuild/reindex), queries fall
+	// back gracefully to single-column lex.
+	BM25F bool
+
+	// BM25FWeights sets the column weights [title, section, body] for bm25().
+	// When all entries are <= 0, DefaultBM25FWeights {3.0, 2.0, 1.0} applies.
+	BM25FWeights [3]float64
+}
+
+// DefaultBM25FWeights holds the default field weights for lex_bm25f:
+// title=3.0, section=2.0, body=1.0.
+var DefaultBM25FWeights = [3]float64{3.0, 2.0, 1.0}
+
+// ExtractFieldTexts derives compact title and section texts from a passage's
+// source path and metadata JSON for indexing into lex_bm25f.
+func ExtractFieldTexts(source, metaJSON string) (titleText, sectionText string) {
+	var titleParts []string
+	var secParts []string
+
+	if metaJSON != "" && metaJSON != "{}" {
+		var md map[string]any
+		if json.Unmarshal([]byte(metaJSON), &md) == nil {
+			for _, k := range []string{"doc_title", "title", "company", "year", "fiscal_year"} {
+				switch v := md[k].(type) {
+				case string:
+					if s := strings.TrimSpace(v); s != "" {
+						titleParts = append(titleParts, s)
+					}
+				case int:
+					titleParts = append(titleParts, fmt.Sprintf("%d", v))
+				case int64:
+					titleParts = append(titleParts, fmt.Sprintf("%d", v))
+				case float64:
+					titleParts = append(titleParts, fmt.Sprintf("%.0f", v))
+				}
+			}
+			for _, k := range []string{"section_title", "section_path"} {
+				if s, ok := md[k].(string); ok && strings.TrimSpace(s) != "" {
+					secParts = append(secParts, strings.TrimSpace(s))
+				}
+			}
+		}
+	}
+	if src := strings.TrimSpace(source); src != "" {
+		base := filepath.Base(src)
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		stem = strings.NewReplacer("_", " ", "-", " ").Replace(stem)
+		if stem = strings.TrimSpace(stem); stem != "" {
+			titleParts = append(titleParts, stem)
+		}
+	}
+	return strings.Join(titleParts, " "), strings.Join(secParts, " ")
+}
+
+func resolveBM25FWeights(w [3]float64) [3]float64 {
+	if w[0] <= 0 && w[1] <= 0 && w[2] <= 0 {
+		return DefaultBM25FWeights
+	}
+	for i := range w {
+		if w[i] < 0 {
+			w[i] = 0
+		}
+	}
+	return w
+}
+
+// useBM25F reports whether a BM25F query can run against a populated lex_bm25f table.
+func (s *Store) useBM25F(ctx context.Context, requested bool) bool {
+	if !requested || !s.hasLexBM25F {
+		return false
+	}
+	if s.lexBM25FRows.Load() > 0 {
+		return true
+	}
+	var n int64
+	if err := s.reader.QueryRowContext(ctx, `SELECT count(*) FROM lex_bm25f`).Scan(&n); err != nil {
+		return false
+	}
+	if n > 0 {
+		s.lexBM25FRows.Store(n)
+		return true
+	}
+	return false
 }
 
 // LexQuery is one lexical query: the raw query text plus the analyzer that
@@ -141,9 +229,14 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 }
 
 // searchExpr executes a single FTS5 MATCH query and returns the scored hits.
-func (s *Store) searchExpr(ctx context.Context, expr string, k int) ([]ScoredID, error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT rowid, bm25(lex) FROM lex WHERE lex MATCH ? ORDER BY bm25(lex), rowid LIMIT ?`, expr, k)
+func (s *Store) searchExpr(ctx context.Context, expr string, k int, bm25f bool, weights [3]float64) ([]ScoredID, error) {
+	query := `SELECT rowid, bm25(lex) FROM lex WHERE lex MATCH ? ORDER BY bm25(lex), rowid LIMIT ?`
+	if bm25f {
+		w := resolveBM25FWeights(weights)
+		bm25Expr := fmt.Sprintf(`bm25(lex_bm25f, %.4f, %.4f, %.4f)`, w[0], w[1], w[2])
+		query = fmt.Sprintf(`SELECT rowid, %s FROM lex_bm25f WHERE lex_bm25f MATCH ? ORDER BY %s, rowid LIMIT ?`, bm25Expr, bm25Expr)
+	}
+	rows, err := s.reader.QueryContext(ctx, query, expr, k)
 	if err != nil {
 		return nil, err
 	}
@@ -207,12 +300,13 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 		}
 	}
 
+	bm25f := s.useBM25F(ctx, q.Options.BM25F)
 	if q.Options.ANDFirst {
 		andExpr := analysis.MatchExprAND(groups)
 		if andExpr == "" {
 			return nil, nil
 		}
-		andHits, err := s.searchExpr(ctx, andExpr, k)
+		andHits, err := s.searchExpr(ctx, andExpr, k, bm25f, q.Options.BM25FWeights)
 		if err != nil {
 			return nil, fmt.Errorf("lexical search (AND): %w", err)
 		}
@@ -226,7 +320,7 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 		if orExpr == "" || orExpr == andExpr {
 			return andHits, nil
 		}
-		orHits, err := s.searchExpr(ctx, orExpr, k)
+		orHits, err := s.searchExpr(ctx, orExpr, k, bm25f, q.Options.BM25FWeights)
 		if err != nil {
 			return nil, fmt.Errorf("lexical search (OR fill): %w", err)
 		}
@@ -266,7 +360,7 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 	if expr == "" {
 		return nil, nil
 	}
-	out, err := s.searchExpr(ctx, expr, k)
+	out, err := s.searchExpr(ctx, expr, k, bm25f, q.Options.BM25FWeights)
 	if err != nil {
 		return nil, fmt.Errorf("lexical search: %w", err)
 	}
@@ -304,8 +398,15 @@ func (s *Store) ScoreIDs(ctx context.Context, q LexQuery, ids []int64) (map[int6
 			args = append(args, id)
 		}
 		if err := func() error {
+			tbl := "lex"
+			scoreExpr := "bm25(lex)"
+			if s.useBM25F(ctx, q.Options.BM25F) {
+				w := resolveBM25FWeights(q.Options.BM25FWeights)
+				tbl = "lex_bm25f"
+				scoreExpr = fmt.Sprintf("bm25(lex_bm25f, %.4f, %.4f, %.4f)", w[0], w[1], w[2])
+			}
 			rows, err := s.reader.QueryContext(ctx,
-				fmt.Sprintf(`SELECT rowid, bm25(lex) FROM lex WHERE lex MATCH ? AND rowid IN (%s)`, placeholders), args...)
+				fmt.Sprintf(`SELECT rowid, %s FROM %s WHERE %s MATCH ? AND rowid IN (%s)`, scoreExpr, tbl, tbl, placeholders), args...)
 			if err != nil {
 				return err
 			}
@@ -423,26 +524,46 @@ func (s *Store) Rebuild(ctx context.Context, an analysis.Analyzer) error {
 		return fmt.Errorf("rebuilding lexical index: preparing insert: %w", err)
 	}
 	defer ins.Close()
+	var bm25fIns *sql.Stmt
+	if s.hasLexBM25F {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM lex_bm25f`); err != nil {
+			return fmt.Errorf("rebuilding lexical index: clearing lex_bm25f: %w", err)
+		}
+		bm25fIns, err = tx.PrepareContext(ctx, `INSERT INTO lex_bm25f(rowid, title_tokens, section_tokens, body_tokens) VALUES (?, ?, ?, ?)`)
+		if err != nil {
+			return fmt.Errorf("rebuilding lexical index: preparing lex_bm25f insert: %w", err)
+		}
+		defer bm25fIns.Close()
+	}
 	// The passages are read through the same transaction, so the scan sees
 	// exactly the rows being indexed; SQLite allows the insert into another
 	// table while the scan is open.
-	rows, err := tx.QueryContext(ctx, `SELECT id, kind, text FROM passages ORDER BY id`)
+	rows, err := tx.QueryContext(ctx, `SELECT id, source, kind, text, meta FROM passages ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("rebuilding lexical index: reading passages: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var kind, text string
-		if err := rows.Scan(&id, &kind, &text); err != nil {
+		var source, kind, text, meta string
+		if err := rows.Scan(&id, &source, &kind, &text, &meta); err != nil {
 			return fmt.Errorf("rebuilding lexical index: scanning passage: %w", err)
 		}
 		tokens := an.TokenString(text, analysis.Kind(kind))
-		if tokens == "" {
-			continue
+		if tokens != "" {
+			if _, err := ins.ExecContext(ctx, id, tokens); err != nil {
+				return fmt.Errorf("rebuilding lexical index: inserting lex row %d: %w", id, err)
+			}
 		}
-		if _, err := ins.ExecContext(ctx, id, tokens); err != nil {
-			return fmt.Errorf("rebuilding lexical index: inserting lex row %d: %w", id, err)
+		if bm25fIns != nil {
+			titleText, sectionText := ExtractFieldTexts(source, meta)
+			titleTokens := an.TokenString(titleText, analysis.KindProse)
+			sectionTokens := an.TokenString(sectionText, analysis.KindProse)
+			if titleTokens != "" || sectionTokens != "" || tokens != "" {
+				if _, err := bm25fIns.ExecContext(ctx, id, titleTokens, sectionTokens, tokens); err != nil {
+					return fmt.Errorf("rebuilding lexical index: inserting lex_bm25f row %d: %w", id, err)
+				}
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -458,6 +579,7 @@ func (s *Store) Rebuild(ctx context.Context, an analysis.Analyzer) error {
 		return fmt.Errorf("rebuilding lexical index: committing: %w", err)
 	}
 	s.lexRows.Store(0)
+	s.lexBM25FRows.Store(0)
 	return nil
 }
 

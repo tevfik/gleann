@@ -76,6 +76,7 @@ func buildGraphIndexStandalone(opts GraphOptions, p *printer) error {
 		_, pluginDocs, err := readDocuments(context.Background(), opts.DocsDir, ReadOptions{
 			ChunkSize:         cc.ChunkSize,
 			ChunkOverlap:      cc.ChunkOverlap,
+			EnrichDocContext:  cc.EnrichDocContext,
 			Mode:              ModeAll,
 			IncludeSubmodules: opts.IncludeSubmodules,
 			Stdout:            opts.Stdout,

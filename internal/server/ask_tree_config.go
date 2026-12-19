@@ -21,6 +21,7 @@ func treeSearchConfigFor(cfg gleann.Config, indexName string) gleann.TreeSearchC
 		PreserveHybridAnchors: 3,
 	}
 	if cfg.RAG != nil {
+		out.Mode = cfg.RAG.Context.TreeSearch.Mode
 		out.PreserveHybridAnchors = cfg.RAG.Context.TreeSearch.HybridAnchors
 		if cfg.RAG.Context.TreeSearch.MaxSections > 0 {
 			out.MaxSelectedSections = cfg.RAG.Context.TreeSearch.MaxSections

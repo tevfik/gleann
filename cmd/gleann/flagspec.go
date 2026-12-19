@@ -40,7 +40,7 @@ var configFlags = flagSet{
 	"--diskann-l": true, "--diskann-alpha": true, "--host": true,
 	"--ollama-api-key": true, "--openai-base-url": true,
 	"--llm-model": true, "--llm-provider": true,
-	"--signatures": false, "--signatures-only": false, "--no-mmap": false,
+	"--signatures": false, "--signatures-only": false, "--enrich-doc-context": false, "--no-mmap": false,
 	"--quiet": false, "--help": false,
 }
 
@@ -49,7 +49,8 @@ var configFlags = flagSet{
 var rerankExpandFlags = flagSet{
 	"--rerank": false, "--no-rerank": false, "--strict-rerank": false, "--rerank-model": true,
 	"--rerank-url": true, "--rerank-chars": true, "--rerank-pool": true, "--rerank-provider": true,
-	"--expand": false, "--no-expand": false, "--expand-model": true,
+	"--rerank-window": false,
+	"--expand":        false, "--no-expand": false, "--expand-model": true,
 }
 
 // searchFlags is every flag `gleann search` understands. "--top" is accepted
@@ -58,7 +59,7 @@ var rerankExpandFlags = flagSet{
 var searchFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--all": false, "--json": false, "--no-hybrid": false, "--hybrid-alpha": true,
 	"--doc-prior": false, "--doc-prior-weight": true,
-	"--fusion": true, "--adaptive-alpha": false,
+	"--fusion": true, "--adaptive-alpha": false, "--bm25f": false, "--neighbor-window": true,
 	"--graph": false, "--one-per-file": false, "--include-tests": false,
 	"--explain": false, "--kind": true, "--strict-embedding": false,
 	"--top": true, "--base-url": true, "--api-key": true,
@@ -73,11 +74,11 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--cite": false, "--no-cache": false, "--no-limit": false,
 	"--word-wrap": true, "--repeat-penalty": true, "--repetition-penalty": true,
 	"--classic": false, "--modular": false, "--smart-context": false,
-	"--compress-context": false, "--graph": false, "--tree-search": false,
+	"--compress-context": false, "--graph": false, "--tree-search": false, "--tree-search-mode": true,
 	"--no-tree-search":   false,
 	"--strict-embedding": false, "--context-budget": true, "--context-mode": true, "--trace": false,
 	"--doc-prior": false, "--doc-prior-weight": true,
-	"--fusion": true, "--adaptive-alpha": false,
+	"--fusion": true, "--adaptive-alpha": false, "--bm25f": false, "--neighbor-window": true,
 	"--no-parent-merge": false, "--no-crossref": false, "--preserve-top-m": true,
 	"--base-url": true, "--api-key": true,
 	"--filter": true,

@@ -26,9 +26,10 @@ import (
 
 // ReadOptions configures ReadDocuments.
 type ReadOptions struct {
-	ChunkSize      int
-	ChunkOverlap   int
-	SignaturesOnly bool
+	ChunkSize        int
+	ChunkOverlap     int
+	SignaturesOnly   bool
+	EnrichDocContext bool
 	// Tracker, when non-nil, receives file records for every processed file.
 	Tracker *vault.Tracker
 	// Multimodal enables vision/audio extraction for media files and PDFs.
@@ -86,6 +87,7 @@ func readOptionsFor(cfg gleann.Config, opts *Options, tracker *vault.Tracker, mm
 		ChunkSize:         cfg.ChunkConfig.ChunkSize,
 		ChunkOverlap:      cfg.ChunkConfig.ChunkOverlap,
 		SignaturesOnly:    cfg.ChunkConfig.SignaturesOnly,
+		EnrichDocContext:  cfg.ChunkConfig.EnrichDocContext,
 		Tracker:           tracker,
 		Multimodal:        mm,
 		Mode:              opts.mode(),
@@ -369,6 +371,7 @@ func readFileBatch(
 			astCfg.SignaturesOnly = signaturesOnly
 			codeSplitter := chunking.NewASTChunker(astCfg)
 			mdChunker := chunking.NewMarkdownChunker(chunkSize, chunkOverlap)
+			mdChunker.EnrichDocContext = ro.EnrichDocContext
 
 			for job := range jobCh {
 				fe := job.FileEntry
@@ -813,6 +816,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 	astCfg.SignaturesOnly = ro.SignaturesOnly
 	codeSplitter := chunking.NewASTChunker(astCfg)
 	mdChunker := chunking.NewMarkdownChunker(ro.ChunkSize, ro.ChunkOverlap)
+	mdChunker.EnrichDocContext = ro.EnrichDocContext
 
 	var allItems []gleann.Item
 	var pluginDocs []*PluginDoc

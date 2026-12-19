@@ -54,9 +54,10 @@ type MarkdownChunk struct {
 // MarkdownChunker splits structured documents into context-aware chunks
 // that preserve heading hierarchy as a breadcrumb context header.
 type MarkdownChunker struct {
-	ChunkSize    int
-	ChunkOverlap int
-	splitter     *SentenceSplitter
+	ChunkSize        int
+	ChunkOverlap     int
+	EnrichDocContext bool
+	splitter         *SentenceSplitter
 }
 
 // NewMarkdownChunker creates a new markdown-aware chunker.
@@ -74,6 +75,10 @@ func NewMarkdownChunker(chunkSize, chunkOverlap int) *MarkdownChunker {
 
 // ChunkDocument splits a structured document into context-aware chunks.
 func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChunk {
+	return mc.chunkDocumentWithSource(doc, "")
+}
+
+func (mc *MarkdownChunker) chunkDocumentWithSource(doc *StructuredDocument, source string) []MarkdownChunk {
 	if doc == nil || len(doc.Sections) == 0 {
 		return nil
 	}
@@ -82,6 +87,16 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 	sectionMap := make(map[string]*MarkdownSection, len(doc.Sections))
 	for i := range doc.Sections {
 		sectionMap[doc.Sections[i].ID] = &doc.Sections[i]
+	}
+
+	var docPrefix string
+	if mc.EnrichDocContext {
+		title := strings.TrimSpace(doc.Document.Title)
+		firstHeading := strings.TrimSpace(doc.Sections[0].Heading)
+		if (title == "" || title == "Untitled" || strings.EqualFold(title, firstHeading)) && source != "" {
+			title = sourceStemLabel(source)
+		}
+		docPrefix = formatDocTitlePrefix(title, source)
 	}
 
 	var chunks []MarkdownChunk
@@ -98,6 +113,14 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		// Build heading path: ["Introduction", "Background", "Implementation"]
 		path := mc.buildSectionPath(section.ID, sectionMap)
 		contextHeader := buildContextHeader(path)
+		if docPrefix != "" {
+			label := strings.TrimSuffix(strings.TrimPrefix(docPrefix, "[Doc: "), "]")
+			if contextHeader == "" {
+				contextHeader = docPrefix
+			} else if !strings.Contains(strings.ToLower(contextHeader), strings.ToLower(label)) {
+				contextHeader = docPrefix + " > " + contextHeader
+			}
+		}
 
 		// Split section content into sub-chunks using table-aware splitter.
 		textPieces := mc.chunkSectionContent(section.Content)
@@ -175,8 +198,16 @@ func (mc *MarkdownChunker) ChunkMarkdown(markdown string, source string) []Markd
 	if len(sections) == 0 {
 		// No headings — fall back to table-aware splitter.
 		textPieces := mc.chunkSectionContent(markdown)
+		docPrefix := ""
+		if mc.EnrichDocContext && source != "" {
+			docPrefix = formatDocTitlePrefix(sourceStemLabel(source), source)
+		}
 		chunks := make([]MarkdownChunk, 0, len(textPieces))
 		for i, piece := range textPieces {
+			text := piece.text
+			if docPrefix != "" {
+				text = docPrefix + "\n\n" + text
+			}
 			meta := map[string]any{
 				"source":       source,
 				"chunk_index":  i,
@@ -193,7 +224,7 @@ func (mc *MarkdownChunker) ChunkMarkdown(markdown string, source string) []Markd
 				}
 			}
 			chunks = append(chunks, MarkdownChunk{
-				Text:     piece.text,
+				Text:     text,
 				RawText:  piece.text,
 				Metadata: meta,
 			})
@@ -207,7 +238,7 @@ func (mc *MarkdownChunker) ChunkMarkdown(markdown string, source string) []Markd
 		Sections: sections,
 		Markdown: markdown,
 	}
-	chunks := mc.ChunkDocument(doc)
+	chunks := mc.chunkDocumentWithSource(doc, source)
 	// Inject source and ext into all metadata.
 	ext := FileExt(source)
 	for i := range chunks {
@@ -607,6 +638,97 @@ type tableBlock struct {
 	header    string
 	separator string
 	rows      []string
+	caption   string
+	units     string
+	prefix    string
+}
+
+func sourceStemLabel(source string) string {
+	base := filepath.Base(strings.TrimSpace(source))
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	stem = strings.NewReplacer("_", " ", "-", " ").Replace(stem)
+	return strings.Join(strings.Fields(stem), " ")
+}
+
+func truncateChars(s string, maxChars int) string {
+	if maxChars <= 0 || len(s) <= maxChars {
+		return s
+	}
+	i := 0
+	for pos := range s {
+		if i == maxChars {
+			return strings.TrimSpace(s[:pos])
+		}
+		i++
+	}
+	return s
+}
+
+func formatDocTitlePrefix(title, source string) string {
+	label := strings.TrimSpace(title)
+	if label == "" || label == "Untitled" {
+		label = sourceStemLabel(source)
+	}
+	label = strings.Join(strings.Fields(label), " ")
+	if label == "" {
+		return ""
+	}
+	label = truncateChars(label, 80)
+	return "[Doc: " + label + "]"
+}
+
+func extractTableContext(lines []string) (caption, units, formatted string) {
+	// Collect up to 3 non-empty lines immediately preceding the table.
+	var picked []string
+	for i := len(lines) - 1; i >= 0 && len(picked) < 3; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			if len(picked) > 0 {
+				break
+			}
+			continue
+		}
+		if _, isPM := parsePageMarkerLine(t); isPM {
+			continue
+		}
+		picked = append([]string{t}, picked...)
+	}
+	if len(picked) == 0 {
+		return "", "", ""
+	}
+	hasUnitCue := func(s string) bool {
+		l := strings.ToLower(s)
+		return strings.Contains(l, "in million") ||
+			strings.Contains(l, "in thousand") ||
+			strings.Contains(l, "in billion") ||
+			strings.Contains(l, "except per share") ||
+			strings.Contains(l, "usd") ||
+			strings.Contains(l, "$") ||
+			strings.Contains(l, "€") ||
+			strings.Contains(l, "£") ||
+			strings.Contains(l, "percent")
+	}
+	for _, line := range picked {
+		clean := strings.Trim(strings.TrimSpace(line), "*_")
+		if units == "" && hasUnitCue(clean) {
+			units = truncateChars(clean, 60)
+		} else if caption == "" && len(clean) <= 100 {
+			caption = truncateChars(clean, 70)
+		}
+	}
+	if caption == "" && units == "" {
+		return "", "", ""
+	}
+	var parts []string
+	if caption != "" {
+		parts = append(parts, caption)
+	}
+	if units != "" && units != caption {
+		parts = append(parts, units)
+	}
+	body := truncateChars(strings.Join(parts, " | "), 110)
+	return caption, units, "[Table: " + body + "]"
 }
 
 func isTableSeparator(line string) bool {
@@ -677,11 +799,18 @@ func (mc *MarkdownChunker) chunkSectionContent(content string) []contentPiece {
 
 		// Check if line i is a table header and line i+1 is a separator
 		if i+1 < len(lines) && strings.Contains(trimmed, "|") && isTableSeparator(lines[i+1]) {
+			var caption, units, prefix string
+			if mc.EnrichDocContext {
+				caption, units, prefix = extractTableContext(textLines)
+			}
 			flushText()
 
 			tbl := tableBlock{
 				header:    line,
 				separator: lines[i+1],
+				caption:   caption,
+				units:     units,
+				prefix:    prefix,
 			}
 
 			j := i + 2
@@ -711,16 +840,31 @@ func (mc *MarkdownChunker) chunkSectionContent(content string) []contentPiece {
 func (mc *MarkdownChunker) chunkTable(tbl tableBlock) []contentPiece {
 	fullTableLines := append([]string{tbl.header, tbl.separator}, tbl.rows...)
 	fullTableText := strings.Join(fullTableLines, "\n")
+	applyTablePrefix := func(txt string) string {
+		if tbl.prefix == "" {
+			return txt
+		}
+		return tbl.prefix + "\n" + txt
+	}
+	attachTableMeta := func(meta map[string]any) map[string]any {
+		if tbl.caption != "" {
+			meta["table_caption"] = tbl.caption
+		}
+		if tbl.units != "" {
+			meta["table_units"] = tbl.units
+		}
+		return meta
+	}
 
 	// If table fits within ChunkSize, keep it atomic (never split)
 	if len(tbl.rows) == 0 || countWords(fullTableText) <= mc.ChunkSize {
 		return []contentPiece{
 			{
-				text:    fullTableText,
+				text:    applyTablePrefix(fullTableText),
 				isTable: true,
-				tableMeta: map[string]any{
+				tableMeta: attachTableMeta(map[string]any{
 					"table_rows": len(tbl.rows),
-				},
+				}),
 			},
 		}
 	}
@@ -736,12 +880,12 @@ func (mc *MarkdownChunker) chunkTable(tbl tableBlock) []contentPiece {
 		if len(currentRows) > 0 && currentWords+rowWords > mc.ChunkSize {
 			subTableLines := append([]string{tbl.header, tbl.separator}, currentRows...)
 			subChunks = append(subChunks, contentPiece{
-				text:    strings.Join(subTableLines, "\n"),
+				text:    applyTablePrefix(strings.Join(subTableLines, "\n")),
 				isTable: true,
-				tableMeta: map[string]any{
+				tableMeta: attachTableMeta(map[string]any{
 					"table_rows":     len(currentRows),
 					"table_subchunk": len(subChunks),
-				},
+				}),
 			})
 			currentRows = nil
 			currentWords = headerWords
@@ -753,12 +897,12 @@ func (mc *MarkdownChunker) chunkTable(tbl tableBlock) []contentPiece {
 	if len(currentRows) > 0 {
 		subTableLines := append([]string{tbl.header, tbl.separator}, currentRows...)
 		subChunks = append(subChunks, contentPiece{
-			text:    strings.Join(subTableLines, "\n"),
+			text:    applyTablePrefix(strings.Join(subTableLines, "\n")),
 			isTable: true,
-			tableMeta: map[string]any{
+			tableMeta: attachTableMeta(map[string]any{
 				"table_rows":     len(currentRows),
 				"table_subchunk": len(subChunks),
-			},
+			}),
 		})
 	}
 

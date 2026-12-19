@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 )
 
@@ -34,7 +35,11 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 	defer tx.Rollback()
 
 	// contentless_delete=1 lets a plain DELETE clear the FTS5 table.
-	for _, q := range []string{`DELETE FROM lex`, `DELETE FROM passages`, `DELETE FROM files`} {
+	tables := []string{`DELETE FROM lex`, `DELETE FROM passages`, `DELETE FROM files`}
+	if s.hasLexBM25F {
+		tables = append([]string{`DELETE FROM lex_bm25f`}, tables...)
+	}
+	for _, q := range tables {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("replacing all passages: %s: %w", q, err)
 		}
@@ -54,6 +59,14 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 		return fmt.Errorf("replacing all passages: preparing lex insert: %w", err)
 	}
 	defer lexIns.Close()
+	var bm25fIns *sql.Stmt
+	if s.hasLexBM25F {
+		bm25fIns, err = tx.PrepareContext(ctx, `INSERT INTO lex_bm25f(rowid, title_tokens, section_tokens, body_tokens) VALUES (?, ?, ?, ?)`)
+		if err != nil {
+			return fmt.Errorf("replacing all passages: preparing lex_bm25f insert: %w", err)
+		}
+		defer bm25fIns.Close()
+	}
 
 	type dupKey struct {
 		source string
@@ -116,6 +129,11 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 				return fmt.Errorf("inserting lex row %d: %w", id, err)
 			}
 		}
+		if bm25fIns != nil && (p.TitleTokens != "" || p.SectionTokens != "" || p.Tokens != "") {
+			if _, err := bm25fIns.ExecContext(ctx, id, p.TitleTokens, p.SectionTokens, p.Tokens); err != nil {
+				return fmt.Errorf("inserting lex_bm25f row %d: %w", id, err)
+			}
+		}
 		return nil
 	}
 	if err := fill(add); err != nil {
@@ -131,5 +149,6 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 		return fmt.Errorf("replacing all passages: committing: %w", err)
 	}
 	s.lexRows.Store(0)
+	s.lexBM25FRows.Store(0)
 	return nil
 }

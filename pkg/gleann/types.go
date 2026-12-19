@@ -660,6 +660,10 @@ type SearchConfig struct {
 	// queries when 0 < HybridAlpha < 1. Default false preserves fixed-alpha behavior.
 	AdaptiveAlpha bool `json:"adaptive_alpha,omitempty"`
 
+	// BM25F enables opt-in field-weighted multi-column FTS5 lexical scoring
+	// over lex_bm25f (title, section, body). Falls back to lex when absent/empty.
+	BM25F bool `json:"bm25f,omitempty"`
+
 	// MinScore is the minimum score threshold for results.
 	MinScore float32 `json:"min_score"`
 
@@ -702,6 +706,11 @@ type SearchConfig struct {
 	// document title/source/year metadata when DocPrior is enabled. Zero uses the
 	// default (0.15); negative values disable title boosting.
 	DocTitleBoost float32 `json:"doc_title_boost,omitempty"`
+
+	// NeighborWindow expands each final top-K result with ±N neighboring chunks
+	// from the same (source, section_id), trimming overlap. Zero disables (default);
+	// values are clamped to [0, 3].
+	NeighborWindow int `json:"neighbor_window,omitempty"`
 
 	// Status, when set, receives how the search was answered (WithSearchStatus).
 	Status *SearchStatus `json:"-"`
@@ -899,6 +908,10 @@ type ChunkConfig struct {
 
 	// SignaturesOnly restricts code chunking to function/struct/class signatures and docstrings.
 	SignaturesOnly bool `json:"signatures_only,omitempty"`
+
+	// EnrichDocContext prepends compact document title and table caption/unit
+	// prefixes to document chunks and repeated table sub-chunks (opt-in; requires reindex).
+	EnrichDocContext bool `json:"enrich_doc_context,omitempty"`
 }
 
 // DefaultChunkConfig returns default chunking parameters.
