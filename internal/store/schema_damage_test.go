@@ -225,7 +225,15 @@ INSERT INTO meta VALUES ('store_format', '2');`+trigger("migration:format_2"))
 	})
 	t.Run("store_format", func(t *testing.T) {
 		db := openRawMeta(t, `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;`+trigger("store_format"))
-		err := applyMigration(db, migrations[len(migrations)-1])
+		// graph_ids applies to an empty schema; newer steps may require
+		// tables this raw fixture does not create.
+		var step migration
+		for _, m := range migrations {
+			if m.name == "graph_ids" {
+				step = m
+			}
+		}
+		err := applyMigration(db, step)
 		if err == nil || !strings.Contains(err.Error(), "store_format") {
 			t.Fatalf("err = %v", err)
 		}

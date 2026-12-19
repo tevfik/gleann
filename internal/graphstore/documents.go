@@ -404,6 +404,27 @@ func (g *SQLite) ListDocuments() ([]DocumentInfo, error) {
 	return out, nil
 }
 
+// docChunksCTE collects the chunks of a document at any heading depth. It
+// takes the document node id, maxDocTreeDepth and the document node id again.
+// Chunks parented to a heading anywhere below the document (the
+// chunk -> heading -> ... -> document walk) and legacy chunks parented
+// directly to the document are both included. The heading walk uses UNION and
+// the depth cap, so a bad parent cycle terminates.
+const docChunksCTE = `
+WITH RECURSIVE heads(id, depth) AS (
+  SELECT id, 0 FROM doc_nodes WHERE parent = ? AND type = 'heading'
+  UNION
+  SELECT n.id, h.depth + 1
+  FROM doc_nodes n JOIN heads h ON n.parent = h.id
+  WHERE n.type = 'heading' AND h.depth < ?
+),
+chunks(id) AS (
+  SELECT id FROM doc_nodes WHERE type = 'chunk' AND parent = ?
+  UNION
+  SELECT c.id FROM doc_nodes c
+  WHERE c.type = 'chunk' AND c.parent IN (SELECT id FROM heads)
+)`
+
 // FullDocument returns the complete text of a document (the port of
 // kuzu.FullDocument): the physical file when it is still on disk, otherwise
 // the stored chunks in start_char order joined by blank lines.
@@ -421,8 +442,10 @@ func (g *SQLite) FullDocument(path string) (string, error) {
 	if docErr != nil {
 		return "", fmt.Errorf("full document %q: %w", path, docErr)
 	}
-	rows, err := g.reader.QueryContext(readCtx(), `SELECT text FROM doc_nodes
-WHERE parent = ? AND type = 'chunk' ORDER BY start_char, id`, doc.ID)
+	rows, err := g.reader.QueryContext(readCtx(), docChunksCTE+`
+SELECT text FROM doc_nodes
+WHERE type = 'chunk' AND id IN (SELECT id FROM chunks)
+ORDER BY start_char, id`, doc.ID, maxDocTreeDepth, doc.ID)
 	if err != nil {
 		return "", fmt.Errorf("full document %q: listing chunks: %w", path, err)
 	}
@@ -453,11 +476,12 @@ func (g *SQLite) DocumentSymbols(path string) ([]Symbol, error) {
 	if err != nil {
 		return nil, fmt.Errorf("document symbols for %q: %w", path, err)
 	}
-	rows, err := g.reader.QueryContext(readCtx(), `SELECT DISTINCT s.fqn, s.name, s.kind, s.file, s.start_line, s.end_line, s.start_col, s.byte_offset, s.is_test, s.weight, s.doc
+	rows, err := g.reader.QueryContext(readCtx(), docChunksCTE+`
+SELECT DISTINCT s.fqn, s.name, s.kind, s.file, s.start_line, s.end_line, s.start_col, s.byte_offset, s.is_test, s.weight, s.doc
 FROM doc_explains x
 JOIN symbols s ON s.fqn = x.fqn
-WHERE x.chunk_id IN (SELECT id FROM doc_nodes WHERE parent = ? AND type = 'chunk')
-ORDER BY s.fqn`, doc.ID)
+WHERE x.chunk_id IN (SELECT id FROM chunks)
+ORDER BY s.fqn`, doc.ID, maxDocTreeDepth, doc.ID)
 	if err != nil {
 		return nil, fmt.Errorf("document symbols for %q: %w", path, err)
 	}
@@ -476,18 +500,40 @@ ORDER BY s.fqn`, doc.ID)
 	return out, nil
 }
 
+// symbolDocumentsSQL walks a chunk's parent chain up to its document, so a
+// chunk parented to a heading still resolves its owning document, while
+// legacy chunks parented directly to the document keep working. UNION and the
+// depth cap keep a parent cycle bounded. Arguments: fqn, maxDocTreeDepth, fqn.
+const symbolDocumentsSQL = `
+WITH RECURSIVE up(chunk_id, id, parent, depth) AS (
+  SELECT c.id, c.id, c.parent, 0
+  FROM doc_explains x JOIN doc_nodes c ON c.id = x.chunk_id AND c.type = 'chunk'
+  WHERE x.fqn = ?
+  UNION
+  SELECT u.chunk_id, n.id, n.parent, u.depth + 1
+  FROM up u JOIN doc_nodes n ON n.id = u.parent
+  WHERE u.depth < ?
+),
+owner(chunk_id, doc_id) AS (
+  SELECT u.chunk_id, MIN(u.id)
+  FROM up u JOIN doc_nodes d ON d.id = u.id AND d.type = 'document'
+  GROUP BY u.chunk_id
+)
+SELECT COALESCE(c.rpath, d.rpath, ''), COALESCE(d.name, ''), c.id, COALESCE(c.text, '')
+FROM doc_explains x
+JOIN doc_nodes c ON c.id = x.chunk_id AND c.type = 'chunk'
+LEFT JOIN owner o ON o.chunk_id = c.id
+LEFT JOIN doc_nodes d ON d.id = o.doc_id
+WHERE x.fqn = ?
+ORDER BY COALESCE(c.rpath, d.rpath, ''), c.start_char, c.id`
+
 // SymbolDocuments returns the document chunks that explain fqn via
 // doc_explains, ordered deterministically by document rpath and chunk offset.
 func (g *SQLite) SymbolDocuments(fqn string) ([]SymbolDocRef, error) {
 	if strings.TrimSpace(fqn) == "" {
 		return nil, nil
 	}
-	rows, err := g.reader.QueryContext(readCtx(), `SELECT COALESCE(c.rpath, d.rpath, ''), COALESCE(d.name, ''), c.id, COALESCE(c.text, '')
-FROM doc_explains x
-JOIN doc_nodes c ON c.id = x.chunk_id AND c.type = 'chunk'
-LEFT JOIN doc_nodes d ON d.id = c.parent AND d.type = 'document'
-WHERE x.fqn = ?
-ORDER BY COALESCE(c.rpath, d.rpath, ''), c.start_char, c.id`, fqn)
+	rows, err := g.reader.QueryContext(readCtx(), symbolDocumentsSQL, fqn, maxDocTreeDepth, fqn)
 	if err != nil {
 		return nil, fmt.Errorf("symbol documents for %q: %w", fqn, err)
 	}

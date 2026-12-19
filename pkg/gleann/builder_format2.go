@@ -93,11 +93,14 @@ func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir s
 		for _, i := range groups[src] {
 			it := items[i]
 			_, metaJSON := splitItemMeta(it.Metadata)
+			sectionID, sectionNodeID := store.DeriveSectionFields(src, it.Metadata)
 			np := store.NewPassage{
-				Text:   it.Text,
-				Kind:   kind,
-				Meta:   metaJSON,
-				Tokens: an.TokenString(it.Text, analysis.Kind(kind)),
+				Text:          it.Text,
+				Kind:          kind,
+				Meta:          metaJSON,
+				SectionID:     sectionID,
+				SectionNodeID: sectionNodeID,
+				Tokens:        an.TokenString(it.Text, analysis.Kind(kind)),
 			}
 			if slots != nil {
 				s := slots[i]
@@ -962,12 +965,21 @@ func assignSlotlessSourcesTx(ctx context.Context, tx *sql.Tx, st *store.Store, a
 		delta := store.SourceDelta{Source: src, File: files[src]}
 		for _, p := range ps {
 			s := newSlot[p.ID]
+			sectionID, sectionNodeID := p.SectionID, p.SectionNodeID
+			if sectionID == "" {
+				sectionID = p.EffectiveSectionID()
+			}
+			if sectionNodeID == "" {
+				sectionNodeID = p.EffectiveSectionNodeID()
+			}
 			delta.Passages = append(delta.Passages, store.NewPassage{
-				Text:    p.Text,
-				Kind:    p.Kind,
-				Meta:    p.Meta,
-				VecSlot: &s,
-				Tokens:  an.TokenString(p.Text, analysis.Kind(p.Kind)),
+				Text:          p.Text,
+				Kind:          p.Kind,
+				Meta:          p.Meta,
+				VecSlot:       &s,
+				SectionID:     sectionID,
+				SectionNodeID: sectionNodeID,
+				Tokens:        an.TokenString(p.Text, analysis.Kind(p.Kind)),
 			})
 		}
 		if _, err := st.ApplySourceTx(ctx, tx, delta); err != nil {

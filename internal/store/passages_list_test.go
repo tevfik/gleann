@@ -131,7 +131,7 @@ func TestListPassages_EmptyAndClosed(t *testing.T) {
 // scan early instead of sorting the whole table.
 func TestListPassages_UsesIDOrder(t *testing.T) {
 	s := openTestStore(t)
-	rows, err := s.reader.Query(`EXPLAIN QUERY PLAN `+listPassagesQuery, DefaultListLimit, 0)
+	rows, err := s.reader.Query(`EXPLAIN QUERY PLAN `+s.listPassagesQuery(), DefaultListLimit, 0)
 	if err != nil {
 		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
 	}

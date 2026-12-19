@@ -263,12 +263,15 @@ func MigrateIndex(indexDir, name string, opts MigrateOptions) (*MigrateResult, e
 			id := slot + 1 // internal rowid, dense and positive
 			kind := passageKind(src)
 			_, metaJSON := splitItemMeta(p.Metadata)
+			sectionID, sectionNodeID := store.DeriveSectionFields(src, p.Metadata)
 			np := store.NewPassage{
-				ID:     &id,
-				Text:   p.Text,
-				Kind:   kind,
-				Meta:   metaJSON,
-				Tokens: analyzer.TokenString(p.Text, analysis.Kind(kind)),
+				ID:            &id,
+				Text:          p.Text,
+				Kind:          kind,
+				Meta:          metaJSON,
+				SectionID:     sectionID,
+				SectionNodeID: sectionNodeID,
+				Tokens:        analyzer.TokenString(p.Text, analysis.Kind(kind)),
 			}
 			if hasVectors {
 				np.VecSlot = &slot

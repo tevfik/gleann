@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -26,14 +27,91 @@ type Passage struct {
 	Kind    string // "code" or "prose"
 	Text    string
 	Meta    string // JSON object
+	// SectionID and SectionNodeID are the canonical passage-to-section link:
+	// the chunker's section id and the doc_nodes heading node id. Empty when
+	// unknown; EffectiveSectionID/NodeID fall back to Meta for old rows whose
+	// columns are NULL.
+	SectionID     string
+	SectionNodeID string
+}
+
+// EffectiveSectionID returns the passage's section id, falling back to the
+// section_id stored in its meta JSON for rows written before the column
+// existed (or read from an unmigrated read-only database).
+func (p Passage) EffectiveSectionID() string {
+	if p.SectionID != "" {
+		return p.SectionID
+	}
+	sid, _ := sectionFieldsFromMetaJSON(p.Source, p.Meta)
+	return sid
+}
+
+// EffectiveSectionNodeID returns the doc_nodes section id, falling back to
+// the section_node_id / section_id in meta JSON.
+func (p Passage) EffectiveSectionNodeID() string {
+	if p.SectionNodeID != "" {
+		return p.SectionNodeID
+	}
+	_, snid := sectionFieldsFromMetaJSON(p.Source, p.Meta)
+	return snid
+}
+
+// DeriveSectionFields derives the canonical passage section columns from a
+// chunk's metadata map and its source path. sectionID is meta["section_id"]
+// verbatim. sectionNodeID is an explicit meta["section_node_id"] when present;
+// otherwise an id that already carries
+// the doc: prefix or comes from a plugin extraction (extractor == "plugin" or
+// a "plugin" metadata key) is kept verbatim, while native ids are canonicalised
+// to doc:<source>:<sectionID>. Empty values mean the passage has no section.
+func DeriveSectionFields(source string, md map[string]any) (sectionID, sectionNodeID string) {
+	if len(md) == 0 {
+		return "", ""
+	}
+	sectionID, _ = md["section_id"].(string)
+	sectionNodeID, _ = md["section_node_id"].(string)
+	if sectionNodeID != "" || sectionID == "" {
+		return sectionID, sectionNodeID
+	}
+	isPlugin := false
+	if _, ok := md["plugin"]; ok {
+		isPlugin = true
+	}
+	if ex, _ := md["extractor"].(string); ex == "plugin" {
+		isPlugin = true
+	}
+	switch {
+	case strings.HasPrefix(sectionID, "doc:"):
+		return sectionID, sectionID
+	case isPlugin || source == "":
+		return sectionID, sectionID
+	default:
+		return sectionID, "doc:" + source + ":" + sectionID
+	}
+}
+
+// sectionFieldsFromMetaJSON reads the raw section metadata of an old row. It
+// mirrors the pkg/gleann write-path derivation without importing that package:
+// a plugin document keeps its raw heading id, everything else uses the
+// canonical doc:<source>:<section id> node convention.
+func sectionFieldsFromMetaJSON(source, metaJSON string) (sectionID, sectionNodeID string) {
+	if metaJSON == "" {
+		return "", ""
+	}
+	md := make(map[string]any)
+	if err := json.Unmarshal([]byte(metaJSON), &md); err != nil {
+		return "", ""
+	}
+	return DeriveSectionFields(source, md)
 }
 
 // NewPassage is one passage of a SourceDelta, in chunk order.
 type NewPassage struct {
-	Text    string
-	Kind    string // defaults to "code" when empty
-	Meta    string // JSON object; defaults to "{}" when empty
-	VecSlot *int64 // nil = lexical only
+	Text          string
+	Kind          string // defaults to "code" when empty
+	Meta          string // JSON object; defaults to "{}" when empty
+	VecSlot       *int64 // nil = lexical only
+	SectionID     string // canonical chunk section id (passages.section_id)
+	SectionNodeID string // doc_nodes section node id (passages.section_node_id)
 
 	// ID, when non-nil, is the passage's internal ID (passages.id and the lex
 	// rowid). Used by migration and the sidecar: id = old passage ID, so the
@@ -96,23 +174,49 @@ type Passages interface {
 }
 
 const passageCols = `id, pid, source, chunk_no, vec_slot, kind, text, meta`
+const passageColsSections = passageCols + `, section_id, section_node_id`
+
+// passageCols returns the select list for passages: with the section columns
+// once the schema has them, without them on an older read-only database.
+func (s *Store) passageCols() string {
+	if s.hasPassageSections {
+		return passageColsSections
+	}
+	return passageCols
+}
 
 // scanner abstracts *sql.Row and *sql.Rows for scanPassage.
 type scanner interface {
 	Scan(dest ...any) error
 }
 
-func scanPassage(sc scanner) (Passage, error) {
+func (s *Store) scanPassage(sc scanner) (Passage, error) {
 	var p Passage
 	var slot sql.NullInt64
-	if err := sc.Scan(&p.ID, &p.PID, &p.Source, &p.ChunkNo, &slot, &p.Kind, &p.Text, &p.Meta); err != nil {
-		return Passage{}, err
+	if s.hasPassageSections {
+		var sectionID, sectionNodeID sql.NullString
+		if err := sc.Scan(&p.ID, &p.PID, &p.Source, &p.ChunkNo, &slot, &p.Kind, &p.Text, &p.Meta, &sectionID, &sectionNodeID); err != nil {
+			return Passage{}, err
+		}
+		p.SectionID, p.SectionNodeID = sectionID.String, sectionNodeID.String
+	} else {
+		if err := sc.Scan(&p.ID, &p.PID, &p.Source, &p.ChunkNo, &slot, &p.Kind, &p.Text, &p.Meta); err != nil {
+			return Passage{}, err
+		}
 	}
 	if slot.Valid {
 		v := slot.Int64
 		p.VecSlot = &v
 	}
 	return p, nil
+}
+
+// nullableString maps the empty string to SQL NULL for nullable columns.
+func nullableString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
 }
 
 // ApplySource replaces one source atomically: old passages and their lex
@@ -172,8 +276,8 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 	// dup_index counts identical texts within the source so repeated chunks
 	// still get distinct stable IDs (RFC 003 "Stable passage IDs").
 	dup := make(map[string]int)
-	ins, err := tx.PrepareContext(ctx, `INSERT INTO passages (pid, source, chunk_no, vec_slot, kind, text, meta)
-  VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	ins, err := tx.PrepareContext(ctx, `INSERT INTO passages (pid, source, chunk_no, vec_slot, kind, text, meta, section_id, section_node_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return nil, fmt.Errorf("applying source %q: preparing insert: %w", d.Source, err)
 	}
@@ -181,8 +285,8 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 	// Explicit-ID insert for migration and the sidecar (NewPassage.ID): the
 	// rowid must equal the old passage ID so a format-1 searcher's IDs stay
 	// valid. AUTOINCREMENT semantics are kept for the nil-ID path above.
-	insID, err := tx.PrepareContext(ctx, `INSERT INTO passages (id, pid, source, chunk_no, vec_slot, kind, text, meta)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	insID, err := tx.PrepareContext(ctx, `INSERT INTO passages (id, pid, source, chunk_no, vec_slot, kind, text, meta, section_id, section_node_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return nil, fmt.Errorf("applying source %q: preparing explicit-id insert: %w", d.Source, err)
 	}
@@ -212,11 +316,11 @@ func (s *Store) ApplySourceTx(ctx context.Context, tx *sql.Tx, d SourceDelta) ([
 		var id int64
 		if p.ID != nil {
 			id = *p.ID
-			if _, err := insID.ExecContext(ctx, id, pid, d.Source, i, slot, kind, p.Text, meta); err != nil {
+			if _, err := insID.ExecContext(ctx, id, pid, d.Source, i, slot, kind, p.Text, meta, nullableString(p.SectionID), nullableString(p.SectionNodeID)); err != nil {
 				return nil, fmt.Errorf("applying source %q: inserting passage %d with id %d: %w", d.Source, i, id, err)
 			}
 		} else {
-			res, err := ins.ExecContext(ctx, pid, d.Source, i, slot, kind, p.Text, meta)
+			res, err := ins.ExecContext(ctx, pid, d.Source, i, slot, kind, p.Text, meta, nullableString(p.SectionID), nullableString(p.SectionNodeID))
 			if err != nil {
 				return nil, fmt.Errorf("applying source %q: inserting passage %d: %w", d.Source, i, err)
 			}
@@ -443,7 +547,7 @@ func (s *Store) AssignSlotsTx(ctx context.Context, tx *sql.Tx, idToSlot map[int6
 // Get returns one passage by internal ID. A missing ID returns an error
 // wrapping sql.ErrNoRows.
 func (s *Store) Get(ctx context.Context, id int64) (Passage, error) {
-	p, err := scanPassage(s.reader.QueryRowContext(ctx, `SELECT `+passageCols+` FROM passages WHERE id = ?`, id))
+	p, err := s.scanPassage(s.reader.QueryRowContext(ctx, `SELECT `+s.passageCols()+` FROM passages WHERE id = ?`, id))
 	if err != nil {
 		return Passage{}, fmt.Errorf("getting passage %d: %w", id, err)
 	}
@@ -453,7 +557,7 @@ func (s *Store) Get(ctx context.Context, id int64) (Passage, error) {
 // GetMany returns the passages for the given IDs in the order of ids, so a
 // ranked list stays ranked. Missing IDs are skipped.
 func (s *Store) GetMany(ctx context.Context, ids []int64) ([]Passage, error) {
-	return s.queryByInts(ctx, `SELECT `+passageCols+` FROM passages WHERE id IN (%s)`, ids,
+	return s.queryByInts(ctx, `SELECT `+s.passageCols()+` FROM passages WHERE id IN (%s)`, ids,
 		func(p Passage) (int64, bool) { return p.ID, true }, "getting passages")
 }
 
@@ -461,7 +565,7 @@ func (s *Store) GetMany(ctx context.Context, ids []int64) ([]Passage, error) {
 // of slots, so the vector search ranking is kept. Slots without a passage are
 // skipped.
 func (s *Store) BySlot(ctx context.Context, slots []int64) ([]Passage, error) {
-	return s.queryByInts(ctx, `SELECT `+passageCols+` FROM passages WHERE vec_slot IN (%s)`, slots,
+	return s.queryByInts(ctx, `SELECT `+s.passageCols()+` FROM passages WHERE vec_slot IN (%s)`, slots,
 		func(p Passage) (int64, bool) {
 			if p.VecSlot == nil {
 				return 0, false
@@ -496,7 +600,7 @@ func (s *Store) queryByInts(ctx context.Context, query string, vals []int64, key
 			}
 			defer rows.Close()
 			for rows.Next() {
-				p, err := scanPassage(rows)
+				p, err := s.scanPassage(rows)
 				if err != nil {
 					return err
 				}
@@ -521,13 +625,13 @@ func (s *Store) queryByInts(ctx context.Context, query string, vals []int64, key
 // ForEach calls fn for every passage, ordered by id, and stops at the first
 // error from fn or from the iteration.
 func (s *Store) ForEach(ctx context.Context, fn func(Passage) error) error {
-	rows, err := s.reader.QueryContext(ctx, `SELECT `+passageCols+` FROM passages ORDER BY id`)
+	rows, err := s.reader.QueryContext(ctx, `SELECT `+s.passageCols()+` FROM passages ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("iterating passages: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		p, err := scanPassage(rows)
+		p, err := s.scanPassage(rows)
 		if err != nil {
 			return fmt.Errorf("iterating passages: %w", err)
 		}

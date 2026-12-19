@@ -53,14 +53,14 @@ type SourceSummary struct {
 // source returns an empty slice.
 func (s *Store) SourcePassages(ctx context.Context, source string) ([]Passage, error) {
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT `+passageCols+` FROM passages WHERE source = ? ORDER BY chunk_no, id`, source)
+		`SELECT `+s.passageCols()+` FROM passages WHERE source = ? ORDER BY chunk_no, id`, source)
 	if err != nil {
 		return nil, fmt.Errorf("reading passages of %q: %w", source, err)
 	}
 	defer rows.Close()
 	var out []Passage
 	for rows.Next() {
-		p, err := scanPassage(rows)
+		p, err := s.scanPassage(rows)
 		if err != nil {
 			return nil, fmt.Errorf("reading passages of %q: %w", source, err)
 		}

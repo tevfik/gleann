@@ -968,24 +968,40 @@ func removeDeletedDocs(ctx context.Context, g *graphstore.SQLite, deletedFiles [
 // The document's SourcePath (relative to the docs dir) is the retraction
 // owner and the stored rpath. Folders are derived from the vpath directory
 // as the Kùzu extractor did; headings keep the plugin's section IDs, nested
-// under their HAS_SUBSECTION parent or the document; chunks hang directly
-// under the document (the read side's DocumentSymbols/FullDocument contract).
+// under their HAS_SUBSECTION parent or the document; chunks hang under their
+// heading when one exists and directly under the document otherwise. The read
+// side still accepts legacy direct chunk->document rows.
 func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 	d := graphstore.DocDelta{RPath: pd.SourcePath}
 	if pd.Result == nil {
 		return d
 	}
+	headings := make(map[string]bool)
+	for _, node := range pd.Result.Nodes {
+		if node.Type == "Section" {
+			if id := strValOr(node.Data, "id", ""); id != "" {
+				headings[id] = true
+			}
+		}
+	}
 	parentOf := make(map[string]string)
+	chunkParent := make(map[string]string)
 	for _, e := range pd.Result.Edges {
-		if e.Type == "HAS_SUBSECTION" {
+		switch e.Type {
+		case "HAS_SUBSECTION":
 			parentOf[e.To] = e.From
+		case "HAS_CHUNK":
+			if e.To != "" && headings[e.From] {
+				chunkParent[e.To] = e.From
+			}
 		}
 	}
 	var docID, folderID string
 	hasExplicitChunks := false
 	type secChunk struct {
-		id   string
-		text string
+		id        string
+		headingID string
+		text      string
 	}
 	var secChunks []secChunk
 	for _, node := range pd.Result.Nodes {
@@ -1044,7 +1060,7 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 				if heading != "" {
 					text = heading + "\n" + body
 				}
-				secChunks = append(secChunks, secChunk{id: id + ":chunk", text: text})
+				secChunks = append(secChunks, secChunk{id: id + ":chunk", headingID: id, text: text})
 			}
 		case "Chunk":
 			id := strValOr(node.Data, "id", "")
@@ -1052,8 +1068,15 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 				continue
 			}
 			hasExplicitChunks = true
+			parent := chunkParent[id]
+			if parent == "" {
+				parent = explicitChunkHeading(node.Data, headings)
+			}
+			if parent == "" {
+				parent = docID
+			}
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
-				ID: id, Type: "chunk", Parent: docID,
+				ID: id, Type: "chunk", Parent: parent,
 				Text:      strValOr(node.Data, "text", ""),
 				StartChar: int64(intVal(node.Data, "start_char")),
 				EndChar:   int64(intVal(node.Data, "end_char")),
@@ -1062,17 +1085,22 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 		}
 	}
 	// MarkdownToPluginResult and external document plugins emit Section.content
-	// (or top-level Markdown) without separate Chunk nodes; materialize chunk
-	// rows under docID so FullDocument, DocumentSymbols, and SymbolDocuments work.
+	// (or top-level Markdown) without separate Chunk nodes; materialize one
+	// chunk row per section, parented to its heading, so FullDocument,
+	// DocumentSymbols, and SymbolDocuments walk chunk -> heading -> document.
 	if !hasExplicitChunks && docID != "" {
 		var offset int64
 		if len(secChunks) > 0 {
 			for _, sc := range secChunks {
+				parent := sc.headingID
+				if parent == "" {
+					parent = docID
+				}
 				end := offset + int64(len(sc.text))
 				d.Nodes = append(d.Nodes, graphstore.DocNode{
 					ID:        sc.id,
 					Type:      "chunk",
-					Parent:    docID,
+					Parent:    parent,
 					Text:      sc.text,
 					StartChar: offset,
 					EndChar:   end,
@@ -1098,6 +1126,18 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 		}
 	}
 	return d
+}
+
+// explicitChunkHeading returns the known heading id an explicit Chunk node
+// points at through its metadata, "" when it names none (the chunk then keeps
+// its legacy direct document parent).
+func explicitChunkHeading(data map[string]any, headings map[string]bool) string {
+	for _, key := range []string{"section_node_id", "section_id", "parent", "heading_id"} {
+		if v, _ := data[key].(string); v != "" && headings[v] {
+			return v
+		}
+	}
+	return ""
 }
 
 func strValOr(m map[string]any, key, fallback string) string {

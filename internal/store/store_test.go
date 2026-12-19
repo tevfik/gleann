@@ -84,7 +84,7 @@ func TestOpenPragmasAndSchema(t *testing.T) {
 	}
 	for _, want := range []string{
 		"meta", "files", "passages", "lex", "lex_vocab", "symbols", "edges", "doc_nodes", "doc_explains",
-		"files_dirty", "passages_source", "passages_slot",
+		"files_dirty", "passages_source", "passages_slot", "passages_section",
 		"symbols_file", "symbols_name", "symbols_fts", "doc_nodes_parent",
 		"graph_nodes", "graph_labels", "graph_edges", "graph_edges_dst",
 		"doc_nodes_rpath", "doc_nodes_type",

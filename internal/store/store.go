@@ -48,6 +48,12 @@ type Store struct {
 	reader  *sql.DB
 	log     *slog.Logger
 	lexRows atomic.Int64
+
+	// hasPassageSections reports whether passages carries the section_id and
+	// section_node_id columns. It is true after Open (fresh schema or a
+	// migration) and probed on read-only opens of older databases, whose
+	// passage reads fall back to the meta JSON columns.
+	hasPassageSections bool
 }
 
 var _ Passages = (*Store)(nil)
@@ -117,6 +123,7 @@ func Open(path string, opts Options) (*Store, error) {
 		s.Close()
 		return nil, fmt.Errorf("migrating %s: %w", path, err)
 	}
+	s.hasPassageSections = true
 	return s, nil
 }
 
@@ -227,6 +234,81 @@ var migrations = []migration{
 	{name: "graph_counts", format: "2", apply: migrateGraphCounts},
 	{name: "edges_file_drop", format: "2", sql: migrationEdgesFileDrop},
 	{name: "graph_ids", format: "2", apply: migrateGraphIDs},
+	{name: "passages_section", format: "2", apply: migratePassagesSection},
+}
+
+// migratePassagesSection adds the canonical section_id and section_node_id
+// columns to passages, indexes the passage-to-section link and backfills old
+// rows from their meta JSON using the same derivation as the write path. Every
+// step is guarded so a fresh
+// database (whose schema already has the columns) and a re-run after a lost
+// migration marker are harmless.
+func migratePassagesSection(tx *sql.Tx) error {
+	exists, err := tableExists(tx, "passages")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("passages table does not exist")
+	}
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"section_id", `ALTER TABLE passages ADD COLUMN section_id TEXT`},
+		{"section_node_id", `ALTER TABLE passages ADD COLUMN section_node_id TEXT`},
+	} {
+		has, err := tableHasColumn(tx, "passages", col.name)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := tx.Exec(col.ddl); err != nil {
+				return fmt.Errorf("adding passages.%s: %w", col.name, err)
+			}
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS passages_section ON passages(source, section_id)`); err != nil {
+		return fmt.Errorf("creating passages_section index: %w", err)
+	}
+	// Backfill the canonical columns from metadata. json_valid guards damaged
+	// rows (the same rule as the section listing); empty values stay NULL.
+	if _, err := tx.Exec(`UPDATE passages
+SET section_id = CAST(json_extract(meta, '$.section_id') AS TEXT)
+WHERE section_id IS NULL
+  AND json_valid(meta)
+  AND json_type(meta, '$.section_id') = 'text'
+  AND TRIM(CAST(json_extract(meta, '$.section_id') AS TEXT)) <> ''`); err != nil {
+		return fmt.Errorf("backfilling passages.section_id: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE passages
+SET section_node_id = CAST(json_extract(meta, '$.section_node_id') AS TEXT)
+WHERE section_node_id IS NULL
+  AND json_valid(meta)
+  AND json_type(meta, '$.section_node_id') = 'text'
+  AND TRIM(CAST(json_extract(meta, '$.section_node_id') AS TEXT)) <> ''`); err != nil {
+		return fmt.Errorf("backfilling passages.section_node_id: %w", err)
+	}
+	// Derive the heading node id from section_id with the same rule as the
+	// write path (store.DeriveSectionFields): a doc:-prefixed id and a plugin
+	// extraction keep the raw id, a native id becomes doc:<source>:<id>.
+	if _, err := tx.Exec(`UPDATE passages
+SET section_node_id = CASE
+  WHEN section_id LIKE 'doc:%' THEN section_id
+  WHEN (CASE WHEN json_valid(meta) THEN
+          CASE WHEN json_extract(meta, '$.extractor') = 'plugin'
+                    OR json_type(meta, '$.plugin') IS NOT NULL
+               THEN 1 ELSE 0 END
+        ELSE 0 END) = 1 THEN section_id
+  WHEN source <> '' THEN 'doc:' || source || ':' || section_id
+  ELSE section_id
+END
+WHERE section_node_id IS NULL
+  AND section_id IS NOT NULL
+  AND TRIM(section_id) <> ''`); err != nil {
+		return fmt.Errorf("backfilling passages.section_node_id from section metadata: %w", err)
+	}
+	return nil
 }
 
 // migrationEdgesFileDrop removes the redundant edges_file index. The owner
@@ -576,7 +658,9 @@ CREATE TABLE passages (
   vec_slot  INTEGER,                            -- position in the vector file; NULL = lexical only
   kind      TEXT NOT NULL DEFAULT 'code',       -- code | prose; selects the analyzer rules (4.1)
   text      TEXT NOT NULL,
-  meta      TEXT NOT NULL DEFAULT '{}'          -- remaining Passage.Metadata as JSON
+  meta      TEXT NOT NULL DEFAULT '{}',         -- remaining Passage.Metadata as JSON
+  section_id      TEXT,                         -- canonical chunk section id
+  section_node_id TEXT                          -- doc_nodes heading/chunk node id
 );
 CREATE INDEX passages_source ON passages(source, chunk_no);
 CREATE UNIQUE INDEX passages_slot ON passages(vec_slot) WHERE vec_slot IS NOT NULL;

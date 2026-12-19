@@ -53,6 +53,8 @@ func TestMigrationStepFailureIsAtomicAndResumable(t *testing.T) {
 			`SELECT count(*) FROM meta WHERE key LIKE 'graph_count:%'`},
 		{"graph ids marker", "migration:graph_ids", "graph_ids",
 			`SELECT count(*) FROM sqlite_master WHERE name = 'edges' AND type = 'table'`},
+		{"passages section marker", "migration:passages_section", "passages_section",
+			`SELECT count(*) FROM pragma_table_info('passages') WHERE name = 'section_id'`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

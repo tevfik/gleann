@@ -39,7 +39,9 @@ func normalizePage(limit, offset int) (int, error) {
 // table's integer primary key, so SQLite walks the table in id order and stops
 // after LIMIT rows; it never sorts (no temporary b-tree) and never touches the
 // vector files.
-const listPassagesQuery = `SELECT ` + passageCols + ` FROM passages ORDER BY id LIMIT ? OFFSET ?`
+func (s *Store) listPassagesQuery() string {
+	return `SELECT ` + s.passageCols() + ` FROM passages ORDER BY id LIMIT ? OFFSET ?`
+}
 
 // ListPassages returns up to limit passages in ascending internal id order,
 // starting at offset. It reads the passages table only — no vector file, no
@@ -54,14 +56,14 @@ func (s *Store) ListPassages(ctx context.Context, limit, offset int) ([]Passage,
 	if err != nil {
 		return nil, fmt.Errorf("listing passages: %w", err)
 	}
-	rows, err := s.reader.QueryContext(ctx, listPassagesQuery, limit, offset)
+	rows, err := s.reader.QueryContext(ctx, s.listPassagesQuery(), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("listing passages: %w", err)
 	}
 	defer rows.Close()
 	out := make([]Passage, 0, limit)
 	for rows.Next() {
-		p, err := scanPassage(rows)
+		p, err := s.scanPassage(rows)
 		if err != nil {
 			return nil, fmt.Errorf("listing passages: %w", err)
 		}

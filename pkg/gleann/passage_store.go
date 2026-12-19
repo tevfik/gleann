@@ -572,16 +572,19 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 		for _, i := range groups[src] {
 			it := items[i]
 			_, metaJSON := splitItemMeta(it.Metadata)
+			sectionID, sectionNodeID := store.DeriveSectionFields(src, it.Metadata)
 			kind := passageKind(src)
 			s := slot
 			slot++
 			ids[i] = s
 			delta.Passages = append(delta.Passages, store.NewPassage{
-				Text:    it.Text,
-				Kind:    kind,
-				Meta:    metaJSON,
-				VecSlot: &s,
-				Tokens:  sp.analyzer.TokenString(it.Text, analysis.Kind(kind)),
+				Text:          it.Text,
+				Kind:          kind,
+				Meta:          metaJSON,
+				VecSlot:       &s,
+				SectionID:     sectionID,
+				SectionNodeID: sectionNodeID,
+				Tokens:        sp.analyzer.TokenString(it.Text, analysis.Kind(kind)),
 			})
 		}
 		if _, err := sp.st.ApplySource(ctx, delta); err != nil {

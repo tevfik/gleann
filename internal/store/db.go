@@ -93,5 +93,33 @@ func openReadOnly(ctx context.Context, path string, busy time.Duration, retry bo
 		s.Close()
 		return nil, fmt.Errorf("opening %s read-only: %w", path, err)
 	}
+	// Older format-2 databases may predate the passage section columns and are
+	// never migrated in read-only mode; passage reads fall back to meta JSON
+	// when they are absent.
+	if has, err := dbHasColumn(ctx, reader, "passages", "section_id"); err == nil {
+		s.hasPassageSections = has
+	}
 	return s, nil
+}
+
+// dbHasColumn reports whether table has column, without writing anything.
+func dbHasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

@@ -39,12 +39,12 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 			return fmt.Errorf("replacing all passages: %s: %w", q, err)
 		}
 	}
-	insAuto, err := tx.PrepareContext(ctx, `INSERT INTO passages (pid, source, chunk_no, vec_slot, kind, text, meta) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	insAuto, err := tx.PrepareContext(ctx, `INSERT INTO passages (pid, source, chunk_no, vec_slot, kind, text, meta, section_id, section_node_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("replacing all passages: preparing insert: %w", err)
 	}
 	defer insAuto.Close()
-	insID, err := tx.PrepareContext(ctx, `INSERT INTO passages (id, pid, source, chunk_no, vec_slot, kind, text, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	insID, err := tx.PrepareContext(ctx, `INSERT INTO passages (id, pid, source, chunk_no, vec_slot, kind, text, meta, section_id, section_node_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("replacing all passages: preparing explicit-id insert: %w", err)
 	}
@@ -82,6 +82,16 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 		if m == "" {
 			m = "{}"
 		}
+		sectionID, sectionNodeID := p.SectionID, p.SectionNodeID
+		if sectionID == "" || sectionNodeID == "" {
+			derivedID, derivedNodeID := sectionFieldsFromMetaJSON(p.Source, m)
+			if sectionID == "" {
+				sectionID = derivedID
+			}
+			if sectionNodeID == "" {
+				sectionNodeID = derivedNodeID
+			}
+		}
 		var slot any
 		if p.VecSlot != nil {
 			slot = *p.VecSlot
@@ -89,11 +99,11 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 		var id int64
 		if p.ID != nil {
 			id = *p.ID
-			if _, err := insID.ExecContext(ctx, id, pid, p.Source, no, slot, kind, p.Text, m); err != nil {
+			if _, err := insID.ExecContext(ctx, id, pid, p.Source, no, slot, kind, p.Text, m, nullableString(sectionID), nullableString(sectionNodeID)); err != nil {
 				return fmt.Errorf("inserting passage %d: %w", id, err)
 			}
 		} else {
-			res, err := insAuto.ExecContext(ctx, pid, p.Source, no, slot, kind, p.Text, m)
+			res, err := insAuto.ExecContext(ctx, pid, p.Source, no, slot, kind, p.Text, m, nullableString(sectionID), nullableString(sectionNodeID))
 			if err != nil {
 				return fmt.Errorf("inserting passage of %q: %w", p.Source, err)
 			}
