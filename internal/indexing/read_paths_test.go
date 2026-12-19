@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -524,6 +525,9 @@ func TestSmallReadHelpers(t *testing.T) {
 }
 
 func TestNativePDFSemanticHeadingsPropagateToPassageMetadata(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock requires /bin/sh")
+	}
 	// Mock pdftotext on PATH so native PDF extraction emits page-delimited markdown
 	// containing semantic headings (PART II, Item 7, Note 16) without any plugins or --graph.
 	binDir := t.TempDir()

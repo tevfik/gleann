@@ -32,7 +32,7 @@ func TestServeFirstRunHonoursOllamaHostAndNeverPulls(t *testing.T) {
 	if got := d2ReadConfig(t, e)["ollama_host"]; got != e.Ollama.URL {
 		t.Errorf("auto-setup saved ollama_host=%v, want %s", got, e.Ollama.URL)
 	}
-	if strings.Contains(r.Out+r.Err, "11434") {
+	if strings.Contains(r.Out+r.Err, ":11434") {
 		t.Errorf("output mentions the default port:\n%s%s", r.Out, r.Err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -161,6 +162,9 @@ func TestExtractPDFWithPdftotextAbsentFromPATH(t *testing.T) {
 }
 
 func TestExtractPDFWithPdftotextFallbackMock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock requires /bin/sh")
+	}
 	// Mock pdftotext script on PATH: verify form-feed page splitting and clean markdown output.
 	binDir := t.TempDir()
 	script := filepath.Join(binDir, "pdftotext")
