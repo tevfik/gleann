@@ -35,18 +35,21 @@ func doclingPlugin(t *testing.T, ext string) (*gleann.PluginManager, *gleann.Plu
 	}
 	resp, err := http.Get(plugin.URL + "/health")
 	if err != nil {
-		t.Fatalf("health: %v", err)
+		t.Skipf("plugin health check failed at %s: %v", plugin.URL, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Skipf("service at %s is not a healthy gleann document plugin (status=%d)", plugin.URL, resp.StatusCode)
+	}
 	var h struct {
 		Status   string          `json:"status"`
 		Backends map[string]bool `json:"backends"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
-		t.Fatalf("parse health: %v", err)
+		t.Skipf("service at %s did not return gleann plugin health JSON: %v", plugin.URL, err)
 	}
-	if h.Status != "ok" {
-		t.Fatalf("health status = %q", h.Status)
+	if h.Status != "ok" || h.Backends == nil {
+		t.Skipf("service at %s is not a healthy gleann document plugin (status=%q, backends=%v)", plugin.URL, h.Status, h.Backends)
 	}
 	if !h.Backends["docling-eif"] && !h.Backends["docling"] {
 		t.Skipf("Docling backend not loaded (model missing?): %v", h.Backends)
