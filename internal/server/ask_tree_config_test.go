@@ -43,10 +43,15 @@ func TestEffectiveTreeSearchFromConfigAndRequest(t *testing.T) {
 	}
 
 	ts := treeSearchConfigFor(cfg, "idx")
-	if ts.IndexDir != "/tmp/idx" || len(ts.IndexNames) != 1 || ts.IndexNames[0] != "idx" || ts.MaxSelectedSections != 4 {
+	if ts.IndexDir != "/tmp/idx" || len(ts.IndexNames) != 1 || ts.IndexNames[0] != "idx" || ts.MaxSelectedSections != 4 || ts.PreserveHybridAnchors != 3 {
 		t.Fatalf("treeSearchConfigFor projection = %+v", ts)
 	}
-	if def := treeSearchConfigFor(gleann.Config{}, "idx"); def.MaxSelectedSections != 0 {
-		t.Fatalf("no rag config must leave TreeSearchConfig default (0), got %d", def.MaxSelectedSections)
+	rag.Context.TreeSearch.HybridAnchors = 0
+	cfg.RAG = &rag
+	if ts0 := treeSearchConfigFor(cfg, "idx"); ts0.PreserveHybridAnchors != 0 {
+		t.Fatalf("explicit HybridAnchors=0 got %d", ts0.PreserveHybridAnchors)
+	}
+	if def := treeSearchConfigFor(gleann.Config{}, "idx"); def.MaxSelectedSections != 0 || def.PreserveHybridAnchors != 3 {
+		t.Fatalf("no rag config must leave MaxSelectedSections=0 and PreserveHybridAnchors=3, got %+v", def)
 	}
 }

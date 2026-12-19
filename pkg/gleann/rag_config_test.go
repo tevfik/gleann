@@ -21,6 +21,20 @@ func TestRAGConfigPartialUnmarshalKeepsDefaults(t *testing.T) {
 	if c.Retrieval.TopK != 10 || c.Context.PreserveTopM != 0 || c.Context.TokenBudget != 6000 {
 		t.Fatalf("unexpected merged config: %+v", c)
 	}
+	if c.Context.TreeSearch.HybridAnchors != 3 {
+		t.Fatalf("default tree_search.hybrid_anchors = %d, want 3", c.Context.TreeSearch.HybridAnchors)
+	}
+	var explicitZero RAGConfig
+	if err := json.Unmarshal([]byte(`{"context":{"tree_search":{"hybrid_anchors":0}}}`), &explicitZero); err != nil {
+		t.Fatal(err)
+	}
+	if explicitZero.Context.TreeSearch.HybridAnchors != 0 {
+		t.Fatalf("explicit hybrid_anchors=0 got %d", explicitZero.Context.TreeSearch.HybridAnchors)
+	}
+	explicitZero.Context.TreeSearch.HybridAnchors = -2
+	if got := explicitZero.Validate().Context.TreeSearch.HybridAnchors; got != 0 {
+		t.Fatalf("negative hybrid_anchors clamped to %d, want 0", got)
+	}
 }
 
 func TestRAGConfigApplyToProjectsRuntimeFields(t *testing.T) {

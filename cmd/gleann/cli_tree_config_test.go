@@ -41,8 +41,16 @@ func TestUseTreeSearchConfigAndFlags(t *testing.T) {
 	}
 
 	ts := treeSearchConfigFor(cfg, []string{"idx-a", "idx-b"})
-	if ts.IndexDir != "/tmp/idx" || len(ts.IndexNames) != 2 || ts.MaxSelectedSections != 4 {
+	if ts.IndexDir != "/tmp/idx" || len(ts.IndexNames) != 2 || ts.MaxSelectedSections != 4 || ts.PreserveHybridAnchors != 3 {
 		t.Fatalf("treeSearchConfigFor projection = %+v", ts)
+	}
+	rag.Context.TreeSearch.HybridAnchors = 0
+	cfg.RAG = &rag
+	if ts0 := treeSearchConfigFor(cfg, []string{"idx-a"}); ts0.PreserveHybridAnchors != 0 {
+		t.Fatalf("explicit HybridAnchors=0 got %d", ts0.PreserveHybridAnchors)
+	}
+	if def := treeSearchConfigFor(gleann.Config{}, []string{"idx-a"}); def.PreserveHybridAnchors != 3 {
+		t.Fatalf("default PreserveHybridAnchors with nil RAG = %d, want 3", def.PreserveHybridAnchors)
 	}
 }
 

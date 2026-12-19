@@ -435,3 +435,73 @@ func TestTreeSearch_Streaming(t *testing.T) {
 		t.Errorf("unexpected used results: %+v", used)
 	}
 }
+
+func TestTreeSearch_PreserveHybridAnchors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": `{"sections":[{"path":"report.md","id":"s0.0","reason":"picked intro"}]}`,
+				},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	doc := "# Report\n\n## Intro\n\nExecutive overview text.\n\n## Appendix\n\nDebt covenant is $420M.\n"
+	stage1 := []SearchResult{
+		{Text: "Executive overview text.", Score: 0.95, Metadata: map[string]any{"source": "report.md", "section_id": "s0.0"}},
+		{Text: "Debt covenant is $420M.", Score: 0.90, Metadata: map[string]any{"source": "report.md", "section_id": "s0.1"}},
+		{Text: "Quarterly EBITDA was $90M.", Score: 0.85, Metadata: map[string]any{"source": "notes.md", "section_id": "s1.0"}},
+	}
+	chat := NewChat(&stubTreeSearcher{results: stage1}, ChatConfig{
+		Provider: LLMOpenAI,
+		Model:    "test-model",
+		BaseURL:  srv.URL,
+		APIKey:   "test-key",
+	})
+	baseCfg := TreeSearchConfig{
+		MaxContextChars: 400,
+		LoadDocument: func(_ context.Context, source string) (string, bool) {
+			if source == "report.md" {
+				return doc, true
+			}
+			return "", false
+		},
+	}
+
+	// Zero keeps legacy pure-tree behavior.
+	legacy, _, err := chat.TreeSearchSelect(context.Background(), "debt covenant?", baseCfg)
+	if err != nil {
+		t.Fatalf("legacy TreeSearchSelect: %v", err)
+	}
+	if len(legacy) != 1 || legacy[0].Metadata["retrieval_path"] != "tree" {
+		t.Fatalf("expected legacy single tree result, got %+v", legacy)
+	}
+
+	// Positive PreserveHybridAnchors deduplicates s0.0 and preserves s0.1 & s1.0 as anchors.
+	anchorCfg := baseCfg
+	anchorCfg.PreserveHybridAnchors = 2
+	anchored, _, err := chat.TreeSearchSelect(context.Background(), "debt covenant?", anchorCfg)
+	if err != nil {
+		t.Fatalf("anchored TreeSearchSelect: %v", err)
+	}
+	if len(anchored) != 3 {
+		t.Fatalf("expected 1 tree + 2 hybrid anchors, got %d: %+v", len(anchored), anchored)
+	}
+	if anchored[0].Metadata["retrieval_path"] != "tree" {
+		t.Fatalf("first result should be tree, got %+v", anchored[0].Metadata)
+	}
+	if anchored[1].Metadata["retrieval_path"] != "tree_hybrid_anchor" || !strings.Contains(anchored[1].Text, "$420M") {
+		t.Fatalf("second result should be deduplicated anchor s0.1, got %+v", anchored[1])
+	}
+	if anchored[2].Metadata["retrieval_path"] != "tree_hybrid_anchor" || !strings.Contains(anchored[2].Text, "$90M") {
+		t.Fatalf("third result should be anchor s1.0, got %+v", anchored[2])
+	}
+	// Stage 1 metadata must not be mutated.
+	if _, exists := stage1[1].Metadata["retrieval_path"]; exists {
+		t.Fatalf("stage1 metadata was mutated: %+v", stage1[1].Metadata)
+	}
+}

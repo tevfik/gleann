@@ -35,6 +35,12 @@ type TreeSearchConfig struct {
 	// Stage 3 synthesis (default: 24000 chars, ~6000 tokens).
 	MaxContextChars int
 
+	// PreserveHybridAnchors preserves up to this many top Stage 1 hybrid
+	// passages alongside LLM-selected sections (deduplicated, within
+	// MaxContextChars) so a poor TOC choice cannot collapse recall. Zero keeps
+	// the legacy pure-tree behavior.
+	PreserveHybridAnchors int
+
 	// LoadDocument optionally overrides how full document text is loaded for a
 	// candidate source path. When nil, defaults to StoredDocumentText + disk read.
 	LoadDocument func(ctx context.Context, source string) (string, bool)
@@ -308,6 +314,13 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 	}
 
 	// Stage 3: Extract full grounded text for each selected section.
+	// When hybrid anchors are requested, reserve space so long sections cannot
+	// starve Stage 1 anchor passages out of MaxContextChars.
+	sectionBudget := cfg.MaxContextChars
+	if cfg.PreserveHybridAnchors > 0 {
+		anchorBudget := min(cfg.MaxContextChars/3, 6000)
+		sectionBudget = max(cfg.MaxContextChars-anchorBudget, cfg.MaxContextChars/2)
+	}
 	var sectionResults []SearchResult
 	var resolvedChoices []TreeSectionChoice
 	usedChars := 0
@@ -332,7 +345,7 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 			continue
 		}
 		content := sec.Text
-		remaining := cfg.MaxContextChars - usedChars
+		remaining := sectionBudget - usedChars
 		if remaining <= 200 {
 			break
 		}
@@ -366,7 +379,74 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 	if len(sectionResults) == 0 {
 		return markTreeFallback(stage1Results, "no_matching_sections"), nil, nil
 	}
+	if cfg.PreserveHybridAnchors > 0 {
+		sectionResults = appendHybridAnchors(sectionResults, stage1Results, cfg.PreserveHybridAnchors, cfg.MaxContextChars-usedChars)
+	}
 	return sectionResults, resolvedChoices, nil
+}
+
+// appendHybridAnchors appends up to maxAnchors top Stage 1 hybrid results that
+// are not already covered by the selected tree sections, staying within
+// remainingChars. Each appended result carries retrieval_path="tree_hybrid_anchor".
+func appendHybridAnchors(sectionResults, stage1Results []SearchResult, maxAnchors, remainingChars int) []SearchResult {
+	if maxAnchors <= 0 || remainingChars <= 0 || len(stage1Results) == 0 {
+		return sectionResults
+	}
+	coveredSection := make(map[string]bool, len(sectionResults))
+	type sectionText struct {
+		source string
+		text   string
+	}
+	var coveredTexts []sectionText
+	for _, r := range sectionResults {
+		src := resultSourcePath(r)
+		sid, _ := r.Metadata["section_id"].(string)
+		if src != "" && sid != "" {
+			coveredSection[src+"\x00"+sid] = true
+		}
+		coveredTexts = append(coveredTexts, sectionText{source: src, text: r.Text})
+	}
+
+	out := sectionResults
+	added := 0
+	for _, r := range stage1Results {
+		if added >= maxAnchors || remainingChars <= 0 {
+			break
+		}
+		src := resultSourcePath(r)
+		sid, _ := r.Metadata["section_id"].(string)
+		if src != "" && sid != "" && coveredSection[src+"\x00"+sid] {
+			continue
+		}
+		trimmed := strings.TrimSpace(r.Text)
+		if trimmed != "" {
+			dup := false
+			for _, ct := range coveredTexts {
+				if ct.source == src && strings.Contains(ct.text, trimmed) {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+		}
+		if len(r.Text) > remainingChars {
+			continue
+		}
+		metaCopy := make(map[string]any, len(r.Metadata)+1)
+		for k, v := range r.Metadata {
+			metaCopy[k] = v
+		}
+		metaCopy["retrieval_path"] = "tree_hybrid_anchor"
+		anchor := r
+		anchor.Metadata = metaCopy
+		out = append(out, anchor)
+		coveredTexts = append(coveredTexts, sectionText{source: src, text: anchor.Text})
+		remainingChars -= len(anchor.Text)
+		added++
+	}
+	return out
 }
 
 // markTreeFallback clones each result's Metadata and annotates it with

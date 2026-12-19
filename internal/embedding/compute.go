@@ -316,7 +316,7 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 
 			if err != nil {
 				// Retry one-by-one (or adaptively halve a single oversized text on context overflow).
-				if len(batch) > 1 || isContextOverflowError(err) {
+				if len(batch) > 1 || shouldHalveForRetry(err, batch[0]) {
 					if len(batch) > 1 {
 						fmt.Fprintf(os.Stderr, "⚠️ Batch %d failed, retrying one-by-one: %v\n", startIdx, err)
 					}
@@ -411,6 +411,10 @@ func isContextOverflowError(err error) bool {
 		"n_ctx",
 		"input is too long",
 		"exceeds max",
+		"maximum context",
+		"input length",
+		"sequence length",
+		"max_tokens",
 	} {
 		if strings.Contains(msg, needle) {
 			return true
@@ -440,13 +444,14 @@ func (c *Computer) computeSingleRaw(ctx context.Context, text string) ([][]float
 
 // computeSingleWithOverflowRetry embeds one text after a failed batch or
 // context-overflow error. It first tries c.cutText(text, 2), and if the
-// provider still reports a context/token overflow, iteratively halves the text
-// (down to a 128-byte floor, up to 4 halvings) so dense multilingual/technical
-// passages never abort an index build.
+// provider still reports a context/token overflow (or a bare HTTP 500 on an
+// oversized input > 512 bytes, common on strict ctx=512 embedding servers),
+// iteratively halves the text (down to a 128-byte floor, up to 4 halvings) so
+// dense multilingual/technical passages never abort an index build.
 func (c *Computer) computeSingleWithOverflowRetry(ctx context.Context, text string) ([][]float32, error) {
 	candidate := c.cutText(text, 2)
 	single, err := c.computeSingleRaw(ctx, candidate)
-	if err == nil || !isContextOverflowError(err) {
+	if err == nil || !shouldHalveForRetry(err, candidate) {
 		return single, err
 	}
 	for attempt := 0; attempt < 4 && len(candidate) > 128; attempt++ {
@@ -456,11 +461,31 @@ func (c *Computer) computeSingleWithOverflowRetry(ctx context.Context, text stri
 		}
 		candidate = capText(candidate, nextLen)
 		single, err = c.computeSingleRaw(ctx, candidate)
-		if err == nil || !isContextOverflowError(err) {
+		if err == nil || !shouldHalveForRetry(err, candidate) {
 			return single, err
 		}
 	}
 	return single, err
+}
+
+func shouldHalveForRetry(err error, candidate string) bool {
+	if isContextOverflowError(err) {
+		return true
+	}
+	if len(candidate) > 512 && isHTTP500Error(err) {
+		return true
+	}
+	return false
+}
+
+func isHTTP500Error(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "returned 500") ||
+		strings.Contains(msg, "status 500") ||
+		strings.Contains(msg, "500 internal server error")
 }
 
 // InProcess reports whether the provider runs inside gleann's own process

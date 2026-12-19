@@ -1115,11 +1115,15 @@ func useTreeSearch(args []string, config gleann.Config) bool {
 // TreeSearchConfig default of 3).
 func treeSearchConfigFor(config gleann.Config, indexNames []string) gleann.TreeSearchConfig {
 	cfg := gleann.TreeSearchConfig{
-		IndexDir:   config.IndexDir,
-		IndexNames: indexNames,
+		IndexDir:              config.IndexDir,
+		IndexNames:            indexNames,
+		PreserveHybridAnchors: 3,
 	}
-	if config.RAG != nil && config.RAG.Context.TreeSearch.MaxSections > 0 {
-		cfg.MaxSelectedSections = config.RAG.Context.TreeSearch.MaxSections
+	if config.RAG != nil {
+		cfg.PreserveHybridAnchors = config.RAG.Context.TreeSearch.HybridAnchors
+		if config.RAG.Context.TreeSearch.MaxSections > 0 {
+			cfg.MaxSelectedSections = config.RAG.Context.TreeSearch.MaxSections
+		}
 	}
 	return cfg
 }

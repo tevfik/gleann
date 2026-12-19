@@ -61,8 +61,9 @@ type RAGCELFConfig struct {
 }
 
 type RAGTreeSearchConfig struct {
-	Enabled     bool `json:"enabled"`
-	MaxSections int  `json:"max_sections"`
+	Enabled       bool `json:"enabled"`
+	MaxSections   int  `json:"max_sections"`
+	HybridAnchors int  `json:"hybrid_anchors"`
 }
 
 type RAGContextConfig struct {
@@ -117,7 +118,7 @@ func DefaultRAGConfig() RAGConfig {
 				CrossRefLambda:   0.5,
 				VectorSimilarity: true,
 			},
-			TreeSearch: RAGTreeSearchConfig{Enabled: false, MaxSections: 5},
+			TreeSearch: RAGTreeSearchConfig{Enabled: false, MaxSections: 5, HybridAnchors: 3},
 			Trace:      false,
 		},
 		Ingestion: RAGIngestionConfig{
@@ -158,6 +159,9 @@ func (c RAGConfig) Validate() RAGConfig {
 	}
 	if c.Context.PreserveTopM < 0 {
 		c.Context.PreserveTopM = 0
+	}
+	if c.Context.TreeSearch.HybridAnchors < 0 {
+		c.Context.TreeSearch.HybridAnchors = 0
 	}
 	switch c.Context.Mode {
 	case "auto", "expand", "budget", "none":

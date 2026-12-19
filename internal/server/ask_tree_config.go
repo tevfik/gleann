@@ -16,9 +16,15 @@ func effectiveTreeSearch(req askRequest, cfg gleann.Config) bool {
 // onto the runtime TreeSearchConfig for one index. Zero MaxSelectedSections
 // leaves TreeSearchConfig's default (3) in place.
 func treeSearchConfigFor(cfg gleann.Config, indexName string) gleann.TreeSearchConfig {
-	out := gleann.TreeSearchConfig{IndexDir: cfg.IndexDir}
-	if cfg.RAG != nil && cfg.RAG.Context.TreeSearch.MaxSections > 0 {
-		out.MaxSelectedSections = cfg.RAG.Context.TreeSearch.MaxSections
+	out := gleann.TreeSearchConfig{
+		IndexDir:              cfg.IndexDir,
+		PreserveHybridAnchors: 3,
+	}
+	if cfg.RAG != nil {
+		out.PreserveHybridAnchors = cfg.RAG.Context.TreeSearch.HybridAnchors
+		if cfg.RAG.Context.TreeSearch.MaxSections > 0 {
+			out.MaxSelectedSections = cfg.RAG.Context.TreeSearch.MaxSections
+		}
 	}
 	if indexName != "" {
 		out.IndexNames = []string{indexName}
