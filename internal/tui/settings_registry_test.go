@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -372,5 +374,149 @@ func TestSettingsProxyUpstreamsEnvLockedInTUI(t *testing.T) {
 	}
 	if len(c.notices) != 1 || c.notices[0].Key != "proxy_upstreams" {
 		t.Fatalf("notices: %v", c.notices)
+	}
+}
+
+func TestSettingsRAGFieldsDefaultsAndVisibility(t *testing.T) {
+	settingsHome(t)
+	reg := Settings()
+	c, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantDefaults := map[string]any{
+		"rag.retrieval.hybrid_alpha":             0.7,
+		"rag.retrieval.fusion":                   "rrf",
+		"rag.retrieval.adaptive_alpha":           false,
+		"rag.retrieval.doc_prior":                false,
+		"rag.retrieval.doc_prior_weight":         0.15,
+		"rag.retrieval.bm25f":                    false,
+		"rag.retrieval.neighbor_window":          0,
+		"rag.graph.context":                      false,
+		"rag.graph.parent_merge":                 true,
+		"rag.graph.crossref":                     true,
+		"rag.context.mode":                       "auto",
+		"rag.context.token_budget":               0,
+		"rag.context.tree_search.enabled":        false,
+		"rag.context.tree_search.mode":           "llm",
+		"rag.context.tree_search.max_sections":   5,
+		"rag.context.tree_search.hybrid_anchors": 3,
+		"rag.rerank.query_biased_window":         false,
+		"rag.ingestion.enrich_doc_context":       false,
+	}
+	for k, want := range wantDefaults {
+		if _, ok := reg.Field(k); !ok {
+			t.Fatalf("missing setting field %q", k)
+		}
+		if got := reg.Value(c, k); got != want {
+			t.Errorf("%s default = %#v, want %#v", k, got, want)
+		}
+	}
+
+	for _, hidden := range []string{
+		"rag.retrieval.doc_prior_weight",
+		"rag.rerank.query_biased_window",
+		"rag.context.tree_search.mode",
+		"rag.context.tree_search.max_sections",
+		"rag.context.tree_search.hybrid_anchors",
+	} {
+		if reg.Visible(c, hidden) {
+			t.Errorf("%s must be hidden while its toggle is off", hidden)
+		}
+	}
+	c.RerankEnabled = true
+	if !reg.Visible(c, "rag.rerank.query_biased_window") {
+		t.Error("rag.rerank.query_biased_window must be visible when rerank_enabled is true")
+	}
+	if err := reg.Set(c, "rag.retrieval.doc_prior", true); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.Visible(c, "rag.retrieval.doc_prior_weight") {
+		t.Error("rag.retrieval.doc_prior_weight must be visible when rag.retrieval.doc_prior is true")
+	}
+	if err := reg.Set(c, "rag.context.tree_search.enabled", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{
+		"rag.context.tree_search.mode",
+		"rag.context.tree_search.max_sections",
+		"rag.context.tree_search.hybrid_anchors",
+	} {
+		if !reg.Visible(c, k) {
+			t.Errorf("%s must be visible when tree search is enabled", k)
+		}
+	}
+}
+
+func TestSettingsRAGRoundTripAndUntouchedNoWrite(t *testing.T) {
+	home := settingsHome(t)
+	path := filepath.Join(home, ".gleann", "config.json")
+	h := Settings().Handler(nil)
+
+	// Saving an unrelated field must not materialize a "rag" block.
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"values":{"quiet":true}}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("unrelated PUT failed: %d %s", w.Code, w.Body.String())
+	}
+	raw := map[string]any{}
+	data, _ := os.ReadFile(path)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["rag"]; ok {
+		t.Fatalf("unrelated save must not write rag block, got %v", raw["rag"])
+	}
+
+	// Invalid rag.* values must be rejected with 422.
+	bad := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"values":{"rag.retrieval.fusion":"bad","rag.retrieval.neighbor_window":9,"rag.retrieval.doc_prior_weight":0.9}}`))
+	bad.Header.Set("Content-Type", "application/json")
+	bw := httptest.NewRecorder()
+	h.ServeHTTP(bw, bad)
+	if bw.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid rag values, got %d %s", bw.Code, bw.Body.String())
+	}
+
+	// Explicit zero/false overrides must survive save and reload.
+	put := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"values":{
+		"rag.retrieval.fusion":"convex",
+		"rag.retrieval.hybrid_alpha":0,
+		"rag.graph.crossref":false,
+		"rag.graph.context":true,
+		"rag.ingestion.enrich_doc_context":true,
+		"rag.rerank.query_biased_window":true
+	}}`))
+	put.Header.Set("Content-Type", "application/json")
+	pw := httptest.NewRecorder()
+	h.ServeHTTP(pw, put)
+	if pw.Code != http.StatusOK {
+		t.Fatalf("rag PUT failed: %d %s", pw.Code, pw.Body.String())
+	}
+
+	reloaded, err := Settings().Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := Settings()
+	if got := reg.Value(reloaded, "rag.retrieval.fusion"); got != "convex" {
+		t.Errorf("fusion = %#v, want convex", got)
+	}
+	if got := reg.Value(reloaded, "rag.retrieval.hybrid_alpha"); got != 0.0 {
+		t.Errorf("hybrid_alpha = %#v, want 0", got)
+	}
+	if got := reg.Value(reloaded, "rag.graph.crossref"); got != false {
+		t.Errorf("crossref = %#v, want false", got)
+	}
+	if got := reg.Value(reloaded, "rag.graph.context"); got != true {
+		t.Errorf("graph.context = %#v, want true", got)
+	}
+	if got := reg.Value(reloaded, "rag.ingestion.enrich_doc_context"); got != true {
+		t.Errorf("enrich_doc_context = %#v, want true", got)
+	}
+	if got := reg.Value(reloaded, "rag.rerank.query_biased_window"); got != true {
+		t.Errorf("query_biased_window = %#v, want true", got)
 	}
 }

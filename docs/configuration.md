@@ -156,7 +156,7 @@ Every field above is also editable from `gleann setup` → All Settings and from
 
 ### Retrieval & Ingestion Quality Controls (`rag.*`)
 
-All retrieval and ingestion quality controls below are **opt-in** and default to off / legacy behavior so baseline ranking parity is preserved. They require **no LLM calls**.
+All retrieval and ingestion quality controls below are **opt-in** and default to off / legacy behavior so baseline ranking parity is preserved. They require **no LLM calls**. These `rag.*` controls (along with graph and context toggles under the **Retrieval & Graph** group, `rag.rerank.query_biased_window` under **Reranker**, and `rag.ingestion.enrich_doc_context` under **Indexes**) are also editable live from the TUI (`gleann setup` → All Settings) and the web UI (**System → Settings** via `GET`/`PUT /api/settings`).
 
 | Config Key | Default | CLI Flag | REST Field | Reindex / Rebuild | Description |
 |-----------|---------|----------|------------|-------------------|-------------|

@@ -623,6 +623,14 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `stream` | boolean | false | Enable SSE streaming |
 | `tree_search` | boolean | false | Opt-in two-stage hybrid + TOC tree navigation for long structured documents |
 | `tree_search_mode` | string | `"llm"` | Tree section selector mode: `"llm"` (default) or `"deterministic"` (0 LLM calls; HTTP `400` on invalid value) |
+| `hybrid_alpha` | float | *(inherit)* | Per-request hybrid vector weight in `[0, 1]` (`0` = lexical only, `1` = vector only; HTTP `400` otherwise) |
+| `graph_context` | boolean | *(inherit)* | Per-request override to enrich retrieved results with code graph callers/callees |
+| `doc_prior` | boolean | *(inherit)* | Per-request override for document-level prior fusion and title/source/year boost |
+| `doc_prior_weight` | float | *(inherit)* | Per-request blend weight in `[0, 0.5]` when `doc_prior` is enabled (HTTP `400` otherwise) |
+| `fusion` | string | *(inherit)* | Per-request hybrid fusion mode: `"rrf"` or `"convex"` (`"cc"` alias; HTTP `400` otherwise) |
+| `adaptive_alpha` | boolean | *(inherit)* | Per-request override for query-adaptive lowering of `hybrid_alpha` |
+| `bm25f` | boolean | *(inherit)* | Per-request override for multi-column FTS5 BM25F scoring |
+| `neighbor_window` | integer | *(inherit)* | Per-request override to expand each top-K hit with `±N` same-section neighbors (`0 <= n <= 3`; HTTP `400` otherwise) |
 
 ### Ask with SSE Streaming
 

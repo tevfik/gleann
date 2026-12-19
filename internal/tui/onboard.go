@@ -208,6 +208,14 @@ type OnboardResult struct {
 	// proxyUpstreamsShown is the text the screens were given; Save stores the list only when the text differs.
 	proxyUpstreamsShown string
 
+	// rag is the working copy edited by the settings registry (TUI + Web UI);
+	// ragInitial snapshots what was loaded so Save only writes "rag" when
+	// the user actually changed a rag.* field (or preserves an untouched
+	// config.json "rag" verbatim, including unknown/unvalidated hand edits).
+	rag        gleann.RAGConfig
+	ragInitial gleann.RAGConfig
+	ragLoaded  bool
+
 	// CLI behavior.
 	Quiet    bool `json:"quiet,omitempty"`     // Suppress status messages.
 	WordWrap int  `json:"word_wrap,omitempty"` // Wrap output at N columns (0 = terminal width).

@@ -1266,6 +1266,15 @@ type askRequest struct {
 	DisableParentMerge *bool `json:"disable_parent_merge,omitempty"`
 	DisableCrossRef    *bool `json:"disable_crossref,omitempty"`
 	PreserveTopM       *int  `json:"preserve_top_m,omitempty"`
+	// Retrieval and graph overrides for this request (nil/empty inherits saved config).
+	HybridAlpha    *float32 `json:"hybrid_alpha,omitempty"`
+	GraphContext   *bool    `json:"graph_context,omitempty"`
+	DocPrior       *bool    `json:"doc_prior,omitempty"`
+	DocPriorWeight *float32 `json:"doc_prior_weight,omitempty"`
+	Fusion         string   `json:"fusion,omitempty"`
+	AdaptiveAlpha  *bool    `json:"adaptive_alpha,omitempty"`
+	BM25F          *bool    `json:"bm25f,omitempty"`
+	NeighborWindow *int     `json:"neighbor_window,omitempty"`
 }
 
 type askResponse struct {
@@ -1303,6 +1312,24 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if req.Question == "" {
 		writeError(w, http.StatusBadRequest, "question is required")
 		return
+	}
+	if err := validHybridAlpha(req.HybridAlpha); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validDocPriorWeight(req.DocPriorWeight); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validFusion(req.Fusion); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.NeighborWindow != nil {
+		if err := validNeighborWindow(*req.NeighborWindow); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 
 	// Also support ?stream=true query param.
@@ -1424,6 +1451,30 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	var opts []gleann.SearchOption
 	if req.TopK > 0 {
 		opts = append(opts, gleann.WithTopK(req.TopK))
+	}
+	if opt, ok := hybridAlphaRequest(req.HybridAlpha); ok {
+		opts = append(opts, opt)
+	}
+	if req.GraphContext != nil {
+		opts = append(opts, gleann.WithGraphContext(*req.GraphContext))
+	}
+	if req.DocPrior != nil {
+		opts = append(opts, gleann.WithDocPrior(*req.DocPrior))
+	}
+	if req.DocPriorWeight != nil {
+		opts = append(opts, gleann.WithDocPriorWeight(*req.DocPriorWeight))
+	}
+	if req.Fusion != "" {
+		opts = append(opts, gleann.WithFusion(gleann.NormalizeFusionMode(req.Fusion)))
+	}
+	if req.AdaptiveAlpha != nil {
+		opts = append(opts, gleann.WithAdaptiveAlpha(*req.AdaptiveAlpha))
+	}
+	if req.BM25F != nil {
+		opts = append(opts, gleann.WithBM25F(*req.BM25F))
+	}
+	if req.NeighborWindow != nil {
+		opts = append(opts, gleann.WithNeighborWindow(*req.NeighborWindow))
 	}
 	notes := &rerankNotes{}
 	useRerank := cfg.SearchConfig.UseReranker

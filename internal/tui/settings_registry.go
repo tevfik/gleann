@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,6 +72,10 @@ func Settings() *settings.Registry[OnboardResult] {
 				if proxyUpstreamsEnvLocked() {
 					c.notices = append(c.notices, Notice{Key: "proxy_upstreams", Message: proxyUpstreamsEnvNotice})
 				}
+			}
+			if c.ragLoaded && !reflect.DeepEqual(c.rag, c.ragInitial) {
+				v := c.rag.Validate()
+				c.RAG = &v
 			}
 			return saveExactAdjusted(configPath(), *c, nil, false, func(cur map[string]json.RawMessage, set map[string]any, remove *[]string) {
 				dropEmbeddingKeyOfMovedEndpoint(cur, c, set, remove)
@@ -313,6 +318,7 @@ const (
 	groupEmbedding = "Embedding"
 	groupLLM       = "Language model"
 	groupReranker  = "Reranker"
+	groupRetrieval = "Retrieval & Graph"
 	groupProviders = "Provider endpoints & keys"
 	groupIndex     = "Indexes"
 	groupChat      = "Chat"
@@ -455,6 +461,10 @@ func settingsFields() []settings.Field[OnboardResult] {
 			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
 			Min:       settings.F(-1), Max: settings.F(RerankMaxCharsMax), Step: settings.F(100),
 			Bind: func(c *OnboardResult) any { return &c.RerankMaxChars }},
+		{Key: "rag.rerank.query_biased_window", Label: "Query-biased rerank window", Type: settings.Bool, Group: groupReranker,
+			Help:      "Center candidate truncation around the highest-density query matches instead of cutting from the start.",
+			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
+			Bind:      func(c *OnboardResult) any { return &ensureRAG(c).Rerank.QueryBiasedWindow }},
 		{Key: "expand", Label: "Expand questions (HyDE)", Type: settings.Bool, Group: groupReranker,
 			Help: "Before searching, the language model sketches the code that would answer a natural-language question, " +
 				"and the search uses it too. On gleann's code benchmark question MRR rose by 0.14 with a 9B model; costs one LLM call " +
@@ -464,6 +474,76 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Help:      "LLM that writes the hypothetical code (empty = the chat model). Use a capable model (about 9B, e.g. qwen3.5:9b): a 3B model gained little on the benchmark.",
 			VisibleIf: &settings.Cond{Key: "expand", Equals: true},
 			Bind:      func(c *OnboardResult) any { return &c.ExpandModel }},
+
+		// ── Retrieval & Graph ──
+		{Key: "rag.retrieval.hybrid_alpha", Label: "Hybrid vector weight", Type: settings.Number, Group: groupRetrieval,
+			Help: "0 = pure lexical BM25, 1 = pure vector similarity, default 0.7.",
+			Min:  settings.F(0), Max: settings.F(1), Step: settings.F(0.05),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.HybridAlpha }},
+		{Key: "rag.retrieval.fusion", Label: "Hybrid fusion", Type: settings.Select, Group: groupRetrieval,
+			Help: "How vector and lexical scores are fused during hybrid search.",
+			Options: settings.Opts(
+				gleann.FusionRRF, "RRF — Reciprocal Rank Fusion (default)",
+				gleann.FusionConvex, "Convex combination (normalized score blend)"),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.Fusion }},
+		{Key: "rag.retrieval.adaptive_alpha", Label: "Adaptive hybrid alpha", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Automatically lower vector weight for identifier, code-symbol, and numeric queries.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.AdaptiveAlpha }},
+		{Key: "rag.retrieval.doc_prior", Label: "Document prior & title boost", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Blend passage scores with document-level prior and title/source/year matching.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.DocPrior }},
+		{Key: "rag.retrieval.doc_prior_weight", Label: "Document prior weight", Type: settings.Number, Group: groupRetrieval,
+			Help:      "Blend weight for document-level prior (default 0.15).",
+			VisibleIf: &settings.Cond{Key: "rag.retrieval.doc_prior", Equals: true},
+			Min:       settings.F(0), Max: settings.F(0.5), Step: settings.F(0.05),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.DocPriorWeight }},
+		{Key: "rag.retrieval.bm25f", Label: "Field-weighted BM25F", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Use multi-column FTS5 BM25F scoring (title, section, body) when available; falls back to standard BM25 on legacy indexes.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.BM25F }},
+		{Key: "rag.retrieval.neighbor_window", Label: "Neighbor chunk window", Type: settings.Number, Group: groupRetrieval,
+			Help: "Expand each top-K hit with ±N neighboring chunks from the same section (0 = off).",
+			Min:  settings.F(0), Max: settings.F(3), Step: settings.F(1),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.NeighborWindow }},
+		{Key: "rag.graph.context", Label: "Code graph context", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Enrich search results with callers/callees and symbol context from the code graph.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Graph.Context }},
+		{Key: "rag.graph.parent_merge", Label: "Parent-section merge", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Auto-merge retrieved sibling chunks into their enclosing document section during ask.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Graph.ParentMerge }},
+		{Key: "rag.graph.crossref", Label: "Cross-reference expansion", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Deterministically follow section and note cross-references during ask.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Graph.CrossRef }},
+		{Key: "rag.context.mode", Label: "Context stage mode", Type: settings.Select, Group: groupRetrieval,
+			Help: "Controls how retrieved passages are expanded or budgeted before prompting the LLM.",
+			Options: settings.Opts(
+				"auto", "auto (default)",
+				"expand", "expand — section & crossref expansion",
+				"budget", "budget — CELF token-budgeted selection",
+				"none", "none — raw search passages"),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.Mode }},
+		{Key: "rag.context.token_budget", Label: "Context token budget", Type: settings.Number, Group: groupRetrieval,
+			Help: "Token budget for CELF context selection (0 = automatic / no hard budget cap).",
+			Min:  settings.F(0), Max: settings.F(131072), Step: settings.F(500),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TokenBudget }},
+		{Key: "rag.context.tree_search.enabled", Label: "Tree search navigation", Type: settings.Bool, Group: groupRetrieval,
+			Help: "Two-stage TOC navigation for long structured documents during ask.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.Enabled }},
+		{Key: "rag.context.tree_search.mode", Label: "Tree search mode", Type: settings.Select, Group: groupRetrieval,
+			VisibleIf: &settings.Cond{Key: "rag.context.tree_search.enabled", Equals: true},
+			Options: settings.Opts(
+				gleann.TreeSearchModeLLM, "llm — LLM TOC selection (default)",
+				gleann.TreeSearchModeDeterministic, "deterministic — lexical/BM25F TOC scoring (0 LLM calls)"),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.Mode }},
+		{Key: "rag.context.tree_search.max_sections", Label: "Tree search max sections", Type: settings.Number, Group: groupRetrieval,
+			Help:      "Maximum document sections selected by tree search (default 5).",
+			VisibleIf: &settings.Cond{Key: "rag.context.tree_search.enabled", Equals: true},
+			Min:       settings.F(1), Max: settings.F(20), Step: settings.F(1),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.MaxSections }},
+		{Key: "rag.context.tree_search.hybrid_anchors", Label: "Tree search hybrid anchors", Type: settings.Number, Group: groupRetrieval,
+			Help:      "Number of top hybrid hits retained alongside tree-selected sections (0 = pure tree, default 3).",
+			VisibleIf: &settings.Cond{Key: "rag.context.tree_search.enabled", Equals: true},
+			Min:       settings.F(0), Max: settings.F(20), Step: settings.F(1),
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.HybridAnchors }},
 
 		// ── Provider endpoints & keys ──
 		{Key: "ollama_host", Label: "Ollama URL", Type: settings.Text, Group: groupProviders, Default: gleann.DefaultOllamaHost,
@@ -499,6 +579,9 @@ func settingsFields() []settings.Field[OnboardResult] {
 				string(gleann.StorageStore), "store — keep vectors, fast search (recommended)",
 				string(gleann.StorageRecompute), "recompute — prune vectors, smaller, slow search"),
 			Bind: func(c *OnboardResult) any { return &c.StorageMode }},
+		{Key: "rag.ingestion.enrich_doc_context", Label: "Enrich document context", Type: settings.Bool, Group: groupIndex,
+			Help: "Prepend compact document title and table caption/unit prefixes to document chunks during build/rebuild. Changing it requires reindexing existing indexes.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Ingestion.EnrichDocContext }},
 
 		// ── Chat ──
 		{Key: "temperature", Label: "Temperature", Type: settings.Number, Group: groupChat, Default: 0.7,
@@ -740,6 +823,21 @@ func settingsFields() []settings.Field[OnboardResult] {
 	}
 }
 
+// ensureRAG lazily initializes the unvalidated working copy of c.RAG so
+// unrelated saves never normalize or persist a "rag" block.
+func ensureRAG(c *OnboardResult) *gleann.RAGConfig {
+	if !c.ragLoaded {
+		if c.RAG != nil {
+			c.rag = *c.RAG
+		} else {
+			c.rag = gleann.DefaultRAGConfig()
+		}
+		c.ragInitial = c.rag
+		c.ragLoaded = true
+	}
+	return &c.rag
+}
+
 // loadSettings reads config.json; a missing file is an empty config, an
 // invalid one an error (so a save never overwrites a file it could not read).
 func loadSettings() (*OnboardResult, error) {
@@ -772,6 +870,7 @@ func loadSettings() (*OnboardResult, error) {
 		r.proxyUpstreamsText = strings.Join(env, ", ")
 	}
 	r.proxyUpstreamsShown = r.proxyUpstreamsText
+	ensureRAG(&r)
 	return &r, nil
 }
 

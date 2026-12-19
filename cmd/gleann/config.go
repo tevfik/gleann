@@ -483,6 +483,7 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	// restore explicit CLI flags that must win over the file.
 	if savedCfg.RAG != nil {
 		prev := config.SearchConfig
+		prevChunk := config.ChunkConfig
 		savedCfg.RAG.ApplyTo(config)
 		if getFlag(args, "--top-k") != "" {
 			config.SearchConfig.TopK = prev.TopK
@@ -491,16 +492,24 @@ func applySavedConfig(config *gleann.Config, args []string) {
 			config.SearchConfig.HybridAlpha = prev.HybridAlpha
 		}
 		if hasFlag(args, "--rerank") || hasFlag(args, "--no-rerank") {
+			qbw := config.SearchConfig.RerankerConfig.QueryBiasedWindow
 			config.SearchConfig.UseReranker = prev.UseReranker
 			config.SearchConfig.RerankerConfig = prev.RerankerConfig
+			if qbw {
+				config.SearchConfig.RerankerConfig.QueryBiasedWindow = true
+			}
 		}
 		// Legacy flat saved keys still win when they are explicitly set.
 		if savedCfg.TopK > 0 {
 			config.SearchConfig.TopK = prev.TopK
 		}
 		if savedCfg.RerankEnabled || savedCfg.RerankModel != "" || savedCfg.RerankProvider != "" || savedCfg.RerankURL != "" || savedCfg.RerankMaxChars != 0 {
+			qbw := config.SearchConfig.RerankerConfig.QueryBiasedWindow
 			config.SearchConfig.UseReranker = prev.UseReranker
 			config.SearchConfig.RerankerConfig = prev.RerankerConfig
+			if qbw {
+				config.SearchConfig.RerankerConfig.QueryBiasedWindow = true
+			}
 		}
 		if savedCfg.QueryExpand || savedCfg.ExpandModel != "" {
 			config.SearchConfig.Expand = prev.Expand
@@ -508,6 +517,15 @@ func applySavedConfig(config *gleann.Config, args []string) {
 		}
 		if hasFlag(args, "--graph") {
 			config.SearchConfig.UseGraphContext = true
+		}
+		if hasFlag(args, "--enrich-doc-context") {
+			config.ChunkConfig.EnrichDocContext = true
+		}
+		if getFlag(args, "--chunk-size") != "" {
+			config.ChunkConfig.ChunkSize = prevChunk.ChunkSize
+		}
+		if getFlag(args, "--chunk-overlap") != "" {
+			config.ChunkConfig.ChunkOverlap = prevChunk.ChunkOverlap
 		}
 	}
 }
