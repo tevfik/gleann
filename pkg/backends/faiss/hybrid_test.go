@@ -63,6 +63,56 @@ func TestExtractTopology(t *testing.T) {
 	t.Logf("Extracted: %d nodes, maxLevel=%d, entryPoint=%d", n, topo.MaxLevel, topo.EntryPoint)
 }
 
+// TestExtractTopologyLevels checks the levels against what every HNSW graph
+// holds. FAISS stores the number of levels of a node, not its top level; read
+// as the top level, each node got one more list, made of the next node's
+// neighbors.
+func TestExtractTopologyLevels(t *testing.T) {
+	const n, dim, m = 2000, 16, 8
+	embeddings := randomVectors(rand.New(rand.NewSource(7)), n, dim)
+	index, err := buildFAISSIndex(embeddings, m, gleann.FAISSConfig{})
+	if err != nil {
+		t.Fatalf("buildFAISSIndex: %v", err)
+	}
+	defer FreeIndex(index)
+	topo, err := ExtractTopology(index, embeddings, m)
+	if err != nil {
+		t.Fatalf("ExtractTopology: %v", err)
+	}
+	if topo.MaxLevel < 1 {
+		t.Fatalf("MaxLevel = %d: the graph is too small for this test", topo.MaxLevel)
+	}
+	if got := topo.NodeLevels[topo.EntryPoint]; got != topo.MaxLevel {
+		t.Errorf("entry point is on level %d, want the top level %d", got, topo.MaxLevel)
+	}
+	base, badLevel, badLink := 0, 0, 0
+	for i, level := range topo.NodeLevels {
+		if level == 0 {
+			base++
+		}
+		if level > topo.MaxLevel || len(topo.Neighbors[i]) != level+1 {
+			badLevel++
+		}
+		for l, nbrs := range topo.Neighbors[i] {
+			for _, nb := range nbrs {
+				if topo.NodeLevels[nb] < l { // a link on level l needs both ends there
+					badLink++
+				}
+			}
+			if limit := m; l > 0 && len(nbrs) > limit {
+				badLink++
+			}
+		}
+	}
+	// With m = 8 about 7 of 8 nodes are on level 0 only.
+	if base < n/2 {
+		t.Errorf("%d of %d nodes are on level 0 only", base, n)
+	}
+	if badLevel > 0 || badLink > 0 {
+		t.Errorf("%d nodes with a wrong level count, %d links to nodes that are not on that level", badLevel, badLink)
+	}
+}
+
 // ─────────────── Hybrid Build + Search ───────────────
 
 func TestHybridBuildAndSearch(t *testing.T) {

@@ -409,46 +409,37 @@ fi
 # ══════════════════════════════════════════════════════════════════════════════
 header "§4  FAISS Backend  $(ts)"
 
-# Verify the binary was built with FAISS
+# Name the backend: the default comes from the saved settings, which may say
+# diskann. A binary without FAISS refuses the name.
 sub "Checking FAISS backend availability..."
-OUT=$("$BINARY" index info "$IDX_DOCS" 2>&1)
-if echo "$OUT" | grep -qi "faiss"; then
-  pass "FAISS backend active (gleann-full build)"
-  FAISS_ACTIVE=true
-else
-  META_FILE=$(find ~/.gleann/indexes 2>/dev/null -name "*.meta.json" | head -1)
-  if [[ -n "$META_FILE" ]] && grep -qi "faiss" "$META_FILE" 2>/dev/null; then
-    pass "FAISS backend confirmed via meta file"
-    FAISS_ACTIVE=true
-  else
-    warn "FAISS backend not confirmed — binary may be gleann (pure-Go) not gleann-full"
-    FAISS_ACTIVE=false
-  fi
-fi
-
-# FAISS-specific: build a separate test index explicitly listing it
-if [[ "$FAISS_ACTIVE" == "true" ]]; then
-  sub "FAISS index build + search roundtrip..."
+"$BINARY" index remove "$IDX_FAISS" >/dev/null 2>&1 || true
+OUT=$("$BINARY" index build "$IDX_FAISS" --docs "$FIXTURES/docs" --backend faiss 2>&1)
+if echo "$OUT" | grep -q 'backend "faiss" not registered'; then
   "$BINARY" index remove "$IDX_FAISS" >/dev/null 2>&1 || true
-  OUT=$("$BINARY" index build "$IDX_FAISS" --docs "$FIXTURES/docs" 2>&1)
-  assert_exit_ok "FAISS index build" $?
-
-  OUT=$("$BINARY" search "$IDX_FAISS" "zero-knowledge proof succinct" 2>&1)
-  if echo "$OUT" | grep -qi "proof\|zk\|commitm\|groth\|snar"; then
-    pass "FAISS search: ZKProof content found"
-  else
-    warn "FAISS search: ZKProof content not found"
-  fi
-
-  # Compare FAISS vs HNSW passage counts (should be equal)
-  FAISS_PASSAGES=$("$BINARY" index info "$IDX_FAISS" --json 2>&1 | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('num_passages', d.get('chunks', 0)))" 2>/dev/null || echo "0")
+  warn "FAISS backend not in this binary (needs a build with -tags faiss)"
+else
   DOCS_PASSAGES=$("$BINARY" index info "$IDX_DOCS" --json 2>&1 | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('num_passages', d.get('chunks', 0)))" 2>/dev/null || echo "0")
-  sub "Passages: ${IDX_DOCS}=${DOCS_PASSAGES}, ${IDX_FAISS}=${FAISS_PASSAGES}"
-  if [[ "$FAISS_PASSAGES" == "$DOCS_PASSAGES" && "$FAISS_PASSAGES" != "0" ]]; then
-    pass "FAISS and HNSW indexes yield same passage count (${FAISS_PASSAGES})"
-  else
-    warn "Passage count mismatch or could not parse (faiss=${FAISS_PASSAGES}, hnsw=${DOCS_PASSAGES})"
-  fi
+  # faiss-hybrid builds with FAISS and searches the graph in Go.
+  for FAISS_BACKEND in faiss faiss-hybrid; do
+    "$BINARY" index remove "$IDX_FAISS" >/dev/null 2>&1 || true
+    if ! OUT=$("$BINARY" index build "$IDX_FAISS" --docs "$FIXTURES/docs" --backend "$FAISS_BACKEND" 2>&1); then
+      fail "$FAISS_BACKEND index build: $(echo "$OUT" | grep -iE -m1 "SIG|panic|error")"
+      continue
+    fi
+    pass "$FAISS_BACKEND index build"
+    OUT=$("$BINARY" search "$IDX_FAISS" "zero-knowledge proof succinct" --hybrid 1 2>&1)
+    if echo "$OUT" | grep -qi "proof\|zk\|commitm\|groth\|snar"; then
+      pass "$FAISS_BACKEND vector search: ZKProof content found"
+    else
+      fail "$FAISS_BACKEND vector search: ZKProof content not found"
+    fi
+    FAISS_PASSAGES=$("$BINARY" index info "$IDX_FAISS" --json 2>&1 | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('num_passages', d.get('chunks', 0)))" 2>/dev/null || echo "0")
+    if [[ "$FAISS_PASSAGES" == "$DOCS_PASSAGES" && "$FAISS_PASSAGES" != "0" ]]; then
+      pass "$FAISS_BACKEND holds the same passages as the default backend (${FAISS_PASSAGES})"
+    else
+      fail "$FAISS_BACKEND holds ${FAISS_PASSAGES} passages, the default backend ${DOCS_PASSAGES}"
+    fi
+  done
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════
