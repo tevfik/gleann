@@ -60,26 +60,26 @@ Without `-tags faiss`, the FAISS backend is excluded and gleann builds as pure G
 
 ## FAISS vs Pure Go Performance
 
-All benchmarks on Intel i9-13900H (20 threads), Linux. Both backends use M=32, efSearch=128.
+All benchmarks on Intel i9-13900H (20 threads), Linux, single run on 2026-12-18 at `main` (v1.28.0+). Both backends use M=32, efSearch=128. Speedups vary with CPU load and hardware; re-run the test for your machine.
 
 | Config | Metric | FAISS (CGo) | Pure Go | Speedup |
 |--------|--------|-------------|---------|---------|
-| **1K×64d** | Build | 17ms | 314ms | **18.4x** |
-| | Search/query | 292µs | 284µs | ~1x |
-| | QPS | 3,424 | 3,522 | |
+| **1K×64d** | Build | 25ms | 120ms | **4.8x** |
+| | Search/query | 110µs | 220µs | **2.0x** |
+| | QPS | 9,126 | 4,555 | |
 | | Recall@10 | 100% | 100% | |
-| **1K×128d** | Build | 20ms | 332ms | **16.9x** |
-| | Search/query | 86µs | 356µs | **4.1x** |
-| | QPS | 11,590 | 2,812 | |
+| **1K×128d** | Build | 18ms | 109ms | **6.0x** |
+| | Search/query | 124µs | 206µs | **1.7x** |
+| | QPS | 8,091 | 4,854 | |
 | | Recall@10 | 100% | 100% | |
-| **5K×128d** | Build | 107ms | 4.9s | **45.3x** |
-| | Search/query | 227µs | 1.5ms | **6.5x** |
-| | QPS | 4,400 | 678 | |
-| | Recall@10 | 98.8% | 99.0% | |
-| **5K×384d** | Build | 436ms | 9.4s | **21.5x** |
-| | Search/query | 279µs | 2.5ms | **9.0x** |
-| | QPS | 3,588 | 398 | |
-| | Recall@10 | 96.8% | 98.2% | |
+| **5K×128d** | Build | 153ms | 1.317s | **8.6x** |
+| | Search/query | 184µs | 323µs | **1.8x** |
+| | QPS | 5,441 | 3,099 | |
+| | Recall@10 | 98.6% | 98.8% | |
+| **5K×384d** | Build | 507ms | 2.213s | **4.4x** |
+| | Search/query | 293µs | 637µs | **2.2x** |
+| | QPS | 3,416 | 1,570 | |
+| | Recall@10 | 96.2% | 96.8% | |
 
 ## When to Use Each Backend
 
@@ -88,8 +88,8 @@ All benchmarks on Intel i9-13900H (20 threads), Linux. Both backends use M=32, e
 | **Best for** | Simplicity, portability | Maximum throughput |
 | **Dependencies** | None | libfaiss, OpenBLAS, libomp |
 | **Cross-compile** | Yes | No (needs C toolchain) |
-| **Binary size** | ~34 MB (with embedded UI) | see the release assets |
+| **Binary size** | ~70 MB (with embedded UI, linux/amd64) | see the release assets |
 | **Build speed** | Instant | Requires FAISS from source |
 | **SIMD** | No | AVX2/SSE (auto-detected) |
-| **Recall@10** | 98.8% (ef=128) | Tunable via efSearch |
+| **Recall@10** | 98.8% (ef=128, 5K×128d benchmark) | Tunable via efSearch |
 | **Vector removal** | Supported | Not supported (rebuild needed) |

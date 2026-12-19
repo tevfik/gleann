@@ -147,19 +147,19 @@ In `recompute` storage mode (opt-in since v1.8.11; the default is `store`, which
 
 1. **Build time**: Insert all vectors into HNSW graph, convert to CSR, prune embeddings
 2. **Search time**: Traverse graph structure, recompute embeddings only for visited nodes
-3. **Result**: Up to 87% storage reduction with 98.8% recall
+3. **Result**: Dimension-dependent storage reduction with full pruning — about 54% at 128d, 78% at 384d, 88% at 768d — at 98.8%+ recall@10 (see `modules/hnsw/csr_test.go` and the recall gate)
 
 ## Design Decisions
 
 ### Pure Go HNSW (default, no FAISS/CGo)
 
 - Zero external C dependencies → easy cross-compilation
-- Single binary deployment (~2.5 MB)
-- 98.8% recall@10 matches production HNSW quality
+- Single binary deployment (~70 MB on linux/amd64 with embedded UI)
+- 98.8%+ recall@10 on the committed recall benchmarks (99.9% at ef=128 on 10k synthetic vectors; 98.8% at 5K×128d)
 
 ### Optional FAISS Backend (CGo)
 
-- 15-34x faster builds, 3-28x faster search via AVX2 SIMD + OpenMP
+- Faster builds and search via AVX2 SIMD + OpenMP; hardware-dependent (the current `TestFAISSvsPureGo` run measures 4.4–8.6x build and 1.7–2.2x search speedups — see `docs/faiss.md`)
 - Same `BackendFactory` interface — just change backend name
 - Enabled via `-tags faiss` build flag — excluded by default
 - Implementation in `pkg/backends/faiss`; `pkg/backends/faiss_hybrid.go` registers the `faiss-hybrid` backend

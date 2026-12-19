@@ -8,7 +8,7 @@
 
 **High-performance local AI workspace, codebase intelligence, and persistent cross-session memory for AI coding agents and terminal power users.**
 
-Single Go binary (~34MB). Zero Python virtual environments, zero Docker required. Everything runs locally on your machine.
+Single Go binary (~70 MB on linux/amd64 with embedded UI). Zero Python virtual environments, zero Docker required. Everything runs locally on your machine.
 
 ---
 
@@ -117,7 +117,7 @@ gleann ask my-code "How are database migrations handled?"
 
 - **Incremental Chunk-Reuse Sync**: Modifying a single section of a 100-chunk file re-embeds only the edited chunk (**99% fewer embedding calls**).
 - **Zero-Reembed Compaction (`gleann index compact`)**: Merges delta vectors and reclaims dead vector slots completely offline (**0 embedder calls**) while concurrent search queries keep running.
-- **Bidirectional Code ↔ Doc Graph**: Links AST symbols (`CALLS`, `IMPLEMENTS`, `REFERENCES`) with Markdown, PDF, and Office sections (`EXPLAINS`) inside a single `<name>.db` SQLite store (`~0.1 ms` per 100 chunks).
+- **Bidirectional Code ↔ Doc Graph**: Links AST symbols (`CALLS`, `IMPLEMENTS`, `REFERENCES`) with Markdown, PDF, and Office sections (`EXPLAINS`) inside a single `<name>.db` SQLite store (in-memory linker benchmark: ~0.2 ms per 100 chunks with 2,000 symbols).
 
 ---
 
@@ -129,7 +129,7 @@ Choose your workflow to see how Gleann accelerates your engineering:
 Connect Gleann directly to **Claude Code**, **Cursor**, **Windsurf**, **Cline**, **Zed**, **JetBrains**, or **Neovim**.
 - **1-Click Setup**: Run `gleann install` to automatically register the Model Context Protocol (MCP) server across 17+ AI platforms.
 - **Context Field Theory (Φ Scoring)**: Dynamic re-ranking prioritizes recency, frequency, and code proximity.
-- **Shell Output Compression**: 95+ regex patterns collapse verbose Git, Go, NPM, and Docker logs before they reach the LLM context window.
+- **Shell Output Compression**: 86 built-in patterns collapse verbose Git, Go, NPM, and Docker logs before they reach the LLM context window.
 - **Documents through MCP**: `gleann_read` returns the extracted text of indexed PDFs, scans, office files and recordings (never the raw bytes), `gleann_doc_info` describes and lists them, `gleann_sync` with `files` converts a new one; `gleann doc list|info|read` is the CLI.
 - **Token Gain Tracking**: `gleann_gain` reports the tokens saved by `gleann_shell` and `gleann_read` since the MCP server started.
 - 👉 Read the [MCP Setup Guide](docs/mcp.md) & [Agent Integration](docs/a2a.md).
@@ -150,7 +150,7 @@ Extract complex multi-page documents, PDFs, and spreadsheets without losing tabl
 - **Table-Aware Chunker**: Preserves Markdown tables atomically or splits rows while replicating headers across sub-chunks.
 - **Docling BitNet Vision (bitllm.c)**: In-process IBM Docling BitNet 1.58-bit VLM for scanned/raster PDFs and diagrams.
 - **Pure-Go Fast Path**: Digital PDFs and DOCX files extract in milliseconds without Python overhead.
-- **Hierarchical Section Navigation & Tree Search**: `gleann doc read <path> --section <id|title>` (and MCP `gleann_read(..., section=...)`) reads exact sections with 86–98% fewer tokens; `gleann ask <index> "<question>" --tree-search` uses opt-in two-stage hybrid + TOC navigation for deep cross-referenced documents.
+- **Hierarchical Section Navigation & Tree Search**: `gleann doc read <path> --section <id|title>` (and MCP `gleann_read(..., section=...)`) reads exact sections instead of the whole document, avoiding unrelated content; `gleann ask <index> "<question>" --tree-search` uses opt-in two-stage hybrid + TOC navigation for deep cross-referenced documents.
 - 👉 Read the [Hierarchical GraphRAG Guide](docs/hierarchical_graphrag.md) & [Plugin Architecture](docs/plugins.md).
 
 ---

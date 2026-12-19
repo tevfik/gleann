@@ -241,8 +241,11 @@ func TestCSRStats(t *testing.T) {
 }
 
 func TestCSRStorageReduction(t *testing.T) {
-	// This test verifies the core LEANN claim: ~97% storage reduction.
-	dims := 128
+	// Storage reduction depends on the embedding dimension: the pruned vector
+	// payload disappears while the CSR graph stays roughly constant. Measured
+	// full-pruning reductions on this dataset: ~54% at 128d, ~78% at 384d,
+	// ~88% at 768d. Check the common 384d case against the documented ~78%.
+	dims := 384
 	n := 1000
 	g := NewGraph(32, 200, dims)
 	rng := rand.New(rand.NewSource(42))
@@ -260,11 +263,8 @@ func TestCSRStorageReduction(t *testing.T) {
 
 	stats := csr.Stats()
 
-	// Embedding storage: n * dims * 4 bytes = 1000 * 128 * 4 = 512KB
-	// CSR graph: much smaller (just neighbor lists).
-	// We expect > 80% reduction (LEANN claims 97% but with larger datasets).
-	if stats.CompressionRatio < 0.5 {
-		t.Errorf("compression ratio %.2f%% — expected > 50%%", stats.CompressionRatio*100)
+	if stats.CompressionRatio < 0.75 {
+		t.Errorf("compression ratio %.2f%% at 384d — expected > 75%%", stats.CompressionRatio*100)
 	}
 
 	t.Logf("Storage reduction: %.1f%% (original: %.1f KB, compressed: %.1f KB)",

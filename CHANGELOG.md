@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **Documentation and tests aligned with verified measurements:** corrected the pure-Go binary size note (~70 MB on linux/amd64 with embedded UI), shell-compression pattern count (86, test floor raised from 70 to 86), bidirectional graph symbol-linker timing (~0.2 ms per 100 chunks with 2,000 symbols), and dimension-dependent CSR storage reduction (54–88%; 78% at 384d, with the test now checking >75% at 384d). Re-ran `TestFAISSvsPureGo` on i9-13900H (4.4–8.6x build, 1.7–2.2x search) and updated `docs/faiss.md` and `docs/architecture.md`; removed the unmeasured 86–98% section-token claim from `README.md`.
+
 ## [v1.28.0] — 2026-12-15
 
 ### Added

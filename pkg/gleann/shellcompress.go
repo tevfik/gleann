@@ -33,7 +33,7 @@ type ShellCompressor struct {
 	patterns []ShellPattern
 }
 
-// NewShellCompressor creates a compressor with the default 95+ patterns.
+// NewShellCompressor creates a compressor with the default 86 patterns.
 func NewShellCompressor() *ShellCompressor {
 	return &ShellCompressor{
 		patterns: defaultShellPatterns(),
@@ -219,7 +219,7 @@ func truncateOutput(s string, maxLines, tailLines int) string {
 		fmt.Sprintf("\n  [...%d lines omitted...]", omitted)
 }
 
-// defaultShellPatterns returns 95+ compression patterns for common CLI tools.
+// defaultShellPatterns returns 86 compression patterns for common CLI tools.
 func defaultShellPatterns() []ShellPattern {
 	return []ShellPattern{
 		// ── Git ──────────────────────────────────────────────────

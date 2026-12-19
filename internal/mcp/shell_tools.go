@@ -17,7 +17,7 @@ import (
 func (s *Server) buildShellTool() mcp.Tool {
 	return mcp.Tool{
 		Name: "gleann_shell",
-		Description: "Compress shell command output using 95+ built-in patterns. " +
+		Description: "Compress shell command output using 86 built-in patterns. " +
 			"Supports git, go, npm, cargo, docker, kubectl, terraform, make, pip, and more. " +
 			"Provides token savings of 60-95% on noisy CLI output. " +
 			"Returns compressed output plus compression statistics.",

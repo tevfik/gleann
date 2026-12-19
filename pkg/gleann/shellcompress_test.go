@@ -307,9 +307,9 @@ secret/web-tls configured
 
 func TestDefaultPatternCount(t *testing.T) {
 	patterns := defaultShellPatterns()
-	// We defined 95+ patterns covering git(16), go(6), npm/yarn/pnpm(8), cargo(3),
-	// docker(7), python/pip(5), make(2), kubectl(4), terraform(3), misc(20+), ...
-	if len(patterns) < 70 {
-		t.Errorf("expected at least 70 patterns, got %d", len(patterns))
+	// 86 patterns cover git, go, npm/yarn/pnpm, cargo, docker, python/pip,
+	// make, kubectl, terraform and misc tools.
+	if len(patterns) < 86 {
+		t.Errorf("expected at least 86 patterns, got %d", len(patterns))
 	}
 }

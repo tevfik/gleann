@@ -1,5 +1,6 @@
 // Package gleann provides a lightweight vector database with graph-based
-// selective recomputation for 97% storage reduction compared to traditional
+// selective recomputation for dimension-dependent storage reduction (up to
+// ~88% with full pruning at 768d; ~78% at 384d) compared to traditional
 // vector databases.
 package gleann
 
