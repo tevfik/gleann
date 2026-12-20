@@ -590,13 +590,13 @@ flag is accepted by `POST /api/search` (multi-index), the MCP `gleann_search`,
 | Field | Type | Default | Validation | Description |
 |-------|------|---------|------------|-------------|
 | `kind` | string | `"all"` | `"code"`, `"docs"`, `"all"` | Filter results by content kind (`"docs"` matches `doc`/`docs`/`documentation`, `doc_format`, and PDF/Office/Markdown extensions) |
-| `doc_prior` | boolean | `false` | — | Enable top-3 document score prior fusion and bounded title/source/year boost |
+| `doc_prior` | boolean | `false` | — | Opt-in: top-3 document score prior fusion and bounded title/source/year boost (no-op on single-document indexes) |
 | `doc_prior_weight` | float | `0.15` | `0 <= w <= 0.5` (`400` otherwise) | Blend weight `w` in `(1-w)*passage + w*doc_prior` |
-| `fusion` | string | `"rrf"` | `"rrf"`, `"convex"`, `"cc"` (`400` otherwise) | Hybrid fusion algorithm (`"rrf"` or convex combination) |
-| `adaptive_alpha` | boolean | `false` | — | Lower `hybrid_alpha` automatically for identifier (`<= 0.45`) and structured numeric/citation (`<= 0.55`) queries |
-| `bm25f` | boolean | `false` | — | Use multi-column FTS5 BM25F (`title_tokens`, `section_tokens`, `body_tokens`); falls back to `lex` when absent or empty |
-| `neighbor_window` | integer | `0` | `0 <= n <= 3` (`400` otherwise) | Expand each final top-K result with `±N` same-section chunks and trim overlap |
-| `reranker_config.query_biased_window` | boolean | `false` | — | Center reranker truncation around highest-density query matches (default `1200` chars when `max_doc_chars` is `0`) while keeping the header |
+| `fusion` | string | `"rrf"` | `"rrf"`, `"convex"`, `"cc"` (`400` otherwise) | Hybrid fusion algorithm: `"rrf"` (default) or opt-in convex combination (may increase retrieved context token usage) |
+| `adaptive_alpha` | boolean | `false` | — | Opt-in: lower `hybrid_alpha` automatically for identifier (`<= 0.45`) and structured numeric/citation (`<= 0.55`) queries |
+| `bm25f` | boolean | `false` | — | **Experimental**: use multi-column FTS5 BM25F (`title_tokens`, `section_tokens`, `body_tokens`); requires rebuild/reindex and falls back to `lex` when absent or empty |
+| `neighbor_window` | integer | `0` | `0 <= n <= 3` (`400` otherwise) | **Experimental (not recommended for general use)**: expand each top-K hit with `±N` same-section chunks and trim overlap; substantially increases context token usage without improving file-level ranking |
+| `reranker_config.query_biased_window` | boolean | `false` | — | **Experimental**: center reranker truncation around highest-density query matches (default `1200` chars when `max_doc_chars` is `0`) while keeping the header |
 
 ### Ask (RAG)
 
@@ -622,15 +622,15 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `conversation_id` | string | — | Continue an existing conversation by ID. Restores message history. |
 | `stream` | boolean | false | Enable SSE streaming |
 | `tree_search` | boolean | false | Opt-in two-stage hybrid + TOC tree navigation for long structured documents |
-| `tree_search_mode` | string | `"llm"` | Tree section selector mode: `"llm"` (default) or `"deterministic"` (0 LLM calls; HTTP `400` on invalid value) |
+| `tree_search_mode` | string | `"llm"` | Tree section selector mode: `"llm"` (default) or `"deterministic"` (**experimental**, 0 LLM calls; HTTP `400` on invalid value) |
 | `hybrid_alpha` | float | *(inherit)* | Per-request hybrid vector weight in `[0, 1]` (`0` = lexical only, `1` = vector only; HTTP `400` otherwise) |
 | `graph_context` | boolean | *(inherit)* | Per-request override to enrich retrieved results with code graph callers/callees |
-| `doc_prior` | boolean | *(inherit)* | Per-request override for document-level prior fusion and title/source/year boost |
+| `doc_prior` | boolean | *(inherit)* | Opt-in per-request override for document-level prior fusion and title/source/year boost (no-op on single-document indexes) |
 | `doc_prior_weight` | float | *(inherit)* | Per-request blend weight in `[0, 0.5]` when `doc_prior` is enabled (HTTP `400` otherwise) |
-| `fusion` | string | *(inherit)* | Per-request hybrid fusion mode: `"rrf"` or `"convex"` (`"cc"` alias; HTTP `400` otherwise) |
-| `adaptive_alpha` | boolean | *(inherit)* | Per-request override for query-adaptive lowering of `hybrid_alpha` |
-| `bm25f` | boolean | *(inherit)* | Per-request override for multi-column FTS5 BM25F scoring |
-| `neighbor_window` | integer | *(inherit)* | Per-request override to expand each top-K hit with `±N` same-section neighbors (`0 <= n <= 3`; HTTP `400` otherwise) |
+| `fusion` | string | *(inherit)* | Per-request hybrid fusion mode: `"rrf"` (default) or opt-in `"convex"` (`"cc"` alias; may increase retrieved context token usage; HTTP `400` otherwise) |
+| `adaptive_alpha` | boolean | *(inherit)* | Opt-in per-request override for query-adaptive lowering of `hybrid_alpha` |
+| `bm25f` | boolean | *(inherit)* | **Experimental**: per-request override for multi-column FTS5 BM25F scoring (falls back to `lex`) |
+| `neighbor_window` | integer | *(inherit)* | **Experimental (not recommended for general use)**: per-request override to expand each top-K hit with `±N` same-section neighbors (`0 <= n <= 3`; substantially increases context token usage; HTTP `400` otherwise) |
 
 ### Ask with SSE Streaming
 

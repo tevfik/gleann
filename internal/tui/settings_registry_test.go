@@ -392,7 +392,6 @@ func TestSettingsRAGFieldsDefaultsAndVisibility(t *testing.T) {
 		"rag.retrieval.doc_prior":                false,
 		"rag.retrieval.doc_prior_weight":         0.15,
 		"rag.retrieval.bm25f":                    false,
-		"rag.retrieval.neighbor_window":          0,
 		"rag.graph.context":                      false,
 		"rag.graph.parent_merge":                 true,
 		"rag.graph.crossref":                     true,
@@ -411,6 +410,21 @@ func TestSettingsRAGFieldsDefaultsAndVisibility(t *testing.T) {
 		}
 		if got := reg.Value(c, k); got != want {
 			t.Errorf("%s default = %#v, want %#v", k, got, want)
+		}
+	}
+	if _, ok := reg.Field("rag.retrieval.neighbor_window"); ok {
+		t.Fatal("rag.retrieval.neighbor_window must not be exposed in primary TUI/Web settings")
+	}
+	for _, expKey := range []string{"rag.retrieval.bm25f", "rag.rerank.query_biased_window"} {
+		f, ok := reg.Field(expKey)
+		if !ok {
+			t.Fatalf("missing experimental setting field %q", expKey)
+		}
+		if f.Group != groupExperimental {
+			t.Errorf("%s group = %q, want %q", expKey, f.Group, groupExperimental)
+		}
+		if !strings.Contains(strings.ToLower(f.Label), "(experimental)") {
+			t.Errorf("%s label %q must indicate (experimental)", expKey, f.Label)
 		}
 	}
 
@@ -472,7 +486,7 @@ func TestSettingsRAGRoundTripAndUntouchedNoWrite(t *testing.T) {
 	}
 
 	// Invalid rag.* values must be rejected with 422.
-	bad := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"values":{"rag.retrieval.fusion":"bad","rag.retrieval.neighbor_window":9,"rag.retrieval.doc_prior_weight":0.9}}`))
+	bad := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"values":{"rag.retrieval.fusion":"bad","rag.context.tree_search.max_sections":99,"rag.retrieval.doc_prior_weight":0.9}}`))
 	bad.Header.Set("Content-Type", "application/json")
 	bw := httptest.NewRecorder()
 	h.ServeHTTP(bw, bad)

@@ -315,15 +315,16 @@ const (
 )
 
 const (
-	groupEmbedding = "Embedding"
-	groupLLM       = "Language model"
-	groupReranker  = "Reranker"
-	groupRetrieval = "Retrieval & Graph"
-	groupProviders = "Provider endpoints & keys"
-	groupIndex     = "Indexes"
-	groupChat      = "Chat"
-	groupServices  = "Services"
-	groupCLI       = "Command line"
+	groupEmbedding    = "Embedding"
+	groupLLM          = "Language model"
+	groupReranker     = "Reranker"
+	groupRetrieval    = "Retrieval & Graph"
+	groupProviders    = "Provider endpoints & keys"
+	groupIndex        = "Indexes"
+	groupChat         = "Chat"
+	groupServices     = "Services"
+	groupCLI          = "Command line"
+	groupExperimental = "Experimental"
 )
 
 func settingsFields() []settings.Field[OnboardResult] {
@@ -461,10 +462,6 @@ func settingsFields() []settings.Field[OnboardResult] {
 			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
 			Min:       settings.F(-1), Max: settings.F(RerankMaxCharsMax), Step: settings.F(100),
 			Bind: func(c *OnboardResult) any { return &c.RerankMaxChars }},
-		{Key: "rag.rerank.query_biased_window", Label: "Query-biased rerank window", Type: settings.Bool, Group: groupReranker,
-			Help:      "Center candidate truncation around the highest-density query matches instead of cutting from the start.",
-			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
-			Bind:      func(c *OnboardResult) any { return &ensureRAG(c).Rerank.QueryBiasedWindow }},
 		{Key: "expand", Label: "Expand questions (HyDE)", Type: settings.Bool, Group: groupReranker,
 			Help: "Before searching, the language model sketches the code that would answer a natural-language question, " +
 				"and the search uses it too. On gleann's code benchmark question MRR rose by 0.14 with a 9B model; costs one LLM call " +
@@ -481,29 +478,22 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Min:  settings.F(0), Max: settings.F(1), Step: settings.F(0.05),
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.HybridAlpha }},
 		{Key: "rag.retrieval.fusion", Label: "Hybrid fusion", Type: settings.Select, Group: groupRetrieval,
-			Help: "How vector and lexical scores are fused during hybrid search.",
+			Help: "How vector and lexical scores are fused during hybrid search. Default is RRF; convex combination can improve ranking on some corpora but may increase retrieved context token usage.",
 			Options: settings.Opts(
 				gleann.FusionRRF, "RRF — Reciprocal Rank Fusion (default)",
 				gleann.FusionConvex, "Convex combination (normalized score blend)"),
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.Fusion }},
 		{Key: "rag.retrieval.adaptive_alpha", Label: "Adaptive hybrid alpha", Type: settings.Bool, Group: groupRetrieval,
-			Help: "Automatically lower vector weight for identifier, code-symbol, and numeric queries.",
+			Help: "Opt-in (default off): automatically lower vector weight for identifier, code-symbol, and structured numeric queries. Pairs well with convex fusion.",
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.AdaptiveAlpha }},
 		{Key: "rag.retrieval.doc_prior", Label: "Document prior & title boost", Type: settings.Bool, Group: groupRetrieval,
-			Help: "Blend passage scores with document-level prior and title/source/year matching.",
+			Help: "Opt-in (default off): blend passage scores with top-document prior and title/source/year matching. No reindex or LLM cost; has no effect on single-document indexes.",
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.DocPrior }},
 		{Key: "rag.retrieval.doc_prior_weight", Label: "Document prior weight", Type: settings.Number, Group: groupRetrieval,
 			Help:      "Blend weight for document-level prior (default 0.15).",
 			VisibleIf: &settings.Cond{Key: "rag.retrieval.doc_prior", Equals: true},
 			Min:       settings.F(0), Max: settings.F(0.5), Step: settings.F(0.05),
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.DocPriorWeight }},
-		{Key: "rag.retrieval.bm25f", Label: "Field-weighted BM25F", Type: settings.Bool, Group: groupRetrieval,
-			Help: "Use multi-column FTS5 BM25F scoring (title, section, body) when available; falls back to standard BM25 on legacy indexes.",
-			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.BM25F }},
-		{Key: "rag.retrieval.neighbor_window", Label: "Neighbor chunk window", Type: settings.Number, Group: groupRetrieval,
-			Help: "Expand each top-K hit with ±N neighboring chunks from the same section (0 = off).",
-			Min:  settings.F(0), Max: settings.F(3), Step: settings.F(1),
-			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.NeighborWindow }},
 		{Key: "rag.graph.context", Label: "Code graph context", Type: settings.Bool, Group: groupRetrieval,
 			Help: "Enrich search results with callers/callees and symbol context from the code graph.",
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Graph.Context }},
@@ -532,7 +522,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 			VisibleIf: &settings.Cond{Key: "rag.context.tree_search.enabled", Equals: true},
 			Options: settings.Opts(
 				gleann.TreeSearchModeLLM, "llm — LLM TOC selection (default)",
-				gleann.TreeSearchModeDeterministic, "deterministic — lexical/BM25F TOC scoring (0 LLM calls)"),
+				gleann.TreeSearchModeDeterministic, "deterministic (experimental) — lexical/BM25F TOC scoring (0 LLM calls)"),
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.Mode }},
 		{Key: "rag.context.tree_search.max_sections", Label: "Tree search max sections", Type: settings.Number, Group: groupRetrieval,
 			Help:      "Maximum document sections selected by tree search (default 5).",
@@ -540,7 +530,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Min:       settings.F(1), Max: settings.F(20), Step: settings.F(1),
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.MaxSections }},
 		{Key: "rag.context.tree_search.hybrid_anchors", Label: "Tree search hybrid anchors", Type: settings.Number, Group: groupRetrieval,
-			Help:      "Number of top hybrid hits retained alongside tree-selected sections (0 = pure tree, default 3).",
+			Help:      "Number of top hybrid hits retained alongside tree-selected sections (default 3; 0 = legacy pure tree).",
 			VisibleIf: &settings.Cond{Key: "rag.context.tree_search.enabled", Equals: true},
 			Min:       settings.F(0), Max: settings.F(20), Step: settings.F(1),
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Context.TreeSearch.HybridAnchors }},
@@ -580,7 +570,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 				string(gleann.StorageRecompute), "recompute — prune vectors, smaller, slow search"),
 			Bind: func(c *OnboardResult) any { return &c.StorageMode }},
 		{Key: "rag.ingestion.enrich_doc_context", Label: "Enrich document context", Type: settings.Bool, Group: groupIndex,
-			Help: "Prepend compact document title and table caption/unit prefixes to document chunks during build/rebuild. Changing it requires reindexing existing indexes.",
+			Help: "Opt-in (default off): prepend compact [Doc: ...] title/source and [Table: ...] caption/unit prefixes to document chunks during build/rebuild to disambiguate colliding headings and tables. Slightly increases chunk size and requires reindexing existing indexes.",
 			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Ingestion.EnrichDocContext }},
 
 		// ── Chat ──
@@ -820,6 +810,15 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Help: "Wrap answers at this many columns. 0 = terminal width.",
 			Min:  settings.F(0), Max: settings.F(400), Step: settings.F(10),
 			Bind: func(c *OnboardResult) any { return &c.WordWrap }},
+
+		// ── Experimental ──
+		{Key: "rag.retrieval.bm25f", Label: "Field-weighted BM25F (experimental)", Type: settings.Bool, Group: groupExperimental,
+			Help: "Experimental (default off): use multi-column FTS5 BM25F scoring (title, section, body) when populated via rebuild/reindex; results vary by corpus and may increase context size. Falls back to standard BM25 on legacy indexes.",
+			Bind: func(c *OnboardResult) any { return &ensureRAG(c).Retrieval.BM25F }},
+		{Key: "rag.rerank.query_biased_window", Label: "Query-biased rerank window (experimental)", Type: settings.Bool, Group: groupExperimental,
+			Help:      "Experimental (default off): center reranker truncation around highest-density query matches instead of cutting from the start.",
+			VisibleIf: &settings.Cond{Key: "rerank_enabled", Equals: true},
+			Bind:      func(c *OnboardResult) any { return &ensureRAG(c).Rerank.QueryBiasedWindow }},
 	}
 }
 

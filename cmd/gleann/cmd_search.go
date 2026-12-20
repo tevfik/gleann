@@ -54,8 +54,8 @@ Hybrid ranking:
   --doc-prior-weight <w>  Blend weight for --doc-prior in [0, 0.5] (default: 0.15)
   --fusion <mode>         Hybrid fusion method: rrf (default) or convex (alias: cc)
   --adaptive-alpha        Lower vector weight automatically for identifiers/numeric queries
-  --bm25f                 Use field-weighted multi-column FTS5 BM25F scoring (title/section/body)
-  --neighbor-window <N>   Expand each top-K hit with ±N same-section neighbors (0-3, default: 0)
+  --bm25f                 Experimental: field-weighted multi-column FTS5 BM25F scoring (title/section/body)
+  --neighbor-window <N>   Experimental (not recommended): expand each top-K hit with ±N same-section neighbors (0-3, default: 0)
 
 Reranking:
   --rerank                Rerank results with a cross-encoder
@@ -64,7 +64,7 @@ Reranking:
   --rerank-model <m>      Reranker model (default: saved reranker settings)
   --rerank-url <url>      Rerank through a /v1/rerank server (e.g. llama-server --reranking)
   --rerank-chars <N>      Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)
-  --rerank-window         Center reranker truncation around highest-density query matches (default: prefix)
+  --rerank-window         Experimental: center reranker truncation around highest-density query matches (default: prefix)
   --rerank-provider <p>   Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage
   --rerank-pool <N>       Candidates sent to the reranker (default: 20 for the built-in
                           reranker, max(4*top-k, 50) for a server)

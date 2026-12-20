@@ -90,3 +90,35 @@ func TestChatFinishTrace(t *testing.T) {
 		t.Fatalf("unexpected trace: %+v", tr)
 	}
 }
+
+func TestDefaultRAGConfigOptInDefaultsUnchanged(t *testing.T) {
+	c := DefaultRAGConfig()
+	if c.Retrieval.Fusion != FusionRRF || c.Retrieval.AdaptiveAlpha || c.Retrieval.DocPrior || c.Retrieval.DocPriorWeight != defaultDocPriorWeight || c.Retrieval.NeighborWindow != 0 || c.Retrieval.BM25F {
+		t.Fatalf("unexpected retrieval defaults: %+v", c.Retrieval)
+	}
+	if c.Rerank.Enabled || c.Rerank.QueryBiasedWindow {
+		t.Fatalf("unexpected rerank defaults: %+v", c.Rerank)
+	}
+	if c.Ingestion.EnrichDocContext {
+		t.Fatalf("unexpected ingestion defaults: %+v", c.Ingestion)
+	}
+	if c.Context.Mode != "auto" || c.Context.TreeSearch.Enabled || c.Context.TreeSearch.Mode != TreeSearchModeLLM || c.Context.TreeSearch.MaxSections != 5 || c.Context.TreeSearch.HybridAnchors != 3 {
+		t.Fatalf("unexpected context/tree_search defaults: %+v", c.Context)
+	}
+	if c.Graph.Context || !c.Graph.ParentMerge || !c.Graph.CrossRef {
+		t.Fatalf("unexpected graph defaults: %+v", c.Graph)
+	}
+
+	cfg := DefaultConfig()
+	c.ApplyTo(&cfg)
+	sc := cfg.SearchConfig
+	if sc.Fusion != FusionRRF || sc.AdaptiveAlpha || sc.DocPrior || sc.NeighborWindow != 0 || sc.BM25F || sc.UseReranker || sc.RerankerConfig.QueryBiasedWindow || sc.UseGraphContext {
+		t.Fatalf("unexpected projected SearchConfig defaults: %+v", sc)
+	}
+	if cfg.ChunkConfig.EnrichDocContext {
+		t.Fatalf("unexpected projected ChunkConfig defaults: %+v", cfg.ChunkConfig)
+	}
+	if cfg.Pipeline.DisableParentMerge || cfg.Pipeline.DisableCrossRef {
+		t.Fatalf("unexpected projected Pipeline defaults: %+v", cfg.Pipeline)
+	}
+}
