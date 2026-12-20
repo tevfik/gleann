@@ -75,8 +75,8 @@ func TestSelectRerankerText_LatencyUnder1msFor20LongDocs(t *testing.T) {
 		_ = selectRerankerText("FY2023 operating income", d, 1200, true)
 	}
 	elapsed := time.Since(start)
-	if elapsed > 25*time.Millisecond {
-		t.Fatalf("windowing 20x5000-char docs took %v (expected < 1ms locally, < 25ms CI)", elapsed)
+	if elapsed > 250*time.Millisecond {
+		t.Fatalf("windowing 20x5000-char docs took %v (expected < 1ms locally, < 250ms CI under -race)", elapsed)
 	}
 	t.Logf("windowing 20x5000-char docs elapsed: %v", elapsed)
 }
