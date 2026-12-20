@@ -11,6 +11,7 @@ import (
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/metafault"
 	"github.com/tevfik/gleann/internal/store"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -635,10 +636,22 @@ func TestBuildAnswers409WhenOtherProcessHoldsIndexLock(t *testing.T) {
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestIndexLockHelperProcess$", "-test.timeout=60s")
 	cmd.Env = append(os.Environ(), "GLEANN_INDEX_LOCK_HELPER="+filepath.Join(cfg.IndexDir, "idx.lock"))
+	in, err := cmd.StdinPipe()
+	must(t, err)
 	out, err := cmd.StdoutPipe()
 	must(t, err)
 	must(t, cmd.Start())
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	defer func() {
+		_ = in.Close()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
 	sc := bufio.NewScanner(out)
 	for sc.Scan() && sc.Text() != "locked" {
 	}
@@ -661,7 +674,7 @@ func TestIndexLockHelperProcess(t *testing.T) {
 		os.Exit(2)
 	}
 	os.Stdout.WriteString("locked\n")
-	time.Sleep(time.Minute)
+	_, _ = io.ReadAll(os.Stdin)
 	_ = l.Release()
 }
 

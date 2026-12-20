@@ -11,6 +11,13 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// Helper subprocess spawned by TestBuildAnswers409WhenOtherProcessHoldsIndexLock:
+	// skip PinGoEnv (which invokes `go env` against the parent test's temp HOME)
+	// and skip creating a temp dir that would be left behind if killed.
+	if os.Getenv("GLEANN_INDEX_LOCK_HELPER") != "" {
+		os.Exit(m.Run())
+	}
+
 	testenv.PinGoEnv() // before HOME changes: subprocess `go` keeps the module and build cache
 	tmpDir, err := os.MkdirTemp("", "gleann_server_test_*")
 	if err != nil {
