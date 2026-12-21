@@ -20,6 +20,10 @@ on:
     # Weekly full run on main (Monday 04:47 UTC, off-peak, not on the hour).
     - cron: "47 4 * * 1"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 # Least privilege: every job here only reads the repository. Artifacts are
 # uploaded within the same run, Codecov uses its own token, and nothing
 # creates releases, pushes or comments.

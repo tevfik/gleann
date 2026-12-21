@@ -6,11 +6,27 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/internal/testenv"
 	"github.com/tevfik/gleann/pkg/memory"
 )
 
 func TestMain(m *testing.M) {
+	// Fast-path for TestBuildAnswers409WhenOtherProcessHoldsIndexLock's child
+	// process so it never runs testenv.PinGoEnv() or creates temp files under
+	// the parent test's HOME directory before exiting.
+	if lockPath := os.Getenv("GLEANN_INDEX_LOCK_HELPER"); lockPath != "" {
+		l, err := store.AcquireLock(lockPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println("locked")
+		buf := make([]byte, 1)
+		_, _ = os.Stdin.Read(buf)
+		_ = l.Release()
+		os.Exit(0)
+	}
 	testenv.PinGoEnv() // before HOME changes: subprocess `go` keeps the module and build cache
 	tmpDir, err := os.MkdirTemp("", "gleann_server_test_*")
 	if err != nil {

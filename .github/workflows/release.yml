@@ -1,10 +1,10 @@
 name: CI/CD
 
-# Where this runs: lane/** pushes, tags v*, pull requests, workflow_dispatch and
-# a weekly schedule (run by GitHub on main). Not on a push to main: main is
-# fast-forwarded to a SHA whose lane run already built every variant, and the
-# macOS jobs here are the most expensive in the repository. Publishing stays
-# tag-only (publish-release, verify-go-install).
+# Where this runs: release tags v*, workflow_dispatch and a weekly schedule
+# (run by GitHub on main). Lane branches and pull requests are verified by
+# ci.yml so releases do not duplicate the full test suite or starve scarce
+# macOS arm64 runners. Publishing stays tag-only (publish-release,
+# verify-go-install).
 #
 # macOS jobs: a runner that cannot be acquired ("The job was not acquired by
 # Runner of type hosted even after multiple attempts", macOS arm64 capacity)
@@ -13,14 +13,15 @@ name: CI/CD
 # job fails visibly.
 on:
   push:
-    branches: [ "lane/**" ]
     tags: [ "v*" ]
-  pull_request:
-    branches: [ "main" ]
   workflow_dispatch:
   schedule:
     # Weekly build of every variant on main (Monday 05:23 UTC, off-peak).
     - cron: "23 5 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/heads/main' }}
 
 # Least privilege: the build jobs only read the repository and upload
 # artifacts. `contents: write` is granted per job where a release is created
@@ -34,6 +35,7 @@ permissions:
 # references a newer GLIBC_ version, so the image cannot drift unnoticed.
 env:
   GLIBC_FLOOR: "2.35"
+  GOTELEMETRY: "off"
 
 jobs:
   test:

@@ -18,7 +18,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **OpenCode `gleann.js` repo-scope memory lookup:** fixed `getFailureHint` and `getGleannCompactionContext` to invoke `gleann memory context/list --scope .` with `cwd: projectDir` instead of passing the raw absolute directory path (which silently missed git-remote-scoped memories and failures). `resolveRepoScopeAlias` now also resolves existing directory paths via `memory.DetectRepoScopeAt` before `NormalizeScope` strips leading slashes.
-- **`TestBuildAnswers409WhenOtherProcessHoldsIndexLock` cleanup race:** switched the lock helper child process to exit cleanly on stdin EOF (with bounded `t.Cleanup` wait) instead of sleeping and relying on `SIGKILL`.
+- **`TestBuildAnswers409WhenOtherProcessHoldsIndexLock` cleanup race:** handled `GLEANN_INDEX_LOCK_HELPER` directly in `TestMain` (exiting cleanly on stdin EOF before `PinGoEnv`/temp-dir setup) instead of sleeping and relying on `SIGKILL`.
+- **CI flakes and duplicate lane release runs:** tolerated transient `503 index busy` responses in `TestWatch_BusyLockRetriesUntilSynced`, added workflow-level `concurrency` cancellation to `ci.yml` and `release.yml`, set `GOTELEMETRY=off` in `release.yml`, and restricted `release.yml` to tags, `workflow_dispatch`, and the weekly schedule so lane/PR pushes no longer duplicate the full release matrix on macOS runners.
 
 ## [v1.29.0] — 2026-12-21
 

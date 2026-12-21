@@ -92,9 +92,12 @@ func watchTestServerHook(t *testing.T, hook func(s *Server, ctx context.Context,
 	return s, h, cfg, docs
 }
 
-func watchSearch(t *testing.T, h http.Handler, query string) []gleann.SearchResult {
+func watchSearchAllowBusy(t *testing.T, h http.Handler, query string) ([]gleann.SearchResult, bool) {
 	t.Helper()
 	w := postJSON(h, "/api/indexes/watched/search", `{"query":`+jsonStr(query)+`,"top_k":5}`)
+	if w.Code == http.StatusServiceUnavailable {
+		return nil, true
+	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("search %q: %d %s", query, w.Code, w.Body.String())
 	}
@@ -102,7 +105,16 @@ func watchSearch(t *testing.T, h http.Handler, query string) []gleann.SearchResu
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("search response: %v", err)
 	}
-	return resp.Results
+	return resp.Results, false
+}
+
+func watchSearch(t *testing.T, h http.Handler, query string) []gleann.SearchResult {
+	t.Helper()
+	res, busy := watchSearchAllowBusy(t, h, query)
+	if busy {
+		t.Fatalf("search %q: 503 index busy", query)
+	}
+	return res
 }
 
 // A file written into the watched directory must be synced into the index by
@@ -168,9 +180,12 @@ func TestWatch_BusyLockRetriesUntilSynced(t *testing.T) {
 
 	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, r := range watchSearch(t, h, "busybeetle") {
-			if strings.Contains(r.Text, "busybeetle") {
-				return
+		results, busy := watchSearchAllowBusy(t, h, "busybeetle")
+		if !busy {
+			for _, r := range results {
+				if strings.Contains(r.Text, "busybeetle") {
+					return
+				}
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
