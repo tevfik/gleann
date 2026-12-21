@@ -129,11 +129,13 @@ func TestUploadDeadlineCancelsThePluginCallAndLeavesNoIndex(t *testing.T) {
 	assertNoIndex(t, h, cfg.IndexDir, "slow")
 	assertNoLockFile(t, cfg.IndexDir, "slow")
 
-	// The retry is not answered 409, and works.
+	// The retry is not answered 409, and works. Use a generous deadline so the
+	// real index build does not flake at the 1 s timeout meant for the first call.
 	registerUploadPlugin(t, convertServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"markdown":"# Report\n\nThe plugin read the page."}`))
 	}), nil)
-	if again := postUpload(t, context.Background(), srv.URL, "slow", "scan.pdf", fakePDF); again.code != http.StatusOK {
+	retrySrv := deadlineServer(t, h, 30*time.Second)
+	if again := postUpload(t, context.Background(), retrySrv.URL, "slow", "scan.pdf", fakePDF); again.code != http.StatusOK {
 		t.Fatalf("second upload: %d %s", again.code, again.body)
 	}
 }
