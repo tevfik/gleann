@@ -108,6 +108,7 @@ func TestBugHunterPromptAutoResolvesIndexAndIncludesFailureMemory(t *testing.T) 
 		EmbeddingProvider: "none",
 		CleanToolNames:    true,
 	})
+	t.Cleanup(s.Close)
 	s.rootMu.Lock()
 	s.workspaceRoot = srcDir
 	s.rootMu.Unlock()
@@ -149,6 +150,7 @@ func TestMemoryForgetAcceptsQueryAndIDAliases(t *testing.T) {
 	t.Setenv("GLEANN_CONFIG_DIR", home)
 
 	s := NewServer(Config{IndexDir: t.TempDir(), EmbeddingProvider: "mock"})
+	t.Cleanup(s.Close)
 	mgr, err := s.blockMem.get()
 	if err != nil {
 		t.Fatalf("blockMem.get: %v", err)
