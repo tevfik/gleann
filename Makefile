@@ -551,6 +551,19 @@ pre-push:
 	go mod tidy -diff
 	@echo "── internal/doccheck ──"
 	GOTELEMETRY=off go test -count=1 ./internal/doccheck/...
+	@echo "── embedded web UI ──"
+	@if [ -f ui/dist/index.html ]; then \
+		if ! diff -rq ui/dist internal/server/dist >/dev/null 2>&1; then \
+			echo "❌ internal/server/dist is out of sync with ui/dist! Run: make prepare-assets"; \
+			exit 1; \
+		fi; \
+	fi
+	@UI_TS=$$(git log -1 --format=%ct -- ui/src ui/index.html ui/package.json 2>/dev/null || echo 0); \
+	DIST_TS=$$(git log -1 --format=%ct -- internal/server/dist 2>/dev/null || echo 0); \
+	if [ "$${UI_TS:-0}" -gt "$${DIST_TS:-0}" ] && git diff --quiet -- internal/server/dist && git diff --cached --quiet -- internal/server/dist; then \
+		echo "❌ ui/src has newer commits than internal/server/dist! Run: make build-web && make prepare-assets"; \
+		exit 1; \
+	fi
 	@if command -v prchk >/dev/null 2>&1; then \
 		echo "── prchk ──"; \
 		prchk check --branch; \

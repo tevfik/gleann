@@ -68,7 +68,7 @@ follows the same rule. All other platforms are project-level, as listed below.
 
 | Platform | Files written | Integration type |
 |----------|--------------|-----------------|
-| **opencode** | `AGENTS.md` · `.opencode/plugins/gleann.js` · `.opencode/mcp.json` · `opencode.json` | `experimental.session.compacting` plugin hook |
+| **opencode** | `AGENTS.md` · `.opencode/plugins/gleann.js` · `.opencode/skills/gleann-code-intelligence/SKILL.md` · `.opencode/agents/gleann-explorer.md` · `opencode.json` · `~/.config/opencode/{opencode.json,AGENTS.md}` | OpenCode V2 keyed instructions, scoped compaction, failure-memory loop, auto-sync, read-only subagent, skill + MCP |
 | **claude** | `~/.claude/CLAUDE.md` (or `CLAUDE.md` with `--project`) · `~/.claude/settings.json` | `SessionStart` hook (once per session: memory context, bounded to 2000 bytes; hint when a `GRAPH_REPORT.md` exists). Older `PreToolUse` gleann hooks are removed on install |
 | **cursor** | `.cursor/rules/gleann.mdc` · `.cursor/mcp.json` | `alwaysApply: true` rules file |
 | **codex** | `AGENTS.md` · `.codex/hooks.json` | `PreToolUse` on Bash |
@@ -90,7 +90,28 @@ The `claude` and `gemini` sections are delimited by `<!-- gleann ... -->` / `<!-
 
 ### OpenCode in depth
 
-OpenCode is the only platform that receives a JavaScript plugin (`.opencode/plugins/gleann.js`) which fires when a session is compacted. It injects the first 2 000 characters of `GRAPH_REPORT.md` (if one exists in the project root) and the memory blocks into the context window so the AI sees god nodes and community structure before it starts searching source files.
+#### OpenCode V1 / V2 support
+
+| OpenCode Version | Status | Notes |
+|------------------|--------|-------|
+| **V2 (`>= 2.0.0`)** | **Supported** | Uses `Plugin.define({ id: "gleann", async setup(ctx) })`, `ctx.session.hook("compaction", ...)`, `.opencode/skills/gleann-code-intelligence/SKILL.md`, and `opencode.json` `mcp.servers.gleann` |
+| **V1 (`< 2.0.0`)** | **Not supported** | Legacy `experimental.session.compacting` hooks and flat `mcp.gleann` entries are no longer generated or supported |
+
+`gleann install --platform opencode` writes:
+
+- `AGENTS.md` (and `~/.config/opencode/AGENTS.md`) — agent usage instructions with MCP-first routing rules
+- `.opencode/plugins/gleann.js` — auto-loaded OpenCode V2 plugin registering hooks and native slash commands via `Plugin.define({ id: "gleann", async setup(ctx) })` (resolves the absolute `gleann` binary from `GLEANN_BIN`, `opencode.json`, or standard install dirs so Desktop/GUI launches without a shell `PATH` work seamlessly):
+  - `ctx.session.hook("context", ...)` — when the workspace matches a gleann index (cached 60s via `gleann index list --json`, honoring `GLEANN_INDEX`), attaches a compact routing hint via `ctx.session.instructions.entry.put({ sessionID, key: "gleann", value: hint })` (prompt-cache friendly, survives compaction/reverts; falls back to `event.system.push`) naming the active index, graph status, and direct native MCP tools (`gleann_def`, `gleann_graph_neighbors`, `gleann_impact`, `gleann_search`, `gleann_read`, `gleann_doc_info`, plus `memory_context`, prefixed by OpenCode as `gleann_` + tool name); stays silent for unindexed projects
+  - `ctx.session.hook("compaction", ...)` — pushes the first 2,000 characters of `GRAPH_REPORT.md` if present, falling back to `gleann graph map --index <name>` when the index has an AST graph, plus repo-scoped `gleann memory context --scope <projectDir> --max-bytes 2000` (falling back to scoped `gleann memory list --scope <projectDir> --json`) into `event.system`
+  - `ctx.tool.hook("execute.after", ...)` — after completed file-mutating tool calls (`edit`, `write`, `patch`, `apply_patch`, `multiedit`) inside the project (ignoring `.git`, `.opencode`, and out-of-workspace paths), triggers a debounced (3s), non-blocking single-flight `gleann index sync <name> --quiet` in the background (plus a one-shot startup sync when `setup(ctx)` finds an existing index, so external edits such as `git pull` are picked up automatically; cleaned up on teardown). For shell tools (`bash`, `shell`, `terminal`, `run_command`), matches failed commands against repo failure memory (`gleann memory context --scope <projectDir> --command <cmd>`) and attaches hits under keyed session instruction `gleann-failure-hint`, then reminds the agent to record non-obvious fixes via `memory_failure_add` once the command recovers
+  - `ctx.command.transform(...)` — registers four native slash commands: `/gleann-impact`, `/gleann-map`, `/gleann-remember`, and `/gleann-sync`
+- `.opencode/skills/gleann-code-intelligence/SKILL.md` — auto-discovered OpenCode V2 MCP-first skill mapping each coding task to its native `gleann_*` MCP tool vs. built-in `grep`/`glob`
+- `.opencode/agents/gleann-explorer.md` — auto-discovered read-only OpenCode V2 subagent (`@gleann-explorer`, `edit` and `shell` denied) for codebase exploration and refactor blast-radius reports
+- `opencode.json` (and `~/.config/opencode/opencode.json`) — V2 MCP server registration under `mcp.servers.gleann` with `--clean-names` (which also strips `gleann-` from MCP prompt names so OpenCode exposes `/gleann:bug-hunter` and `/gleann:deep-refactor`). Project `opencode.json` defaults to `"codemode": false` (so tools appear directly as `gleann_def`, `gleann_search`, `gleann_impact`, and OpenCode-prefixed `memory_context`, ... with no `execute` sandbox indirection; explicit user `"codemode": true` is preserved), while global `~/.config/opencode/opencode.json` leaves `codemode` unset so unrelated unindexed projects do not carry native tool schemas on every turn.
+
+When no index exists for the project yet, `gleann install --platform opencode` automatically builds an instant zero-embedder code + AST graph index (`--instant --graph --mode code`, no Ollama or API key required) and embeds its name into `AGENTS.md` and `SKILL.md`. Pass `--no-index` to skip auto-indexing. To upgrade to hybrid semantic vectors later, configure an embedding provider (or install the `bitllm` binary) and run `gleann index repair <name>`.
+
+The `index` parameter is optional on `gleann_search`, `gleann_def`, `gleann_graph_neighbors`, and `gleann_impact` when `GLEANN_INDEX` is set or the workspace (or a nested subdirectory) matches an indexed repository's `source_dir`.
 
 To generate a report (optional; `gleann graph map --index <name>` prints a compact repo map to stdout instead):
 
@@ -98,18 +119,23 @@ To generate a report (optional; `gleann graph map --index <name>` prints a compa
 gleann graph report --index <name>   # writes GRAPH_REPORT.md
 ```
 
-Register the MCP server in OpenCode for inline tool access:
+Register the MCP server manually in OpenCode V2 (`opencode.json`):
 
-```json5
-// .opencode/mcp.json
+```json
 {
-  "mcpServers": {
-    "gleann": { "type": "stdio", "command": "gleann", "args": ["mcp"] }
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "gleann": {
+        "type": "local",
+        "command": ["gleann", "mcp", "--clean-names"]
+      }
+    }
   }
 }
 ```
 
-`gleann install --platform opencode` writes both files automatically.
+OpenCode V2 connects configured servers automatically (use `"disabled": true` instead of `"enabled"` if you need to pause a server). `gleann install --platform opencode` writes and maintains these files automatically, and `gleann uninstall --platform opencode` removes the plugin, skill, `mcp.servers.gleann` entry, and `AGENTS.md` section.
 
 ---
 
