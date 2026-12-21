@@ -15,8 +15,10 @@ package server
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,16 +99,34 @@ func envSeconds(key string) int {
 // pickTimeout returns the appropriate timeout for the request path.
 func pickTimeout(path string) time.Duration {
 	switch {
-	case strings.HasSuffix(path, "/ask") || strings.Contains(path, "/chat/completions"):
+	case strings.HasSuffix(path, "/ask") || strings.Contains(path, "/chat/completions") || path == "/a2a/v1/message:send":
 		return globalTimeouts.ask
 	case strings.HasSuffix(path, "/search") || path == "/api/search":
 		return globalTimeouts.search
 	case strings.HasSuffix(path, "/build") || strings.HasSuffix(path, "/upload") ||
-		strings.HasSuffix(path, "/index-path") || strings.HasSuffix(path, "/update"):
+		strings.HasSuffix(path, "/index-path") || strings.HasSuffix(path, "/update") ||
+		path == "/mcp":
 		// These build or rebuild an index synchronously, like /build (an upload of a long PDF takes minutes).
+		// Individual MCP tools are additionally bounded by timeoutConfig.mcpTool via ToolLimiter.
 		return globalTimeouts.build
 	default:
 		return globalTimeouts.dflt
+	}
+}
+
+// mcpTool returns the per-tool deadline for an embedded HTTP MCP tool call,
+// matching the corresponding REST route limit. extra is the plugin start budget
+// added for tools that may start a document plugin.
+func (tc timeoutConfig) mcpTool(toolName string, extra time.Duration) time.Duration {
+	switch toolName {
+	case "gleann_index_file", "gleann_sync":
+		return tc.build + extra
+	case "gleann_ask", "gleann_batch_ask":
+		return tc.ask
+	case "gleann_search", "gleann_search_ids", "gleann_search_multi", "gleann_retrieve":
+		return tc.search
+	default:
+		return tc.dflt
 	}
 }
 
@@ -126,11 +146,31 @@ func timeoutMiddlewareFor(extra func(path string) time.Duration) func(http.Handl
 	}
 }
 
+// isStreamingRequest reports whether the request targets a route that streams
+// SSE / long-lived responses controlled by client disconnect. Arbitrary routes
+// (such as /build, /search, /upload) cannot bypass timeouts with ?stream=true.
+func isStreamingRequest(r *http.Request) bool {
+	p := r.URL.Path
+	if p == "/mcp" {
+		// Only long-lived GET SSE streams on /mcp bypass timeoutHandler;
+		// POST /mcp tool calls carry Accept: application/json, text/event-stream
+		// and must be bounded by the build limit (and per-tool ToolLimiter).
+		return r.Method == http.MethodGet
+	}
+	isStreamRoute := strings.HasSuffix(p, "/ask") ||
+		strings.Contains(p, "/chat/completions") ||
+		strings.HasPrefix(p, "/api/tasks/")
+	if !isStreamRoute {
+		return false
+	}
+	return r.URL.Query().Get("stream") == "true" ||
+		strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+}
+
 func timeoutHandler(next http.Handler, extra func(path string) time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Skip timeout for SSE streams; the client disconnect context handles those.
-		if r.URL.Query().Get("stream") == "true" ||
-			r.Header.Get("Accept") == "text/event-stream" {
+		// Skip timeout for known SSE/streaming endpoints; client disconnect handles those.
+		if isStreamingRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -149,7 +189,15 @@ func timeoutHandler(next http.Handler, extra func(path string) time.Duration) ht
 		done := make(chan struct{})
 
 		go func() {
-			defer close(done)
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.Printf("panic serving %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+					if tw.timeout() {
+						writeError(w, http.StatusInternalServerError, "internal server error")
+					}
+				}
+				close(done)
+			}()
 			next.ServeHTTP(tw, r.WithContext(ctx))
 		}()
 

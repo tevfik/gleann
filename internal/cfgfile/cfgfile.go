@@ -15,8 +15,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tevfik/gleann/internal/fsretry"
+	"github.com/tevfik/gleann/internal/store"
 )
 
 var mu sync.Mutex // one read-modify-write at a time within a process
@@ -46,6 +48,11 @@ func Update(path string, fn func(cur map[string]json.RawMessage) (set map[string
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	lk, err := store.AcquireLockWait(path+".lock", 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("locking %s: %w", path, err)
+	}
+	defer lk.Release()
 	var entries []entry
 	if raw, err := fsretry.ReadFile(path); err == nil {
 		if len(strings.TrimSpace(string(raw))) > 0 {

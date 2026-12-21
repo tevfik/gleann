@@ -288,7 +288,7 @@ func exportGraphML(w io.Writer, g *community.Graph) {
 		if n == nil {
 			continue
 		}
-		fmt.Fprintf(w, "    <node id=%q>\n", id)
+		fmt.Fprintf(w, "    <node id=\"%s\">\n", xmlEscape(id))
 		fmt.Fprintf(w, "      <data key=\"d0\">%s</data>\n", xmlEscape(n.Name))
 		fmt.Fprintf(w, "      <data key=\"d1\">%s</data>\n", xmlEscape(n.Kind))
 		fmt.Fprintf(w, "      <data key=\"d2\">%s</data>\n", xmlEscape(n.File))
@@ -296,7 +296,7 @@ func exportGraphML(w io.Writer, g *community.Graph) {
 	}
 
 	for i, e := range g.Edges() {
-		fmt.Fprintf(w, "    <edge id=\"e%d\" source=%q target=%q>\n", i, e.From, e.To)
+		fmt.Fprintf(w, "    <edge id=\"e%d\" source=\"%s\" target=\"%s\">\n", i, xmlEscape(e.From), xmlEscape(e.To))
 		fmt.Fprintf(w, "      <data key=\"d3\">CALLS</data>\n")
 		fmt.Fprintln(w, "    </edge>")
 	}
@@ -382,8 +382,12 @@ func cmdGraphWiki(args []string, config gleann.Config) {
 		len(result.Communities), result.NodeCount, result.Modularity)
 	fmt.Fprintln(indexFile, "## Communities")
 	fmt.Fprintln(indexFile)
+	wikiSlug := func(label string) string {
+		r := strings.NewReplacer(" ", "-", "/", "-", "\\", "-", "..", "-", ":", "-")
+		return r.Replace(strings.ToLower(label))
+	}
 	for _, c := range result.Communities {
-		slug := strings.ReplaceAll(strings.ToLower(c.Label), " ", "-")
+		slug := wikiSlug(c.Label)
 		fmt.Fprintf(indexFile, "- [%s](community-%s.md) — %d symbols, cohesion=%.3f\n",
 			c.Label, slug, c.NodeCount, c.Cohesion)
 	}
@@ -399,7 +403,7 @@ func cmdGraphWiki(args []string, config gleann.Config) {
 
 	// Generate per-community articles
 	for _, c := range result.Communities {
-		slug := strings.ReplaceAll(strings.ToLower(c.Label), " ", "-")
+		slug := wikiSlug(c.Label)
 		fname := filepath.Join(output, fmt.Sprintf("community-%s.md", slug))
 		f, err := os.Create(fname)
 		if err != nil {

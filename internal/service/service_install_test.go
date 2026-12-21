@@ -124,13 +124,13 @@ func TestInstall_DefaultsBinaryAndAddr(t *testing.T) {
 	switch runtime.GOOS {
 	case "linux":
 		data, _ := os.ReadFile(systemdUnitPath())
-		if !strings.Contains(string(data), ":8080") {
-			t.Error("default addr :8080 missing from unit")
+		if !strings.Contains(string(data), "127.0.0.1:8081") {
+			t.Error("default addr 127.0.0.1:8081 missing from unit")
 		}
 	case "darwin":
 		data, _ := os.ReadFile(launchdPlistPath())
-		if !strings.Contains(string(data), ":8080") {
-			t.Error("default addr :8080 missing from plist")
+		if !strings.Contains(string(data), "127.0.0.1:8081") {
+			t.Error("default addr 127.0.0.1:8081 missing from plist")
 		}
 	}
 	_ = Uninstall()

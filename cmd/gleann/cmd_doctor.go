@@ -14,6 +14,7 @@ import (
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/tui"
+	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -61,7 +62,10 @@ func cmdDoctor() {
 	}
 	host := gleann.ResolveOllamaHost("", cfgHost)
 
-	ollamaUsed := cfg == nil || cfg.EmbeddingProvider == "ollama" || cfg.LLMProvider == "ollama"
+	ollamaUsed := cfg == nil ||
+		cfg.EmbeddingProvider == "ollama" || cfg.EmbeddingProvider == "" ||
+		cfg.CodeEmbeddingProvider == "ollama" || cfg.DocEmbeddingProvider == "ollama" ||
+		cfg.LLMProvider == "ollama" || cfg.LLMProvider == ""
 
 	ollamaKey := ""
 	if cfg != nil {
@@ -74,6 +78,7 @@ func cmdDoctor() {
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
+	ollamaReachable := false
 	resp, err := gleann.OllamaGet(client, host+"/api/tags", ollamaKey)
 	if err != nil {
 		if ollamaUsed {
@@ -86,7 +91,7 @@ func cmdDoctor() {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
 			ok(fmt.Sprintf("Ollama reachable at %s (%s)", host, keyStatus))
-			checkModels(cfg, host, ok, warn, fail)
+			ollamaReachable = true
 		} else {
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				warn(fmt.Sprintf("Ollama at %s requires authentication (%s) — set: gleann config set ollama_api_key <key>  (or OLLAMA_API_KEY)", host, keyStatus))
@@ -98,11 +103,17 @@ func cmdDoctor() {
 			}
 		}
 	}
+	if ollamaReachable || cfg != nil {
+		checkModels(cfg, host, ok, warn, fail)
+	}
 
 	// ── 3. Indexes ──────────────────────────────────────────────────────
 	fmt.Println()
 	fmt.Println("Indexes")
 	indexDir := tui.DefaultIndexDir()
+	if envDir := os.Getenv("GLEANN_INDEX_DIR"); envDir != "" {
+		indexDir = envDir
+	}
 	if cfg != nil && cfg.IndexDir != "" {
 		indexDir = cfg.IndexDir
 	}
@@ -186,8 +197,12 @@ func printDoctorQuickActions(indexes []gleann.IndexMeta) {
 
 // configFilePath returns the expected config path without loading it.
 func configFilePath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gleann", "config.json")
+	cfgDir, err := configpath.GetConfigDir()
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, ".gleann", "config.json")
+	}
+	return filepath.Join(cfgDir, "config.json")
 }
 
 // checkModels verifies that the configured embedding and LLM models are available.
@@ -224,6 +239,9 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		embModel = cfg.EmbeddingModel
 	}
 	if cfg != nil && (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm" || cfg.EmbeddingProvider == "llamacpp" || strings.HasSuffix(embModel, ".gguf") || strings.HasSuffix(embModel, ".eifm") || filepath.IsAbs(embModel)) {
+		if (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm") && !gleann.IsEIFSupported() {
+			fail(fmt.Sprintf("Embedding provider %q requires the eif/bitllm build (gleann-eif or -tags eif)", cfg.EmbeddingProvider))
+		}
 		path := embModel
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(tui.DefaultModelsDir(), path)
@@ -247,6 +265,9 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		llmModel = cfg.LLMModel
 	}
 	if cfg != nil && (cfg.LLMProvider == "eif" || cfg.LLMProvider == "bitllm" || cfg.LLMProvider == "llamacpp" || strings.HasSuffix(llmModel, ".gguf") || strings.HasSuffix(llmModel, ".eifm") || filepath.IsAbs(llmModel)) {
+		if (cfg.LLMProvider == "eif" || cfg.LLMProvider == "bitllm") && !gleann.IsEIFSupported() {
+			fail(fmt.Sprintf("LLM provider %q requires the eif/bitllm build (gleann-eif or -tags eif)", cfg.LLMProvider))
+		}
 		path := llmModel
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(tui.DefaultModelsDir(), path)
@@ -281,7 +302,8 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 	// Check reranker (optional). An Ollama reranker is reported once, by
 	// rerankerUnusable below: "ollama pull" would not make it work.
 	unusable := rerankerUnusable(cfg)
-	if cfg != nil && cfg.RerankEnabled && cfg.RerankModel != "" {
+	rerankOn := cfg != nil && (cfg.RerankEnabled || (cfg.RAG != nil && cfg.RAG.Rerank.Enabled))
+	if rerankOn && cfg.RerankModel != "" {
 		rerankModel := cfg.RerankModel
 		if strings.HasSuffix(rerankModel, ".gguf") || filepath.IsAbs(rerankModel) {
 			path := rerankModel
@@ -309,7 +331,7 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 // "" when it can (or reranking is off). Ollama lists reranker models but has
 // no rerank API, so presence in `ollama list` does not make one usable.
 func rerankerUnusable(cfg *tui.OnboardResult) string {
-	if cfg == nil || !cfg.RerankEnabled {
+	if cfg == nil || (!cfg.RerankEnabled && (cfg.RAG == nil || !cfg.RAG.Rerank.Enabled)) {
 		return ""
 	}
 	// Resolve the reranker as a search does, so a rerank_url, the default
@@ -322,7 +344,7 @@ func rerankerUnusable(cfg *tui.OnboardResult) string {
 	switch rc.Provider {
 	case gleann.RerankerOllama:
 		return "Reranker is enabled with provider ollama, which has no rerank API: every search falls back to unreranked results — set rerank_provider to \"eif\" or \"llamacpp\" (with rerank_url), or disable rerank"
-	case gleann.RerankerEIF:
+	case gleann.RerankerEIF, gleann.RerankerBitLLM:
 		if !gleann.EIFRerankAvailable() {
 			return "Reranker engine is eif (built-in), which this gleann build does not have: every search keeps the first-stage order — use a build with the eif tag, or set rerank_provider to \"llamacpp\" with rerank_url"
 		}
@@ -375,13 +397,13 @@ func checkDiskSpace(indexDir string, ok, warn func(string)) {
 
 // checkPlugins verifies plugin registration and binary availability.
 func checkPlugins(ok, warn func(string)) {
-	home, err := os.UserHomeDir()
+	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
-		warn("Cannot determine home directory for plugin check")
+		warn("Cannot determine config directory for plugin check")
 		return
 	}
 
-	pluginFile := filepath.Join(home, ".gleann", "plugins.json")
+	pluginFile := filepath.Join(cfgDir, "plugins.json")
 	data, err := os.ReadFile(pluginFile)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -605,7 +627,7 @@ func describeEmbeddingEndpoint(cfg *tui.OnboardResult) (msg string, good bool) {
 	}
 	baseURL, apiKey := gc.EmbeddingEndpoint()
 	switch provider {
-	case "eif", "gemini", "native", "mock":
+	case "eif", "bitllm", "gemini", "native", "mock":
 		return fmt.Sprintf("Embedding provider %s: no HTTP endpoint (local or provider default)", provider), true
 	case "ollama":
 		baseURL = gleann.ResolveOllamaHost("", cfg.OllamaHost)

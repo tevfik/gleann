@@ -95,6 +95,10 @@ type Field[C any] struct {
 	// Default is the value a zero value stands for (nil: zero is a value).
 	Default any
 
+	// ResetValue overrides the value passed to Set by Reset when non-nil
+	// (e.g. -1 for a number field where 0 is a meaningful non-default value).
+	ResetValue any
+
 	// Options are the allowed values of a Select, or suggestions for the
 	// other types. OptionsFrom adds options known only at run time (models
 	// on a server); when it fails, Options remain as suggestions and the
@@ -362,6 +366,9 @@ func (r *Registry[C]) Reset(c *C, key string) error {
 	if !ok {
 		return fmt.Errorf("unknown setting")
 	}
+	if f.ResetValue != nil {
+		return r.Set(c, key, f.ResetValue)
+	}
 	switch f.Type {
 	case Number:
 		return r.Set(c, key, 0.0)
@@ -448,6 +455,7 @@ func indexOf(opts []Option, v string) int {
 // and the whole-config Validate pass; errs maps keys to messages.
 func (r *Registry[C]) Update(c *C, values map[string]any) (changed []string, errs map[string]string) {
 	cp := *c
+	clonePointers(&cp)
 	errs = map[string]string{}
 	for key, raw := range values {
 		if err := r.Set(&cp, key, raw); err != nil {
@@ -467,6 +475,32 @@ func (r *Registry[C]) Update(c *C, values map[string]any) (changed []string, err
 	sort.Strings(changed)
 	*c = cp
 	return changed, nil
+}
+
+// clonePointers allocates fresh copies of top-level scalar pointer fields on
+// the shallow struct copy so Set cannot mutate caller-owned values when Update
+// later fails validation.
+func clonePointers[C any](cp *C) {
+	v := reflect.ValueOf(cp).Elem()
+	if v.Kind() != reflect.Struct {
+		return
+	}
+	for i := 0; i < v.NumField(); i++ {
+		f := v.Field(i)
+		if !f.CanSet() || f.Kind() != reflect.Ptr || f.IsNil() {
+			continue
+		}
+		ek := f.Type().Elem().Kind()
+		switch ek {
+		case reflect.Bool, reflect.String,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+			reflect.Float32, reflect.Float64:
+			nv := reflect.New(f.Type().Elem())
+			nv.Elem().Set(f.Elem())
+			f.Set(nv)
+		}
+	}
 }
 
 // NeedsRestart reports whether any of keys takes a restart to apply.

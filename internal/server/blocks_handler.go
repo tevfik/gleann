@@ -664,6 +664,13 @@ func (s *Server) handleCompactBlocks(w http.ResponseWriter, r *http.Request) {
 		if v, err := strconv.ParseFloat(q, 64); err == nil {
 			minVal = v
 		}
+	} else if r.Body != nil {
+		var body struct {
+			MinValidity *float64 `json:"min_validity"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.MinValidity != nil {
+			minVal = *body.MinValidity
+		}
 	}
 
 	pruned, err := mgr.Compact(minVal)

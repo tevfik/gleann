@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,17 +229,17 @@ func TestBuildSearchTool_Schema(t *testing.T) {
 	if tool.Name != "gleann_search" {
 		t.Errorf("search tool name = %q, want %q", tool.Name, "gleann_search")
 	}
-	if len(tool.InputSchema.Required) != 2 {
-		t.Errorf("search tool required params = %d, want 2", len(tool.InputSchema.Required))
+	if len(tool.InputSchema.Required) != 1 {
+		t.Errorf("search tool required params = %d, want 1", len(tool.InputSchema.Required))
 	}
 
-	// Verify required fields
+	// Verify required fields (index auto-resolves when omitted)
 	required := map[string]bool{}
 	for _, r := range tool.InputSchema.Required {
 		required[r] = true
 	}
-	if !required["index"] || !required["query"] {
-		t.Error("search tool should require 'index' and 'query'")
+	if !required["query"] || required["index"] {
+		t.Error("search tool should require only 'query' (index is optional and auto-resolved)")
 	}
 
 	// Verify graph_context property is present in schema
@@ -733,6 +734,30 @@ func TestServerCleanToolNames(t *testing.T) {
 
 	toolMem := mcp.Tool{Name: "memory_test_tool"}
 	srvClean.addTool(toolMem, mockHandler)
+
+	cleanInstr := serverInstructionsWithDocsClean("core", "", true)
+	for _, want := range []string{"\bdef\b", "impact", "graph_neighbors", "search", "read", "memory_context"} {
+		if want == "\bdef\b" {
+			if !strings.Contains(cleanInstr, "→\n  def ") && !strings.Contains(cleanInstr, " def ") {
+				t.Errorf("clean instructions missing def:\n%s", cleanInstr)
+			}
+			continue
+		}
+		if !strings.Contains(cleanInstr, want) {
+			t.Errorf("clean instructions missing %q:\n%s", want, cleanInstr)
+		}
+	}
+	for _, bad := range []string{"gleann_def", "gleann_search", "gleann_impact", "gleann_graph_neighbors", "gleann_read", "gleann_sync", "gleann_doc_info"} {
+		if strings.Contains(cleanInstr, bad) {
+			t.Errorf("clean instructions must not contain prefixed name %q", bad)
+		}
+	}
+	canonicalInstr := serverInstructionsWithDocsClean("core", "", false)
+	for _, want := range []string{"gleann_def", "gleann_search", "gleann_impact", "memory_context"} {
+		if !strings.Contains(canonicalInstr, want) {
+			t.Errorf("canonical instructions missing %q", want)
+		}
+	}
 }
 
 func TestHandleSearch_AutoResolveEmptyIndex(t *testing.T) {
@@ -877,4 +902,159 @@ func (s *Server) getSearcher(name string) (*gleann.LeannSearcher, error) {
 	}
 	release()
 	return sr, nil
+}
+
+func TestResolveIndexName_SourceDirAndSubdirectory(t *testing.T) {
+	indexDir := t.TempDir()
+	wsRoot := t.TempDir()
+	repoA := filepath.Join(wsRoot, "folder-a")
+	subA := filepath.Join(repoA, "internal", "auth")
+	repoB := filepath.Join(wsRoot, "folder-b")
+	for _, d := range []string{subA, repoB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeMeta := func(name, src string) {
+		t.Helper()
+		dir := filepath.Join(indexDir, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		meta := gleann.IndexMeta{Name: name, Backend: "hnsw", SourceDir: src}
+		data, err := json.Marshal(meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".meta.json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two exposed indexes whose names do NOT match folder basenames.
+	writeMeta("idx-alpha", repoA)
+	writeMeta("idx-beta", repoB)
+
+	srv := NewServer(Config{IndexDir: indexDir})
+	defer srv.Close()
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	t.Setenv("GLEANN_INDEX", "")
+
+	// Exact SourceDir match.
+	if err := os.Chdir(repoA); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.resolveIndexName(); got != "idx-alpha" {
+		t.Fatalf("resolveIndexName(repoA) = %q, want idx-alpha", got)
+	}
+
+	// Nested subdirectory inside SourceDir.
+	if err := os.Chdir(subA); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.resolveIndexName(); got != "idx-alpha" {
+		t.Fatalf("resolveIndexName(subA) = %q, want idx-alpha", got)
+	}
+
+	// GLEANN_INDEX overrides SourceDir match.
+	t.Setenv("GLEANN_INDEX", "idx-beta")
+	if got := srv.resolveIndexName(); got != "idx-beta" {
+		t.Fatalf("resolveIndexName(env override) = %q, want idx-beta", got)
+	}
+
+	// Single exposed index with an absolute SourceDir must NOT leak to an unrelated cwd.
+	t.Setenv("GLEANN_INDEX", "")
+	singleDir := t.TempDir()
+	otherDir := t.TempDir()
+	singleMetaDir := filepath.Join(singleDir, "only-repo")
+	if err := os.MkdirAll(singleMetaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sm, _ := json.Marshal(gleann.IndexMeta{Name: "only-repo", Backend: "hnsw", SourceDir: repoA})
+	if err := os.WriteFile(filepath.Join(singleMetaDir, "only-repo.meta.json"), sm, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	singleSrv := NewServer(Config{IndexDir: singleDir})
+	defer singleSrv.Close()
+	if err := os.Chdir(otherDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := singleSrv.resolveIndexName(); got != "" {
+		t.Fatalf("resolveIndexName(unrelated cwd with absolute SourceDir) = %q, want empty (no cross-project leak)", got)
+	}
+	// Legacy single exposed index with empty SourceDir still falls back cleanly.
+	smLegacy, _ := json.Marshal(gleann.IndexMeta{Name: "only-repo", Backend: "hnsw"})
+	if err := os.WriteFile(filepath.Join(singleMetaDir, "only-repo.meta.json"), smLegacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := singleSrv.resolveIndexName(); got != "only-repo" {
+		t.Fatalf("resolveIndexName(legacy empty SourceDir) = %q, want only-repo", got)
+	}
+}
+
+func TestHandleRead_AutoPromotesLinesAndTask(t *testing.T) {
+	ws := t.TempDir()
+	idxDir := t.TempDir()
+	metaDir := filepath.Join(idxDir, "proj")
+	if err := os.MkdirAll(metaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := json.Marshal(gleann.IndexMeta{Name: "proj", Backend: "hnsw", SourceDir: ws})
+	if err := os.WriteFile(filepath.Join(metaDir, "proj.meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("package demo\n\n")
+	for i := 1; i <= 140; i++ {
+		if i == 50 {
+			b.WriteString("func targetHelper() string { return \"needle-value\" }\n")
+		} else {
+			b.WriteString(fmt.Sprintf("// filler line %d\n", i))
+		}
+	}
+	fpath := filepath.Join(ws, "big.go")
+	if err := os.WriteFile(fpath, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(Config{IndexDir: idxDir})
+	defer srv.Close()
+
+	// Without mode, lines:"51-54" must promote to mode=lines (not signatures).
+	res, err := srv.handleRead(context.Background(), mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Arguments: map[string]any{"path": fpath, "lines": "51-54"}},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("handleRead(lines) err=%v isError=%v content=%v", err, res.IsError, res.Content)
+	}
+	txt := extractText(res)
+	if !strings.Contains(txt, "mode=lines") || !strings.Contains(txt, "needle-value") {
+		t.Fatalf("expected auto-promoted mode=lines with body, got:\n%s", txt)
+	}
+
+	// Without mode, query must promote to mode=task.
+	res2, err := srv.handleRead(context.Background(), mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Arguments: map[string]any{"path": fpath, "query": "needle-value"}},
+	})
+	if err != nil || res2.IsError {
+		t.Fatalf("handleRead(query) err=%v isError=%v content=%v", err, res2.IsError, res2.Content)
+	}
+	if txt2 := extractText(res2); !strings.Contains(txt2, "mode=task") {
+		t.Fatalf("expected auto-promoted mode=task, got:\n%s", txt2)
+	}
+}
+
+func TestHandleGraphNeighbors_AcceptsSymbolAlias(t *testing.T) {
+	s := newGraphQueryServer(t)
+	res := callToolResult(t, s.handleGraphNeighbors, map[string]any{
+		"index":  graphToolsIndex,
+		"symbol": "pkg.Entry",
+	})
+	if res.IsError {
+		t.Fatalf("handleGraphNeighbors with symbol alias failed: %v", res.Content)
+	}
 }

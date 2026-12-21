@@ -125,12 +125,14 @@ func ExtractFrames(videoPath string, cfg FrameExtractionConfig) ([]ExtractedFram
 
 	cmd := exec.Command("ffmpeg", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.RemoveAll(outDir)
 		return nil, fmt.Errorf("ffmpeg failed: %w\n%s", err, string(out))
 	}
 
 	// Collect extracted frames.
 	entries, err := os.ReadDir(outDir)
 	if err != nil {
+		_ = os.RemoveAll(outDir)
 		return nil, fmt.Errorf("read output dir: %w", err)
 	}
 
@@ -144,6 +146,7 @@ func ExtractFrames(videoPath string, cfg FrameExtractionConfig) ([]ExtractedFram
 	// Scene mode produced nothing useful — retry once with fixed FPS so we
 	// never silently return an empty result for users on static footage.
 	if usingScene && len(jpegEntries) == 0 {
+		_ = os.RemoveAll(outDir)
 		cfg.SceneThreshold = 0
 		return ExtractFrames(videoPath, cfg)
 	}

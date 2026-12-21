@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/analysis"
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 // Store provides persistent memory storage backed by SQLite (RFC 003,
@@ -51,6 +52,11 @@ type Store struct {
 func DefaultStorePath() string {
 	if env := os.Getenv("GLEANN_MEMORY_DIR"); env != "" {
 		return filepath.Join(env, "memory.db")
+	}
+	if env := os.Getenv("GLEANN_CONFIG_DIR"); env != "" {
+		if dir, err := configpath.GetConfigDir(); err == nil && dir != "" {
+			return filepath.Join(dir, "memory", "memory.db")
+		}
 	}
 	if home := os.Getenv("HOME"); home != "" {
 		return filepath.Join(home, ".gleann", "memory", "memory.db")
@@ -585,22 +591,81 @@ func (s *Store) DeleteSummariesOlderThan(d time.Duration) (int, error) {
 
 // ── Lifecycle ─────────────────────────────────────────────────────
 
+// Confirm atomically increments a block's confirmation count and updates its
+// timestamp inside a single transaction (or under short-term storage).
+func (s *Store) Confirm(id string) (*Block, error) {
+	for i := range s.shortTerm {
+		if s.shortTerm[i].ID == id {
+			s.shortTerm[i].Confirm()
+			cp := s.shortTerm[i]
+			return &cp, nil
+		}
+	}
+	var updated *Block
+	err := s.writeTx(func(tx *sql.Tx) error {
+		b, seq, err := getBlockTx(tx, id)
+		if err != nil {
+			return err
+		}
+		b.Confirm()
+		if err := updateBlockTx(tx, b); err != nil {
+			return err
+		}
+		if err := refreshLexTx(tx, seq, s.lexTokens(b)); err != nil {
+			return err
+		}
+		updated = b
+		return nil
+	})
+	return updated, err
+}
+
 // Promote moves a block from one tier to a higher (longer-lived) tier.
+// Moves between persisted tiers (medium <-> long) happen atomically in one
+// transaction so a failure can never delete the block.
 func (s *Store) Promote(id string, target Tier) error {
-	block, err := s.Get(id)
-	if err != nil {
-		return err
+	// Check short-term first.
+	for i := range s.shortTerm {
+		if s.shortTerm[i].ID == id {
+			block := s.shortTerm[i]
+			if target == TierShort {
+				return nil
+			}
+			block.Tier = target
+			block.UpdatedAt = time.Now()
+			if err := s.Add(&block); err != nil {
+				return err
+			}
+			s.shortTerm = append(s.shortTerm[:i], s.shortTerm[i+1:]...)
+			return nil
+		}
 	}
-
-	// Delete from old location.
-	if err := s.Delete(id); err != nil {
-		return err
+	if target == TierShort {
+		block, err := s.Get(id)
+		if err != nil {
+			return err
+		}
+		if err := s.Delete(id); err != nil {
+			return err
+		}
+		block.Tier = TierShort
+		block.UpdatedAt = time.Now()
+		s.shortTerm = append(s.shortTerm, *block)
+		return nil
 	}
-
-	// Re-add at new tier.
-	block.Tier = target
-	block.UpdatedAt = time.Now()
-	return s.Add(block)
+	// Atomic persisted-tier promotion inside a single write transaction.
+	return s.writeTx(func(tx *sql.Tx) error {
+		b, _, err := getBlockTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if b == nil {
+			return fmt.Errorf("block not found: %s", id)
+		}
+		b.Tier = target
+		b.UpdatedAt = time.Now()
+		return updateBlockTx(tx, b)
+	})
 }
 
 // PruneExpired removes all expired blocks from all tiers.

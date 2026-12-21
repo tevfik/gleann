@@ -45,12 +45,12 @@ func pluginOwner() string {
 func InstallPlugin(info PluginMeta, progress chan<- string) (string, error) {
 	progress <- "🔍 Checking plugin directory..."
 
-	home, err := os.UserHomeDir()
+	cfgDir, err := gleannConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("user home dir: %w", err)
+		return "", err
 	}
 
-	pluginsDir := filepath.Join(home, ".gleann", "plugins")
+	pluginsDir := filepath.Join(cfgDir, "plugins")
 	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
 		return "", fmt.Errorf("create plugins dir: %w", err)
 	}
@@ -299,12 +299,12 @@ func UninstallPlugin(name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}
-	home, err := os.UserHomeDir()
+	cfgDir, err := gleannConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("user home dir: %w", err)
+		return "", err
 	}
 
-	pluginDir := filepath.Join(home, ".gleann", "plugins", name)
+	pluginDir := filepath.Join(cfgDir, "plugins", name)
 	if err := os.RemoveAll(pluginDir); err != nil {
 		return "", fmt.Errorf("remove plugin dir: %w", err)
 	}
@@ -319,7 +319,7 @@ func UninstallPlugin(name string) (string, error) {
 		}
 		reg.Plugins = filtered
 
-		pluginFile := filepath.Join(home, ".gleann", "plugins.json")
+		pluginFile := filepath.Join(cfgDir, "plugins.json")
 		b, _ := json.MarshalIndent(reg, "", "  ")
 		os.WriteFile(pluginFile, b, 0o644)
 	}

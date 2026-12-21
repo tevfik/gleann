@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/internal/graph/community"
@@ -80,19 +83,91 @@ func (s storeGraph) Declarations(limit int, excludeKinds ...string) ([]graphstor
 func (s storeGraph) DB() gleann.GraphDB { return s.g.GraphDB() }
 func (s storeGraph) Close()             { s.g.Close() }
 
-// graphPool caches one open code graph per index so repeated tool calls do not
-// reopen it; evictGraph / closeGraphPool release the handles (index remove or
-// migrate must be able to delete the files on Windows).
+// graphPool caches one open code graph per index with borrower refcounting so
+// evictGraph defers Close() until active readers finish, and reopens if the
+// index metadata file was updated on disk.
+type graphEntry struct {
+	db      analysisGraph
+	modTime time.Time
+	refs    int
+	retired bool
+}
+
 type graphPool struct {
 	mu  sync.Mutex
-	dbs map[string]analysisGraph
+	dbs map[string]*graphEntry
 	dir string
 }
 
 func newGraphPool(indexDir string) *graphPool {
 	return &graphPool{
-		dbs: make(map[string]analysisGraph),
+		dbs: make(map[string]*graphEntry),
 		dir: indexDir,
+	}
+}
+
+func (p *graphPool) metaModTime(name string) time.Time {
+	if fi, err := os.Stat(filepath.Join(p.dir, name, name+".meta.json")); err == nil {
+		return fi.ModTime()
+	}
+	return time.Time{}
+}
+
+// borrow returns the open graph of an index plus a release function. Callers
+// must call release when done so deferred evictions close the handle safely.
+func (p *graphPool) borrow(name string) (analysisGraph, func(), error) {
+	p.mu.Lock()
+	mt := p.metaModTime(name)
+	if e, ok := p.dbs[name]; ok {
+		if e.modTime.Equal(mt) || (mt.IsZero() && e.modTime.IsZero()) {
+			e.refs++
+			p.mu.Unlock()
+			return e.db, p.releaseFunc(e), nil
+		}
+		// Metadata changed on disk: retire the stale handle and reopen.
+		delete(p.dbs, name)
+		e.retired = true
+		var toClose analysisGraph
+		if e.refs == 0 {
+			toClose = e.db
+		}
+		if toClose != nil {
+			p.mu.Unlock()
+			toClose.Close()
+			p.mu.Lock()
+		}
+	}
+	if err := gleann.ValidateName(name); err != nil {
+		p.mu.Unlock()
+		return nil, nil, err
+	}
+	g, err := gleann.OpenGraphStore(p.dir, name)
+	if err != nil {
+		p.mu.Unlock()
+		return nil, nil, err
+	}
+	if g == nil {
+		p.mu.Unlock()
+		return nil, nil, gleann.NoCodeGraphError(p.dir, name)
+	}
+	e := &graphEntry{db: storeGraph{g}, modTime: mt, refs: 1}
+	p.dbs[name] = e
+	p.mu.Unlock()
+	return e.db, p.releaseFunc(e), nil
+}
+
+func (p *graphPool) releaseFunc(e *graphEntry) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			e.refs--
+			shouldClose := e.retired && e.refs == 0
+			p.mu.Unlock()
+			if shouldClose {
+				e.db.Close()
+			}
+		})
 	}
 }
 
@@ -100,42 +175,40 @@ func newGraphPool(indexDir string) *graphPool {
 // without graph data is an error and is not cached, so a graph built later is
 // picked up by the next call.
 func (p *graphPool) get(name string) (analysisGraph, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if db, ok := p.dbs[name]; ok {
-		return db, nil
-	}
-	if err := gleann.ValidateName(name); err != nil {
-		return nil, err
-	}
-	g, err := gleann.OpenGraphStore(p.dir, name)
-	if err != nil {
-		return nil, err
-	}
-	if g == nil {
-		return nil, gleann.NoCodeGraphError(p.dir, name)
-	}
-	db := storeGraph{g}
-	p.dbs[name] = db
-	return db, nil
+	db, _, err := p.borrow(name)
+	return db, err
 }
 
 func (p *graphPool) close(name string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if db, ok := p.dbs[name]; ok {
-		db.Close()
+	var toClose analysisGraph
+	if e, ok := p.dbs[name]; ok {
 		delete(p.dbs, name)
+		e.retired = true
+		if e.refs == 0 {
+			toClose = e.db
+		}
+	}
+	p.mu.Unlock()
+	if toClose != nil {
+		toClose.Close()
 	}
 }
 
 func (p *graphPool) closeAll() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, db := range p.dbs {
+	var toClose []analysisGraph
+	for k, e := range p.dbs {
+		delete(p.dbs, k)
+		e.retired = true
+		if e.refs == 0 {
+			toClose = append(toClose, e.db)
+		}
+	}
+	p.mu.Unlock()
+	for _, db := range toClose {
 		db.Close()
 	}
-	p.dbs = make(map[string]analysisGraph)
 }
 
 // initGraphPool initializes the graph pool for the analysis tools.
@@ -196,11 +269,15 @@ func (s *Server) handleCommunities(ctx context.Context, request mcpsdk.CallToolR
 	if indexName == "" {
 		return mcpsdk.NewToolResultError("index is required"), nil
 	}
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
-	ag, err := s.gPool.get(indexName)
+	ag, releaseGraph, err := s.gPool.borrow(indexName)
 	if err != nil {
 		return mcpsdk.NewToolResultError(fmt.Sprintf("Error opening graph %q: %v", indexName, err)), nil
 	}
+	defer releaseGraph()
 
 	result, err := ag.Communities(5, 20)
 	if err != nil {
@@ -265,7 +342,7 @@ func (s *Server) buildRiskAnalysisTool() mcpsdk.Tool {
 					"description": "If true, aggregate risk scores by file instead of individual symbols",
 				},
 			},
-			Required: []string{"index"},
+			Required: []string{},
 		},
 	}
 }
@@ -290,11 +367,15 @@ func (s *Server) handleRiskAnalysis(ctx context.Context, request mcpsdk.CallTool
 	}
 
 	byFile, _ := args["by_file"].(bool)
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
-	ag, err := s.gPool.get(indexName)
+	ag, releaseGraph, err := s.gPool.borrow(indexName)
 	if err != nil {
 		return mcpsdk.NewToolResultError(fmt.Sprintf("Error opening graph %q: %v", indexName, err)), nil
 	}
+	defer releaseGraph()
 
 	// Check graph size to choose between in-memory PageRank and the fast
 	// in-degree aggregation.
@@ -444,11 +525,15 @@ func (s *Server) handleRepoMap(ctx context.Context, request mcpsdk.CallToolReque
 	if mt, ok := args["max_tokens"].(float64); ok && mt > 0 {
 		maxTokens = int(mt)
 	}
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
-	ag, err := s.gPool.get(indexName)
+	ag, releaseGraph, err := s.gPool.borrow(indexName)
 	if err != nil {
 		return mcpsdk.NewToolResultError(fmt.Sprintf("Error opening graph %q: %v", indexName, err)), nil
 	}
+	defer releaseGraph()
 
 	candidateLimit := topK * 10
 	if candidateLimit < 100 {
@@ -677,11 +762,15 @@ func (s *Server) handleNavigateSymbol(ctx context.Context, request mcpsdk.CallTo
 	if d, ok := args["depth"].(float64); ok && d >= 1 && d <= 3 {
 		depth = int(d)
 	}
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
-	ag, err := s.gPool.get(indexName)
+	ag, releaseGraph, err := s.gPool.borrow(indexName)
 	if err != nil {
 		return mcpsdk.NewToolResultError(fmt.Sprintf("Error opening graph %q: %v", indexName, err)), nil
 	}
+	defer releaseGraph()
 	db := ag.DB()
 
 	// Find matching symbols.

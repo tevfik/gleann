@@ -190,11 +190,10 @@ func (m *PluginModel) checkPluginStatus(info gleann.PluginMeta) pluginStatus {
 		return statusInstalled
 	}
 
-	// Check if the plugin dir exists in ~/.gleann/plugins/.
-	home, _ := os.UserHomeDir()
+	// Check if the plugin dir exists in <configDir>/plugins/.
 	candidates := append([]string{info.Name}, pluginAliases[info.Name]...)
 	for _, c := range candidates {
-		pluginDir := filepath.Join(home, ".gleann", "plugins", c)
+		pluginDir := filepath.Join(gleannConfigDir(), "plugins", c)
 		if _, err := os.Stat(pluginDir); err == nil {
 			return statusInstalled
 		}
@@ -469,10 +468,9 @@ func resolveBinary(info gleann.PluginMeta, reg *gleann.Plugin) string {
 		return p
 	}
 
-	home, _ := os.UserHomeDir()
-	pluginDir := filepath.Join(home, ".gleann", "plugins", info.Name)
+	pluginDir := filepath.Join(gleannConfigDir(), "plugins", info.Name)
 
-	// 2. Standard directory layout: ~/.gleann/plugins/<name>/<binary>.
+	// 2. Standard directory layout: <configDir>/plugins/<name>/<binary>.
 	for _, name := range executableNames(binary) {
 		candidate := filepath.Join(pluginDir, name)
 		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
@@ -711,8 +709,7 @@ func (m PluginModel) viewDetail() string {
 	b.WriteString("  " + labelSt.Render("Extensions:") + " " + valueSt.Render(strings.Join(info.Extensions, ", ")) + "\n")
 
 	// Install location.
-	home, _ := os.UserHomeDir()
-	pluginDir := filepath.Join(home, ".gleann", "plugins", info.Name)
+	pluginDir := filepath.Join(gleannConfigDir(), "plugins", info.Name)
 	b.WriteString("  " + labelSt.Render("Location:") + " " + lipgloss.NewStyle().Foreground(ColorDimFg).Render(pluginDir) + "\n")
 
 	b.WriteString("\n")

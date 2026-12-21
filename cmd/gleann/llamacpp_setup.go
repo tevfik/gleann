@@ -61,17 +61,18 @@ func initLlamaCPPQuiet(ctx context.Context, config *gleann.Config, quiet bool) e
 	if !quiet {
 		fmt.Fprintf(os.Stderr, "🚀 Starting embedded llama.cpp server for model %s\n", modelPath)
 	}
-	globalLlamaRunner = newLlamaRunner(modelPath)
-	llamaRunnerQuiet = quiet
-	globalLlamaRunner.SetEmbedding(true)
+	runner := newLlamaRunner(modelPath)
+	runner.SetEmbedding(true)
 
-	if err := globalLlamaRunner.Start(ctx); err != nil {
+	if err := runner.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start embedded llama-server: %w", err)
 	}
+	globalLlamaRunner = runner
+	llamaRunnerQuiet = quiet
 
-	// Override configuration to use the internal server
+	// Override configuration to use the internal embedding server without
+	// clobbering OllamaHost (which may still serve LLM calls).
 	config.UseEmbeddedEmbeddingServer(globalLlamaRunner.BaseURL())
-	config.OllamaHost = globalLlamaRunner.BaseURL()
 	if config.BatchSize <= 0 {
 		config.BatchSize = 32
 	}
@@ -99,9 +100,11 @@ func cleanupLlamaCPP() {
 	}
 }
 
-// applyLlamaChatOverride forces the chat config to use the embedded server if it's running.
+// applyLlamaChatOverride routes chat to the embedded server only when the
+// caller explicitly selected the llamacpp provider. An embedding-only runner
+// started for embedding_provider=llamacpp must never hijack other LLM providers.
 func applyLlamaChatOverride(chatConfig *gleann.ChatConfig) {
-	if globalLlamaRunner != nil {
+	if globalLlamaRunner != nil && chatConfig.Provider == gleann.LLMProvider("llamacpp") {
 		chatConfig.Provider = gleann.LLMOpenAI
 		chatConfig.BaseURL = globalLlamaRunner.BaseURL()
 		chatConfig.APIKey = "gleann-embedded"

@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/tevfik/gleann/internal/tui"
 	_ "github.com/tevfik/gleann/pkg/backends"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -33,6 +34,7 @@ func resolveVersion(v string, readInfo func() (*debug.BuildInfo, bool)) string {
 
 func init() {
 	version = resolveVersion(version, debug.ReadBuildInfo)
+	tui.BuildVersion = version
 }
 
 func main() {
@@ -98,6 +100,10 @@ func main() {
 	case "service":
 		cmdService(args)
 	case "doctor":
+		if wantsHelpIn(args, flagSet{}) {
+			fmt.Println("Usage: gleann doctor\n\nCheck configuration, Ollama/provider connectivity, index health, disk space, and plugins.")
+			return
+		}
 		rejectUnknownFlags("doctor", args, flagSet{})
 		cmdDoctor()
 	case "models":
@@ -176,7 +182,7 @@ Service & Setup:
   agents [dump]                Generate or dump AGENTS.md for AI coding agents
   service install|start|status Manage Gleann as a background system service
   install [--user|--system]    Install the binary, or set up MCP/editor integrations (see: gleann install --help)
-  uninstall                    Remove editor/platform integration files
+  uninstall [--all]            Remove the gleann binary, completions, and optionally config/data
 
 Examples:
   # 1. Index source code with call graph

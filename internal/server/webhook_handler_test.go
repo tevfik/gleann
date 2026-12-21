@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -37,6 +38,11 @@ func TestHandleListWebhooksEmpty(t *testing.T) {
 
 func TestHandleRegisterWebhook(t *testing.T) {
 	resetWebhooks()
+	origLookup := webhookLookupIP
+	webhookLookupIP = func(string) ([]net.IP, error) {
+		return []net.IP{net.IPv4(93, 184, 216, 34)}, nil
+	}
+	t.Cleanup(func() { webhookLookupIP = origLookup })
 	s := &Server{config: gleann.DefaultConfig(), searchers: make(map[string]*gleann.LeannSearcher)}
 
 	body, _ := json.Marshal(webhookRegisterRequest{

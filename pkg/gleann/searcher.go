@@ -484,10 +484,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 
 	// Compute query embedding.
 	if s.embedder == nil {
-		if filterEngine != nil {
-			return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
-		}
-		return s.SearchBM25(ctx, rq, topK)
+		return s.lexicalOnly(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
 	}
 	// degrade answers this search from the lexical index and tells the caller
 	// (WithSearchStatus) that it did.
@@ -1869,11 +1866,18 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 			results = pre
 		}
 	}
+	results = filterLexicalResults(results, searchOpts)
 	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
-		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
-	}
-	if len(results) > topK {
+		var rerr error
+		results, rerr = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
+		if rerr != nil {
+			return nil, rerr
+		}
+	} else if len(results) > topK {
 		results = results[:topK]
+	}
+	if searchOpts.UseGraphContext && s.graphDB != nil && len(results) > 0 {
+		s.enrichWithGraphContext(results)
 	}
 	return results, nil
 }
@@ -2364,16 +2368,55 @@ func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searc
 	if err != nil {
 		return nil, err
 	}
+	// Apply the same kind, min_score, include_tests, and graph-context stages
+	// as hybrid search so lexical-only and degraded searches honor every option.
+	results = filterLexicalResults(results, searchOpts)
 	if searchOpts.OnePerFile {
 		results = onePerFile(results)
 	}
 	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
-		return rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
-	}
-	if len(results) > topK {
+		var rerr error
+		results, rerr = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
+		if rerr != nil {
+			return nil, rerr
+		}
+	} else if len(results) > topK {
 		results = results[:topK]
 	}
+	if searchOpts.UseGraphContext && s.graphDB != nil && len(results) > 0 {
+		s.enrichWithGraphContext(results)
+	}
 	return results, nil
+}
+
+// filterLexicalResults applies kind, min_score, and test-file demotion to
+// lexical-only / degraded BM25 results.
+func filterLexicalResults(results []SearchResult, opts SearchConfig) []SearchResult {
+	if opts.Kind == "" && opts.MinScore <= 0 && opts.IncludeTests {
+		return results
+	}
+	out := make([]SearchResult, 0, len(results))
+	for _, r := range results {
+		if opts.Kind != "" && opts.Kind != "all" {
+			isDoc := isDocumentPassage(r.Metadata)
+			if opts.Kind == "docs" && !isDoc {
+				continue
+			}
+			if opts.Kind == "code" && isDoc {
+				continue
+			}
+		}
+		if opts.MinScore > 0 && r.Score < opts.MinScore {
+			continue
+		}
+		if !opts.IncludeTests {
+			if isTest, _ := r.Metadata["is_test"].(bool); isTest {
+				r.Score *= 0.7
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // checkHealth records a warning for an index whose passage IDs have gaps.

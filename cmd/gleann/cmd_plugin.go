@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -183,12 +184,12 @@ func pluginUpdate(args []string) {
 	if check {
 		return
 	}
-	home, err := os.UserHomeDir()
+	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		exitFunc(1)
 	}
-	reposDir := filepath.Join(home, ".gleann", "plugins", "_repos")
+	reposDir := filepath.Join(cfgDir, "plugins", "_repos")
 	entries, err := os.ReadDir(reposDir)
 	if err != nil {
 		if len(handled) == 0 {
@@ -269,12 +270,12 @@ func gitOutput(dir string, args ...string) (string, error) {
 
 // pluginInstall clones and registers a plugin via CLI.
 func pluginInstall(names []string) {
-	home, err := os.UserHomeDir()
+	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		exitFunc(1)
 	}
-	reposDir := filepath.Join(home, ".gleann", "plugins", "_repos")
+	reposDir := filepath.Join(cfgDir, "plugins", "_repos")
 	os.MkdirAll(reposDir, 0755)
 
 	knownRepos := knownPluginRepos
@@ -315,6 +316,7 @@ func pluginInstall(names []string) {
 		targetDir := filepath.Join(reposDir, fullName)
 		if _, err := os.Stat(targetDir); os.IsNotExist(err) {
 			// Also check workspace directory
+			home, _ := os.UserHomeDir()
 			wsDir := filepath.Join(home, ".openclaw", "workspace", fullName)
 			if _, wsErr := os.Stat(wsDir); wsErr == nil {
 				targetDir = wsDir
@@ -425,13 +427,17 @@ func pluginModels(name string, subArgs []string) {
 
 	// 2. Candidate paths
 	if binaryPath == "" || !fileExists(binaryPath) {
+		cfgDir, _ := configpath.GetConfigDir()
+		if cfgDir == "" {
+			cfgDir = filepath.Join(home, ".gleann")
+		}
 		candidates := []string{
-			filepath.Join(home, ".gleann", "plugins", fullName, fullName),
-			filepath.Join(home, ".gleann", "plugins", fullName, "bin", fullName),
-			filepath.Join(home, ".gleann", "plugins", fullName, "build", fullName),
-			filepath.Join(home, ".gleann", "plugins", "_repos", fullName, fullName),
-			filepath.Join(home, ".gleann", "plugins", "_repos", fullName, "bin", fullName),
-			filepath.Join(home, ".gleann", "plugins", "_repos", fullName, "build", fullName),
+			filepath.Join(cfgDir, "plugins", fullName, fullName),
+			filepath.Join(cfgDir, "plugins", fullName, "bin", fullName),
+			filepath.Join(cfgDir, "plugins", fullName, "build", fullName),
+			filepath.Join(cfgDir, "plugins", "_repos", fullName, fullName),
+			filepath.Join(cfgDir, "plugins", "_repos", fullName, "bin", fullName),
+			filepath.Join(cfgDir, "plugins", "_repos", fullName, "build", fullName),
 			filepath.Join(home, "WORKSPACE", "gleann_plugin", fullName, "bin", fullName),
 			filepath.Join(home, "WORKSPACE", "gleann_plugin", fullName, "build", fullName),
 		}

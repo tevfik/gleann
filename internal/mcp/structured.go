@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ const (
 	mcpErrUnauthorized      = "unauthorized"
 	mcpErrUnsupportedFormat = "unsupported_format"
 	mcpErrExtractFailed     = "extract_failed"
+	mcpErrTimeout           = "timeout"
 	mcpErrInternal          = "internal"
 )
 
@@ -49,13 +51,13 @@ func newStructuredError(code, message string, retryAfterS int) *mcp.CallToolResu
 }
 
 // structuredError maps a Go error to a machine-readable tool result.
-func structuredError(err error, context string) *mcp.CallToolResult {
+func structuredError(err error, what string) *mcp.CallToolResult {
 	if err == nil {
-		return newStructuredError(mcpErrInternal, context, 0)
+		return newStructuredError(mcpErrInternal, what, 0)
 	}
 	msg := err.Error()
-	if context != "" {
-		msg = context + ": " + msg
+	if what != "" {
+		msg = what + ": " + msg
 	}
 	code := mcpErrInternal
 	retry := 0
@@ -69,6 +71,8 @@ func structuredError(err error, context string) *mcp.CallToolResult {
 	case gleann.IsStoreBusy(err):
 		code = mcpErrBusy
 		retry = 5
+	case errors.Is(err, context.DeadlineExceeded):
+		code = mcpErrTimeout
 	}
 	return newStructuredError(code, msg, retry)
 }

@@ -392,6 +392,19 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 			}
 			text, err := gleann.ReadFileWithMode(full, gleann.ReadModeOptions{Mode: mode, LineRanges: lines, TaskQuery: query, MaxLines: maxLines})
 			if err != nil {
+				// Disk gone: fall back to stored extracted text when the index has it.
+				if stored, _, found, stErr := gleann.StoredDocumentText(ctx, config.IndexDir, index, source); stErr == nil && found {
+					out, _, note, err = gleann.ReadDocumentText(source, stored, mode, lines, query, maxLines, maxTokens)
+					if err != nil {
+						docFail("%v", err)
+						return
+					}
+					fmt.Println(strings.TrimRight(out, "\n"))
+					if note != "" {
+						fmt.Fprintln(os.Stderr, note)
+					}
+					return
+				}
 				docFail("%v", err)
 				return
 			}

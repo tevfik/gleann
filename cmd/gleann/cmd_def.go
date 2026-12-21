@@ -54,12 +54,17 @@ func cmdDef(args []string) {
 		}
 	}
 
-	// First positional non-flag argument is the symbol
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			if symbol == "" {
-				symbol = a
+	// First positional non-flag argument is the symbol (skip flag values).
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			if (a == "--index" || a == "--kind" || a == "-k" || a == "--host" || a == "--index-dir" || a == "--model" || a == "--provider") && i+1 < len(args) {
+				i++
 			}
+			continue
+		}
+		if symbol == "" {
+			symbol = a
 		}
 	}
 
@@ -71,6 +76,10 @@ func cmdDef(args []string) {
 
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	if config.EmbeddingProvider == "llamacpp" {
+		_ = initLlamaCPPQuiet(context.Background(), &config, true)
+	}
+	config.EmbedderResolver = defaultEmbedderResolver(config)
 
 	// Auto-resolve index if not specified
 	if indexName == "" {
@@ -93,10 +102,14 @@ func cmdDef(args []string) {
 	}
 	defer searcher.Close()
 
+	rootDir := config.IndexDir
+	if meta, merr := gleann.GetIndexMeta(config.IndexDir, indexName); merr == nil && meta.SourceDir != "" {
+		rootDir = meta.SourceDir
+	}
 	opts := gleann.DefinitionOptions{
 		TopK:    topK,
 		Kind:    kind,
-		RootDir: config.IndexDir,
+		RootDir: rootDir,
 	}
 
 	defs, err := gleann.FindDefinitions(ctx, searcher, symbol, opts)

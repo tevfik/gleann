@@ -130,8 +130,10 @@ func resolveServiceAddr(args []string) string {
 			portFlag = getFlag(args, "-p")
 		}
 		if portFlag != "" {
-			if !strings.HasPrefix(portFlag, ":") {
-				addr = ":" + portFlag
+			if strings.HasPrefix(portFlag, ":") {
+				addr = "127.0.0.1" + portFlag
+			} else if !strings.Contains(portFlag, ":") {
+				addr = "127.0.0.1:" + portFlag
 			} else {
 				addr = portFlag
 			}

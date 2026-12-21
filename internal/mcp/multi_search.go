@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -58,10 +59,11 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		}
 	}
 
-	var opts []gleann.SearchOption
-	if topK, ok := args["top_k"].(float64); ok && topK > 0 {
-		opts = append(opts, gleann.WithTopK(int(topK)))
+	topK := 10
+	if tk, ok := args["top_k"].(float64); ok && tk > 0 {
+		topK = int(tk)
 	}
+	opts := []gleann.SearchOption{gleann.WithTopK(topK)}
 	if incTests, ok := args["include_tests"].(bool); ok {
 		opts = append(opts, gleann.WithIncludeTests(incTests))
 	}
@@ -72,9 +74,47 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		opts = append(opts, gleann.WithOnePerFile(true))
 	}
 
-	results, err := gleann.SearchMultiple(ctx, s.currentConfig(), s.currentEmbedder(), names, query, opts...)
-	if err != nil {
-		return mcp.NewToolResultError(fmt.Sprintf("multi-search failed: %v", err)), nil
+	if len(names) == 0 {
+		all, err := gleann.ListIndexes(s.currentConfig().IndexDir)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("multi-search failed: %v", err)), nil
+		}
+		for i := range all {
+			if docIndexAllowed(&all[i]) == nil {
+				names = append(names, all[i].Name)
+			}
+		}
+	}
+
+	var results []gleann.MultiSearchResult
+	var flat []gleann.SearchResult
+	for _, name := range names {
+		searcher, release, err := s.acquireSearcherCtx(ctx, name)
+		if err != nil {
+			continue
+		}
+		res, err := searcher.Search(ctx, query, opts...)
+		release()
+		if err != nil {
+			continue
+		}
+		for _, r := range res {
+			flat = append(flat, r)
+			results = append(results, gleann.MultiSearchResult{Index: name, SearchResult: r})
+		}
+	}
+	if len(names) > 1 && len(flat) > 0 {
+		if scores, ok := gleann.CrossIndexScores(flat, len(names), s.currentConfig().SearchConfig.HybridAlpha); ok {
+			for i := range results {
+				results[i].Score = scores[i]
+			}
+		}
+	}
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
+	if len(results) > topK {
+		results = results[:topK]
 	}
 
 	if len(results) == 0 {
@@ -97,8 +137,9 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			searchResults[i] = sr
 		}
 		output, _ := gleann.FormatSearchResultsWithBudget(searchResults, gleann.TokenBudgetOptions{
-			MaxTokens:  maxTokens,
-			IncludeTip: true,
+			MaxTokens:    maxTokens,
+			IncludeTip:   s.isToolEnabled("gleann_read"),
+			ReadToolName: s.toolDisplayName("gleann_read"),
 		})
 		return mcp.NewToolResultText(output), nil
 	}

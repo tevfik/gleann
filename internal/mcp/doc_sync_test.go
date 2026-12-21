@@ -68,7 +68,7 @@ func TestSyncFiles_DocumentDefaultsToAllModeWithPlugins(t *testing.T) {
 	if txt, isErr := callRead(t, srv, map[string]any{"path": "scans/a.pdf"}); isErr || !strings.Contains(txt, "OCR text of the scan about quetta") {
 		t.Errorf("read after sync: err=%v %q", isErr, txt)
 	}
-	if txt, _ := callDocInfo(t, srv, map[string]any{}); !strings.Contains(txt, "scans/a.pdf") || !strings.Contains(txt, "1 total") {
+	if txt, _ := callDocInfo(t, srv, map[string]any{"index": "src"}); !strings.Contains(txt, "scans/a.pdf") || !strings.Contains(txt, "1 total") {
 		t.Errorf("listing after sync:\n%s", txt)
 	}
 
@@ -466,9 +466,9 @@ func TestSyncFiles_ConvertingModesGated(t *testing.T) {
 			t.Errorf("private %v: err=%v called=%v %s", args, isErr, called, text)
 		}
 	}
-	// code mode on the private index is unchanged
+	// Any sync (including code mode) on a private index is now denied.
 	called = false
-	if _, text, isErr := callSync(t, srv, map[string]any{"index": "src"}); isErr || !called {
-		t.Errorf("code sync on private index: err=%v %s", isErr, text)
+	if _, text, isErr := callSync(t, srv, map[string]any{"index": "src"}); !isErr || called || !strings.Contains(text, "access denied") {
+		t.Errorf("code sync on private index: err=%v called=%v %s", isErr, called, text)
 	}
 }

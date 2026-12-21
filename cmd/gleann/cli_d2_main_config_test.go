@@ -345,3 +345,63 @@ func TestCLID2ConfigEdit(t *testing.T) {
 	wantExit(t, r, 1)
 	mustContain(t, "no editor", r.Err, "no editor found")
 }
+
+func TestCLID2ConfigHelpAndRegistrySet(t *testing.T) {
+	e := newCLIEnv(t)
+
+	for _, args := range [][]string{
+		{"config", "--help"},
+		{"config", "-h"},
+		{"config", "help"},
+		{"config", "set", "--help"},
+	} {
+		r := e.run(args...)
+		wantExit(t, r, 0)
+		mustContain(t, strings.Join(args, " "), r.Out, "Usage: gleann config")
+	}
+
+	// Valid registry-only keys.
+	r := e.run("config", "set", "a2a_enabled", "false")
+	wantExit(t, r, 0)
+	if got := d2ReadConfig(t, e)["a2a_enabled"]; got != false {
+		t.Errorf("a2a_enabled = %#v, want false", got)
+	}
+	r = e.run("config", "set", "a2a_enabled", "true")
+	wantExit(t, r, 0)
+	if got := d2ReadConfig(t, e)["a2a_enabled"]; got != true {
+		t.Errorf("a2a_enabled = %#v, want true", got)
+	}
+
+	r = e.run("config", "set", "top_k", "15")
+	wantExit(t, r, 0)
+	if got := d2ReadConfig(t, e)["top_k"]; got != float64(15) {
+		t.Errorf("top_k = %#v, want 15", got)
+	}
+
+	r = e.run("config", "set", "rerank_enabled", "true")
+	wantExit(t, r, 0)
+	if got := d2ReadConfig(t, e)["rerank_enabled"]; got != true {
+		t.Errorf("rerank_enabled = %#v, want true", got)
+	}
+
+	r = e.run("config", "set", "cors_origins", "http://localhost:3000,http://127.0.0.1:5173")
+	wantExit(t, r, 0)
+	rawOrigins, ok := d2ReadConfig(t, e)["cors_origins"].([]any)
+	if !ok || len(rawOrigins) != 2 || rawOrigins[0] != "http://localhost:3000" || rawOrigins[1] != "http://127.0.0.1:5173" {
+		t.Errorf("cors_origins = %#v, want 2 origins", d2ReadConfig(t, e)["cors_origins"])
+	}
+
+	// Invalid value for a registry key fails and preserves the previous valid config.
+	before, _ := os.ReadFile(d2ConfigPath(e))
+	r = e.run("config", "set", "top_k", "notanumber")
+	wantExit(t, r, 1)
+	after, _ := os.ReadFile(d2ConfigPath(e))
+	if string(before) != string(after) {
+		t.Errorf("failed registry set modified config.json:\nbefore=%s\nafter=%s", before, after)
+	}
+
+	// Truly unknown key still fails with unknown config key.
+	r = e.run("config", "set", "definitely_not_a_key", "val")
+	wantExit(t, r, 1)
+	mustContain(t, "unknown key", r.Err, "unknown config key: definitely_not_a_key")
+}

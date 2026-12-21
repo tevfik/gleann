@@ -62,6 +62,10 @@ func modelDownloadAllowPrivate() bool {
 //   - private / loopback / link-local destinations are refused unless
 //     GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1 (checked again at dial time by
 //     the guarded transport, which also covers redirects)
+//
+// modelLookupIP is a seam for offline tests.
+var modelLookupIP = net.LookupIP
+
 func validateModelURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -77,7 +81,7 @@ func validateModelURL(raw string) (*url.URL, error) {
 	if isLoopbackHost(host) {
 		return nil, fmt.Errorf("download from loopback host %q not allowed (set GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1 to override)", host)
 	}
-	ips, err := net.LookupIP(host)
+	ips, err := modelLookupIP(host)
 	if err != nil {
 		return nil, fmt.Errorf("cannot resolve host %q: %v", host, err)
 	}

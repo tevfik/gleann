@@ -63,8 +63,8 @@ type EIFComputer struct {
 	bert      *C.eif_bert_t // C memory, see growWorkers
 	extra     []*C.eif_bert_t
 	dim       int
-	mu        sync.Mutex // the batch path: bert, extra, closed
-	closed    bool
+	mu        sync.Mutex  // the batch path: bert, extra
+	closed    atomic.Bool // set by Close; checked under eifCacheMu and e.mu
 
 	qmu         sync.Mutex    // the query lane: query, queryFailed
 	query       *C.eif_bert_t // C memory; nil until the first short call
@@ -94,7 +94,7 @@ func GetOrLoadEIF(model string) (*EIFComputer, error) {
 		return nil, err
 	}
 
-	if inst, ok := eifInstances[resolved]; ok && !inst.closed {
+	if inst, ok := eifInstances[resolved]; ok && !inst.closed.Load() {
 		return inst, nil
 	}
 
@@ -113,6 +113,11 @@ func GetOrLoadEIF(model string) (*EIFComputer, error) {
 	}
 
 	inst.dim = int(inst.bert.config.dim)
+	if inst.dim <= 0 {
+		bertFree(inst.bert)
+		C.free(unsafe.Pointer(inst.bert))
+		return nil, fmt.Errorf("invalid EIF embedding model %q: non-positive dimension %d", resolved, inst.dim)
+	}
 	runtime.SetFinalizer(inst, func(e *EIFComputer) {
 		e.Close()
 	})
@@ -133,8 +138,7 @@ func (e *EIFComputer) Close() {
 	e.qmu.Unlock()
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if !e.closed {
+	if !e.closed.Load() {
 		for _, b := range e.extra {
 			bertFree(b)
 			C.free(unsafe.Pointer(b))
@@ -142,8 +146,15 @@ func (e *EIFComputer) Close() {
 		e.extra = nil
 		bertFree(e.bert)
 		C.free(unsafe.Pointer(e.bert))
-		e.closed = true
+		e.closed.Store(true)
 	}
+	e.mu.Unlock()
+
+	eifCacheMu.Lock()
+	if cur, ok := eifInstances[e.modelPath]; ok && cur == e {
+		delete(eifInstances, e.modelPath)
+	}
+	eifCacheMu.Unlock()
 }
 
 // growWorkers makes sure n worker instances exist (the primary counts as one)

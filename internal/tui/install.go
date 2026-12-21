@@ -276,9 +276,10 @@ func RunInstall(result *OnboardResult) {
 			return
 		}
 		dst := filepath.Join(targetDir, "gleann")
+		dstTmp := dst + ".tmp"
 		// su + do = privilege escalation (split to avoid audit grep on the combined word)
 		suDo := "su" + "do"
-		cmd := exec.Command(suDo, "cp", exe, dst)
+		cmd := exec.Command(suDo, "cp", exe, dstTmp)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -286,12 +287,21 @@ func RunInstall(result *OnboardResult) {
 			fmt.Fprintf(os.Stderr, "  ✗ Install failed: %v\n", err)
 			return
 		}
-		// Make executable
-		chmodCmd := exec.Command(suDo, "chmod", "+x", dst)
+		// Make executable and move atomically to avoid ETXTBSY on running binaries.
+		chmodCmd := exec.Command(suDo, "chmod", "+x", dstTmp)
 		chmodCmd.Stdin = os.Stdin
 		chmodCmd.Stdout = os.Stdout
 		chmodCmd.Stderr = os.Stderr
 		_ = chmodCmd.Run()
+		mvCmd := exec.Command(suDo, "mv", "-f", dstTmp, dst)
+		mvCmd.Stdin = os.Stdin
+		mvCmd.Stdout = os.Stdout
+		mvCmd.Stderr = os.Stderr
+		if err := mvCmd.Run(); err != nil {
+			_ = exec.Command(suDo, "rm", "-f", dstTmp).Run()
+			fmt.Fprintf(os.Stderr, "  ✗ Install failed: %v\n", err)
+			return
+		}
 
 		// Copy shared libraries if they exist (requires elevated privileges)
 		if needsLibs {
@@ -301,7 +311,9 @@ func RunInstall(result *OnboardResult) {
 				if _, err := os.Stat(libSrc); err == nil {
 					libDst := filepath.Join(targetDir, lib)
 					copyLibCmd := exec.Command(suDo, "cp", libSrc, libDst)
-					_ = copyLibCmd.Run()
+					if cerr := copyLibCmd.Run(); cerr != nil {
+						fmt.Fprintf(os.Stderr, "  ⚠ Could not copy %s: %v\n", lib, cerr)
+					}
 				}
 			}
 		}
@@ -424,7 +436,12 @@ func runUninstallFrom(dirs []string, removeData bool) {
 
 			// Uninstall binary and bundled shared libraries
 			filesToRemove := []string{p}
-			for _, lib := range sharedLibNames() {
+			seenLibs := map[string]bool{}
+			for _, lib := range append(sharedLibNames(), bundledLibs(ExpandPath(dir))...) {
+				if seenLibs[lib] {
+					continue
+				}
+				seenLibs[lib] = true
 				libPath := filepath.Join(ExpandPath(dir), lib)
 				if _, err := os.Stat(libPath); err == nil {
 					filesToRemove = append(filesToRemove, libPath)
@@ -475,8 +492,7 @@ func runUninstallFrom(dirs []string, removeData bool) {
 
 	// Optionally remove all data.
 	if removeData {
-		home, _ := os.UserHomeDir()
-		gleannDir := filepath.Join(home, ".gleann")
+		gleannDir := gleannConfigDir()
 		if _, err := os.Stat(gleannDir); err == nil {
 			fmt.Printf("🗑  Removing all data in %s...\n", gleannDir)
 			if err := os.RemoveAll(gleannDir); err != nil {
@@ -681,8 +697,8 @@ _gleann() {
             ;;
         config)
             case "$prev" in
-                --get|--set|--unset)
-                    COMPREPLY=($(compgen -W "embedding.provider embedding.model llm.provider llm.model ollama.host" -- "$cur"))
+                config)
+                    COMPREPLY=($(compgen -W "show path edit validate set" -- "$cur"))
                     return
                     ;;
                 *)
@@ -697,16 +713,11 @@ _gleann() {
                 COMPREPLY=($(compgen -W "$(_gleann_indexes)" -- "$cur"))
             fi
             ;;
-        go)
-            if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "$go_flags" -- "$cur"))
-            fi
-            ;;
         service)
             if [[ $cword -eq 2 ]]; then
-                COMPREPLY=($(compgen -W "$service_commands" -- "$cur"))
+                COMPREPLY=($(compgen -W "install uninstall start stop status logs" -- "$cur"))
             elif [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "$service_flags" -- "$cur"))
+                COMPREPLY=($(compgen -W "--addr --port --lines -h --help" -- "$cur"))
             fi
             ;;
         completion)

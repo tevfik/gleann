@@ -226,8 +226,8 @@ func TestClientIPCov_Loopback_XFF(t *testing.T) {
 		Header:     http.Header{"X-Forwarded-For": {"1.2.3.4, 5.6.7.8"}},
 	}
 	ip := clientIP(r)
-	if ip != "1.2.3.4" {
-		t.Fatalf("expected 1.2.3.4, got %q", ip)
+	if ip != "5.6.7.8" {
+		t.Fatalf("expected 5.6.7.8 (rightmost non-private), got %q", ip)
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 // PromptVersion is bumped whenever the prompt templates change so that
@@ -29,11 +31,11 @@ func cacheRoot() string {
 		_ = os.MkdirAll(v, 0o755)
 		return v
 	}
-	home, err := os.UserHomeDir()
+	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Join(home, ".gleann", "cache", "multimodal")
+	dir := filepath.Join(cfgDir, "cache", "multimodal")
 	_ = os.MkdirAll(dir, 0o755)
 	return dir
 }
@@ -115,5 +117,24 @@ func storeCached(fp string, cd cachedDescription) {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(root, fp+".json"), data, 0o644)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(root, fp+".*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, filepath.Join(root, fp+".json")); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }

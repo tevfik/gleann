@@ -119,14 +119,18 @@ func (s *Server) a2aSearchHandler(ctx a2a.SkillContext) (string, error) {
 		}
 	}
 
+	rctx := ctx.Context
+	if rctx == nil {
+		rctx = context.Background()
+	}
 	// Search across targetIndexes.
 	var results []string
 	for _, idxName := range targetIndexes {
-		searcher, release, err := s.acquireSearcher(context.Background(), idxName)
+		searcher, release, err := s.acquireSearcher(rctx, idxName)
 		if err != nil {
 			continue
 		}
-		hits, err := searcher.Search(context.Background(), ctx.Query)
+		hits, err := searcher.Search(rctx, ctx.Query)
 		release()
 		if err != nil {
 			continue
@@ -180,7 +184,11 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 		}
 	}
 
-	searcher, release, err := s.acquireSearcher(context.Background(), targetIndex)
+	rctx := ctx.Context
+	if rctx == nil {
+		rctx = context.Background()
+	}
+	searcher, release, err := s.acquireSearcher(rctx, targetIndex)
 	if err != nil {
 		return "", fmt.Errorf("index %q not available: %v", targetIndex, err)
 	}
@@ -209,7 +217,7 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 			}
 		}
 		if len(images) > 0 {
-			answer, err := chat.AskWithImages(context.Background(), ctx.Query, images)
+			answer, err := chat.AskWithImages(rctx, ctx.Query, images)
 			if err != nil {
 				return "", fmt.Errorf("multimodal RAG ask failed: %v", err)
 			}
@@ -217,7 +225,7 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 		}
 	}
 
-	answer, err := chat.Ask(context.Background(), ctx.Query)
+	answer, err := chat.Ask(rctx, ctx.Query)
 	if err != nil {
 		return "", fmt.Errorf("RAG ask failed: %v", err)
 	}
@@ -319,10 +327,11 @@ func (s *Server) a2aCodeHandler(ctx a2a.SkillContext) (string, error) {
 	}
 	indexName := targetIndex
 
-	db, err := s.graphPool.get(indexName)
+	db, releaseDB, err := s.graphPool.borrow(indexName)
 	if err != nil {
 		return "", fmt.Errorf("graph index %q not found: %v", indexName, err)
 	}
+	defer releaseDB()
 
 	// Resolve symbol: prefer metadata["symbol"], else use the raw query.
 	symbol, _ := ctx.Metadata["symbol"].(string)

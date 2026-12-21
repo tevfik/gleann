@@ -375,9 +375,9 @@ func TestSettingsMenuValuesExt3(t *testing.T) {
 	if len(vals) < 10 {
 		t.Fatalf("expected at least 10 values, got %d", len(vals))
 	}
-	// Embedding provider should be "ollama" (default index 0).
-	if vals[0] != "ollama" {
-		t.Errorf("first value = %q, want 'ollama'", vals[0])
+	// Row 0 is "All Settings" (empty value); embedding provider is at index 1.
+	if vals[0] != "" || vals[1] != "ollama" {
+		t.Errorf("vals[0..1] = %q, %q; want \"\", \"ollama\"", vals[0], vals[1])
 	}
 }
 
@@ -387,8 +387,8 @@ func TestSettingsMenuValuesOpenAI(t *testing.T) {
 	m.embKeyInput.SetValue("sk-1234567890abcdef")
 	vals := m.settingsMenuValues()
 	// Should mask the key.
-	if !strings.Contains(vals[1], "...") && !strings.Contains(vals[1], "****") {
-		t.Errorf("expected masked key, got %q", vals[1])
+	if !strings.Contains(vals[2], "...") && !strings.Contains(vals[2], "****") {
+		t.Errorf("expected masked key, got %q", vals[2])
 	}
 }
 
@@ -396,8 +396,8 @@ func TestSettingsMenuValuesLlamaCPP(t *testing.T) {
 	m := NewOnboardModel()
 	m.embProviderIdx = 2 // llamacpp
 	vals := m.settingsMenuValues()
-	if !strings.Contains(vals[1], "auto-scan") {
-		t.Errorf("expected auto-scan for llamacpp, got %q", vals[1])
+	if !strings.Contains(vals[2], "auto-scan") {
+		t.Errorf("expected auto-scan for llamacpp, got %q", vals[2])
 	}
 }
 
@@ -411,9 +411,9 @@ func TestSettingsMenuValuesWithExistingCfg(t *testing.T) {
 	m.rerankEnabled = true
 	vals := m.settingsMenuValues()
 	// Check model names propagated from existing config.
-	// Embedding model appears in position 2.
-	if vals[2] != "custom-model" {
-		t.Errorf("expected 'custom-model', got %q", vals[2])
+	// Embedding model appears in position 3 (after All Settings, Provider, Host/Key).
+	if vals[3] != "custom-model" {
+		t.Errorf("expected 'custom-model', got %q", vals[3])
 	}
 }
 

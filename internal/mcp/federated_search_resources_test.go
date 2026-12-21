@@ -152,10 +152,18 @@ func TestSearch_AutoResolvesToFederatedWhenSeveralIndexesExposed(t *testing.T) {
 	t.Setenv("GLEANN_TAGS", "")
 	t.Setenv("GLEANN_INDEX", "")
 	s := newFederatedServer(t)
-	// No index given and two exposed indexes: the search is federated.
-	out := searchText(t, s, map[string]interface{}{"query": "kiwi mango", "top_k": 10.0})
+	// No index given and no matching workspace index: refuse silent cross-project leak.
+	res, err := s.handleSearch(context.Background(), makeCallToolReq(map[string]interface{}{"query": "kiwi mango", "top_k": 10.0}))
+	if err != nil {
+		t.Fatalf("unexpected transport error: %v", err)
+	}
+	if !res.IsError || !strings.Contains(extractText(res), "@all") {
+		t.Errorf("expected explicit-index/@all error, got isErr=%v: %s", res.IsError, extractText(res))
+	}
+	// Explicit @all searches both exposed indexes.
+	out := searchText(t, s, map[string]interface{}{"index": "@all", "query": "kiwi mango", "top_k": 10.0})
 	if !strings.Contains(out, "kiwi parser") || !strings.Contains(out, "mango guide") {
-		t.Errorf("expected results from both indexes:\n%s", out)
+		t.Errorf("expected results from both indexes for @all:\n%s", out)
 	}
 }
 

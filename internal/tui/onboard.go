@@ -527,15 +527,23 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	m.existingCfg = cfg
 	m.returnPhase = phaseMenu
 
-	// Pre-populate from existing config.
+	// Pre-populate from existing config (normalizing bitllm alias to eif).
+	embProv := cfg.EmbeddingProvider
+	if embProv == "bitllm" {
+		embProv = "eif"
+	}
 	for i, p := range m.embProviders {
-		if p == cfg.EmbeddingProvider {
+		if p == embProv {
 			m.embProviderIdx = i
 			break
 		}
 	}
+	llmProv := cfg.LLMProvider
+	if llmProv == "bitllm" {
+		llmProv = "eif"
+	}
 	for i, p := range m.llmProviders {
-		if p == cfg.LLMProvider {
+		if p == llmProv {
 			m.llmProviderIdx = i
 			break
 		}
@@ -546,6 +554,11 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	}
 	if cfg.OpenAIKey != "" {
 		m.embKeyInput.SetValue(cfg.OpenAIKey)
+	}
+	if cfg.LLMProvider == "anthropic" && cfg.AnthropicKey != "" {
+		m.llmKeyInput.SetValue(cfg.AnthropicKey)
+	} else if cfg.LLMProvider == "openai" && cfg.OpenAIKey != "" {
+		m.llmKeyInput.SetValue(cfg.OpenAIKey)
 	}
 	if cfg.OllamaAPIKey != "" {
 		m.ollamaKeyInput.SetValue(cfg.OllamaAPIKey)
@@ -1252,6 +1265,7 @@ func (m OnboardModel) prevPhase() int {
 	prev := map[wizardPhase]wizardPhase{
 		phaseEmbProvider:    phaseQuickOrAdv,
 		phaseEmbHost:        phaseEmbProvider,
+		phaseEmbFetching:    phaseEmbProvider,
 		phaseEmbOllamaKey:   phaseEmbHost,
 		phaseEmbAPIKey:      phaseEmbProvider,
 		phaseEmbModel:       phaseEmbHost,
@@ -1259,19 +1273,32 @@ func (m OnboardModel) prevPhase() int {
 		phaseDocEmbModel:    phaseCodeEmbModel,
 		phaseLLMProvider:    phaseDocEmbModel,
 		phaseLLMHost:        phaseLLMProvider,
+		phaseLLMFetching:    phaseLLMProvider,
 		phaseLLMOllamaKey:   phaseLLMHost,
 		phaseLLMAPIKey:      phaseLLMProvider,
 		phaseLLMModel:       phaseLLMProvider,
 		phaseReranker:       phaseLLMModel,
 		phaseRerankFetching: phaseReranker,
 		phaseRerankModel:    phaseReranker,
+		phaseCustomHFInput:  phaseEmbModel,
 		phaseIndexDir:       phaseReranker,
 		phaseBackend:        phaseIndexDir,
-		phaseMCP:            phaseBackend,
+		phaseA2A:            phaseBackend,
+		phaseMCP:            phaseA2A,
 		phaseServer:         phaseMCP,
 		phaseServerAddr:     phaseServer,
 		phaseSummary:        phaseServer,
 		phaseInstall:        phaseSummary,
+	}
+	if m.phase == phaseCustomHFInput {
+		switch m.customHFForWhat {
+		case "llm":
+			return int(phaseLLMModel)
+		case "reranker":
+			return int(phaseRerankModel)
+		default:
+			return int(phaseEmbModel)
+		}
 	}
 	if p, ok := prev[m.phase]; ok {
 		return int(p)
@@ -1280,7 +1307,13 @@ func (m OnboardModel) prevPhase() int {
 }
 
 func (m OnboardModel) openAIBaseURL() string {
-	return "https://api.openai.com"
+	// Never default to https://api.openai.com: preserve the saved endpoint so
+	// private/local OpenAI-compatible servers are never silently redirected to
+	// OpenAI's cloud.
+	if m.existingCfg != nil {
+		return m.existingCfg.OpenAIBaseURL
+	}
+	return ""
 }
 
 // ── Fetch commands ─────────────────────────────────────────────
@@ -1447,12 +1480,16 @@ func (m *OnboardModel) buildResult() {
 		}
 	}
 
+	openAIKey := m.embKeyInput.Value()
+	if !embIsOpenAI && llmIsOpenAI {
+		openAIKey = m.llmKeyInput.Value()
+	}
 	m.result = OnboardResult{
 		EmbeddingProvider:  m.embProviders[m.embProviderIdx],
 		EmbeddingModel:     embModel,
 		OllamaHost:         ollamaHost,
 		OllamaAPIKey:       strings.TrimSpace(m.ollamaKeyInput.Value()),
-		OpenAIKey:          m.embKeyInput.Value(),
+		OpenAIKey:          openAIKey,
 		OpenAIBaseURL:      m.openAIBaseURL(),
 		AnthropicKey:       m.llmKeyInput.Value(),
 		LLMProvider:        m.llmProviders[m.llmProviderIdx],
@@ -1506,7 +1543,9 @@ func (m *OnboardModel) buildResult() {
 		m.result.MaxTokens = m.existingCfg.MaxTokens
 		m.result.TopK = m.existingCfg.TopK
 		m.result.RepeatPenalty = m.existingCfg.RepeatPenalty
-		m.result.AnthropicKey = m.existingCfg.AnthropicKey
+		if llmIsAnthropic && m.result.AnthropicKey == "" {
+			m.result.AnthropicKey = m.existingCfg.AnthropicKey
+		}
 		// The wizard does not ask for the reranker engine: keep the saved one
 		// while the model is the same, otherwise let "auto" pick it (a GGUF
 		// file runs in process, a server model name on its server).
@@ -1913,6 +1952,7 @@ func (m OnboardModel) settingsMenuValues() []string {
 	}
 
 	return []string{
+		"",           // All Settings (same as web UI)
 		embProv,      // Embedding Provider
 		embHostOrKey, // Embedding Host / API Key
 		embModel,     // Embedding Model
@@ -2004,6 +2044,11 @@ func (m OnboardModel) renderSelect(num, title, desc string, options []string, cu
 			b.WriteString("  " + UnselectedDot.String())
 			b.WriteString(NormalItemStyle.Render(opt))
 		}
+		b.WriteString("\n")
+	}
+	if m.fetchErr != "" {
+		b.WriteString("\n")
+		b.WriteString(ErrorBadge.Render("  ⚠ " + m.fetchErr))
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
@@ -2596,17 +2641,18 @@ func (m OnboardModel) handleBackendKeys(key string) (tea.Model, tea.Cmd) {
 			m.backendOptionIdx++
 		}
 	case "enter":
-		if m.menuMode {
-			m.phase = phaseMenu
-			return m, nil
-		}
-		// If FAISS is not available but selected, prevent advancing.
+		// If FAISS is not available but selected, prevent advancing in both menu and wizard modes.
 		selected := m.selectedBackend()
 		if (selected == "faiss" || selected == "faiss-hybrid") && !gleann.IsFaissSupported() {
 			m.fetchErr = "FAISS is not supported in this build. Use HNSW or DiskANN."
 			return m, nil
 		}
-		m.phase = phaseMCP
+		m.fetchErr = ""
+		if m.menuMode {
+			m.phase = phaseMenu
+			return m, nil
+		}
+		m.phase = phaseA2A
 		return m, nil
 	}
 	return m, nil

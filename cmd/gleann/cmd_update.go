@@ -30,12 +30,16 @@ func cmdUpdate(args []string) {
 	rejectUnknownFlags("update", args, updateFlags)
 	check, force := false, false
 	for _, a := range args {
-		switch a {
-		case "--check":
+		switch {
+		case a == "--check":
 			check = true
-		case "--force":
+		case strings.HasPrefix(a, "--check="):
+			check = parseBoolFlag(strings.TrimPrefix(a, "--check="))
+		case a == "--force":
 			force = true
-		case "-h", "--help", "help":
+		case strings.HasPrefix(a, "--force="):
+			force = parseBoolFlag(strings.TrimPrefix(a, "--force="))
+		case a == "-h" || a == "--help" || a == "help":
 			fmt.Println(`usage: gleann update [--check] [--force]
 
   gleann update           download the latest release and replace this binary
@@ -106,11 +110,11 @@ Installed plugins are updated with: gleann plugin update`)
 }
 
 // updateTarget returns the file to replace and the release variant to fetch.
-// The full build runs from an extracted copy, so the self-extracting launcher
-// (GLEANN_LAUNCHER) is the file to replace, not the running executable.
+// In-process EIF builds update to "gleann-eif" so self-update never silently
+// downgrades them to the pure-Go binary.
 func updateTarget() (dest, variant string, err error) {
 	if l := os.Getenv("GLEANN_LAUNCHER"); l != "" {
-		return l, "gleann-full", nil
+		return l, "", fmt.Errorf("gleann-full launcher is no longer published in releases; reinstall with scripts/install.sh (use GLEANN_VARIANT=bitllm for in-process models)")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -121,6 +125,9 @@ func updateTarget() (dest, variant string, err error) {
 	}
 	if strings.Contains(filepath.Base(self), "gleann-full-bin") {
 		return "", "", fmt.Errorf("running from an extracted runtime without its launcher; reinstall with scripts/install.sh")
+	}
+	if gleann.IsEIFSupported() {
+		return self, "gleann-eif", nil
 	}
 	return self, "gleann", nil
 }

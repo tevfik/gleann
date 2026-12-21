@@ -95,7 +95,12 @@ func requiredScope(method, path string) (auth.Scope, bool) {
 	case method == http.MethodPost && (strings.HasSuffix(path, "/search") || strings.HasSuffix(path, "/ask") || path == "/api/search"):
 		return auth.ScopeQuery, false
 	case isGet && (strings.HasPrefix(path, "/api/indexes") || strings.HasPrefix(path, "/api/graph/") ||
-		strings.HasPrefix(path, "/api/blocks") || strings.HasPrefix(path, "/api/conversations")):
+		strings.HasPrefix(path, "/api/blocks") || strings.HasPrefix(path, "/api/conversations") ||
+		strings.HasPrefix(path, "/api/packs")):
+		return auth.ScopeQuery, false
+	// Read-only memory recall/traverse and graph query endpoints.
+	case method == http.MethodPost && (path == "/api/memory/recall" ||
+		(strings.HasPrefix(path, "/api/memory/") && strings.HasSuffix(path, "/traverse"))):
 		return auth.ScopeQuery, false
 	// POST /api/graph/{name}/query is read-only (callers, callees, symbols_in_file, impact, toc).
 	case method == http.MethodPost && strings.HasSuffix(path, "/query") && strings.HasPrefix(path, "/api/graph/"):
@@ -205,8 +210,8 @@ func securityMiddleware(sc *securityConfig, h http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", o)
 			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Gleann-Target, X-Gleann-Index, X-Gleann-Top-K, X-Gleann-Min-Score, X-Gleann-Hybrid-Alpha, X-Gleann-Cover, X-Gleann-Cover-Margin, X-Gleann-Cover-Share, X-Gleann-Cover-Floor, X-Gleann-Upstream, X-Request-Id, X-Conversation-Id")
-			w.Header().Set("Access-Control-Expose-Headers", "X-Gleann-Upstream, X-Request-Id, X-Gleann-Sources, X-Gleann-Skipped-Indexes")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Gleann-Target, X-Gleann-Index, X-Gleann-Top-K, X-Gleann-Min-Score, X-Gleann-Hybrid-Alpha, X-Gleann-Context, X-Gleann-Max-Context-Chars, X-Gleann-Rerank, X-Gleann-Rerank-Pool, X-Gleann-Cover, X-Gleann-Cover-Margin, X-Gleann-Cover-Share, X-Gleann-Cover-Floor, X-Gleann-Upstream, X-Request-Id, X-Conversation-Id, Mcp-Session-Id, Mcp-Protocol-Version")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Gleann-Upstream, X-Request-Id, X-Gleann-Sources, X-Gleann-Skipped-Indexes, Mcp-Session-Id")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -234,6 +239,9 @@ func securityMiddleware(sc *securityConfig, h http.Handler) http.Handler {
 				q := r.URL.Query()
 				q.Del("token")
 				u := *r.URL
+				if strings.HasPrefix(u.Path, "//") {
+					u.Path = "/"
+				}
 				u.RawQuery = q.Encode()
 				http.Redirect(w, r, u.RequestURI(), http.StatusSeeOther)
 				return

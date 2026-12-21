@@ -100,6 +100,11 @@ type RerankerConfig struct {
 	// search sets no RerankPool (0 = all the search retrieved).
 	Pool int `json:"pool,omitempty"`
 
+	// Transport overrides the HTTP transport used for outbound reranker
+	// requests (for example, to attach an SSRF-vetting dialer for
+	// request-supplied base URLs). Not serialized.
+	Transport http.RoundTripper `json:"-"`
+
 	// autoCodeModel is set when the model was not chosen by the user: the
 	// in-process engine then reranks mostly-code candidates with
 	// DefaultEIFCodeRerankModel when that model is installed.
@@ -171,7 +176,8 @@ func NewReranker(cfg RerankerConfig) *CrossEncoderReranker {
 	return &CrossEncoderReranker{
 		config: cfg,
 		client: &http.Client{
-			Timeout: 60 * time.Second,
+			Timeout:   60 * time.Second,
+			Transport: cfg.Transport,
 			// A reranker URL may come from a request: never follow it to another host.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},

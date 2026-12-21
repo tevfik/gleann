@@ -373,9 +373,13 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 // ── Tool: memory_search ───────────────────────────────────────────────────────
 
 func (s *Server) buildMemorySearchTool() mcpsdk.Tool {
+	desc := "Full-text search across memory blocks. Matches against content, label, and tags. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories."
+	if s.isToolEnabled("memory_list") {
+		desc = "Full-text search across memory blocks. Matches against content, label, and tags. PREFER this over memory_list when you are looking for a fact: it ranks by relevance instead of dumping everything. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories."
+	}
 	return mcpsdk.Tool{
 		Name:        "memory_search",
-		Description: "Full-text search across memory blocks. Matches against content, label, and tags. PREFER this over memory_list when you are looking for a fact: it ranks by relevance instead of dumping everything. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories.",
+		Description: desc,
 		InputSchema: mcpsdk.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{

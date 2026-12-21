@@ -3,18 +3,14 @@ package mcp
 import (
 	"context"
 	"log"
+	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/tevfik/gleann/pkg/gleann"
-)
-
-var (
-	activeRoot string
-	rootMutex  sync.RWMutex
 )
 
 // registerRootsHandler sets up the notification handler for MCP roots changing.
@@ -29,6 +25,43 @@ func (s *Server) handleRootsListChanged(ctx context.Context, notification mcp.JS
 	// roots/list_changed before initialize, so gleann never answered its
 	// initialize and every agy run waited for it until it was killed.
 	go s.updateRoots(context.WithoutCancel(ctx))
+}
+
+// parseFileURI converts a file:// URI into a local filesystem path, properly
+// unescaping percent-encoded characters and stripping the extra leading slash on
+// Windows drive paths (file:///C:/repo -> C:/repo).
+func parseFileURI(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return strings.TrimPrefix(raw, "file://")
+	}
+	if !strings.EqualFold(u.Scheme, "file") {
+		return raw
+	}
+	p := u.Path
+	if unesc, err := url.PathUnescape(p); err == nil {
+		p = unesc
+	}
+	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
+}
+
+// workspaceDir returns the client-reported workspace root if set, otherwise
+// the current working directory.
+func (s *Server) workspaceDir() string {
+	s.rootMu.RLock()
+	root := s.workspaceRoot
+	s.rootMu.RUnlock()
+	if root != "" {
+		return root
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return cwd
 }
 
 func (s *Server) updateRoots(ctx context.Context) {
@@ -46,32 +79,17 @@ func (s *Server) updateRoots(ctx context.Context) {
 		return
 	}
 
-	// Assuming the first root is the primary workspace folder
-	primaryRoot := res.Roots[0].URI
-
-	// Convert file:///home/user/project to /home/user/project
-	primaryRoot = strings.TrimPrefix(primaryRoot, "file://")
-
-	rootMutex.Lock()
-	activeRoot = primaryRoot
-	// Dynamically update the index directory to point to the .gleann folder inside the workspace root
-	s.config.IndexDir = filepath.Join(primaryRoot, ".gleann")
-	rootMutex.Unlock()
-
-	log.Printf("Roots changed. Gleann active workspace updated to: %s. IndexDir is now: %s", primaryRoot, s.config.IndexDir)
-
-	// Clear the cached searchers since the index directory has changed
-	s.searcherMu.Lock()
-	var toClose []*gleann.LeannSearcher
-	for k, searcher := range s.searchers {
-		if sr := s.retireSearcherLocked(searcher); sr != nil {
-			toClose = append(toClose, sr)
-		}
-		delete(s.searchers, k)
+	// Never overwrite s.config.IndexDir: gleann stores indexes in
+	// $GLEANN_INDEX_DIR or <configDir>/indexes, not <workspace>/.gleann.
+	// Store the workspace root as a hint for index/path resolution only.
+	primaryRoot := parseFileURI(res.Roots[0].URI)
+	if primaryRoot == "" {
+		return
 	}
-	s.searcherLRU = []string{}
-	s.searcherMu.Unlock()
-	for _, sr := range toClose {
-		sr.Close()
-	}
+
+	s.rootMu.Lock()
+	s.workspaceRoot = primaryRoot
+	s.rootMu.Unlock()
+
+	log.Printf("Roots changed. Gleann active workspace hint updated to: %s", primaryRoot)
 }

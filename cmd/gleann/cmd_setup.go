@@ -10,10 +10,8 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/autosetup"
-	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/tui"
-	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -147,6 +145,12 @@ func runAutoSetup(args []string) {
 	if docModel != "" {
 		dc.DocEmbeddingModel = docModel
 	}
+	if v := getFlag(args, "--model"); v != "" {
+		dc.EmbeddingModel = v
+	}
+	if v := getFlag(args, "--llm-model"); v != "" {
+		dc.LLMModel = v
+	}
 
 	if !dc.OllamaRunning {
 		fmt.Println("⚠  Ollama is not running. Start it with: ollama serve")
@@ -226,6 +230,10 @@ func runAutoSetup(args []string) {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		exitFunc(1)
 	}
+	if why := broadDocsTarget(absDir); why != "" {
+		fmt.Fprintf(os.Stderr, "error: refusing to auto-index %s (%s); pass --docs <project-dir>\n", absDir, why)
+		exitFunc(2)
+	}
 
 	indexName := getFlag(args, "--name")
 	if indexName == "" {
@@ -239,6 +247,7 @@ func runAutoSetup(args []string) {
 
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRAGIngestionEnv(config)
 
 	existing, _ := gleann.ListIndexes(config.IndexDir)
 	for _, m := range existing {
@@ -249,56 +258,26 @@ func runAutoSetup(args []string) {
 		}
 	}
 
-	tracker, err := vault.NewTracker(vault.DefaultDBPath())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: vault tracker unavailable: %v\n", err)
-	} else {
-		defer tracker.Close()
-	}
-
-	items, pluginDocs, err := indexing.ReadDocuments(context.Background(), absDir, indexing.ReadOptions{
-		ChunkSize:      config.ChunkConfig.ChunkSize,
-		ChunkOverlap:   config.ChunkConfig.ChunkOverlap,
-		SignaturesOnly: config.ChunkConfig.SignaturesOnly,
-		Tracker:        tracker,
-		Mode:           IndexModeAll,
-		Stdout:         os.Stdout,
-		Stderr:         os.Stderr,
-	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error reading documents: %v\n", err)
-		exitFunc(1)
-	}
-	if len(items) == 0 {
-		fmt.Fprintln(os.Stderr, "error: no documents found in "+absDir)
-		exitFunc(1)
-	}
-
-	embedder := newEmbedder(config)
-	cachedEmbedder := embedding.NewCachedComputer(embedder, embedding.CacheOptions{})
-
-	builder, err := gleann.NewBuilder(config, cachedEmbedder)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+	if err := initLlamaCPPQuiet(context.Background(), &config, hasFlag(args, "--quiet")); err != nil {
+		fmt.Fprintf(os.Stderr, "error initializing llamacpp: %v\n", err)
 		exitFunc(1)
 	}
 
 	start := time.Now()
-	ctx := context.Background()
-	if err := builder.Build(ctx, indexName, items); err != nil {
+	opts := indexing.BuildOptions{
+		Options:     stdOptions(config, IndexModeAll, false, hasFlag(args, "--include-submodules")),
+		Name:        indexName,
+		DocsDir:     absDir,
+		Graph:       buildGraph,
+		GraphReport: buildGraph,
+	}
+	res, err := indexing.Build(context.Background(), opts)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error building index: %v\n", err)
 		exitFunc(1)
 	}
 	elapsed := time.Since(start)
-	fmt.Printf("  ✅ Done — %d passages indexed in %s\n", len(items), elapsed.Round(time.Millisecond))
-
-	if buildGraph {
-		buildGraphIndex(indexName, absDir, config.IndexDir, pluginDocs, nil, false)
-		graphReportPath := filepath.Join(absDir, "GRAPH_REPORT.md")
-		if err := generateGraphReportFile(indexName, config.IndexDir, absDir, graphReportPath); err == nil {
-			fmt.Printf("  📊 GRAPH_REPORT.md automatically generated in %s\n", graphReportPath)
-		}
-	}
+	fmt.Printf("  ✅ Done — %d passages indexed in %s\n", res.Chunks, elapsed.Round(time.Millisecond))
 
 	agentsPath := filepath.Join(absDir, "AGENTS.md")
 	content := getAgentsMDContent(indexName)

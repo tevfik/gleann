@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -14,8 +15,32 @@ import (
 
 	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/tui"
+	"github.com/tevfik/gleann/modules/settings"
+	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
+
+var errUnknownConfigKey = errors.New("unknown config key")
+
+func printConfigUsage() {
+	fmt.Println(`Usage: gleann config <subcommand>
+
+View, validate, or update gleann configuration (~/.gleann/config.json).
+
+Subcommands:
+  show                Display saved configuration (secrets masked)
+  path                Print the path to config.json
+  edit                Open config.json in $EDITOR
+  validate            Validate config.json, index directory, and provider setup
+  set <key> <value>   Set a config key (supports CLI aliases, rag.* keys, and all settings-registry keys)
+
+Examples:
+  gleann config show
+  gleann config validate
+  gleann config set ollama_host http://localhost:11435
+  gleann config set a2a_enabled false
+  gleann config set rag.context.token_budget 8000`)
+}
 
 func cmdConfig(args []string) {
 	sub := "show"
@@ -29,9 +54,16 @@ func cmdConfig(args []string) {
 			rest = args[1:]
 		}
 		rejectUnknownFlags("config "+sub, rest, fs)
+		if wantsHelpIn(rest, fs) {
+			printConfigUsage()
+			return
+		}
 	}
 
 	switch sub {
+	case "help", "--help", "-h":
+		printConfigUsage()
+		return
 	case "show":
 		requireValidConfig()
 		cmdConfigShow()
@@ -77,14 +109,14 @@ func maskConfigSecrets(cfg tui.OnboardResult) tui.OnboardResult {
 }
 
 func cmdConfigPath() {
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".gleann", "config.json")
+	cfgDir, _ := configpath.GetConfigDir()
+	p := filepath.Join(cfgDir, "config.json")
 	fmt.Println(p)
 }
 
 func cmdConfigEdit() {
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".gleann", "config.json")
+	cfgDir, _ := configpath.GetConfigDir()
+	p := filepath.Join(cfgDir, "config.json")
 
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
@@ -124,8 +156,8 @@ func cmdConfigEdit() {
 }
 
 func cmdConfigValidate() {
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".gleann", "config.json")
+	cfgDir, _ := configpath.GetConfigDir()
+	p := filepath.Join(cfgDir, "config.json")
 
 	_, err := os.ReadFile(p)
 	if err != nil {
@@ -214,10 +246,17 @@ func cmdConfigValidate() {
 		}
 	}
 
-	// Verify EIF model file if configured
+	// Verify EIF model file if configured (checking ModelsDir as well as path).
 	if (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm") && cfg.EmbeddingModel != "" {
-		if _, err := os.Stat(cfg.EmbeddingModel); err != nil {
-			fmt.Printf("\n⚠️  EIF model file not found at: %s\n   Hint: Place a valid BERT model (.gguf or .eifm) in ~/.gleann/models/\n", cfg.EmbeddingModel)
+		found := false
+		for _, cand := range []string{cfg.EmbeddingModel, filepath.Join(configpath.ModelsDir(), cfg.EmbeddingModel)} {
+			if _, err := os.Stat(cand); err == nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			fmt.Printf("\n⚠️  EIF model file not found at: %s\n   Hint: Place a valid BERT model (.gguf or .eifm) in %s\n", cfg.EmbeddingModel, configpath.ModelsDir())
 		}
 	}
 }
@@ -250,18 +289,50 @@ func cmdConfigSet(args []string) {
 	key := strings.ToLower(args[0])
 	val := args[1]
 
+	prevCfg := tui.LoadSavedConfig()
 	cfg := tui.LoadSavedConfig()
 	if cfg == nil {
 		cfg = &tui.OnboardResult{}
 	}
 	display, err := applyConfigSet(cfg, key, val)
 	if err != nil {
+		if errors.Is(err, errUnknownConfigKey) {
+			regDisplay, matched, regErr := applyRegistryConfigSet(key, val)
+			if matched {
+				if regErr != nil {
+					fmt.Fprintf(os.Stderr, "%v\n", regErr)
+					exitFunc(1)
+				}
+				fmt.Printf("✅ Updated %s = %s\n", key, regDisplay)
+				return
+			}
+		}
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		exitFunc(1)
+	}
+	droppedKey := false
+	if prevCfg != nil && prevCfg.EmbeddingAPIKey != "" &&
+		key != "embedding_api_key" && key != "embedding-api-key" &&
+		(key == "embedding_base_url" || key == "embedding-base-url" ||
+			key == "openai_base_url" || key == "openai-base-url" || key == "base_url" || key == "base-url") {
+		eff := func(c *tui.OnboardResult) string {
+			if c.EmbeddingBaseURL != "" {
+				return c.EmbeddingBaseURL
+			}
+			return c.OpenAIBaseURL
+		}
+		if !tui.SameEndpoint(eff(prevCfg), eff(cfg)) {
+			cfg.EmbeddingAPIKey = ""
+			droppedKey = true
+		}
 	}
 	if err := tui.SaveConfigExact(*cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "error updating config: %v\n", err)
 		exitFunc(1)
+	}
+	if droppedKey {
+		_ = tui.ClearSavedKeys("embedding_api_key")
+		fmt.Fprintln(os.Stderr, "note: embedding server changed; stored embedding_api_key was removed")
 	}
 	// SaveConfig keeps the old value for an empty or zero one: reset these keys.
 	if k := embeddingKeyToClear(key, val); k != "" {
@@ -352,9 +423,19 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		cfg.OpenAIKey = val
 		display = gleann.MaskSecret(val)
 	case "openai_base_url", "openai-base-url", "base_url", "base-url":
-		cfg.OpenAIBaseURL = val
+		norm, err := tui.CheckHTTPURL(val)
+		if err != nil {
+			return "", err
+		}
+		cfg.OpenAIBaseURL = norm
+		display = norm
 	case "embedding_base_url", "embedding-base-url":
-		cfg.EmbeddingBaseURL = val
+		norm, err := tui.CheckHTTPURL(val)
+		if err != nil {
+			return "", err
+		}
+		cfg.EmbeddingBaseURL = norm
+		display = norm
 	case "embedding_api_key", "embedding-api-key":
 		cfg.EmbeddingAPIKey = val
 		display = gleann.MaskSecret(val)
@@ -453,13 +534,59 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		}
 		display = strconv.Quote(p)
 	default:
-		return "", fmt.Errorf("unknown config key: %s", key)
+		return "", fmt.Errorf("%w: %s", errUnknownConfigKey, key)
 	}
 	if display == "" {
 		display = `""`
 	}
 	cfg.Completed = true
 	return display, nil
+}
+
+// applyRegistryConfigSet updates a key from the shared TUI/Web settings
+// registry (internal/tui/settings_registry.go) so `gleann config set` covers
+// every setting exposed by the UI and /api/settings.
+func applyRegistryConfigSet(key, val string) (string, bool, error) {
+	reg := tui.Settings()
+	regKey := strings.ReplaceAll(key, "-", "_")
+	f, ok := reg.Field(regKey)
+	if !ok {
+		return "", false, nil
+	}
+	rcfg, err := reg.Load()
+	if err != nil {
+		return "", true, err
+	}
+	if rcfg == nil {
+		rcfg = &tui.OnboardResult{}
+	}
+	if err := reg.Set(rcfg, regKey, val); err != nil {
+		return "", true, fmt.Errorf("%s: %w", key, err)
+	}
+	if reg.Validate != nil {
+		if err := reg.Validate(rcfg); err != nil {
+			return "", true, fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	if reg.BeforeSave != nil {
+		reg.BeforeSave(rcfg)
+	}
+	if err := reg.Save(rcfg); err != nil {
+		return "", true, fmt.Errorf("error updating config: %v", err)
+	}
+	var display string
+	if f.Type == settings.Secret {
+		display = gleann.MaskSecret(val)
+	} else {
+		display = reg.Display(rcfg, regKey)
+		if display == "" {
+			display = val
+		}
+	}
+	if display == "" {
+		display = `""`
+	}
+	return display, true, nil
 }
 
 // applyRAGConfigSet updates one dotted key under the shared rag config subtree
@@ -485,7 +612,10 @@ func applyRAGConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) 
 			return "", fmt.Errorf("invalid RAG config key: %s", key)
 		}
 		if i == len(path)-1 {
-			if _, ok := cur[part]; !ok {
+			// rag.retrieval.filters carries omitempty on the struct so it is
+			// absent from the marshalled default map.
+			isFilters := len(path) == 2 && path[0] == "retrieval" && part == "filters"
+			if _, ok := cur[part]; !ok && !isFilters {
 				return "", fmt.Errorf("unknown RAG config key: %s", key)
 			}
 			cur[part] = parseConfigSetValue(val)
@@ -507,8 +637,47 @@ func applyRAGConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) 
 	}
 	out = out.Validate()
 	cfg.RAG = &out
-	if s, ok := cur[path[len(path)-1]]; ok {
-		return fmt.Sprint(s), nil
+	cfg.Completed = true
+	// Clear legacy flat keys shadowed by this rag.* update so the new value
+	// takes effect immediately in applySavedConfig.
+	joined := strings.Join(path, ".")
+	switch joined {
+	case "retrieval.top_k":
+		cfg.TopK = 0
+	case "rerank.enabled":
+		cfg.RerankEnabled = out.Rerank.Enabled
+	case "rerank.provider":
+		cfg.RerankProvider = ""
+	case "rerank.model":
+		cfg.RerankModel = ""
+	case "rerank.url":
+		cfg.RerankURL = ""
+	case "rerank.max_chars":
+		cfg.RerankMaxChars = 0
+	case "retrieval.expand":
+		cfg.QueryExpand = out.Retrieval.Expand
+	case "retrieval.expand_model":
+		cfg.ExpandModel = ""
+	}
+	// Read back the post-Validate() value so clamped/normalized values are reported honestly.
+	if vb, verr := json.Marshal(out); verr == nil {
+		var vroot map[string]any
+		if json.Unmarshal(vb, &vroot) == nil {
+			vcur := vroot
+			for i, part := range path {
+				if i == len(path)-1 {
+					if v, ok := vcur[part]; ok {
+						return fmt.Sprint(v), nil
+					}
+					break
+				}
+				next, ok := vcur[part].(map[string]any)
+				if !ok {
+					break
+				}
+				vcur = next
+			}
+		}
 	}
 	return val, nil
 }

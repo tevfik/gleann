@@ -295,18 +295,12 @@ export function Indexes() {
           tags: parsedTags.length > 0 ? parsedTags : undefined,
           description: dirDesc.trim() || undefined,
           code_model: dirCodeModel.trim() || undefined,
-          doc_model: dirDocModel.trim() || undefined
+          doc_model: dirDocModel.trim() || undefined,
+          auto_watch: autoWatch || undefined
         })
       });
       if (response.ok) {
-        if (autoWatch) {
-          await fetch(`/api/indexes/${finalIndexName}/watch`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ enable: true, dir: indexPath.trim() })
-          });
-        }
-        alert(`Indexing started for "${finalIndexName}"!${autoWatch ? ' Auto-sync enabled.' : ''}`);
+        alert(`Indexing started for "${finalIndexName}"!${autoWatch ? ' Auto-sync will start when build completes.' : ''}`);
         setIndexPath('');
         setDirTags('');
         setDirDesc('');
@@ -314,7 +308,8 @@ export function Indexes() {
         setDirDocModel('');
         loadIndexes();
       } else {
-        alert('Failed to start indexing.');
+        const errData = await response.json().catch(() => ({}));
+        alert(errData.error || 'Failed to start indexing.');
       }
     } catch (err) {
       console.error(err);
@@ -454,7 +449,7 @@ export function Indexes() {
                   >
                     <option value="" disabled>Select Target Index</option>
                     {indexes.map((idx) => {
-                      const mismatched = idx.embedding_model && currentModel && idx.embedding_model !== currentModel;
+                      const mismatched = needsRebuild(idx.embedding_model);
                       return (
                         <option key={idx.name} value={idx.name} disabled={!!mismatched}>
                           {idx.name} {mismatched ? `(Mismatch: ${idx.embedding_model})` : ''}

@@ -17,7 +17,8 @@ type TokenBudgetOptions struct {
 	MaxTokens     int    // Strict upper bound on tokens. 0 = unconstrained.
 	MinTokens     int    // Minimum clamped token budget (default: MinMaxTokens)
 	TokenizerName string // Tokenizer identifier for accounting note
-	IncludeTip    bool   // Whether to append tip about gleann_read if budget allows
+	IncludeTip    bool   // Whether to append tip about reading full source if budget allows
+	ReadToolName  string // Display name for the read tool (default "gleann_read")
 }
 
 // TokenBudgetReport records what was admitted, degraded, or dropped.
@@ -97,7 +98,11 @@ func FormatSearchResultsWithBudget(results []SearchResult, opts TokenBudgetOptio
 			sb.WriteString(renderFullItem(i+1, r))
 		}
 		if opts.IncludeTip {
-			sb.WriteString("\n---\nTip: To read the full source code of any file above, use gleann_read with the Source path.\n")
+			readTool := opts.ReadToolName
+			if readTool == "" {
+				readTool = "gleann_read"
+			}
+			sb.WriteString(fmt.Sprintf("\n---\nTip: To read the full source code of any file above, use %s with the Source path.\n", readTool))
 		}
 		res := sb.String()
 		report.FullCount = len(deduped)
@@ -179,7 +184,11 @@ func FormatSearchResultsWithBudget(results []SearchResult, opts TokenBudgetOptio
 	}
 
 	// Include tip if there's enough room and it's requested
-	tip := "\n---\nTip: To read the full source code of any file above, use gleann_read with the Source path.\n"
+	readTool := opts.ReadToolName
+	if readTool == "" {
+		readTool = "gleann_read"
+	}
+	tip := fmt.Sprintf("\n---\nTip: To read the full source code of any file above, use %s with the Source path.\n", readTool)
 	tipTokens := EstimateTokens(tip)
 	if opts.IncludeTip && (currentTokens+tipTokens+summaryReserve <= maxTokens) {
 		sb.WriteString(tip)

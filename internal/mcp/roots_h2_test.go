@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
@@ -28,57 +28,50 @@ func (s *h2RootsSession) ListRoots(ctx context.Context, _ mcpsdk.ListRootsReques
 	return &mcpsdk.ListRootsResult{Roots: s.roots}, nil
 }
 
-func h2RestoreActiveRoot(t *testing.T) {
-	rootMutex.RLock()
-	prev := activeRoot
-	rootMutex.RUnlock()
-	t.Cleanup(func() {
-		rootMutex.Lock()
-		activeRoot = prev
-		rootMutex.Unlock()
-	})
-}
-
-func TestH2RootsListChanged_SwitchesIndexDirAndDropsSearchers(t *testing.T) {
-	h2RestoreActiveRoot(t)
+func TestH2RootsListChanged_UpdatesWorkspaceHintWithoutClobberingIndexDir(t *testing.T) {
 	srv, _ := h2LLMServer(t, nil)
+	origIndexDir := srv.config.IndexDir
 	_, release, err := srv.acquireSearcher("idx")
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
-	if len(srv.searchers) != 1 {
-		t.Fatalf("want one cached searcher, have %d", len(srv.searchers))
-	}
 
-	ws := filepath.ToSlash(t.TempDir())
+	ws := filepath.Join(t.TempDir(), "my repo")
+	uri := "file://" + filepath.ToSlash(filepath.Join(filepath.Dir(ws), "my%20repo"))
 	sess := &h2RootsSession{
-		roots: []mcpsdk.Root{{URI: "file://" + ws, Name: "ws"}, {URI: "file:///ignored"}},
+		roots: []mcpsdk.Root{{URI: uri, Name: "ws"}, {URI: "file:///ignored"}},
 		ch:    make(chan mcpsdk.JSONRPCNotification, 1),
 	}
 	ctx := srv.mcpServer.WithContext(context.Background(), sess)
-	srv.updateRoots(ctx) // the work the handler starts in the background
 
-	rootMutex.RLock()
-	got := activeRoot
-	rootMutex.RUnlock()
-	if got != ws {
-		t.Errorf("activeRoot = %q, want %q", got, ws)
+	// Exercise concurrent readers alongside updateRoots under -race.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_ = srv.workspaceDir()
+		}
+	}()
+	srv.updateRoots(ctx)
+	wg.Wait()
+
+	if got := srv.workspaceDir(); got != filepath.FromSlash(ws) {
+		t.Errorf("workspaceDir() = %q, want %q", got, filepath.FromSlash(ws))
 	}
-	if want := filepath.Join(ws, ".gleann"); srv.config.IndexDir != want {
-		t.Errorf("IndexDir = %q, want %q", srv.config.IndexDir, want)
+	if srv.config.IndexDir != origIndexDir {
+		t.Errorf("IndexDir overwritten: got %q, want %q", srv.config.IndexDir, origIndexDir)
 	}
-	if len(srv.searchers) != 0 || len(srv.searcherLRU) != 0 {
-		t.Errorf("cached searchers survived the root change: %d / %v", len(srv.searchers), srv.searcherLRU)
-	}
-	// The old index is gone from the new workspace.
-	if _, _, err := srv.acquireSearcher("idx"); err == nil {
-		t.Error("index of the old workspace still loads after the root change")
+	// Existing index must still be accessible because IndexDir was preserved.
+	if _, rel, err := srv.acquireSearcher("idx"); err != nil {
+		t.Errorf("index stopped loading after root change: %v", err)
+	} else {
+		rel()
 	}
 }
 
 func TestH2RootsListChanged_NoRootsOrErrorKeepsConfig(t *testing.T) {
-	h2RestoreActiveRoot(t)
 	for _, sess := range []*h2RootsSession{
 		{err: errors.New("client refused")},
 		{roots: nil},
@@ -90,8 +83,11 @@ func TestH2RootsListChanged_NoRootsOrErrorKeepsConfig(t *testing.T) {
 		if srv.config.IndexDir != before {
 			t.Errorf("IndexDir changed to %q", srv.config.IndexDir)
 		}
-		if strings.HasSuffix(srv.config.IndexDir, ".gleann") {
-			t.Errorf("unexpected workspace switch")
+		srv.rootMu.RLock()
+		ws := srv.workspaceRoot
+		srv.rootMu.RUnlock()
+		if ws != "" {
+			t.Errorf("workspaceRoot = %q, want empty", ws)
 		}
 		srv.Close()
 	}

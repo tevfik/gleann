@@ -219,6 +219,7 @@ func cmdMemoryRemember(args []string) {
 	rawScope := ""
 
 	// Parse content (everything that's not a flag).
+	args = expandFlagValues(args, flagSet{"--tag": true, "--label": true, "--scope": true})
 	var contentParts []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
@@ -599,7 +600,7 @@ func cmdMemoryAdd(args []string) {
 		exitFunc(1)
 	}
 
-	remaining := args[1:]
+	remaining := expandFlagValues(args[1:], flagSet{"--tag": true, "--label": true})
 	var tags []string
 	label := "note"
 
@@ -767,7 +768,7 @@ func defaultSummarizerConfig() memory.SummarizerConfig {
 		BaseURL:  "http://localhost:11434",
 	}
 	if envHost := os.Getenv("OLLAMA_HOST"); envHost != "" {
-		sumCfg.BaseURL = envHost
+		sumCfg.BaseURL = gleann.NormalizeOllamaHost(envHost)
 	}
 	if savedCfg != nil {
 		if savedCfg.LLMProvider != "" {
@@ -1001,16 +1002,28 @@ func cmdMemoryPrune(args []string) {
 	total := 0
 
 	// Prune short-term.
-	c, _ := mgr.Store().DeleteOlderThan(memory.TierShort, d)
-	total += c
+	c, perr := mgr.Store().DeleteOlderThan(memory.TierShort, d)
+	if perr != nil {
+		fmt.Fprintf(os.Stderr, "warning: pruning short-term memory failed: %v\n", perr)
+	} else {
+		total += c
+	}
 
 	// Prune medium-term.
-	c, _ = mgr.Store().DeleteOlderThan(memory.TierMedium, d)
-	total += c
+	c, perr = mgr.Store().DeleteOlderThan(memory.TierMedium, d)
+	if perr != nil {
+		fmt.Fprintf(os.Stderr, "warning: pruning medium-term memory failed: %v\n", perr)
+	} else {
+		total += c
+	}
 
 	// Prune expired.
-	c, _ = mgr.Store().PruneExpired()
-	total += c
+	c, perr = mgr.Store().PruneExpired()
+	if perr != nil {
+		fmt.Fprintf(os.Stderr, "warning: pruning expired memory failed: %v\n", perr)
+	} else {
+		total += c
+	}
 
 	// Prune old summaries.
 	c, _ = mgr.Store().DeleteSummariesOlderThan(d)
@@ -1044,7 +1057,7 @@ func cmdMemoryContext(args []string) {
 		}
 		maxBytes = n
 	}
-	if rc := remoteMemoryClient(); rc != nil && command == "" && len(paths) == 0 && len(symbols) == 0 {
+	if rc := remoteMemoryClient(); !hasFlag(args, "--json") && rc != nil && command == "" && len(paths) == 0 && len(symbols) == 0 {
 		rendered, err := rc.Context(scope)
 		if err == nil {
 			if rendered == "" {
@@ -1270,6 +1283,7 @@ func formatMemSize(bytes int64) string {
 }
 
 func cmdMemoryCompact(args []string) {
+	args = expandFlagValues(args, flagSet{"--min-validity": true})
 	minVal := 0.2
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--min-validity" && i+1 < len(args) {

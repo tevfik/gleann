@@ -187,6 +187,10 @@ func (m *Manager) FailuresForScoped(scope, command string, paths, symbols []stri
 // name what the task is about, attaches the matching failures in their own
 // section. The result is capped at the injection budget like BuildContext.
 func (m *Manager) BuildTaskContext(scope, command string, paths []string) (*ContextWindow, error) {
+	scope = NormalizeScope(scope)
+	if IsAllScopesSentinel(scope) {
+		scope = ""
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -200,7 +204,7 @@ func (m *Manager) BuildTaskContext(scope, command string, paths []string) (*Cont
 		cw.LongTerm = filterScopeAliases(cw.LongTerm, scope, m.scopeAliases(scope))
 	}
 	if command != "" || len(paths) > 0 {
-		cw.Failures, err = m.store.failuresFor(command, paths)
+		cw.Failures, err = m.store.failuresForScoped(scope, command, paths, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -217,6 +221,9 @@ func (m *Manager) BuildTaskContext(scope, command string, paths []string) (*Cont
 // The scope is normalized like ListFailuresScoped.
 func (m *Manager) BuildTaskContextFor(scope, command string, paths, symbols []string) (*ContextWindow, error) {
 	scope = NormalizeScope(scope)
+	if IsAllScopesSentinel(scope) {
+		scope = ""
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 

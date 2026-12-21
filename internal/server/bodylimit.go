@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -35,10 +36,17 @@ func maxBodyBytes() int64 {
 }
 
 // bodyLimitMiddleware enforces a per-request body cap for methods that
-// typically carry payloads (POST, PUT, PATCH). GET/DELETE/OPTIONS pass
-// through untouched.
+// typically carry payloads (POST, PUT, PATCH). Routes that enforce their own
+// higher limits (/upload and pass-through /v1/chat/completions) are exempted
+// here so their 413 / 64 MiB handling remains reachable.
 func bodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if (strings.HasPrefix(p, "/api/indexes/") && strings.HasSuffix(p, "/upload")) ||
+			strings.HasSuffix(p, "/chat/completions") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		limit := maxBodyBytes()
 		if limit > 0 && r.Body != nil {
 			switch r.Method {

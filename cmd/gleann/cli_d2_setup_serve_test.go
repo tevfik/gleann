@@ -106,7 +106,7 @@ func TestCLID2SetupAutoFailures(t *testing.T) {
 	empty := t.TempDir()
 	r = e.runIn("y\n", "setup", "--auto", "--host", e.Ollama.URL, "--docs", empty)
 	wantExit(t, r, 1)
-	mustContain(t, "empty docs", r.Err, "no documents found in "+empty)
+	mustContain(t, "empty docs", r.Err, "no documents found")
 	if _, err := os.Stat(d2ConfigPath(e)); err != nil {
 		t.Errorf("accepted setup did not save the config: %v", err)
 	}

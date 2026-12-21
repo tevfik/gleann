@@ -103,9 +103,10 @@ type Server struct {
 	lifeOnce    sync.Once
 	lifeCtx     context.Context
 	lifeCancel  context.CancelFunc
-	// expander is the shared HyDE query expander (created on first use).
-	expandOnce sync.Once
-	expander   *gleann.LLMQueryExpander
+	// expander is the shared HyDE query expander (rebuilt if chat/expand config changes).
+	expandMu  sync.Mutex
+	expandKey string
+	expander  *gleann.LLMQueryExpander
 	// gain tracks cumulative token savings from gleann_shell and gleann_read
 	// calls in this server process (reported by gleann_gain); guarded by gainMu.
 	gainMu sync.Mutex
@@ -121,32 +122,45 @@ type Server struct {
 	uploadInboxDir string
 	// runtime, when set, delegates searcher cache/invalidation to the host.
 	runtime Runtime
+
+	// rootMu guards workspaceRoot updated by MCP roots/list_changed.
+	// IndexDir is never overwritten by client roots.
+	rootMu        sync.RWMutex
+	workspaceRoot string
+
+	// session tracks the per-server active work session (never process-global).
+	session activeSession
 }
 
-// chatConfig returns the LLM settings of the server configuration.
+// chatConfig returns the LLM settings of the current server configuration.
 func (s *Server) chatConfig() gleann.ChatConfig {
+	cfg := s.currentConfig()
 	chatConfig := gleann.DefaultChatConfig()
-	if s.config.LLMModel != "" {
-		chatConfig.Model = s.config.LLMModel
+	if cfg.LLMModel != "" {
+		chatConfig.Model = cfg.LLMModel
 	}
-	if s.config.LLMProvider != "" {
-		chatConfig.Provider = gleann.LLMProvider(s.config.LLMProvider)
+	if cfg.LLMProvider != "" {
+		chatConfig.Provider = gleann.LLMProvider(cfg.LLMProvider)
 	}
-	s.config.ApplyChatEndpoint(&chatConfig)
+	cfg.ApplyChatEndpoint(&chatConfig)
 	return chatConfig
 }
 
 // queryExpander returns the shared HyDE expander (expand_model or the chat
-// model); its cache is shared by all requests.
+// model), rebuilding it if the live config endpoint or model changes.
 func (s *Server) queryExpander() *gleann.LLMQueryExpander {
-	s.expandOnce.Do(func() {
-		cc := s.chatConfig()
-		if m := s.config.SearchConfig.ExpandModel; m != "" {
-			cc.Model = m
-		}
-		cc.MaxTokens = 120
+	cc := s.chatConfig()
+	if m := s.currentConfig().SearchConfig.ExpandModel; m != "" {
+		cc.Model = m
+	}
+	cc.MaxTokens = 120
+	key := fmt.Sprintf("%s|%s|%s|%s", cc.Provider, cc.BaseURL, cc.Model, cc.APIKey)
+	s.expandMu.Lock()
+	defer s.expandMu.Unlock()
+	if s.expander == nil || s.expandKey != key {
 		s.expander = gleann.NewLLMQueryExpander(gleann.NullSearcher{}, cc)
-	})
+		s.expandKey = key
+	}
 	return s.expander
 }
 
@@ -168,7 +182,9 @@ type syncTask struct {
 	etaSec     float64
 	// docFiles are the converted-document files (PDF, office, audio, ...) the
 	// call asked for, relative to the source dir; they get a result note.
-	docFiles []string
+	docFiles   []string
+	sig        string
+	finishedAt time.Time
 }
 
 // SyncOptions contains options for synchronizing or building an index via gleann_sync.
@@ -192,22 +208,60 @@ func NewServer(cfg Config) *Server {
 	}
 
 	glCfg := gleann.DefaultConfig()
-	glCfg.IndexDir = cfg.IndexDir
-	glCfg.EmbeddingModel = cfg.EmbeddingModel
-	glCfg.EmbeddingProvider = cfg.EmbeddingProvider
-	glCfg.OllamaHost = cfg.OllamaHost
-	glCfg.OllamaAPIKey = cfg.OllamaAPIKey
-	glCfg.OpenAIAPIKey = cfg.OpenAIAPIKey
-	glCfg.OpenAIBaseURL = cfg.OpenAIBaseURL
-	glCfg.EmbeddingBaseURL = cfg.EmbeddingBaseURL
-	glCfg.EmbeddingAPIKey = cfg.EmbeddingAPIKey
-	glCfg.EmbeddingBatchSize = cfg.EmbeddingBatchSize
-	glCfg.EmbeddingConcurrency = cfg.EmbeddingConcurrency
-	glCfg.EmbeddingMaxChars = cfg.EmbeddingMaxChars
-	glCfg.EmbeddingQueryTimeout = cfg.EmbeddingQueryTimeout
-	glCfg.BuildPromptTemplate, glCfg.QueryPromptTemplate = cfg.BuildPromptTemplate, cfg.QueryPromptTemplate
-	glCfg.LLMProvider = cfg.LLMProvider
-	glCfg.LLMModel = cfg.LLMModel
+	if cfg.BuildConfig != nil {
+		glCfg = *cfg.BuildConfig
+	}
+	if cfg.IndexDir != "" {
+		glCfg.IndexDir = cfg.IndexDir
+	}
+	if cfg.EmbeddingModel != "" {
+		glCfg.EmbeddingModel = cfg.EmbeddingModel
+	}
+	if cfg.EmbeddingProvider != "" {
+		glCfg.EmbeddingProvider = cfg.EmbeddingProvider
+	}
+	if cfg.OllamaHost != "" {
+		glCfg.OllamaHost = cfg.OllamaHost
+	}
+	if cfg.OllamaAPIKey != "" {
+		glCfg.OllamaAPIKey = cfg.OllamaAPIKey
+	}
+	if cfg.OpenAIAPIKey != "" {
+		glCfg.OpenAIAPIKey = cfg.OpenAIAPIKey
+	}
+	if cfg.OpenAIBaseURL != "" {
+		glCfg.OpenAIBaseURL = cfg.OpenAIBaseURL
+	}
+	if cfg.EmbeddingBaseURL != "" {
+		glCfg.EmbeddingBaseURL = cfg.EmbeddingBaseURL
+	}
+	if cfg.EmbeddingAPIKey != "" {
+		glCfg.EmbeddingAPIKey = cfg.EmbeddingAPIKey
+	}
+	if cfg.EmbeddingBatchSize > 0 {
+		glCfg.EmbeddingBatchSize = cfg.EmbeddingBatchSize
+	}
+	if cfg.EmbeddingConcurrency > 0 {
+		glCfg.EmbeddingConcurrency = cfg.EmbeddingConcurrency
+	}
+	if cfg.EmbeddingMaxChars != nil {
+		glCfg.EmbeddingMaxChars = cfg.EmbeddingMaxChars
+	}
+	if cfg.EmbeddingQueryTimeout != "" {
+		glCfg.EmbeddingQueryTimeout = cfg.EmbeddingQueryTimeout
+	}
+	if cfg.BuildPromptTemplate != "" {
+		glCfg.BuildPromptTemplate = cfg.BuildPromptTemplate
+	}
+	if cfg.QueryPromptTemplate != "" {
+		glCfg.QueryPromptTemplate = cfg.QueryPromptTemplate
+	}
+	if cfg.LLMProvider != "" {
+		glCfg.LLMProvider = cfg.LLMProvider
+	}
+	if cfg.LLMModel != "" {
+		glCfg.LLMModel = cfg.LLMModel
+	}
 	if cfg.SearcherCacheBudget > 0 {
 		glCfg.SearcherCacheBudget = cfg.SearcherCacheBudget
 	}
@@ -232,7 +286,7 @@ func NewServer(cfg Config) *Server {
 
 	s := server.NewMCPServer("gleann-mcp", version,
 		server.WithRoots(),
-		server.WithInstructions(serverInstructionsWithDocs(toolsProfile, documentSummary(cfg.IndexDir))),
+		server.WithInstructions(serverInstructionsWithDocsClean(toolsProfile, documentSummary(cfg.IndexDir), cfg.CleanToolNames)),
 	)
 
 	srv := &Server{
@@ -401,6 +455,30 @@ func toolEnabledForProfile(profile, name string) bool {
 
 // addTool registers a tool with the MCP server if enabled by the active tools profile.
 // Strips the "gleann_" prefix if cleanToolNames is enabled.
+// toolDisplayName returns the registered name of a canonical tool (stripping
+// "gleann_" when --clean-names is active).
+func (s *Server) toolDisplayName(canonical string) string {
+	if s.cleanToolNames {
+		return strings.TrimPrefix(canonical, "gleann_")
+	}
+	return canonical
+}
+
+// listIndexHint returns a profile-aware hint for finding available indexes.
+func (s *Server) listIndexHint() string {
+	if s.isToolEnabled("gleann_list") {
+		return fmt.Sprintf("use %s to see available indexes", s.toolDisplayName("gleann_list"))
+	}
+	return "read the gleann://indexes resource or pass index explicitly"
+}
+
+func (s *Server) cleanToolText(text string) string {
+	if !s.cleanToolNames {
+		return text
+	}
+	return cleanGleannToolRefRe.ReplaceAllString(text, "$1")
+}
+
 func (s *Server) addTool(tool mcp.Tool, handler server.ToolHandlerFunc) {
 	if !s.isToolEnabled(tool.Name) {
 		return
@@ -411,8 +489,30 @@ func (s *Server) addTool(tool mcp.Tool, handler server.ToolHandlerFunc) {
 	annotateTool(&tool)
 	if s.cleanToolNames {
 		tool.Name = strings.TrimPrefix(tool.Name, "gleann_")
+		tool.Description = s.cleanToolText(tool.Description)
+		for k, rawProp := range tool.InputSchema.Properties {
+			if propMap, ok := rawProp.(map[string]any); ok {
+				if desc, ok := propMap["description"].(string); ok && desc != "" {
+					propMap["description"] = s.cleanToolText(desc)
+					tool.InputSchema.Properties[k] = propMap
+				}
+			}
+		}
+		orig := handler
+		handler = func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			res, err := orig(ctx, req)
+			if res != nil {
+				for i, c := range res.Content {
+					if tc, ok := c.(mcp.TextContent); ok {
+						tc.Text = s.cleanToolText(tc.Text)
+						res.Content[i] = tc
+					}
+				}
+			}
+			return res, err
+		}
 	}
-	s.mcpServer.AddTool(tool, s.authorizeTool(canonical, handler))
+	s.mcpServer.AddTool(tool, s.authorizeTool(canonical, s.limitTool(canonical, handler)))
 }
 
 func (s *Server) Run() {
@@ -497,39 +597,12 @@ func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.L
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Auto-resolve index name if empty
+	// Auto-resolve index name if empty using the single SourceDir-aware helper.
 	if name == "" {
-		if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
-			name = envIdx
-		} else {
-			indexes, err := gleann.ListIndexes(s.config.IndexDir)
-			if err == nil {
-				var exposed []gleann.IndexMeta
-				for _, idx := range indexes {
-					if idx.IsMCPExposed() {
-						exposed = append(exposed, idx)
-					}
-				}
-
-				// Check if current working directory name matches an available index
-				if cwd, err := os.Getwd(); err == nil {
-					base := filepath.Base(cwd)
-					for _, idx := range exposed {
-						if strings.EqualFold(idx.Name, base) {
-							name = idx.Name
-							break
-						}
-					}
-				}
-
-				if name == "" && len(exposed) == 1 {
-					name = exposed[0].Name
-				}
-			}
-		}
+		name = s.resolveIndexName()
 	}
 	if name == "" {
-		return nil, nil, fmt.Errorf("index name required (use gleann_list to see available indexes)")
+		return nil, nil, fmt.Errorf("index name required (%s)", s.listIndexHint())
 	}
 	if err := gleann.ValidateName(name); err != nil {
 		return nil, nil, err
@@ -588,15 +661,20 @@ func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.L
 		s.searcherMu.Unlock()
 	}
 
-	embedder := s.embedder
-	if meta, err := gleann.GetIndexMeta(s.config.IndexDir, name); err == nil && meta.EmbeddingModel != "" {
-		if embedder == nil || embedder.ModelName() != meta.EmbeddingModel {
+	curCfg := s.currentConfig()
+	embedder := s.currentEmbedder()
+	if meta, err := gleann.GetIndexMeta(curCfg.IndexDir, name); err == nil && meta.EmbeddingModel != "" {
+		if curCfg.EmbedderResolver != nil {
+			if resolved, rerr := curCfg.EmbedderResolver.ResolveEmbedder(ctx, meta.EmbeddingModel, meta.Dimensions); rerr == nil && resolved != nil {
+				embedder = resolved
+			}
+		} else if embedder == nil || embedder.ModelName() != meta.EmbeddingModel {
 			// Auto-adapt to the index's embedding model using the configured provider
-			embedder = embedding.NewComputer(embedding.OptionsFromConfig(s.config, meta.EmbeddingModel))
+			embedder = embedding.NewComputer(embedding.OptionsFromConfig(curCfg, meta.EmbeddingModel))
 		}
 	}
 
-	searcher := gleann.NewSearcher(s.config, embedder)
+	searcher := gleann.NewSearcher(curCfg, embedder)
 
 	// Configure reranker if enabled via config or environment
 	if s.config.SearchConfig.UseReranker || os.Getenv("GLEANN_RERANK") == "1" || os.Getenv("GLEANN_RERANK") == "true" {
@@ -781,6 +859,8 @@ func (s *Server) evictOldest() *gleann.LeannSearcher {
 
 // evictIndex closes and removes any cached searcher and graph database handle for the given index.
 func (s *Server) evictIndex(name string) {
+	// Always drop MCP's own graph handle even when delegating searchers to a host runtime.
+	s.evictGraph(name)
 	if s.runtime != nil {
 		s.runtime.InvalidateIndex(name)
 		return
@@ -927,15 +1007,19 @@ func (s *Server) handleReadResource(ctx context.Context, request mcp.ReadResourc
 // --- Search Tool ---
 
 func (s *Server) buildSearchTool() mcp.Tool {
+	searchDesc := "Hybrid semantic + lexical search across indexed code and documents, including the text gleann extracted from PDFs, scanned pages, DOCX/PPTX/XLSX files and audio/video recordings (OCR, speech-to-text), which grep cannot see. PREFER this over grep/ripgrep for conceptual, behavioral or cross-file questions (\"how does auth work\", \"where are failed charges retried\", \"what did the call say about the budget\", \"which contract mentions the notice period\"): it matches meaning, spans files and returns ranked passages with Source: paths. Use grep only for exact literal/regex occurrences. Returns ranked passages with source paths; follow with gleann_def for a symbol, gleann_graph_neighbors/gleann_impact for callers, or gleann_read (mode=signatures|map|task) for the full file."
+	if s.isToolEnabled("gleann_search_ids") && s.isToolEnabled("gleann_fetch") {
+		searchDesc += " For large indexes use gleann_search_ids -> gleann_fetch to keep tokens low."
+	}
 	return mcp.Tool{
 		Name:        "gleann_search",
-		Description: "Hybrid semantic + lexical search across indexed code and documents, including the text gleann extracted from PDFs, scanned pages, DOCX/PPTX/XLSX files and audio/video recordings (OCR, speech-to-text), which grep cannot see. PREFER this over grep/ripgrep for conceptual, behavioral or cross-file questions (\"how does auth work\", \"where are failed charges retried\", \"what did the call say about the budget\", \"which contract mentions the notice period\"): it matches meaning, spans files and returns ranked passages with Source: paths. Use grep only for exact literal/regex occurrences. Returns ranked passages with source paths; follow with gleann_def for a symbol, gleann_graph_neighbors/gleann_impact for callers, or gleann_read (mode=signatures|map|task) for the full file. For large indexes use gleann_search_ids -> gleann_fetch to keep tokens low.",
+		Description: searchDesc,
 		InputSchema: mcp.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{
 				"index": map[string]interface{}{
 					"type":        "string",
-					"description": "Name of the index to search, or a tag collection starting with '@' (e.g. '@work') to search across all indexes with that tag.",
+					"description": "Name of the index to search, or a tag collection starting with '@' (e.g. '@work') to search across all indexes with that tag. Auto-resolves from GLEANN_INDEX or the workspace directory if omitted.",
 				},
 				"query": map[string]interface{}{
 					"type":        "string",
@@ -997,7 +1081,7 @@ func (s *Server) buildSearchTool() mcp.Tool {
 					"description": "Optional strict token budget for the response (minimum 32). When exceeded, subsequent results degrade to locators (citations only) and extra results are dropped to guarantee context limit.",
 				},
 			},
-			Required: []string{"index", "query"},
+			Required: []string{"query"},
 		},
 	}
 }
@@ -1060,21 +1144,11 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		return mcp.NewToolResultError("query is required"), nil
 	}
 
-	// Auto-resolve index if empty
+	// Auto-resolve index if empty (never implicitly expand to @all across unrelated projects).
 	if indexName == "" {
 		indexName = s.resolveIndexName()
 		if indexName == "" {
-			if indexes, err := gleann.ListIndexes(s.config.IndexDir); err == nil {
-				var count int
-				for _, idx := range indexes {
-					if idx.IsMCPExposed() {
-						count++
-					}
-				}
-				if count > 1 {
-					indexName = "@all"
-				}
-			}
+			return mcp.NewToolResultError("index is required (no matching workspace index found; pass an explicit index name or \"@all\" to search all exposed indexes)"), nil
 		}
 	}
 
@@ -1095,6 +1169,9 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	if gc, ok := args["graph_context"].(bool); ok && gc {
 		searchOpts = append(searchOpts, gleann.WithGraphContext(true))
 	}
+	if gc, ok := args["graph_context"].(bool); ok && gc {
+		searchOpts = append(searchOpts, gleann.WithGraphContext(true))
+	}
 	if incTests, ok := args["include_tests"].(bool); ok {
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(incTests))
 	}
@@ -1109,7 +1186,8 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	var rerankWarn []string
 	searchOpts = append(searchOpts, gleann.WithRerankWarnings(func(m string) { rerankWarn = append(rerankWarn, "rerank: "+m) }))
 	if rerank, ok := args["rerank"].(bool); ok && rerank {
-		searchOpts = append(searchOpts, gleann.WithReranker(true))
+		rc := gleann.ResolveRerankerConfig(s.currentConfig(), "")
+		searchOpts = append(searchOpts, gleann.WithCustomReranker(gleann.NewReranker(rc)))
 	}
 	if expand, ok := args["expand"].(bool); ok && expand {
 		searchOpts = append(searchOpts, gleann.WithQueryExpander(s.queryExpander()))
@@ -1185,7 +1263,15 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 			}
 		}
 
-		// Sort merged results descending by score
+		// Normalize cross-index scores so one index cannot dominate raw scores.
+		alpha := s.currentConfig().SearchConfig.HybridAlpha
+		if len(targetNames) > 1 && len(results) > 0 {
+			if scores, ok := gleann.CrossIndexScores(results, len(targetNames), alpha); ok {
+				for i := range results {
+					results[i].Score = scores[i]
+				}
+			}
+		}
 		sort.Slice(results, func(i, j int) bool {
 			return results[i].Score > results[j].Score
 		})
@@ -1262,8 +1348,9 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	}
 
 	budgetOpts := gleann.TokenBudgetOptions{
-		MaxTokens:  maxTokens,
-		IncludeTip: true,
+		MaxTokens:    maxTokens,
+		IncludeTip:   s.isToolEnabled("gleann_read"),
+		ReadToolName: s.toolDisplayName("gleann_read"),
 	}
 	output, _ := gleann.FormatSearchResultsWithBudget(results, budgetOpts)
 
@@ -1404,6 +1491,9 @@ func (s *Server) handleAsk(ctx context.Context, request mcp.CallToolRequest) (*m
 		searchOpts = append(searchOpts, gleann.WithMetadataFilter(filters...))
 		searchOpts = append(searchOpts, gleann.WithFilterLogic(logic))
 	}
+	if gc, ok := args["graph_context"].(bool); ok && gc {
+		searchOpts = append(searchOpts, gleann.WithGraphContext(true))
+	}
 
 	answer, err := chat.Ask(ctx, question, searchOpts...)
 	if err != nil {
@@ -1427,14 +1517,14 @@ func (s *Server) buildGraphNeighborsTool() mcp.Tool {
 			Properties: map[string]interface{}{
 				"index": map[string]interface{}{
 					"type":        "string",
-					"description": "Name of the index to query",
+					"description": "Name of the index to query. Auto-resolves from GLEANN_INDEX or the workspace directory if omitted.",
 				},
 				"node_fqn": map[string]interface{}{
 					"type":        "string",
 					"description": "The Fully Qualified Name of the symbol to query (e.g. 'pkg.MyStruct.MyMethod')",
 				},
 			},
-			Required: []string{"index", "node_fqn"},
+			Required: []string{"node_fqn"},
 		},
 	}
 }
@@ -1447,7 +1537,13 @@ func (s *Server) handleGraphNeighbors(ctx context.Context, request mcp.CallToolR
 
 	indexName, _ := args["index"].(string)
 	nodeFqn, _ := args["node_fqn"].(string)
+	if nodeFqn == "" {
+		nodeFqn, _ = args["symbol"].(string)
+	}
 
+	if indexName == "" {
+		indexName = s.resolveIndexName()
+	}
 	if indexName == "" || nodeFqn == "" {
 		return mcp.NewToolResultError("index and node_fqn are required"), nil
 	}
@@ -1880,7 +1976,7 @@ func (s *Server) buildImpactTool() mcp.Tool {
 			Properties: map[string]interface{}{
 				"index": map[string]interface{}{
 					"type":        "string",
-					"description": "Name of the index to query",
+					"description": "Name of the index to query. Auto-resolves from GLEANN_INDEX or the workspace directory if omitted.",
 				},
 				"symbol": map[string]interface{}{
 					"type":        "string",
@@ -1891,7 +1987,7 @@ func (s *Server) buildImpactTool() mcp.Tool {
 					"description": "Maximum traversal depth for transitive callers (default 5, max 10)",
 				},
 			},
-			Required: []string{"index", "symbol"},
+			Required: []string{"symbol"},
 		},
 	}
 }
@@ -1909,6 +2005,9 @@ func (s *Server) handleImpact(ctx context.Context, request mcp.CallToolRequest) 
 		maxDepth = int(d)
 	}
 
+	if indexName == "" {
+		indexName = s.resolveIndexName()
+	}
 	if indexName == "" || symbol == "" {
 		return mcp.NewToolResultError("index and symbol are required"), nil
 	}
@@ -2244,11 +2343,13 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 	}
 
-	cwd, _ := os.Getwd()
+	cwd := s.workspaceDir()
 
-	// Auto-resolve indexName if omitted
+	// Auto-resolve indexName if omitted (prefer workspace-matched existing index).
 	if indexName == "" {
-		if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
+		if resolved := s.resolveIndexName(); resolved != "" {
+			indexName = resolved
+		} else if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
 			indexName = envIdx
 		} else if cwd != "" && cwd != "/" {
 			indexName = sanitizeIndexName(strings.ToLower(filepath.Base(cwd)))
@@ -2326,9 +2427,6 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 	}
 
-	// Evict cached handles to release file locks before synchronizing
-	s.evictIndex(indexName)
-
 	runner := s.syncRunner
 	if runner == nil {
 		runner = s.defaultSyncRunner
@@ -2355,15 +2453,19 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		return mcp.NewToolResultError(docErr), nil
 	}
 	if len(docFiles) > 0 && isNew {
-		return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist, so there is nothing to add the document to (gleann_sync with files only extends an existing index; check the name with gleann_list, or build the index first)", indexName)), nil
+		return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist, so there is nothing to add the document to (%s with files only extends an existing index; %s, or build the index first)", indexName, s.toolDisplayName("gleann_sync"), s.listIndexHint())), nil
 	}
-	// A sync that can convert documents (document files, a mode other than
-	// code, or plugins on) extends an index MCP may see, in its own source
-	// directory; it never re-roots the index. A plain code sync is unchanged.
-	if !isNew && (len(docFiles) > 0 || mode != "code" || !noPlugins) {
+	// Any sync against an existing index must respect MCP exposure and
+	// GLEANN_TAGS regardless of mode/plugins/files.
+	if !isNew {
 		if err := docIndexAllowed(meta); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+	}
+	// A sync that can convert documents (document files, a mode other than
+	// code, or plugins on) extends an index MCP may see, in its own source
+	// directory; it never re-roots the index.
+	if !isNew && (len(docFiles) > 0 || mode != "code" || !noPlugins) {
 		if arg := request.GetString("docs_dir", ""); arg != "" {
 			if !sameDir(arg, meta.SourceDir) {
 				return mcp.NewToolResultError(fmt.Sprintf("docs_dir %q is not the source directory of index %q (%s): converting documents only works inside the index's own source directory, so leave docs_dir out", arg, indexName, meta.SourceDir)), nil
@@ -2390,10 +2492,22 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		IsNew:     isNew,
 	}
 
+	sortedFiles := append([]string(nil), files...)
+	sort.Strings(sortedFiles)
+	reqSig := fmt.Sprintf("%s|%s|%t|%s", mode, docsDir, noPlugins, strings.Join(sortedFiles, "\x00"))
+
 	s.syncMu.Lock()
 	if existing, running := s.syncTasks[indexName]; running {
 		select {
 		case <-existing.done:
+			// Only return the cached finished result if it matches the same
+			// sync request and finished recently; otherwise run a fresh sync.
+			sameReq := existing.sig == reqSig
+			fresh := !existing.finishedAt.IsZero() && time.Since(existing.finishedAt) <= 30*time.Second
+			if !sameReq || !fresh {
+				delete(s.syncTasks, indexName)
+				break
+			}
 			// Previous background task finished! Return its result
 			taskErr := existing.err
 			taskOut := existing.output
@@ -2470,6 +2584,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 	}
 
 	// Create and register new background task
+	s.evictIndex(indexName)
 	task := &syncTask{
 		indexName: indexName,
 		mode:      mode,
@@ -2477,6 +2592,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		startTime: time.Now(),
 		done:      make(chan struct{}),
 		docFiles:  docFiles,
+		sig:       reqSig,
 	}
 	opts.OnProgress = func(phase string, pct float64, done, total int, rate, etaSec float64) {
 		task.mu.Lock()
@@ -2498,9 +2614,15 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		out, runErr := runner(s.lifetime(), opts)
 		// Drop handles a concurrent tool call may have re-opened mid-build.
 		s.evictIndex(indexName)
+		if runErr == nil && len(opts.Files) > 0 {
+			if mgr, err := s.blockMem.get(); err == nil {
+				_, _ = mgr.MarkSuspect(opts.Files, nil)
+			}
+		}
 		s.syncMu.Lock()
 		task.output = out
 		task.err = runErr
+		task.finishedAt = time.Now()
 		s.syncMu.Unlock()
 	}()
 
@@ -2599,22 +2721,21 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 // log plus the plain-surface progress lines, i.e. what the former
 // separate `gleann index build|sync` process printed.
 func (s *Server) defaultSyncRunner(ctx context.Context, opts SyncOptions) (string, error) {
-	// The graph database admits one writer process; release the pooled
-	// handle so the update below can open it.
+	// The graph database admits one writer process; always release our pooled
+	// handle even when delegating searchers to a host runtime.
+	s.evictGraph(opts.IndexName)
 	if s.runtime != nil {
 		s.runtime.InvalidateIndex(opts.IndexName)
-	} else {
-		s.evictGraph(opts.IndexName)
 	}
 	out := &syncWriter{}
 	pacer := gleann.NewPacer(gleann.SurfacePlain, out)
 
-	cfg := s.config
-	if s.buildConfig != nil {
+	cfg := s.currentConfig()
+	if s.buildConfig != nil && s.runtime == nil {
 		cfg = *s.buildConfig
 	}
-	if s.config.IndexDir != "" {
-		cfg.IndexDir = s.config.IndexDir
+	if idxDir := s.currentConfig().IndexDir; idxDir != "" {
+		cfg.IndexDir = idxDir
 	}
 
 	mode := indexing.ParseMode(opts.Mode)
@@ -2694,25 +2815,67 @@ func (w *syncWriter) String() string {
 }
 
 // resolveIndexName tries to auto-detect an exposed index name if none is provided.
-// It checks GLEANN_INDEX, current working directory match, and single exposed index fallback.
+// It checks GLEANN_INDEX, exact/ancestor SourceDir match for cwd, basename match,
+// and single exposed index fallback.
 func (s *Server) resolveIndexName() string {
 	if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
 		return envIdx
 	}
-	indexes, err := gleann.ListIndexes(s.config.IndexDir)
+	indexes, err := gleann.ListIndexes(s.currentConfig().IndexDir)
 	if err != nil {
 		return ""
 	}
 	var exposed []gleann.IndexMeta
-	for _, idx := range indexes {
-		if idx.IsMCPExposed() {
-			exposed = append(exposed, idx)
+	for i := range indexes {
+		if docIndexAllowed(&indexes[i]) == nil {
+			exposed = append(exposed, indexes[i])
 		}
 	}
 
-	// Check if current working directory name matches an index
-	if cwd, err := os.Getwd(); err == nil {
-		base := filepath.Base(cwd)
+	if cwd := s.workspaceDir(); cwd != "" {
+		cleanCwd := filepath.Clean(cwd)
+		if realCwd, err := filepath.EvalSymlinks(cleanCwd); err == nil {
+			cleanCwd = filepath.Clean(realCwd)
+		}
+		// 1. Exact SourceDir match (absolute SourceDir only).
+		for _, idx := range exposed {
+			src := strings.TrimSpace(idx.SourceDir)
+			if src == "" || !filepath.IsAbs(src) {
+				continue
+			}
+			cleanSrc := filepath.Clean(src)
+			if realSrc, err := filepath.EvalSymlinks(cleanSrc); err == nil {
+				cleanSrc = filepath.Clean(realSrc)
+			}
+			if cleanSrc == cleanCwd {
+				return idx.Name
+			}
+		}
+		// 2. Deepest ancestor SourceDir containing cwd (subdirectory workspace).
+		bestName := ""
+		bestLen := -1
+		for _, idx := range exposed {
+			src := strings.TrimSpace(idx.SourceDir)
+			if src == "" || !filepath.IsAbs(src) {
+				continue
+			}
+			cleanSrc := filepath.Clean(src)
+			if realSrc, err := filepath.EvalSymlinks(cleanSrc); err == nil {
+				cleanSrc = filepath.Clean(realSrc)
+			}
+			rel, err := filepath.Rel(cleanSrc, cleanCwd)
+			if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				if len(cleanSrc) > bestLen {
+					bestLen = len(cleanSrc)
+					bestName = idx.Name
+				}
+			}
+		}
+		if bestName != "" {
+			return bestName
+		}
+		// 3. Base directory name match.
+		base := filepath.Base(cleanCwd)
 		for _, idx := range exposed {
 			if strings.EqualFold(idx.Name, base) {
 				return idx.Name
@@ -2721,6 +2884,12 @@ func (s *Server) resolveIndexName() string {
 	}
 
 	if len(exposed) == 1 {
+		// Never leak an unrelated project's index when its recorded SourceDir
+		// is an absolute path that did not match cwd above.
+		src := strings.TrimSpace(exposed[0].SourceDir)
+		if src != "" && filepath.IsAbs(src) {
+			return ""
+		}
 		return exposed[0].Name
 	}
 	return ""
@@ -2825,7 +2994,7 @@ func (s *Server) docsDirAllowed(docsDir string, meta *gleann.IndexMeta) bool {
 	if meta != nil && meta.SourceDir != "" {
 		roots = append(roots, meta.SourceDir)
 	}
-	if cwd, err := os.Getwd(); err == nil && cwd != "" && filepath.Dir(cwd) != cwd {
+	if cwd := s.workspaceDir(); cwd != "" && filepath.Dir(cwd) != cwd {
 		roots = append(roots, cwd)
 	}
 	_, err := pathpolicy.Contain(docsDir, roots)

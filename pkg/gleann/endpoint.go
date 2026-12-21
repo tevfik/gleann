@@ -80,6 +80,8 @@ func (c Config) ChatEndpoint(p LLMProvider) (baseURL, apiKey string) {
 		return host, ResolveOllamaAPIKey(c.OllamaAPIKey)
 	case LLMOpenAI:
 		return NormalizeOpenAIBaseURL(c.OpenAIBaseURL), c.OpenAIAPIKey
+	case LLMAnthropic:
+		return "", c.AnthropicAPIKey
 	default:
 		return "", ""
 	}
@@ -182,8 +184,8 @@ func (c Config) EmbeddingEndpoint() (baseURL, apiKey string) {
 			return "", ""
 		}
 		return u, c.OpenAIAPIKey
-	case "eif", "gemini":
-		// eif runs in process; gemini reads GEMINI_API_KEY / GOOGLE_API_KEY.
+	case "eif", "bitllm", "gemini":
+		// eif/bitllm run in process; gemini reads GEMINI_API_KEY / GOOGLE_API_KEY.
 		return "", ""
 	default:
 		return cleanOllamaHost(c.OllamaHost), ""

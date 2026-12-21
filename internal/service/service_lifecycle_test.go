@@ -54,8 +54,8 @@ func TestStartThenStop_ManagesDetachedProcess(t *testing.T) {
 	if !st.Running || st.PID == 0 {
 		t.Fatalf("expected running server after Start, got %+v", st)
 	}
-	if st.Addr != ":9191" {
-		t.Errorf("bare port should be normalised to :9191, got %q", st.Addr)
+	if st.Addr != "127.0.0.1:9191" {
+		t.Errorf("bare port should be normalised to 127.0.0.1:9191, got %q", st.Addr)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".gleann", "server.log")); err != nil {
 		t.Errorf("log file not created: %v", err)
@@ -144,10 +144,10 @@ func TestDefaultAddr_ConfigFile(t *testing.T) {
 	cases := []struct {
 		name, cfg, want string
 	}{
-		{"port only gets colon", `{"server_addr":"9000"}`, ":9000"},
+		{"port only gets loopback", `{"server_addr":"9000"}`, "127.0.0.1:9000"},
 		{"host:port kept and trimmed", `{"server_addr":" 127.0.0.1:9001 "}`, "127.0.0.1:9001"},
-		{"empty value falls back", `{"server_addr":""}`, ":8080"},
-		{"malformed json falls back", `{not json`, ":8080"},
+		{"empty value falls back", `{"server_addr":""}`, "127.0.0.1:8081"},
+		{"malformed json falls back", `{not json`, "127.0.0.1:8081"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,8 +165,8 @@ func TestDefaultAddr_ConfigFile(t *testing.T) {
 	}
 	t.Run("no config file", func(t *testing.T) {
 		setHome(t)
-		if got := DefaultAddr(); got != ":8080" {
-			t.Errorf("DefaultAddr() = %q, want :8080", got)
+		if got := DefaultAddr(); got != "127.0.0.1:8081" {
+			t.Errorf("DefaultAddr() = %q, want 127.0.0.1:8081", got)
 		}
 	})
 }

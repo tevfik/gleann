@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -103,6 +104,11 @@ func TestModelDownloadClient_RedirectPolicy(t *testing.T) {
 
 func TestHandleDownloadModel_RequestErrors(t *testing.T) {
 	t.Setenv("GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE", "")
+	origLookup := modelLookupIP
+	modelLookupIP = func(string) ([]net.IP, error) {
+		return []net.IP{net.IPv4(93, 184, 216, 34)}, nil
+	}
+	t.Cleanup(func() { modelLookupIP = origLookup })
 	bg := background.NewManager(1)
 	defer bg.Stop()
 	s := &Server{bgManager: bg}

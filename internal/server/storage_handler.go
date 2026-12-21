@@ -130,18 +130,21 @@ type storageReport = gleann.StorageReport
 
 // handleStorage reports the disk space of the index directory (every index's files, how many indexes and
 // passages there are, the space of the file system that holds them) and of the whole gleann data folder.
-func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
+func (s *Server) storageReport() (gleann.StorageReport, error) {
 	home, _ := configpath.GetConfigDir()
 	var du *gleann.DirUsage
 	if home != "" {
 		cached, err := s.dataUsage.get(home)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+			return gleann.StorageReport{}, err
 		}
 		du = &cached
 	}
-	rep, err := gleann.BuildStorageReport(s.cfg().IndexDir, home, du)
+	return gleann.BuildStorageReport(s.cfg().IndexDir, home, du)
+}
+
+func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.storageReport()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

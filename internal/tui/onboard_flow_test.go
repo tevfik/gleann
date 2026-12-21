@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // okey builds a key press from a name the model's handlers know.
@@ -111,6 +112,10 @@ func TestOnboardAdvancedWizardWalkthrough(t *testing.T) {
 		t.Fatalf("phase=%d rerank=%v", m.phase, m.rerankEnabled)
 	}
 	m, _ = step(t, m, "enter", "enter") // index dir, backend (hnsw)
+	if m.phase != phaseA2A {
+		t.Fatalf("phase=%d, want phaseA2A", m.phase)
+	}
+	m, _ = step(t, m, "enter") // skip/default A2A
 	if m.phase != phaseMCP {
 		t.Fatalf("phase=%d", m.phase)
 	}
@@ -381,9 +386,15 @@ func TestOnboardOptionToggleHandlers(t *testing.T) {
 		t.Fatalf("an unavailable FAISS must say so, got %q", m.fetchErr)
 	}
 	m.phase, m.menuMode = phaseBackend, true
+	m.backendOptionIdx = 2 // faiss
+	m, _ = step(t, m, "enter")
+	if !gleann.IsFaissSupported() && (m.phase != phaseBackend || !strings.Contains(m.fetchErr, "FAISS")) {
+		t.Fatalf("menu mode must also refuse unavailable FAISS, got phase=%d err=%q", m.phase, m.fetchErr)
+	}
+	m.backendOptionIdx = 0 // hnsw
 	m, _ = step(t, m, "enter")
 	if m.phase != phaseMenu {
-		t.Fatal("menu mode returns")
+		t.Fatal("menu mode returns for supported backend")
 	}
 	for i, want := range []string{"hnsw", "diskann", "faiss", "faiss-hybrid", "hnsw"} {
 		m.backendOptionIdx = i

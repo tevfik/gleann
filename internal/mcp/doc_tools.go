@@ -55,6 +55,48 @@ func docIndexAllowed(meta *gleann.IndexMeta) error {
 	return nil
 }
 
+// authorizeIndex verifies that indexName is valid, exists in IndexDir, is
+// exposed to MCP, and matches GLEANN_TAGS.
+func (s *Server) authorizeIndex(indexName string) (*gleann.IndexMeta, error) {
+	if err := gleann.ValidateName(indexName); err != nil {
+		return nil, err
+	}
+	dir := s.config.IndexDir
+	if dir == "" && s.gPool != nil {
+		dir = s.gPool.dir
+	}
+	meta, err := gleann.GetIndexMeta(dir, indexName)
+	if err != nil {
+		return nil, err
+	}
+	if err := docIndexAllowed(meta); err != nil {
+		return nil, err
+	}
+	return meta, nil
+}
+
+// authorizeIndexIfPresent enforces MCP exposure and GLEANN_TAGS when index
+// metadata exists (used by graph/KG handlers whose pools may also run on
+// standalone or mock stores), and rejects missing indexes when GLEANN_TAGS
+// restricts access.
+func (s *Server) authorizeIndexIfPresent(indexName string) error {
+	if err := gleann.ValidateName(indexName); err != nil {
+		return err
+	}
+	dir := s.config.IndexDir
+	if dir == "" && s.gPool != nil {
+		dir = s.gPool.dir
+	}
+	meta, err := gleann.GetIndexMeta(dir, indexName)
+	if err != nil {
+		if os.Getenv("GLEANN_TAGS") != "" {
+			return fmt.Errorf("access denied: index %q does not match required tags (%s)", indexName, os.Getenv("GLEANN_TAGS"))
+		}
+		return nil
+	}
+	return docIndexAllowed(meta)
+}
+
 // docIndexes returns the indexes a document tool may look at: the named one
 // (refused when private, unknown or filtered out), or the resolved index
 // followed by every other index exposed to MCP.
@@ -65,7 +107,7 @@ func (s *Server) docIndexes(explicit string) ([]gleann.IndexMeta, error) {
 		}
 		meta, err := gleann.GetIndexMeta(s.config.IndexDir, explicit)
 		if err != nil {
-			return nil, fmt.Errorf("index %q not found (use gleann_list to see available indexes)", explicit)
+			return nil, fmt.Errorf("index %q not found (%s)", explicit, s.listIndexHint())
 		}
 		if err := docIndexAllowed(meta); err != nil {
 			return nil, err
@@ -265,7 +307,7 @@ func humanBytes(n int64) string {
 }
 
 // docListIndex picks the index a listing runs on: the named one, else the
-// resolved workspace index, else the only one available.
+// resolved workspace index (never leaking an unrelated project's index).
 func (s *Server) docListIndex(metas []gleann.IndexMeta, explicit string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
@@ -277,15 +319,12 @@ func (s *Server) docListIndex(metas []gleann.IndexMeta, explicit string) (string
 			}
 		}
 	}
-	if len(metas) == 1 {
-		return metas[0].Name, nil
-	}
 	var names []string
 	for _, m := range metas {
 		names = append(names, m.Name)
 	}
 	if len(names) == 0 {
-		return "", fmt.Errorf("no index is available to MCP (build one with gleann index build, or check gleann_list)")
+		return "", fmt.Errorf("no index is available to MCP (build one with gleann index build, or %s)", s.listIndexHint())
 	}
 	return "", fmt.Errorf("several indexes are available (%s): pass index", strings.Join(names, ", "))
 }

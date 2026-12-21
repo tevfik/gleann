@@ -112,12 +112,12 @@ func TestVisibleStep(t *testing.T) {
 
 func TestOpenAIBaseURL(t *testing.T) {
 	m := NewOnboardModel()
-	url := m.openAIBaseURL()
-	if url == "" {
-		t.Error("expected non-empty URL")
+	if got := m.openAIBaseURL(); got != "" {
+		t.Errorf("expected empty default OpenAI base URL (never auto-default to OpenAI cloud), got %q", got)
 	}
-	if !strings.HasPrefix(url, "http") {
-		t.Errorf("expected http prefix, got %q", url)
+	m.existingCfg = &OnboardResult{OpenAIBaseURL: "http://llm.local:8080/v1"}
+	if got := m.openAIBaseURL(); got != "http://llm.local:8080/v1" {
+		t.Errorf("expected existing OpenAI base URL to be preserved, got %q", got)
 	}
 }
 
@@ -345,9 +345,9 @@ func TestSettingsMenuValues(t *testing.T) {
 	if len(vals) == 0 {
 		t.Fatal("expected non-empty values")
 	}
-	// First value should be embedding provider.
-	if vals[0] != "ollama" {
-		t.Errorf("first value = %q, want ollama", vals[0])
+	// Row 0 is "All Settings"; index 1 is embedding provider.
+	if vals[0] != "" || vals[1] != "ollama" {
+		t.Errorf("vals[0..1] = %q, %q; want \"\", ollama", vals[0], vals[1])
 	}
 }
 
@@ -542,10 +542,10 @@ func TestMenuModeEIFDisplay(t *testing.T) {
 	m.embProviderIdx = 0
 
 	vals := m.settingsMenuValues()
-	if len(vals) < 2 {
-		t.Fatalf("expected at least 2 settings menu values, got %d", len(vals))
+	if len(vals) < 3 {
+		t.Fatalf("expected at least 3 settings menu values, got %d", len(vals))
 	}
-	if vals[1] != "(in-process CGO runtime)" {
-		t.Errorf("menu value for EIF host = %q, want (in-process CGO runtime)", vals[1])
+	if vals[2] != "(in-process CGO runtime)" {
+		t.Errorf("menu value for EIF host = %q, want (in-process CGO runtime)", vals[2])
 	}
 }

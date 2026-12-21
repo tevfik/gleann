@@ -78,7 +78,7 @@ func h2GraphServer(t *testing.T, g analysisGraph) *Server {
 	t.Helper()
 	srv := NewServer(Config{IndexDir: t.TempDir(), EmbeddingProvider: "custom"})
 	t.Cleanup(srv.Close)
-	srv.gPool.dbs["fake"] = g
+	srv.gPool.dbs["fake"] = &graphEntry{db: g}
 	return srv
 }
 
@@ -118,7 +118,7 @@ func TestH2GraphTools_OpenErrors(t *testing.T) {
 	defer srv.Close()
 	for _, h := range []toolHandler{srv.handleCommunities, srv.handleRiskAnalysis, srv.handleRepoMap} {
 		res := h2Call(t, h, map[string]any{"index": "../escape"})
-		if !res.IsError || !strings.Contains(extractText(res), `Error opening graph "../escape"`) {
+		if !res.IsError || !strings.Contains(extractText(res), "invalid name") {
 			t.Errorf("invalid name: %q", extractText(res))
 		}
 	}
@@ -260,7 +260,7 @@ func TestH2GraphPool_CloseReleasesHandles(t *testing.T) {
 	}
 	srv.evictGraph("fake") // already gone: no-op
 	g2 := &h2Graph{}
-	srv.gPool.dbs["other"] = g2
+	srv.gPool.dbs["other"] = &graphEntry{db: g2}
 	srv.closeGraphPool()
 	if !g2.closed {
 		t.Error("closeGraphPool left a handle open")

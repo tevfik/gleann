@@ -11,18 +11,22 @@ import (
 
 // a2aCommunitiesHandler runs Louvain community detection on the code graph.
 func (s *Server) a2aCommunitiesHandler(ctx a2a.SkillContext) (string, error) {
-	indexName := resolveIndex(ctx.Metadata, s.cfg().IndexDir)
+	indexName := s.resolveAccessibleA2AIndex(ctx.Metadata)
 	if indexName == "" {
-		return "", fmt.Errorf("no indexes available")
+		return "", fmt.Errorf("no accessible indexes available")
 	}
 	if err := gleann.ValidateName(indexName); err != nil {
 		return "", err
 	}
+	if !s.isIndexAccessible(indexName) {
+		return "", fmt.Errorf("access denied: index %q is not accessible", indexName)
+	}
 
-	h, err := s.a2aAnalysis(indexName)
+	h, release, err := s.a2aAnalysis(indexName)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 
 	result, err := h.Communities(5, 20)
 	if err != nil {
@@ -51,18 +55,22 @@ func (s *Server) a2aCommunitiesHandler(ctx a2a.SkillContext) (string, error) {
 
 // a2aRepoMapHandler generates a compact repository map.
 func (s *Server) a2aRepoMapHandler(ctx a2a.SkillContext) (string, error) {
-	indexName := resolveIndex(ctx.Metadata, s.cfg().IndexDir)
+	indexName := s.resolveAccessibleA2AIndex(ctx.Metadata)
 	if indexName == "" {
-		return "", fmt.Errorf("no indexes available")
+		return "", fmt.Errorf("no accessible indexes available")
 	}
 	if err := gleann.ValidateName(indexName); err != nil {
 		return "", err
 	}
+	if !s.isIndexAccessible(indexName) {
+		return "", fmt.Errorf("access denied: index %q is not accessible", indexName)
+	}
 
-	h, err := s.a2aAnalysis(indexName)
+	h, release, err := s.a2aAnalysis(indexName)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 
 	g, err := h.CallGraph()
 	if err != nil {
@@ -80,18 +88,22 @@ func (s *Server) a2aRepoMapHandler(ctx a2a.SkillContext) (string, error) {
 
 // a2aRiskHandler computes change risk scores.
 func (s *Server) a2aRiskHandler(ctx a2a.SkillContext) (string, error) {
-	indexName := resolveIndex(ctx.Metadata, s.cfg().IndexDir)
+	indexName := s.resolveAccessibleA2AIndex(ctx.Metadata)
 	if indexName == "" {
-		return "", fmt.Errorf("no indexes available")
+		return "", fmt.Errorf("no accessible indexes available")
 	}
 	if err := gleann.ValidateName(indexName); err != nil {
 		return "", err
 	}
+	if !s.isIndexAccessible(indexName) {
+		return "", fmt.Errorf("access denied: index %q is not accessible", indexName)
+	}
 
-	h, err := s.a2aAnalysis(indexName)
+	h, release, err := s.a2aAnalysis(indexName)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 
 	g, err := h.CallGraph()
 	if err != nil {
@@ -117,28 +129,38 @@ func (s *Server) a2aRiskHandler(ctx a2a.SkillContext) (string, error) {
 	return sb.String(), nil
 }
 
-// resolveIndex picks the index name from metadata or falls back to first available.
-func resolveIndex(metadata map[string]interface{}, indexDir string) string {
+// resolveAccessibleA2AIndex picks the index name from metadata or falls back
+// to the first accessible index.
+func (s *Server) resolveAccessibleA2AIndex(metadata map[string]interface{}) string {
 	if idx, ok := metadata["index"].(string); ok && idx != "" {
 		return idx
 	}
-	indexes, err := gleann.ListIndexes(indexDir)
+	indexes, err := gleann.ListIndexes(s.cfg().IndexDir)
 	if err != nil || len(indexes) == 0 {
 		return ""
 	}
-	return indexes[0].Name
+	for i := range indexes {
+		if s.isIndexAccessibleMeta(&indexes[i]) {
+			return indexes[i].Name
+		}
+	}
+	return ""
 }
 
 // a2aAnalysis returns the analysis view of an index's code graph (SQLite of a
-// format-2 index in every build).
-func (s *Server) a2aAnalysis(indexName string) (analysisHandle, error) {
-	db, err := s.graphPool.get(indexName)
+// format-2 index in every build) and a release function.
+func (s *Server) a2aAnalysis(indexName string) (analysisHandle, func(), error) {
+	if s.graphPool == nil {
+		return nil, nil, fmt.Errorf("graph store unavailable")
+	}
+	db, release, err := s.graphPool.borrow(indexName)
 	if err != nil {
-		return nil, fmt.Errorf("graph index %q not found: %v", indexName, err)
+		return nil, nil, fmt.Errorf("graph index %q not found: %v", indexName, err)
 	}
 	h, ok := db.(analysisHandle)
 	if !ok {
-		return nil, fmt.Errorf("graph index %q does not support analysis", indexName)
+		release()
+		return nil, nil, fmt.Errorf("graph index %q does not support analysis", indexName)
 	}
-	return h, nil
+	return h, release, nil
 }

@@ -20,8 +20,13 @@ import (
 	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/modelcatalog"
+	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
+
+func gleannConfigDir() (string, error) {
+	return configpath.GetConfigDir()
+}
 
 // ollamaAPIKey holds an optional Ollama API key set via SetOllamaAPIKey.
 var ollamaAPIKey atomic.Value // string
@@ -120,12 +125,12 @@ func pickModel(available []string, prefixes []string, fallback string) string {
 // complete. If not, it auto-detects Ollama and writes minimal defaults.
 // Returns true if bootstrap was performed, false if config already existed.
 func EnsureConfig(ollamaHost string, quiet bool) (bool, error) {
-	home, err := os.UserHomeDir()
+	cfgDir, err := gleannConfigDir()
 	if err != nil {
 		return false, err
 	}
 
-	cfgPath := home + "/.gleann/config.json"
+	cfgPath := filepath.Join(cfgDir, "config.json")
 	// existing holds the user's current keys; defaults are only ever added
 	// for keys that are missing, never replacing what the user wrote.
 	var existing map[string]any
@@ -136,14 +141,14 @@ func EnsureConfig(ollamaHost string, quiet bool) (bool, error) {
 			return false, fmt.Errorf("%s is not valid JSON (%v); fix or remove it — it was left untouched", cfgPath, uerr)
 		}
 		if completed, ok := existing["completed"].(bool); ok && completed {
-			clearStaleNotice(home, cfgPath, existing, ollamaHost)
+			clearStaleNotice(cfgDir, cfgPath, existing, ollamaHost)
 			return false, nil
 		}
 		// If embedding or LLM settings are already defined, preserve user configuration.
 		if (existing["embedding_provider"] != nil && existing["embedding_provider"] != "") ||
 			(existing["embedding_model"] != nil && existing["embedding_model"] != "") ||
 			(existing["llm_provider"] != nil && existing["llm_provider"] != "") {
-			clearStaleNotice(home, cfgPath, existing, ollamaHost)
+			clearStaleNotice(cfgDir, cfgPath, existing, ollamaHost)
 			return false, nil
 		}
 	} else if !errors.Is(rerr, os.ErrNotExist) {
@@ -181,7 +186,7 @@ func EnsureConfig(ollamaHost string, quiet bool) (bool, error) {
 		"ollama_host":        det.OllamaHost,
 		"llm_provider":       "ollama",
 		"llm_model":          det.LLMModel,
-		"index_dir":          home + "/.gleann/indexes",
+		"index_dir":          filepath.Join(cfgDir, "indexes"),
 		"mcp_enabled":        true,
 		"server_enabled":     true,
 		"completed":          true,
@@ -232,7 +237,7 @@ func clearStaleNotice(home, cfgPath string, existing map[string]any, ollamaHost 
 func localEmbeddingModelPresent(cfg map[string]any) bool {
 	provider, _ := cfg["embedding_provider"].(string)
 	model, _ := cfg["embedding_model"].(string)
-	if (provider != "llamacpp" && provider != "eif") || model == "" {
+	if (provider != "llamacpp" && provider != "eif" && provider != "bitllm") || model == "" {
 		return false
 	}
 	if e, ok := modelcatalog.Find(model); ok && e.Installed() {
@@ -334,7 +339,7 @@ func HasModel(host, model string) bool {
 
 	// Match by prefix (e.g., "bge-m3" matches "bge-m3:latest").
 	for _, m := range tags.Models {
-		if m.Name == model || strings.HasPrefix(m.Name, model+":") || strings.HasPrefix(m.Name, model) {
+		if m.Name == model || strings.HasPrefix(m.Name, model+":") {
 			return true
 		}
 	}
@@ -479,7 +484,7 @@ func FormatDetectedConfig(dc DetectedConfig) string {
 
 // ApplyDetectedConfig writes the DetectedConfig to ~/.gleann/config.json.
 func ApplyDetectedConfig(dc DetectedConfig) error {
-	home, err := os.UserHomeDir()
+	cfgDir, err := gleannConfigDir()
 	if err != nil {
 		return err
 	}
@@ -510,5 +515,5 @@ func ApplyDetectedConfig(dc DetectedConfig) error {
 	// Only these keys are set; every other key of an existing config.json (auth, allowed_roots, proxy_*, keys of
 	// other versions) stays, and the file is written privately and atomically.
 	// The optional keys this writer owns are removed when it has no value for them.
-	return cfgfile.Edit(home+"/.gleann/config.json", cfg, []string{"ollama_api_key", "code_embedding_model", "doc_embedding_model"})
+	return cfgfile.Edit(filepath.Join(cfgDir, "config.json"), cfg, []string{"ollama_api_key", "code_embedding_model", "doc_embedding_model"})
 }

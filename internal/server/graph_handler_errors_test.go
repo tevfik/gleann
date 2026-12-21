@@ -13,6 +13,7 @@ import (
 	"github.com/tevfik/gleann/internal/a2a"
 	"github.com/tevfik/gleann/internal/graph/community"
 	"github.com/tevfik/gleann/internal/graphstore"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // analysisMockGraphDB is a mockGraphDB that also feeds the A2A analysis skills.
@@ -235,24 +236,27 @@ func TestA2AGraphSkills_ErrorPaths(t *testing.T) {
 			// No indexes at all and no index named.
 			s := newTestServerWithGraph(nil)
 			s.config.IndexDir = t.TempDir()
-			if _, err := pick(s)(a2a.SkillContext{}); err == nil || !strings.Contains(err.Error(), "no indexes available") {
+			if _, err := pick(s)(a2a.SkillContext{}); err == nil || !strings.Contains(err.Error(), "no accessible indexes available") {
 				t.Errorf("no indexes: %v", err)
 			}
 			// Invalid index name.
 			if _, err := pick(s)(a2a.SkillContext{Metadata: map[string]interface{}{"index": "bad name!"}}); err == nil {
 				t.Error("invalid name accepted")
 			}
-			// Graph cannot be opened.
+			// Graph cannot be opened (index meta exists and is exposed).
+			createMockIndexMeta(t, s.config.IndexDir, "test-index", true, nil)
 			if _, err := pick(s)(ctx); err == nil || !strings.Contains(err.Error(), "not found") {
 				t.Errorf("open failure: %v", err)
 			}
 			// Handle without analysis support.
 			s = newTestServerWithGraph(&mockGraphDB{})
+			createMockIndexMeta(t, s.config.IndexDir, "test-index", true, nil)
 			if _, err := pick(s)(ctx); err == nil || !strings.Contains(err.Error(), "does not support analysis") {
 				t.Errorf("no analysis: %v", err)
 			}
 			// Analysis backend failures.
 			s = newTestServerWithGraph(&analysisMockGraphDB{communitiesErr: boom, callGraphErr: boom})
+			createMockIndexMeta(t, s.config.IndexDir, "test-index", true, nil)
 			if _, err := pick(s)(ctx); err == nil || !strings.Contains(err.Error(), "boom") {
 				t.Errorf("backend failure: %v", err)
 			}
@@ -261,6 +265,7 @@ func TestA2AGraphSkills_ErrorPaths(t *testing.T) {
 
 	t.Run("empty call graph", func(t *testing.T) {
 		s := newTestServerWithGraph(&analysisMockGraphDB{callGraph: community.NewGraph()})
+		createMockIndexMeta(t, s.config.IndexDir, "test-index", true, nil)
 		for name, h := range map[string]func(a2a.SkillContext) (string, error){"repo map": s.a2aRepoMapHandler, "risk": s.a2aRiskHandler} {
 			out, err := h(ctx)
 			if err != nil || !strings.Contains(out, "No nodes in graph") {
@@ -272,14 +277,19 @@ func TestA2AGraphSkills_ErrorPaths(t *testing.T) {
 
 func TestResolveIndex(t *testing.T) {
 	dir := t.TempDir()
-	if got := resolveIndex(map[string]interface{}{"index": "named"}, dir); got != "named" {
+	srv := NewServer(gleann.Config{IndexDir: dir}, "", "")
+	if got := srv.resolveAccessibleA2AIndex(map[string]interface{}{"index": "named"}); got != "named" {
 		t.Errorf("explicit index = %q", got)
 	}
-	if got := resolveIndex(nil, dir); got != "" {
+	if got := srv.resolveAccessibleA2AIndex(nil); got != "" {
 		t.Errorf("empty dir = %q", got)
 	}
+	createMockIndexMeta(t, dir, "private", false, nil)
+	if got := srv.resolveAccessibleA2AIndex(nil); got != "" {
+		t.Errorf("private index leaked: %q", got)
+	}
 	createMockIndexMeta(t, dir, "first", true, nil)
-	if got := resolveIndex(map[string]interface{}{"index": ""}, dir); got != "first" {
+	if got := srv.resolveAccessibleA2AIndex(map[string]interface{}{"index": ""}); got != "first" {
 		t.Errorf("fallback = %q, want first", got)
 	}
 }

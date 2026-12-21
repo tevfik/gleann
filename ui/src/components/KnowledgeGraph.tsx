@@ -15,9 +15,9 @@ export function KnowledgeGraph() {
     if (!results || !results.nodes) return null;
     const nodes = results.nodes.map((n: any) => ({
       id: n.id,
-      name: n.label,
+      name: n.content || n.id,
       val: 3,
-      color: n.node_type === 'Entity' ? '#3b82f6' : '#10b981'
+      color: (n.type === 'entity' || n.type === 'Entity') ? '#3b82f6' : '#10b981'
     }));
     
     const links = results.edges?.map((e: any) => ({

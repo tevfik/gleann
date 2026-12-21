@@ -659,8 +659,20 @@ func (s *Server) proxyLLMConfig() gleann.ChatConfig {
 	}
 	sc.ApplyChatEndpoint(&cfg)
 
-	if s.cfg().LLMModel != "" {
-		cfg.Model = s.cfg().LLMModel
+	if sc.LLMModel != "" {
+		cfg.Model = sc.LLMModel
+	}
+	if sc.SystemPrompt != "" {
+		cfg.SystemPrompt = sc.SystemPrompt
+	}
+	if sc.Temperature != nil {
+		cfg.Temperature = *sc.Temperature
+	}
+	if sc.RepeatPenalty > 0 {
+		cfg.RepeatPenalty = sc.RepeatPenalty
+	}
+	if sc.MaxTokens > 0 {
+		cfg.MaxTokens = sc.MaxTokens
 	}
 
 	return cfg

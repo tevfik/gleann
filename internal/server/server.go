@@ -18,6 +18,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -495,7 +496,7 @@ func (s *Server) Start() error {
 	// Start background maintenance scheduler for BBolt memory.
 	s.stopCh = make(chan struct{})
 	if mgr, err := s.blockManager(); err == nil {
-		startMaintenanceScheduler(mgr, s.stopCh)
+		startMaintenanceScheduler(mgr, s.stopCh, s.goBackground)
 		startSleepTimeEngine(mgr, s.stopCh)
 	}
 
@@ -586,9 +587,9 @@ func (s *Server) Stop(ctx context.Context) error {
 		s.graphPool.closeAll()
 	}
 	s.stopMemoryPool(ctx)
-	s.closeBlockMem()
 
-	// Wait (bounded by ctx) for tracked background goroutines.
+	// Wait (bounded by ctx) for tracked background goroutines (including the
+	// maintenance scheduler) BEFORE closing blockMem BBolt/SQLite handles.
 	waitDone := make(chan struct{})
 	go func() {
 		s.bgWG.Wait()
@@ -599,8 +600,16 @@ func (s *Server) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		log.Printf("server stop: background tasks did not finish: %v", ctx.Err())
 	}
+	s.closeBlockMem()
 
+	// Drop cached searchers and clear memoryPool entity handles so they pick
+	// up the new embedder/config lazily.
 	s.invalidateAllSearchers()
+	if s.memoryPool != nil {
+		s.memoryPool.mu.Lock()
+		s.memoryPool.handles = make(map[string]gleann.MemoryService)
+		s.memoryPool.mu.Unlock()
+	}
 
 	if ai := s.getAutoIndexer(); ai != nil {
 		ai.Stop()
@@ -977,7 +986,7 @@ type searchRequest struct {
 	MinScore            float32  `json:"min_score,omitempty"`
 	EfSearch            int      `json:"ef_search,omitempty"`
 	RecomputeEmbeddings bool     `json:"recompute_embeddings,omitempty"`
-	Rerank              bool     `json:"rerank,omitempty"`
+	Rerank              *bool    `json:"rerank,omitempty"`
 	RerankModel         string   `json:"rerank_model,omitempty"`
 	RerankPool          int      `json:"rerank_pool,omitempty"` // candidates sent to the reranker (default 20 built-in, max(4*top_k, 50) for a server)
 	// RerankerConfig overrides the saved reranker settings (base_url, max_doc_chars) for this request.
@@ -1139,7 +1148,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	// Set up per-request reranker if requested.
 	notes := &rerankNotes{}
-	if cfg := s.cfg(); req.Rerank || cfg.SearchConfig.UseReranker {
+	cfg := s.cfg()
+	useRerank := cfg.SearchConfig.UseReranker
+	if req.Rerank != nil {
+		useRerank = *req.Rerank
+	}
+	if useRerank {
 		if err := req.RerankerConfig.apply(&cfg, callerIsAdmin(r)); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -1310,8 +1324,20 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		chatConfig.Provider = gleann.LLMProvider(req.LLMProvider)
 	}
 
-	// Remove default max tokens limit for server endpoints to prevent cutting off long responses
+	// Remove default max tokens limit for server endpoints unless configured.
 	chatConfig.MaxTokens = -1
+	if cfg.MaxTokens > 0 {
+		chatConfig.MaxTokens = cfg.MaxTokens
+	}
+	if cfg.SystemPrompt != "" {
+		chatConfig.SystemPrompt = cfg.SystemPrompt
+	}
+	if cfg.Temperature != nil {
+		chatConfig.Temperature = *cfg.Temperature
+	}
+	if cfg.RepeatPenalty > 0 {
+		chatConfig.RepeatPenalty = cfg.RepeatPenalty
+	}
 
 	if req.SystemPrompt != "" {
 		chatConfig.SystemPrompt = req.SystemPrompt
@@ -1430,7 +1456,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	serverMetrics.RecordAsk()
 
 	if req.Stream {
-		s.handleAskStream(w, r, chat, req, name, opts)
+		s.handleAskStream(w, r, chat, req, name, opts, &searchStatus, notes)
 		return
 	}
 
@@ -1454,10 +1480,15 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				relPath, _ := src.Metadata["source"].(string)
-				if relPath != "" && strings.HasSuffix(strings.ToLower(relPath), ".pdf") {
+				if relPath != "" && strings.HasSuffix(strings.ToLower(relPath), ".pdf") &&
+					!filepath.IsAbs(relPath) && filepath.IsLocal(relPath) {
 					pageKey := fmt.Sprintf("%s:%d", relPath, int(page))
 					if !renderedPages[pageKey] {
 						absPath := filepath.Join(meta.SourceDir, relPath)
+						if _, cerr := pathpolicy.Contain(absPath, []string{meta.SourceDir}); cerr != nil {
+							fmt.Fprintf(os.Stderr, "VisionRAG: rejected out-of-root path %q: %v\n", relPath, cerr)
+							continue
+						}
 						b64, err := multimodal.RenderPDFPageToBase64(absPath, int(page), 150)
 						if err == nil && b64 != "" {
 							visionImages = append(visionImages, b64)
@@ -1527,7 +1558,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 //
 //	data: {"token": "partial text"}\n\n     (for each token)
 //	data: [DONE]\n\n                         (final event)
-func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *gleann.LeannChat, req askRequest, indexName string, opts []gleann.SearchOption) {
+func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *gleann.LeannChat, req askRequest, indexName string, opts []gleann.SearchOption, searchStatus *gleann.SearchStatus, notes *rerankNotes) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "streaming not supported")
@@ -1541,7 +1572,11 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
+	var answerBuf strings.Builder
 	callback := func(token string) {
+		if req.Cite {
+			answerBuf.WriteString(token)
+		}
 		data, _ := json.Marshal(map[string]string{"token": token})
 		fmt.Fprintf(w, "data: %s\n\n", data)
 		flusher.Flush()
@@ -1574,11 +1609,16 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 					continue
 				}
 				relPath, _ := src.Metadata["source"].(string)
-				if relPath != "" && strings.HasSuffix(strings.ToLower(relPath), ".pdf") {
+				if relPath != "" && strings.HasSuffix(strings.ToLower(relPath), ".pdf") &&
+					!filepath.IsAbs(relPath) && filepath.IsLocal(relPath) {
 					pageKey := fmt.Sprintf("%s:%d", relPath, int(page))
 					if !renderedPages[pageKey] {
-						sendStatus(fmt.Sprintf("Extracting image from %s (Page %d)...", filepath.Base(relPath), int(page)))
 						absPath := filepath.Join(meta.SourceDir, relPath)
+						if _, cerr := pathpolicy.Contain(absPath, []string{meta.SourceDir}); cerr != nil {
+							fmt.Fprintf(os.Stderr, "VisionRAG: rejected out-of-root path %q: %v\n", relPath, cerr)
+							continue
+						}
+						sendStatus(fmt.Sprintf("Extracting image from %s (Page %d)...", filepath.Base(relPath), int(page)))
 						b64, err := multimodal.RenderPDFPageToBase64(absPath, int(page), 150)
 						if err == nil && b64 != "" {
 							visionImages = append(visionImages, b64)
@@ -1624,6 +1664,26 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 		if tr := chat.LastTrace(); tr != nil {
 			payload["trace"] = tr
 		}
+		var warnings []string
+		if searchStatus != nil {
+			if lw := searchStatus.LexicalWarning(); lw != "" {
+				warnings = append(warnings, lw)
+			}
+		}
+		if notes != nil {
+			warnings = append(warnings, notes.all()...)
+		}
+		if len(warnings) > 0 {
+			payload["warnings"] = warnings
+		}
+		if req.Cite && len(sources) > 0 && answerBuf.Len() > 0 {
+			if ls, ok := chat.GetSearcher().(*gleann.LeannSearcher); ok && ls != nil {
+				pp, qp := ls.EmbeddingPrefixes()
+				if c, cerr := gleann.AttributeWithPrefixes(r.Context(), ls.Embedder(), qp, pp, answerBuf.String(), sources, 0); cerr == nil {
+					payload["citations"] = &c
+				}
+			}
+		}
 		if len(payload) > 0 {
 			srcData, _ := json.Marshal(payload)
 			fmt.Fprintf(w, "data: %s\n\n", srcData)
@@ -1631,49 +1691,54 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 		}
 	}
 
-	// Save the conversation history.
-	convStore := conversations.DefaultStore()
-	var convID string
-	var title string
-	if req.ConversationID != "" {
-		convID = req.ConversationID
-		// Try to get title from existing
-		if existing, err := convStore.Load(convID); err == nil {
-			title = existing.Title
+	// Save the conversation history only when the stream completed without error,
+	// preserving CreatedAt when continuing an existing conversation.
+	if err == nil {
+		convStore := conversations.DefaultStore()
+		var convID string
+		var title string
+		createdAt := time.Now()
+		if req.ConversationID != "" {
+			convID = req.ConversationID
+			if existing, lerr := convStore.Load(convID); lerr == nil {
+				title = existing.Title
+				if !existing.CreatedAt.IsZero() {
+					createdAt = existing.CreatedAt
+				}
+			}
+		} else {
+			title = req.Question
+			if len(title) > 50 {
+				title = title[:47] + "..."
+			}
 		}
-	} else {
-		title = req.Question
-		if len(title) > 50 {
-			title = title[:47] + "..."
+
+		chatHistory := chat.History()
+		var msgs []conversations.Message
+		for _, m := range chatHistory {
+			msgs = append(msgs, conversations.Message{
+				Role:    m.Role,
+				Content: m.Content,
+			})
 		}
-	}
 
-	// Convert chat history to conversation format.
-	chatHistory := chat.History()
-	var msgs []conversations.Message
-	for _, m := range chatHistory {
-		msgs = append(msgs, conversations.Message{
-			Role:    m.Role,
-			Content: m.Content,
-		})
-	}
+		conv := &conversations.Conversation{
+			ID:        convID,
+			Title:     title,
+			Indexes:   []string{indexName},
+			Model:     chat.Config().Model,
+			Messages:  msgs,
+			CreatedAt: createdAt,
+			UpdatedAt: time.Now(),
+		}
 
-	conv := &conversations.Conversation{
-		ID:        convID,
-		Title:     title,
-		Indexes:   []string{indexName},
-		Model:     chat.Config().Model,
-		Messages:  msgs,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-
-	if err := convStore.Save(conv); err == nil {
-		convData, _ := json.Marshal(map[string]string{"conversation_id": conv.ID})
-		fmt.Fprintf(w, "data: %s\n\n", convData)
-		flusher.Flush()
-	} else {
-		log.Printf("Failed to save conversation: %v", err)
+		if serr := convStore.Save(conv); serr == nil {
+			convData, _ := json.Marshal(map[string]string{"conversation_id": conv.ID})
+			fmt.Fprintf(w, "data: %s\n\n", convData)
+			flusher.Flush()
+		} else {
+			log.Printf("Failed to save conversation: %v", serr)
+		}
 	}
 
 	fmt.Fprint(w, "data: [DONE]\n\n")
@@ -1899,7 +1964,7 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 			}
 			content, err := os.ReadFile(fullPath)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("read source file %s: %v", src, err))
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("read source file %s: %s", src, stripAbsPaths(err.Error())))
 				return
 			}
 			meta := map[string]any{"source": src}
@@ -1922,6 +1987,18 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 		// server fault: say so instead of a 500 from deep inside the builder.
 		writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found; build it before updating", name))
 		return
+	}
+
+	// Acquire the per-index lock and release any pooled graph handle so
+	// concurrent /update, /build, /delete, or watch syncs cannot collide.
+	unlock, lerr := indexing.LockIndex(r.Context(), cfg.IndexDir, name)
+	if lerr != nil {
+		writeError(w, http.StatusConflict, fmt.Sprintf("index %q is busy: %v", name, lerr))
+		return
+	}
+	defer unlock()
+	if s.graphPool != nil {
+		s.graphPool.close(name)
 	}
 
 	builder, err := gleann.NewBuilder(cfg, emb)
@@ -1968,25 +2045,16 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 // stop and for the index lock.
 const deleteLockTimeout = 30 * time.Second
 
-func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if err := gleann.ValidateName(name); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
-		return
-	}
-	if s.denyIndexAccess(w, r, name) {
-		return
-	}
-
-	existed, err := indexadmin.DeleteIndex(r.Context(), s.cfg().IndexDir, name, indexadmin.DeleteHooks{
-		StopWatch: func(ctx context.Context) (func(), error) {
+func (s *Server) deleteIndex(ctx context.Context, name string) (bool, error) {
+	existed, err := indexadmin.DeleteIndex(ctx, s.cfg().IndexDir, name, indexadmin.DeleteHooks{
+		StopWatch: func(wctx context.Context) (func(), error) {
 			ai := s.getAutoIndexer()
 			if ai == nil {
 				return nil, nil
 			}
 			watchedDir := ai.WatchedDir(name)
-			wctx, wcancel := context.WithTimeout(ctx, deleteLockTimeout)
-			werr := ai.UnwatchAndWait(wctx, name)
+			stopCtx, wcancel := context.WithTimeout(wctx, deleteLockTimeout)
+			werr := ai.UnwatchAndWait(stopCtx, name)
 			wcancel()
 			if werr != nil {
 				if watchedDir != "" {
@@ -2011,8 +2079,34 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 				s.deleteHook(name)
 			}
 		},
-		Invalidate: func() { s.invalidateSearcher(name) },
+		Invalidate: func() {
+			s.invalidateSearcher(name)
+			if s.graphPool != nil {
+				s.graphPool.close(name)
+			}
+		},
 	})
+	if !existed || err != nil {
+		return existed, err
+	}
+	serverMetrics.RecordDelete()
+	notifyWebhooks("index_deleted", map[string]any{
+		"index": name,
+	})
+	return true, nil
+}
+
+func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := gleann.ValidateName(name); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
+		return
+	}
+	if s.denyIndexAccess(w, r, name) {
+		return
+	}
+
+	existed, err := s.deleteIndex(r.Context(), name)
 	if !existed {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found", name))
 		return
@@ -2029,13 +2123,6 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, http.StatusInternalServerError, what, err)
 		return
 	}
-
-	serverMetrics.RecordDelete()
-
-	// Notify webhooks.
-	notifyWebhooks("index_deleted", map[string]any{
-		"index": name,
-	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "deleted",
@@ -2191,10 +2278,8 @@ func (s *Server) isIndexAccessible(name string) bool {
 			return false
 		}
 		// Fallback for mock or test indexes where directory exists or graphPool has it
-		if s.graphPool != nil {
-			if _, ok := s.graphPool.dbs[name]; ok {
-				return true
-			}
+		if s.graphPool != nil && s.graphPool.has(name) {
+			return true
 		}
 		indexPath := filepath.Join(s.cfg().IndexDir, name)
 		if fi, serr := os.Stat(indexPath); serr == nil && fi.IsDir() {
@@ -2606,6 +2691,39 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	// The web UI round-trips redacted secrets: the sentinel means "keep the
 	// current value", an empty string means "clear".
 	newConfig.RestoreRedactedSecrets(prev)
+	// Never send a stored embedding_api_key to a different endpoint when the
+	// client moved embedding_base_url (or fallback openai_base_url) without
+	// explicitly supplying a new key.
+	if prev.EmbeddingAPIKey != "" && newConfig.EmbeddingAPIKey == prev.EmbeddingAPIKey {
+		var rawBody map[string]json.RawMessage
+		_ = json.Unmarshal(body, &rawBody)
+		sentEmbKey := false
+		if raw, ok := rawBody["embedding_api_key"]; ok {
+			var s string
+			if json.Unmarshal(raw, &s) == nil && s != "" && s != gleann.RedactedSecret {
+				sentEmbKey = true
+			}
+		}
+		if !sentEmbKey {
+			eff := func(c gleann.Config) string {
+				if c.EmbeddingBaseURL != "" {
+					return c.EmbeddingBaseURL
+				}
+				return c.OpenAIBaseURL
+			}
+			norm := func(u string) string {
+				u = gleann.NormalizeOpenAIBaseURL(u)
+				if p, err := url.Parse(u); err == nil && p.Host != "" {
+					p.Scheme, p.Host = strings.ToLower(p.Scheme), strings.ToLower(p.Host)
+					return p.String()
+				}
+				return u
+			}
+			if norm(eff(prev)) != norm(eff(newConfig)) {
+				newConfig.EmbeddingAPIKey = ""
+			}
+		}
+	}
 	if err := newConfig.ApplyStorageMode(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -2645,7 +2763,14 @@ func (s *Server) ApplyConfig(cfg gleann.Config) {
 	s.config = cfg
 	s.embedder = embedder
 	s.cfgMu.Unlock()
+	// Drop cached searchers and clear memoryPool entity handles so they pick
+	// up the new embedder/config lazily.
 	s.invalidateAllSearchers()
+	if s.memoryPool != nil {
+		s.memoryPool.mu.Lock()
+		s.memoryPool.handles = make(map[string]gleann.MemoryService)
+		s.memoryPool.mu.Unlock()
+	}
 }
 
 // CurrentConfig returns the running config.
@@ -2660,13 +2785,21 @@ func (s *Server) SetSettingsHandler(h http.Handler) { s.settingsHandler = h }
 // config file and the in-memory config).
 var configUpdateMu sync.Mutex
 
-// serverConfigPath returns ~/.gleann/config.json.
+// WithConfigUpdateLock runs fn while holding the server config update lock so
+// PUT /api/settings and PUT /api/config do not interleave disk writes.
+func WithConfigUpdateLock(fn func() error) error {
+	configUpdateMu.Lock()
+	defer configUpdateMu.Unlock()
+	return fn()
+}
+
+// serverConfigPath returns <configDir>/config.json, honouring GLEANN_CONFIG_DIR.
 func serverConfigPath() (string, error) {
-	home, err := os.UserHomeDir()
+	dir, err := configpath.GetConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("user home dir: %w", err)
+		return "", fmt.Errorf("config dir: %w", err)
 	}
-	return filepath.Join(home, ".gleann", "config.json"), nil
+	return filepath.Join(dir, "config.json"), nil
 }
 
 // serverConfigMap is cfg as the keys config.json holds: gleann.Config's own keys plus the flat reranker keys every
@@ -2793,6 +2926,7 @@ type indexPathRequest struct {
 	MCPExposed  *bool    `json:"mcp_exposed,omitempty"`
 	CodeModel   string   `json:"code_model,omitempty"`
 	DocModel    string   `json:"doc_model,omitempty"`
+	AutoWatch   bool     `json:"auto_watch,omitempty"`
 }
 
 // handleIndexPath triggers indexing of a local directory or file path on the server.
@@ -2800,9 +2934,6 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := gleann.ValidateName(name); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
-		return
-	}
-	if s.denyIndexAccess(w, r, name) {
 		return
 	}
 
@@ -2815,14 +2946,16 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "path required")
 		return
 	}
-	// The tags are appended to the index: a restricted client may only add
-	// allowed ones (the index already carries an allowed tag, which stays).
 	req.Tags = gleann.NormalizeTags(req.Tags)
 	if len(req.Tags) > 0 {
 		if err := checkRequestedTags(req.Tags); err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
 			return
 		}
+	}
+	if err := s.checkIndexCreateAccess(r, name, req.Tags); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	}
 
 	// A client may only have the server index what is inside allowed_roots.
@@ -2838,6 +2971,36 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 	opts.CodeModel = req.CodeModel
 	opts.DocModel = req.DocModel
 
+	startWatch := func() {
+		if !req.AutoWatch {
+			return
+		}
+		s.aiMu.Lock()
+		ai := s.autoIndexer
+		if ai == nil {
+			var err error
+			ai, err = s.newAutoIndexer()
+			if err != nil {
+				s.aiMu.Unlock()
+				log.Printf("index-path %q: failed to start auto-indexer: %v", name, err)
+				return
+			}
+			s.autoIndexer = ai
+			ai.Start(s.lifetime())
+		}
+		s.aiMu.Unlock()
+		if err := ai.Watch(name, docsDir); err != nil {
+			log.Printf("index-path %q: failed to watch %q: %v", name, docsDir, err)
+			return
+		}
+		if err := gleann.UpdateIndexMeta(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) {
+			meta.AutoWatch = true
+			meta.SourceDir = docsDir
+		}); err != nil {
+			log.Printf("index-path %q: failed to persist auto_watch metadata: %v", name, err)
+		}
+	}
+
 	// The build runs in-process and is bound to the server lifetime: Stop
 	// cancels it instead of leaving it running behind.
 	ctx := s.lifetime()
@@ -2850,6 +3013,7 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 				log.Printf("index-path build of %q failed (error %s): %v", name, id, err)
 				return fmt.Errorf("indexing failed (error id %s): see the server log", id)
 			}
+			startWatch()
 			progress(1.0, fmt.Sprintf("Index '%s' built successfully from '%s'", name, req.Path))
 			return nil
 		})
@@ -2857,7 +3021,9 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 		s.goBackground(func() {
 			if err := s.runBuild(ctx, opts); err != nil {
 				log.Printf("Background index build failed for %s: %v", req.Path, err)
+				return
 			}
+			startWatch()
 		})
 	}
 
@@ -2922,7 +3088,7 @@ const uploadTempPrefix = "gleann_upload_"
 // it can wait for its document plugin to start (see uploadStartBudget). The
 // start timeout is read per request, so a change applies to the next upload.
 func (s *Server) uploadExtraTime(path string) time.Duration {
-	if !strings.HasSuffix(path, "/upload") {
+	if !strings.HasSuffix(path, "/upload") && path != "/mcp" {
 		return 0
 	}
 	return uploadStartBudget(gleann.ResolvePluginStartTimeout(s.cfg().PluginStartTimeout))
@@ -3021,16 +3187,56 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
 		return
 	}
-	if s.denyIndexAccess(w, r, name) {
+	if err := s.checkClientTarget(r, name); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
 		return
+	}
+	// If the index already exists (or its metadata is unreadable), enforce
+	// access control before touching the multipart body so forbidden probes
+	// always receive the same 403 response.
+	if _, metaErr := gleann.GetIndexMeta(s.cfg().IndexDir, name); !indexMissing(metaErr) {
+		if s.denyIndexAccess(w, r, name) {
+			return
+		}
 	}
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "uploaded file exceeds size limit")
+			return
+		}
+		if len(allowedTags()) > 0 {
+			writeError(w, http.StatusForbidden, errIndexForbidden(name).Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid file upload")
 		return
 	}
 	defer file.Close()
+
+	var uploadTags []string
+	if r.MultipartForm != nil {
+		for _, raw := range r.MultipartForm.Value["tags"] {
+			for _, part := range strings.Split(raw, ",") {
+				if t := strings.TrimSpace(part); t != "" {
+					uploadTags = append(uploadTags, t)
+				}
+			}
+		}
+	}
+	uploadTags = gleann.NormalizeTags(uploadTags)
+	if len(uploadTags) > 0 {
+		if err := checkRequestedTags(uploadTags); err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
+	if err := s.checkIndexCreateAccess(r, name, uploadTags); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 
 	buildCtx, cancelBuild := context.WithCancel(s.lifetime())
 	defer cancelBuild()
@@ -3043,6 +3249,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		SourceName: header.Filename,
 		Content:    file,
 		Config:     s.cfg(),
+		Tags:       uploadTags,
 		Hooks: indexadmin.UploadHooks{
 			BeforeBuild: func() {
 				if s.graphPool != nil {

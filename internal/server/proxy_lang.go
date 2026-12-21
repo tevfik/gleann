@@ -38,6 +38,18 @@ func languageRuleFor(lang string) string {
 // blocks and whole lines that are one [bracketed] tag.
 var attachmentPattern = regexp.MustCompile(`(?s)<document\b[^>]*>.*?</document>|(?m)^\[[^\n]*\]$`)
 
+// retrievalQuery returns the user's question without attached <document> cards
+// or bracketed tag lines so document card text does not drown out the actual
+// query during retrieval. Falls back to the raw message if stripping leaves
+// nothing behind.
+func retrievalQuery(question string) string {
+	cleaned := strings.Join(strings.Fields(attachmentPattern.ReplaceAllString(question, " ")), " ")
+	if cleaned == "" {
+		return question
+	}
+	return cleaned
+}
+
 // turkishWords are common Turkish words that are not words of another language this proxy meets often. Compared
 // on the lower-cased word, with and without Turkish diacritics.
 var turkishWords = wordSet("bir", "ve", "veya", "bu", "ile", "icin", "için", "nedir", "nasil", "nasıl", "neden", "nerede",

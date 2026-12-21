@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/mcp"
 	"github.com/tevfik/gleann/internal/tui"
+	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -53,6 +55,19 @@ Options for install:
                     (default: all)
   --bin <path>      Explicit path to gleann binary (default: auto-detected)
   --name <name>     MCP server name in configuration (default: gleann)`)
+}
+
+func resolveMCPIndexDir(homeDir string, savedCfg *tui.OnboardResult) string {
+	if envIndexDir := strings.TrimSpace(os.Getenv("GLEANN_INDEX_DIR")); envIndexDir != "" {
+		return tui.ExpandPath(envIndexDir)
+	}
+	if savedCfg != nil && savedCfg.IndexDir != "" {
+		return tui.ExpandPath(savedCfg.IndexDir)
+	}
+	if cfgDir, err := configpath.GetConfigDir(); err == nil && cfgDir != "" {
+		return filepath.Join(cfgDir, "indexes")
+	}
+	return filepath.Join(homeDir, ".gleann", "indexes")
 }
 
 func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string) {
@@ -102,6 +117,10 @@ func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string)
 		}
 	}
 
+	if envIndexDir := resolveMCPIndexDir(homeDir, savedCfg); envIndexDir != "" {
+		cfg.IndexDir = envIndexDir
+	}
+
 	if envProvider := os.Getenv("GLEANN_LLM_PROVIDER"); envProvider != "" {
 		cfg.LLMProvider = envProvider
 	}
@@ -115,10 +134,25 @@ func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string)
 		cfg.LLMModel = flagModel
 	}
 
-	// gleann_sync builds in-process with the same effective configuration
-	// `gleann index build` would use (saved backend, chunking, multimodal…).
+	// gleann_sync builds and queries in-process with the same effective
+	// configuration `gleann index build` would use (saved backend, chunking,
+	// RAG, reranker, OLLAMA_HOST, GLEANN_MMAP, cache budget, ...).
 	buildCfg := getConfig(nil)
 	applySavedConfig(&buildCfg, nil)
+	if envIndexDir := resolveMCPIndexDir(homeDir, savedCfg); envIndexDir != "" {
+		cfg.IndexDir = envIndexDir
+		buildCfg.IndexDir = envIndexDir
+	}
+	if buildCfg.OllamaHost != "" && os.Getenv("OLLAMA_HOST") != "" {
+		cfg.OllamaHost = buildCfg.OllamaHost
+	}
+	if buildCfg.SearcherCacheBudget > 0 {
+		cfg.SearcherCacheBudget = buildCfg.SearcherCacheBudget
+	}
+	cfg.OpenAIBaseURL = strings.TrimRight(cfg.OpenAIBaseURL, "/")
+	if buildCfg.EmbeddingProvider == "llamacpp" {
+		_ = initLlamaCPPQuiet(context.Background(), &buildCfg, true)
+	}
 	cfg.BuildConfig = &buildCfg
 	cfg.EmbeddingBaseURL = buildCfg.EmbeddingBaseURL
 	cfg.EmbeddingAPIKey = buildCfg.EmbeddingAPIKey
@@ -206,7 +240,7 @@ func cmdMCPInstall(args []string) {
 		openCodeDir := filepath.Join(home, ".config", "opencode")
 		_ = os.MkdirAll(openCodeDir, 0o755)
 		openCodeConfigPath := filepath.Join(openCodeDir, "opencode.json")
-		if err := patchOpenCodeJSON(openCodeConfigPath); err != nil {
+		if err := patchOpenCodeMCPServer(openCodeConfigPath, *serverName, gleannBin, []string{"mcp", "--clean-names"}, false); err != nil {
 			fmt.Printf("  ✗ OpenCode (%s): %v\n", openCodeConfigPath, err)
 		} else {
 			fmt.Printf("  ✓ OpenCode: %s\n", openCodeConfigPath)
@@ -259,5 +293,32 @@ func MergeMCPServerConfig(filePath, serverName, binPath string, args []string) e
 	}
 	out = append(out, '\n')
 
-	return os.WriteFile(filePath, out, 0o644)
+	perm := os.FileMode(0o600)
+	if fi, serr := os.Stat(filePath); serr == nil {
+		perm = fi.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(dir, ".mcp-*.tmp")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(out); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, filePath); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }

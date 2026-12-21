@@ -1168,13 +1168,6 @@ func newMCP06RemoteREST(t *testing.T) (*httptest.Server, *mcp06RemoteRESTProbe) 
 // HTTP request even while that same server is healthy.
 func TestMCP06_OpenWorldMemoryToolsReachRemoteREST(t *testing.T) {
 	f := mcp06Server(t)
-	// This test starts a real (global) serverSession; never leak it.
-	t.Cleanup(func() {
-		serverSession.mu.Lock()
-		serverSession.name = ""
-		serverSession.logCount = 0
-		serverSession.mu.Unlock()
-	})
 
 	remote, probe := newMCP06RemoteREST(t)
 	t.Setenv("GLEANN_REMOTE_ADDR", remote.URL)

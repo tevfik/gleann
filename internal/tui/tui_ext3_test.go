@@ -328,11 +328,11 @@ func TestNewOnboardModelWithConfigExt3(t *testing.T) {
 
 func TestOpenAIBaseURLExt3(t *testing.T) {
 	m := NewOnboardModel()
-	url := m.openAIBaseURL()
-	if url == "" {
-		t.Fatal("should return a URL")
+	if got := m.openAIBaseURL(); got != "" {
+		t.Fatalf("expected empty default OpenAI base URL, got %q", got)
 	}
-	if !strings.HasPrefix(url, "http") {
-		t.Errorf("expected http URL, got %q", url)
+	m.existingCfg = &OnboardResult{OpenAIBaseURL: "https://proxy.example.com/v1"}
+	if got := m.openAIBaseURL(); got != "https://proxy.example.com/v1" {
+		t.Errorf("expected preserved URL, got %q", got)
 	}
 }

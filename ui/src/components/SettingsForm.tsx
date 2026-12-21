@@ -10,7 +10,8 @@ import { ModelCatalog } from './ModelCatalog';
 import { changedValues, currentValue, isVisible, type Edits, type SettingField, type SettingsForm as Form } from './pluginSettingsModel';
 
 const CUSTOM = '__custom__'; // the select value of the "Custom…" entry
-const inputCls = 'w-full bg-black/40 border border-white/10 rounded px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-blue-500/50';
+const PROTECTED_KEYS = new Set(['auth', 'allowed_roots', 'cors_origins', 'index_dir']);
+const inputCls = 'w-full bg-black/40 border border-white/10 rounded px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-blue-500/50 disabled:opacity-50 disabled:cursor-not-allowed';
 
 export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, bodyClass }: {
   url: string;
@@ -145,6 +146,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
           {fields.map(f => {
             const id = `${idPrefix}-${f.key}`;
             const v = valueOf(f);
+            const isProtected = url === '/api/settings' && PROTECTED_KEYS.has(f.key);
             const known = f.options?.some(o => o.value === String(v));
             const showCustom = f.type === 'select' && f.allow_custom && (custom[f.key] || (!known && v !== ''));
             return (
@@ -152,17 +154,19 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
                 {f.type !== 'bool' && (
                   <label htmlFor={id} className="block text-xs text-gray-300 mb-1">
                     {f.label}
-                    {f.apply === 'restart' && <span className="ml-2 text-[10px] text-amber-400/70">restart to apply</span>}
+                    {isProtected && <span className="ml-2 text-[10px] text-gray-400">(edit via config.json or CLI)</span>}
+                    {!isProtected && f.apply === 'restart' && <span className="ml-2 text-[10px] text-amber-400/70">restart to apply</span>}
                   </label>
                 )}
                 {f.type === 'bool' ? (
-                  <label htmlFor={id} className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
-                    <input id={id} type="checkbox" className="accent-blue-500" checked={v === true || v === 'true'}
+                  <label htmlFor={id} className={`flex items-center gap-2 text-xs text-gray-300 ${isProtected ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                    <input id={id} type="checkbox" className="accent-blue-500" disabled={isProtected} checked={v === true || v === 'true'}
                       onChange={e => setEdits({ ...edits, [f.key]: e.target.checked })} />
                     {f.label}
+                    {isProtected && <span className="ml-1 text-[10px] text-gray-400">(edit via config.json or CLI)</span>}
                   </label>
                 ) : f.type === 'select' && !f.allow_custom ? (
-                  <select id={id} className={inputCls} value={String(v)} onChange={e => setEdits({ ...edits, [f.key]: e.target.value })}>
+                  <select id={id} className={inputCls} disabled={isProtected} value={String(v)} onChange={e => setEdits({ ...edits, [f.key]: e.target.value })}>
                     {!known && <option value={String(v)}>{String(v) || '(unset)'}</option>}
                     {f.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
@@ -196,6 +200,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
                       autoComplete={f.type === 'secret' ? 'new-password' : undefined}
                       list={f.options?.length ? `${id}-opts` : undefined}
                       value={String(v)}
+                      disabled={isProtected}
                       placeholder={f.type === 'secret'
                         ? (f.is_set ? '•••••• (set — type to replace)' : '(not set)')
                         : f.placeholder ? `auto: ${f.placeholder}` : f.default !== undefined ? String(f.default) : undefined}

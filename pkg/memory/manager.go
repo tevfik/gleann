@@ -32,6 +32,13 @@ type Manager struct {
 	MaxContextTokens int
 }
 
+// ConfirmBlock atomically confirms an existing block under the manager lock.
+func (m *Manager) ConfirmBlock(id string) (*Block, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.store.Confirm(id)
+}
+
 // NewManager creates a new memory manager wrapping the given store.
 func NewManager(store *Store) *Manager {
 	mgr := &Manager{

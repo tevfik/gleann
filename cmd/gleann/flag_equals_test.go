@@ -30,9 +30,12 @@ func TestFlagEqualsSpelling(t *testing.T) {
 func TestExpandFlagValues(t *testing.T) {
 	known := flagSet{"--top-k": true, "--no-mmap": false}
 	got := expandFlagValues([]string{"--top-k=3", "--no-mmap=true", "--no-mmap=0", "--other=1", "--", "--top-k=9"}, known)
-	want := []string{"--top-k", "3", "--no-mmap", "--other=1", "--", "--top-k=9"}
+	want := []string{"--top-k", "3", "--no-mmap", "--no-mmap=false", "--other=1", "--", "--top-k=9"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("expandFlagValues = %q, want %q", got, want)
+	}
+	if hasFlag(got, "--no-mmap") {
+		t.Error("expected trailing --no-mmap=false to override earlier --no-mmap")
 	}
 }
 

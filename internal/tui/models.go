@@ -32,7 +32,7 @@ func fetchModels(provider, host, apiKey string) ([]ModelInfo, error) {
 		return fetchOpenAIModels(host, apiKey)
 	case "llamacpp":
 		return fetchLlamaCPPModels(host)
-	case "eif":
+	case "eif", "bitllm":
 		return fetchEIFModels(host)
 	default:
 		return nil, fmt.Errorf("unsupported provider: %s", provider)

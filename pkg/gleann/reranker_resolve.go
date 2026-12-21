@@ -54,7 +54,7 @@ func AutoRerankerProvider(embeddingProvider, model string) RerankerProvider {
 	switch p := RerankerProvider(embeddingProvider); p {
 	case RerankerOllama, RerankerLlamacpp, RerankerJina, RerankerCohere, RerankerVoyage:
 		return p
-	case RerankerEIF:
+	case RerankerEIF, RerankerBitLLM:
 		if EIFRerankAvailable() {
 			return RerankerEIF
 		}
@@ -86,6 +86,9 @@ func isLocalGGUF(model string) bool {
 // reranker everywhere.
 func ResolveRerankerConfig(cfg Config, model string) RerankerConfig {
 	rc := cfg.SearchConfig.RerankerConfig
+	if rc.Provider == RerankerBitLLM {
+		rc.Provider = RerankerEIF
+	}
 	if model != "" {
 		rc.Model = model
 	}

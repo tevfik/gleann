@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/pkg/configpath"
 	"io"
 	"net/http"
 	"net/url"
@@ -89,11 +90,11 @@ func normalizeURL(addr string) string {
 }
 
 func readConfigServerAddr() string {
-	home, err := os.UserHomeDir()
+	dir, err := configpath.GetConfigDir()
 	if err != nil {
 		return ""
 	}
-	cfgPath := filepath.Join(home, ".gleann", "config.json")
+	cfgPath := filepath.Join(dir, "config.json")
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return ""
@@ -108,11 +109,11 @@ func readConfigServerAddr() string {
 }
 
 func readPIDServerAddr() string {
-	home, err := os.UserHomeDir()
+	dir, err := configpath.GetConfigDir()
 	if err != nil {
 		return ""
 	}
-	pidPath := filepath.Join(home, ".gleann", "server.pid")
+	pidPath := filepath.Join(dir, "server.pid")
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
 		return ""

@@ -82,7 +82,14 @@ func TestStoreFaults_DeletesRollBack(t *testing.T) {
 	wantErr(t, "PruneExpired", err, "pruning expired blocks")
 	_, err = s.DeleteOlderThan(TierLong, -time.Hour)
 	wantErr(t, "DeleteOlderThan", err, "deleting old blocks in tier long")
-	wantErr(t, "Promote", s.Promote("keep-1", TierMedium), "deleting block keep-1")
+	// Promote between persisted tiers now updates atomically in place instead
+	// of executing DELETE + INSERT, so a DELETE failure no longer breaks it.
+	if err := s.Promote("keep-1", TierMedium); err != nil {
+		t.Fatalf("atomic Promote failed unexpectedly: %v", err)
+	}
+	if err := s.Promote("keep-1", TierLong); err != nil {
+		t.Fatalf("atomic Promote back to long failed unexpectedly: %v", err)
+	}
 
 	if b, err := s.Get("keep-1"); err != nil || b.Tier != TierLong {
 		t.Fatalf("keep-1 after failed deletes: %+v, %v", b, err)

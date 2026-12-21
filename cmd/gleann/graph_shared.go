@@ -110,11 +110,12 @@ func cmdGraph(args []string) {
 	}
 
 	// Subcommands that need a symbol argument.
-	if len(args) < 2 {
+	posArgs := positionalGraphArgs(args[1:])
+	if len(posArgs) < 1 {
 		printGraphUsage()
 		exitFunc(1)
 	}
-	symbol := args[1]
+	symbol := posArgs[0]
 
 	indexName := getFlag(args, "--index")
 	if indexName == "" {
@@ -130,6 +131,26 @@ func cmdGraph(args []string) {
 	defer db.Close()
 
 	runGraphSymbolCommand(subCmd, args, symbol, db)
+}
+
+func positionalGraphArgs(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			out = append(out, args[i+1:]...)
+			break
+		}
+		if a == "--index" || a == "--index-dir" || a == "--depth" || a == "--docs" || a == "--output" || a == "--format" || a == "--limit" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // runGraphSymbolCommand dispatches the symbol-argument subcommands against
@@ -165,13 +186,13 @@ func runGraphSymbolCommand(subCmd string, args []string, symbol string, db glean
 	case "explain":
 		cmdGraphExplain(symbol, db)
 	case "path":
-		// "graph path A --index x": the flag is not the target symbol.
-		if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+		// "graph path A --index x": skip flag values so flags never become symbols.
+		pos := positionalGraphArgs(args[1:])
+		if len(pos) < 2 {
 			fmt.Fprintln(os.Stderr, "error: graph path requires two symbols: graph path <from> <to> --index <name>")
 			exitFunc(1)
 		}
-		target := args[2]
-		cmdGraphPath(symbol, target, db)
+		cmdGraphPath(pos[0], pos[1], db)
 	case "query":
 		depth := 2
 		if d := getFlag(args, "--depth"); d != "" {
@@ -191,11 +212,8 @@ func cmdGraphBuild(args []string, config gleann.Config) {
 	indexName := getFlag(args, "--index")
 	docsDir := getFlag(args, "--docs")
 	if indexName == "" {
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				indexName = a
-				break
-			}
+		if pos := positionalGraphArgs(args); len(pos) > 0 {
+			indexName = pos[0]
 		}
 	}
 	if docsDir == "" && indexName != "" {

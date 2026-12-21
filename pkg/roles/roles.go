@@ -11,14 +11,20 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 // RolesDir is the directory where local role files are stored.
 // It can be overridden in tests.
 var RolesDir = DefaultRolesDir()
 
-// DefaultRolesDir returns the platform-appropriate default roles directory.
+// DefaultRolesDir returns the platform-appropriate default roles directory,
+// honouring GLEANN_CONFIG_DIR.
 func DefaultRolesDir() string {
+	if base, err := configpath.GetConfigDir(); err == nil && base != "" {
+		return filepath.Join(base, "roles")
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".gleann", "roles")
 }

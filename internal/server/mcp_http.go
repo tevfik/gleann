@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	mcpbackend "github.com/tevfik/gleann/internal/mcp"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -34,6 +35,48 @@ func (a mcpRuntimeAdapter) Embedder() gleann.EmbeddingComputer {
 		return e
 	}
 	return nil
+}
+
+func (a mcpRuntimeAdapter) StopWatch(ctx context.Context, name string) (func(), error) {
+	ai := a.s.getAutoIndexer()
+	if ai == nil {
+		return nil, nil
+	}
+	watchedDir := ai.WatchedDir(name)
+	wctx, wcancel := context.WithTimeout(ctx, deleteLockTimeout)
+	werr := ai.UnwatchAndWait(wctx, name)
+	wcancel()
+	if werr != nil {
+		if watchedDir != "" {
+			if err := ai.Watch(name, watchedDir); err != nil {
+				log.Printf("mcp delete %q: could not restore watch on %s: %v", name, watchedDir, err)
+			}
+		}
+		return nil, werr
+	}
+	return func() {
+		if watchedDir != "" {
+			if err := ai.Watch(name, watchedDir); err != nil {
+				log.Printf("mcp delete %q: could not restore watch on %s: %v", name, watchedDir, err)
+			}
+		}
+	}, nil
+}
+
+func (a mcpRuntimeAdapter) MarkDeleting(name string) func() {
+	return a.s.markDeleting(name)
+}
+
+func (a mcpRuntimeAdapter) ToolTimeout(toolName string) time.Duration {
+	return globalTimeouts.mcpTool(toolName, a.s.uploadExtraTime("/mcp"))
+}
+
+func (a mcpRuntimeAdapter) DeleteIndex(ctx context.Context, name string) (bool, error) {
+	return a.s.deleteIndex(ctx, name)
+}
+
+func (a mcpRuntimeAdapter) StorageReport() (gleann.StorageReport, error) {
+	return a.s.storageReport()
 }
 
 // SetMCPTools enables the Streamable HTTP MCP endpoint at /mcp with the given
@@ -91,7 +134,15 @@ func (s *Server) mountMCP(mux *http.ServeMux) {
 	if backend == nil {
 		return
 	}
-	mux.Handle("/mcp", backend.HTTPHandler())
+	h := backend.HTTPHandler()
+	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			// Match /upload write deadline so long synchronous builds/uploads
+			// via POST /mcp are not severed by http.Server.WriteTimeout.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.uploadWriteWindow("/mcp")))
+		}
+		h.ServeHTTP(w, r)
+	}))
 	s.mcpMu.Lock()
 	profile := s.mcpToolsProfile
 	s.mcpMu.Unlock()

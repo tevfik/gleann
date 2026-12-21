@@ -325,10 +325,11 @@ func TestOnboardH2ALLMProviderOllamaDefaultsHost(t *testing.T) {
 // the OpenAI URL.
 func TestOnboardH2AOpenAIEmbedderDoesNotBecomeOllamaHost(t *testing.T) {
 	m := h2aWizard(t, "openai", "ollama")
+	m.existingCfg = &OnboardResult{OpenAIBaseURL: "http://llm.local:8080/v1"}
 	m.phase = phaseEmbAPIKey
 	m.embKeyInput.SetValue("sk-1234567890")
-	m, _ = step(t, m, "enter") // sets the OpenAI base URL as the emb host
-	if m.embHostInput.Value() != "https://api.openai.com" {
+	m, _ = step(t, m, "enter") // sets the preserved OpenAI base URL as the emb host
+	if m.embHostInput.Value() != "http://llm.local:8080/v1" {
 		t.Fatalf("emb host = %q", m.embHostInput.Value())
 	}
 	m.llmHostInput.SetValue(gleann.DefaultOllamaHost)
@@ -336,7 +337,7 @@ func TestOnboardH2AOpenAIEmbedderDoesNotBecomeOllamaHost(t *testing.T) {
 	if m.result.OllamaHost != gleann.DefaultOllamaHost {
 		t.Errorf("OllamaHost = %q, want %q", m.result.OllamaHost, gleann.DefaultOllamaHost)
 	}
-	if m.result.OpenAIKey != "sk-1234567890" || m.result.OpenAIBaseURL == "" {
+	if m.result.OpenAIKey != "sk-1234567890" || m.result.OpenAIBaseURL != "http://llm.local:8080/v1" {
 		t.Errorf("OpenAI settings lost: %+v", m.result)
 	}
 }

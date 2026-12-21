@@ -310,12 +310,20 @@ func (s *Server) sendUpstreamStop(ctx context.Context, r *http.Request, up resol
 
 // stopRequestLater asks the upstream to stop id after the client went away, best effort and without waiting: the
 // upstream would otherwise keep generating for nobody. A 404 (the request is not admitted yet) is retried briefly.
+// Headers needed after ServeHTTP returns are snapshotted before spawning the goroutine.
 func (s *Server) stopRequestLater(r *http.Request, up resolvedUpstream, id string) {
+	hdr := make(http.Header, 3)
+	for _, k := range []string{"Accept", "X-Request-Id", "X-Conversation-Id"} {
+		if v := r.Header.Get(k); v != "" {
+			hdr.Set(k, v)
+		}
+	}
+	snapshot := &http.Request{Header: hdr}
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		attempts, wait := s.stopRetryPolicy()
-		resp, err := s.sendUpstreamStop(ctx, r, up, id, attempts, wait, func() bool { return true })
+		resp, err := s.sendUpstreamStop(ctx, snapshot, up, id, attempts, wait, func() bool { return true })
 		if err != nil {
 			return
 		}
@@ -326,5 +334,5 @@ func (s *Server) stopRequestLater(r *http.Request, up resolvedUpstream, id strin
 		s.runStopLater(run)
 		return
 	}
-	go run()
+	s.goBackground(run)
 }

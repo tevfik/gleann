@@ -10,10 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"go.etcd.io/bbolt"
-	bolterrors "go.etcd.io/bbolt/errors"
-
 	"github.com/tevfik/gleann/internal/fsretry"
+	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -43,21 +41,20 @@ func HasSyncBackup(indexDir, name string) bool {
 }
 
 // acquireRewriteGuard takes a cross-process exclusive lock for rewriting index
-// name. It is a bbolt file lock (flock / LockFileEx), which the OS releases
-// when the process dies, so a killed sync never leaves the index "busy". The
-// in-process lockIndex does not protect against other processes.
+// name using an OS file lock (flock / LockFileEx), which the OS releases when
+// the process dies and never corrupts on crash.
 func acquireRewriteGuard(indexDir, name string) (func(), error) {
 	if err := os.MkdirAll(indexDir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating index directory: %w", err)
 	}
-	db, err := bbolt.Open(filepath.Join(indexDir, name+".rewrite.lock"), 0o600, &bbolt.Options{Timeout: 100 * time.Millisecond})
+	lk, err := store.AcquireLockWait(filepath.Join(indexDir, name+".rewrite.lock"), 100*time.Millisecond)
 	if err != nil {
-		if errors.Is(err, bolterrors.ErrTimeout) {
+		if errors.Is(err, store.ErrLockHeld) || errors.Is(err, store.ErrLockTimeout) {
 			return nil, fmt.Errorf("%w (%q)", ErrIndexBusy, name)
 		}
 		return nil, fmt.Errorf("locking index %q: %w", name, err)
 	}
-	return func() { _ = db.Close() }, nil
+	return func() { lk.Release() }, nil
 }
 
 // indexComplete reports whether <indexDir>/<name> is a whole, usable index and

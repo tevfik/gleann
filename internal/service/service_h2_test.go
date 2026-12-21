@@ -48,8 +48,8 @@ func TestInstall_BarePortGetsColon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "--addr :9090 ") {
-		t.Fatalf("bare port not normalised in unit:\n%s", data)
+	if !strings.Contains(string(data), "--addr 127.0.0.1:9090 ") {
+		t.Fatalf("bare port not normalised to loopback in unit:\n%s", data)
 	}
 }
 

@@ -68,10 +68,14 @@ func (s *Server) handleDef(ctx context.Context, request mcp.CallToolRequest) (*m
 
 	kind, _ := args["kind"].(string)
 
+	rootDir := s.currentConfig().IndexDir
+	if meta, merr := gleann.GetIndexMeta(s.currentConfig().IndexDir, indexName); merr == nil && meta.SourceDir != "" {
+		rootDir = meta.SourceDir
+	}
 	opts := gleann.DefinitionOptions{
 		TopK:    topK,
 		Kind:    kind,
-		RootDir: s.config.IndexDir,
+		RootDir: rootDir,
 	}
 
 	defs, err := gleann.FindDefinitions(ctx, searcher, symbol, opts)

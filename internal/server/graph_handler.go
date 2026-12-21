@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -83,12 +84,21 @@ type ImpactResponse struct {
 }
 
 // graphDBPool caches open code graph handles per index name (the SQLite graph
-// of a format-2 index). The pool reuses them; runBuild and index
-// removal close them so the files can be rewritten or deleted.
+// of a format-2 index) with borrower refcounting so close/closeAll defer Close()
+// until active readers finish, and reopens handles when the index metadata file
+// changes on disk. dbs stays populated for backwards compatibility with tests.
+type graphDBEntry struct {
+	db      graphDBHandle
+	modTime time.Time
+	refs    int
+	retired bool
+}
+
 type graphDBPool struct {
-	mu  sync.RWMutex
-	dbs map[string]graphDBHandle
-	dir string // base index directory
+	mu      sync.RWMutex
+	dbs     map[string]graphDBHandle
+	entries map[string]*graphDBEntry
+	dir     string // base index directory
 }
 
 // graphDBHandle holds a cached graph database reference. storeHandle
@@ -109,42 +119,100 @@ type graphDBHandle interface {
 
 func newGraphDBPool(indexDir string) *graphDBPool {
 	return &graphDBPool{
-		dbs: make(map[string]graphDBHandle),
-		dir: indexDir,
+		dbs:     make(map[string]graphDBHandle),
+		entries: make(map[string]*graphDBEntry),
+		dir:     indexDir,
 	}
 }
 
-func (p *graphDBPool) get(name string) (graphDBHandle, error) {
-	p.mu.RLock()
-	h, ok := p.dbs[name]
-	p.mu.RUnlock()
-	if ok {
-		return h, nil
+func (p *graphDBPool) metaModTime(name string) time.Time {
+	if fi, err := os.Stat(filepath.Join(p.dir, name, name+".meta.json")); err == nil {
+		return fi.ModTime()
 	}
+	return time.Time{}
+}
 
+func (p *graphDBPool) has(name string) bool {
+	p.mu.RLock()
+	_, ok := p.dbs[name]
+	p.mu.RUnlock()
+	return ok
+}
+
+func (p *graphDBPool) releaseFunc(e *graphDBEntry) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			e.refs--
+			shouldClose := e.retired && e.refs == 0
+			p.mu.Unlock()
+			if shouldClose {
+				e.db.Close()
+			}
+		})
+	}
+}
+
+func (p *graphDBPool) borrow(name string) (graphDBHandle, func(), error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	if p.entries == nil {
+		p.entries = make(map[string]*graphDBEntry)
+	}
+	mt := p.metaModTime(name)
 
-	// Double-check after write lock.
 	if h, ok := p.dbs[name]; ok {
-		return h, nil
+		e, hasEntry := p.entries[name]
+		if !hasEntry {
+			e = &graphDBEntry{db: h, modTime: mt}
+			p.entries[name] = e
+		}
+		if e.modTime.Equal(mt) || (mt.IsZero() && e.modTime.IsZero()) {
+			e.refs++
+			p.mu.Unlock()
+			return e.db, p.releaseFunc(e), nil
+		}
+		// Metadata changed on disk: retire the stale handle and reopen.
+		delete(p.dbs, name)
+		delete(p.entries, name)
+		e.retired = true
+		var toClose graphDBHandle
+		if e.refs == 0 {
+			toClose = e.db
+		}
+		if toClose != nil {
+			p.mu.Unlock()
+			toClose.Close()
+			p.mu.Lock()
+		}
 	}
 
 	if err := gleann.ValidateName(name); err != nil {
-		return nil, err
+		p.mu.Unlock()
+		return nil, nil, err
 	}
 	h, err := openStoreHandle(p.dir, name)
 	if err != nil {
-		return nil, err
+		p.mu.Unlock()
+		return nil, nil, err
 	}
 	if h == nil {
+		p.mu.Unlock()
 		if err := gleann.CheckStoreFormat(p.dir, name); err != nil {
-			return nil, fmt.Errorf("%w: %w", errNoCodeGraph, err)
+			return nil, nil, fmt.Errorf("%w: %w", errNoCodeGraph, err)
 		}
-		return nil, fmt.Errorf("%w: %v (or POST /api/graph/%s/index)", errNoCodeGraph, gleann.NoCodeGraphError(p.dir, name), name)
+		return nil, nil, fmt.Errorf("%w: %v (or POST /api/graph/%s/index)", errNoCodeGraph, gleann.NoCodeGraphError(p.dir, name), name)
 	}
+	e := &graphDBEntry{db: h, modTime: mt, refs: 1}
 	p.dbs[name] = h
-	return h, nil
+	p.entries[name] = e
+	p.mu.Unlock()
+	return e.db, p.releaseFunc(e), nil
+}
+
+func (p *graphDBPool) get(name string) (graphDBHandle, error) {
+	h, _, err := p.borrow(name)
+	return h, err
 }
 
 // graphDBPath is where the code graph of an index lives: the index database
@@ -161,20 +229,45 @@ func writeGraphOpenError(w http.ResponseWriter, name string, err error) {
 
 func (p *graphDBPool) close(name string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if h, ok := p.dbs[name]; ok {
-		h.Close()
+	var toClose graphDBHandle
+	if e, ok := p.entries[name]; ok {
+		delete(p.entries, name)
 		delete(p.dbs, name)
+		e.retired = true
+		if e.refs == 0 {
+			toClose = e.db
+		}
+	} else if h, ok := p.dbs[name]; ok {
+		delete(p.dbs, name)
+		toClose = h
+	}
+	p.mu.Unlock()
+	if toClose != nil {
+		toClose.Close()
 	}
 }
 
 func (p *graphDBPool) closeAll() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, h := range p.dbs {
-		h.Close()
+	var toClose []graphDBHandle
+	for name, e := range p.entries {
+		delete(p.entries, name)
+		delete(p.dbs, name)
+		e.retired = true
+		if e.refs == 0 {
+			toClose = append(toClose, e.db)
+		}
+	}
+	for name, h := range p.dbs {
+		delete(p.dbs, name)
+		toClose = append(toClose, h)
 	}
 	p.dbs = make(map[string]graphDBHandle)
+	p.entries = make(map[string]*graphDBEntry)
+	p.mu.Unlock()
+	for _, h := range toClose {
+		h.Close()
+	}
 }
 
 // ── HTTP Handlers ────────────────────────────────────────────────────────
@@ -203,11 +296,12 @@ func (s *Server) handleGraphQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	db, err := s.graphPool.get(name)
+	db, releaseDB, err := s.graphPool.borrow(name)
 	if err != nil {
 		writeGraphOpenError(w, name, err)
 		return
 	}
+	defer releaseDB()
 
 	start := time.Now()
 	var results []GraphNode
@@ -364,12 +458,13 @@ func (s *Server) handleGraphStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	db, err := s.graphPool.get(name)
+	db, releaseDB, err := s.graphPool.borrow(name)
 	if err != nil {
 		// An index without a code graph is a 404.
 		writeGraphOpenError(w, name, err)
 		return
 	}
+	defer releaseDB()
 
 	fc, _ := db.FileCount()
 	sc, _ := db.SymbolCount()
@@ -465,11 +560,12 @@ func (s *Server) handleDocumentTOC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	db, err := s.graphPool.get(name)
+	db, releaseDB, err := s.graphPool.borrow(name)
 	if err != nil {
 		writeGraphOpenError(w, name, err)
 		return
 	}
+	defer releaseDB()
 
 	if docPath == "" {
 		// If no path specified, return all documents list
@@ -512,11 +608,12 @@ func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	db, err := s.graphPool.get(name)
+	db, releaseDB, err := s.graphPool.borrow(name)
 	if err != nil {
 		writeGraphOpenError(w, name, err)
 		return
 	}
+	defer releaseDB()
 
 	docs, err := db.ListDocuments()
 	if err != nil {

@@ -45,6 +45,8 @@ func (s *Server) buildRetrieveTool() mcp.Tool {
 		mcp.WithString("rerank_model", mcp.Description("Optional reranker model; implies rerank=true")),
 		mcp.WithNumber("rerank_pool", mcp.Description("Candidates sent to the reranker")),
 		mcp.WithNumber("max_tokens", mcp.Description("Optional token budget (minimum 32)")),
+		mcp.WithArray("filters", mcp.Description("Optional metadata filter conditions"), mcp.Items(map[string]any{"type": "object"})),
+		mcp.WithString("filter_logic", mcp.Description("Logic to combine filters: and or or (default: and)")),
 		mcp.WithOutputSchema[retrievePayload](),
 	)
 }
@@ -114,7 +116,7 @@ func (s *Server) expandRetrieveIndexes(raw []string) ([]string, error) {
 	for _, name := range raw {
 		if strings.HasPrefix(name, "@") {
 			tag := strings.TrimPrefix(name, "@")
-			indexes, err := gleann.ListIndexes(s.config.IndexDir)
+			indexes, err := gleann.ListIndexes(s.currentConfig().IndexDir)
 			if err != nil {
 				return nil, err
 			}
@@ -161,14 +163,15 @@ func retrieveSkipReason(err error, searching bool) string {
 
 func (s *Server) retrieveSearchOptions(args map[string]any) ([]gleann.SearchOption, int, error) {
 	var opts []gleann.SearchOption
+	cfg := s.currentConfig()
 	if v, ok := args["top_k"]; ok && v != nil {
 		n, ok := jsonInt(v)
 		if !ok || n <= 0 {
 			return nil, 0, errors.New("top_k must be a positive integer")
 		}
 		opts = append(opts, gleann.WithTopK(n))
-	} else if s.config.SearchConfig.TopK > 0 {
-		opts = append(opts, gleann.WithTopK(s.config.SearchConfig.TopK))
+	} else if cfg.SearchConfig.TopK > 0 {
+		opts = append(opts, gleann.WithTopK(cfg.SearchConfig.TopK))
 	}
 	if v, ok := args["hybrid_alpha"]; ok && v != nil {
 		f, ok := jsonFloat(v)
@@ -225,9 +228,9 @@ func (s *Server) retrieveSearchOptions(args map[string]any) ([]gleann.SearchOpti
 	if rerankOn {
 		if rerankModel == "" {
 			// Use the configured reranker unless a model was named.
-			opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(gleann.ResolveRerankerConfig(s.config, ""))))
+			opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(gleann.ResolveRerankerConfig(cfg, ""))))
 		} else {
-			opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(gleann.ResolveRerankerConfig(s.config, rerankModel))))
+			opts = append(opts, gleann.WithCustomReranker(gleann.NewReranker(gleann.ResolveRerankerConfig(cfg, rerankModel))))
 		}
 	}
 	if v, ok := args["rerank_pool"]; ok && v != nil {
@@ -268,7 +271,8 @@ func retrieveTopK(opts []gleann.SearchOption) int {
 }
 
 func (s *Server) retrieveCover(args map[string]any) (*retrieval.CoverConfig, error) {
-	on := s.config.ProxyCover
+	cfg := s.currentConfig()
+	on := cfg.ProxyCover
 	if v, ok := args["cover"]; ok && v != nil {
 		b, ok := v.(bool)
 		if !ok {
@@ -280,14 +284,14 @@ func (s *Server) retrieveCover(args map[string]any) (*retrieval.CoverConfig, err
 		return nil, nil
 	}
 	c := retrieval.DefaultCoverConfig()
-	if s.config.ProxyCoverMargin > 0 {
-		c.Margin = s.config.ProxyCoverMargin
+	if cfg.ProxyCoverMargin > 0 {
+		c.Margin = cfg.ProxyCoverMargin
 	}
-	if s.config.ProxyCoverShare > 0 && s.config.ProxyCoverShare <= 1 {
-		c.Share = s.config.ProxyCoverShare
+	if cfg.ProxyCoverShare > 0 && cfg.ProxyCoverShare <= 1 {
+		c.Share = cfg.ProxyCoverShare
 	}
-	if s.config.ProxyCoverFloor > 0 {
-		c.Floor = s.config.ProxyCoverFloor
+	if cfg.ProxyCoverFloor > 0 {
+		c.Floor = cfg.ProxyCoverFloor
 	}
 	set := func(key string, dst *float32, max float64) error {
 		v, ok := args[key]
@@ -359,11 +363,12 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 		return newStructuredError(mcpErrInvalidArgument, err.Error(), 0), nil
 	}
 
+	cfg := s.currentConfig()
 	single := len(resolved) == 1
 	perIndex := make(map[string][]gleann.SearchResult)
 	var skipped []retrieveSkip
 	for _, name := range resolved {
-		meta, merr := gleann.GetIndexMeta(s.config.IndexDir, name)
+		meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name)
 		if merr != nil || docIndexAllowed(meta) != nil {
 			if single {
 				if merr != nil {
@@ -400,7 +405,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 	if !single {
 		k = retrieveTopK(opts)
 	}
-	alpha := retrieveAlpha(s.config.SearchConfig, opts)
+	alpha := retrieveAlpha(cfg.SearchConfig, opts)
 	if single {
 		cover = nil
 	}

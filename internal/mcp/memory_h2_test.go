@@ -110,7 +110,7 @@ func TestH2InjectKG_RejectsMalformedPayloads(t *testing.T) {
 	}{
 		{map[string]any{"index": "kg", "nodes": "not a list"}, "invalid nodes"},
 		{map[string]any{"index": "kg", "edges": 42.0}, "invalid edges"},
-		{map[string]any{"index": "../kg"}, `open memory store "../kg"`},
+		{map[string]any{"index": "../kg"}, `invalid name`},
 	} {
 		res := h2Call(t, srv.handleInjectKG, tc.args)
 		if !res.IsError || !strings.Contains(extractText(res), tc.want) {

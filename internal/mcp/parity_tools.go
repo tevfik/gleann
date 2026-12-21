@@ -19,7 +19,7 @@ type indexListPayload struct {
 // all skips the mcp_exposed filter; GLEANN_TAGS remains an operator boundary
 // and is applied in both modes.
 func (s *Server) listIndexesForMCP(all bool) (raw, visible []gleann.IndexMeta, err error) {
-	raw, err = gleann.ListIndexes(s.config.IndexDir)
+	raw, err = gleann.ListIndexes(s.currentConfig().IndexDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -67,7 +67,15 @@ func (s *Server) buildStorageTool() mcp.Tool {
 }
 
 func (s *Server) handleStorage(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	rep, err := gleann.MeasureStorageReport(s.config.IndexDir)
+	var (
+		rep gleann.StorageReport
+		err error
+	)
+	if sr, ok := s.runtime.(StorageReporter); ok {
+		rep, err = sr.StorageReport()
+	} else {
+		rep, err = gleann.MeasureStorageReport(s.currentConfig().IndexDir)
+	}
 	if err != nil {
 		return structuredError(err, "measuring storage"), nil
 	}
@@ -108,7 +116,7 @@ func (s *Server) checkIndexForMCP(index string) (*gleann.IndexMeta, *mcp.CallToo
 	if err := gleann.ValidateName(index); err != nil {
 		return nil, newStructuredError(mcpErrInvalidArgument, err.Error(), 0)
 	}
-	meta, err := gleann.GetIndexMeta(s.config.IndexDir, index)
+	meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index)
 	if err != nil {
 		return nil, structuredError(err, fmt.Sprintf("index %q", index))
 	}
@@ -132,7 +140,7 @@ func (s *Server) handlePassages(ctx context.Context, request mcp.CallToolRequest
 	if err != nil {
 		return newStructuredError(mcpErrInvalidArgument, err.Error(), 0), nil
 	}
-	passages, err := gleann.ListStoredPassages(ctx, s.config.IndexDir, index, limit, offset)
+	passages, err := gleann.ListStoredPassages(ctx, s.currentConfig().IndexDir, index, limit, offset)
 	if err != nil {
 		return structuredError(err, fmt.Sprintf("listing passages of index %q", index)), nil
 	}
@@ -175,7 +183,7 @@ func (s *Server) handleSections(ctx context.Context, request mcp.CallToolRequest
 	if err != nil {
 		return newStructuredError(mcpErrInvalidArgument, err.Error(), 0), nil
 	}
-	sections, err := gleann.ListStoredSections(ctx, s.config.IndexDir, index, limit, offset)
+	sections, err := gleann.ListStoredSections(ctx, s.currentConfig().IndexDir, index, limit, offset)
 	if err != nil {
 		return structuredError(err, fmt.Sprintf("listing sections of index %q", index)), nil
 	}

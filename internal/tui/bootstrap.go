@@ -111,6 +111,10 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 	ollamaHost, ollamaAPIKey := opts.OllamaHost, opts.OllamaAPIKey
 	ollamaHost = gleann.ResolveOllamaHost(ollamaHost, "")
 
+	indexDir := DefaultIndexDir()
+	if envDir := os.Getenv("GLEANN_INDEX_DIR"); envDir != "" {
+		indexDir = envDir
+	}
 	result := &OnboardResult{
 		EmbeddingProvider: "ollama",
 		EmbeddingModel:    "bge-m3",
@@ -119,7 +123,7 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 		LLMProvider:       "ollama",
 		LLMModel:          "gemma3:4b",
 		RerankEnabled:     false,
-		IndexDir:          DefaultIndexDir(),
+		IndexDir:          indexDir,
 		MCPEnabled:        true,
 		ServerEnabled:     false,
 		Completed:         true,
@@ -260,24 +264,29 @@ func ollamaReachable(host, apiKey string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// pickBestModels selects the best embedding and LLM models from available models.
+// pickBestModels selects the best embedding and LLM models from available models
+// for roles whose provider is unset or "ollama".
 func pickBestModels(result *OnboardResult, models []ModelInfo) {
-	// Embedding: prefer bge-m3, snowflake-arctic-embed, nomic-embed-text
-	embModels := filterEmbeddingModels(models)
-	if len(embModels) > 0 {
-		result.EmbeddingModel = pickPreferred(embModels, []string{
-			"bge-m3", "snowflake-arctic-embed", "nomic-embed-text",
-		})
-		fmt.Printf("  → Embedding model: %s\n", result.EmbeddingModel)
+	if result.EmbeddingProvider == "" || result.EmbeddingProvider == "ollama" {
+		// Embedding: prefer bge-m3, snowflake-arctic-embed, nomic-embed-text
+		embModels := filterEmbeddingModels(models)
+		if len(embModels) > 0 {
+			result.EmbeddingModel = pickPreferred(embModels, []string{
+				"bge-m3", "snowflake-arctic-embed", "nomic-embed-text",
+			})
+			fmt.Printf("  → Embedding model: %s\n", result.EmbeddingModel)
+		}
 	}
 
-	// LLM: prefer gemma3, qwen2.5, llama3, phi-4
-	llmModels := filterLLMModels(models)
-	if len(llmModels) > 0 {
-		result.LLMModel = pickPreferred(llmModels, []string{
-			"gemma3", "qwen2.5", "llama3", "phi-4", "mistral",
-		})
-		fmt.Printf("  → LLM model: %s\n", result.LLMModel)
+	if result.LLMProvider == "" || result.LLMProvider == "ollama" {
+		// LLM: prefer gemma3, qwen2.5, llama3, phi-4
+		llmModels := filterLLMModels(models)
+		if len(llmModels) > 0 {
+			result.LLMModel = pickPreferred(llmModels, []string{
+				"gemma3", "qwen2.5", "llama3", "phi-4", "mistral",
+			})
+			fmt.Printf("  → LLM model: %s\n", result.LLMModel)
+		}
 	}
 
 	// Reranker: Ollama has no rerank API, so a reranker model it lists is not

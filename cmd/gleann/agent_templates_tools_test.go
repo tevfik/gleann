@@ -16,8 +16,9 @@ func TestAgentTemplatesListOnlyDefaultProfileTools(t *testing.T) {
 		"traverse_knowledge_graph", "delete_graph_entity",
 	}
 	for name, content := range map[string]string{
-		"AGENTS.md": getAgentsMDContent("px4"),
-		"SKILL.md":  getSkillMDContent("px4"),
+		"AGENTS.md":         getAgentsMDContent("px4"),
+		"SKILL.md":          getSkillMDContent("px4"),
+		"OpenCode SKILL.md": getOpenCodeSkillMDContent("px4"),
 	} {
 		for _, tool := range notDefault {
 			if strings.Contains(content, "`"+tool+"`") || strings.Contains(content, "\n"+tool+" ") {

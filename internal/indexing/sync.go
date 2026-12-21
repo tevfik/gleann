@@ -344,7 +344,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 			return nil, fmt.Errorf("creating builder: %w", err)
 		}
 		builder.SetSourceDir(absDocsDir)
-		ro := readOptionsFor(cfg, &opts.Options, tracker, nil)
+		ro := readOptionsFor(cfg, &opts.Options, tracker, newMultimodalProcessorFor(cfg, &opts.Options, p.Printf))
 		items, pDocs, err := readDocuments(ctx, absDocsDir, ro, p)
 		if err != nil {
 			return nil, fmt.Errorf("reading documents: %w", err)

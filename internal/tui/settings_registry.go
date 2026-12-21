@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/modules/settings"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -74,6 +75,11 @@ func Settings() *settings.Registry[OnboardResult] {
 			}
 			return saveExactAdjusted(configPath(), *c, nil, false, func(cur map[string]json.RawMessage, set map[string]any, remove *[]string) {
 				dropEmbeddingKeyOfMovedEndpoint(cur, c, set, remove)
+				// Never rewrite or hydrate "rag" on unrelated settings saves.
+				delete(set, "rag")
+				// Keep nested search_config.reranker_config from resurrecting
+				// cleared flat rerank_url / rerank_max_chars values.
+				stripNestedRerankerInUpdate(cur, set, remove, "base_url", "max_doc_chars")
 			})
 		},
 		BeforeSave: func(c *OnboardResult) { c.Completed = true },
@@ -255,6 +261,23 @@ type Notice struct {
 const embeddingKeyDroppedMessage = "The embedding server changed, so the stored embedding_api_key was removed " +
 	"(it is never sent to a server it was not entered for). Enter the key again to keep using one."
 
+// SameEndpoint reports whether two base URLs name the same server: spaces,
+// trailing slashes and a trailing /v1 are ignored, and so is the case of the
+// scheme and host.
+func SameEndpoint(a, b string) bool {
+	return sameEndpoint(a, b)
+}
+
+// CheckHTTPURL validates an empty value or an http(s) URL with a host.
+func CheckHTTPURL(v string) (string, error) {
+	out, err := checkHTTPURL(nil, v)
+	if err != nil {
+		return "", err
+	}
+	s, _ := out.(string)
+	return s, nil
+}
+
 // sameEndpoint reports whether two base URLs name the same server: spaces, trailing slashes and a trailing /v1 are
 // ignored, and so is the case of the scheme and host.
 func sameEndpoint(a, b string) bool {
@@ -428,8 +451,11 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Options:   rerankProviderOptions(),
 			Bind:      func(c *OnboardResult) any { return &c.RerankProvider },
 			Check: func(c *OnboardResult, v any) (any, error) {
+				if v == string(gleann.RerankerBitLLM) {
+					v = string(gleann.RerankerEIF)
+				}
 				if v == string(gleann.RerankerEIF) && !gleann.EIFRerankAvailable() {
-					return nil, errors.New("this gleann build has no built-in reranker (needs the eif build, e.g. gleann-full)")
+					return nil, errors.New("this gleann build has no built-in reranker (needs the eif build, e.g. gleann-eif)")
 				}
 				return v, nil
 			}},
@@ -502,7 +528,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 
 		// ── Chat ──
 		{Key: "temperature", Label: "Temperature", Type: settings.Number, Group: groupChat, Default: 0.7,
-			Help: "0 = focused and repeatable, higher = more creative.",
+			Help: "Lower (0.05) = focused and repeatable, higher (up to 2.0) = more creative.",
 			Min:  settings.F(0.05), Max: settings.F(2), Step: settings.F(0.05),
 			Bind: func(c *OnboardResult) any { return &c.Temperature }},
 		{Key: "repeat_penalty", Label: "Repeat penalty", Type: settings.Number, Group: groupChat, Default: 1.1,
@@ -714,10 +740,11 @@ func settingsFields() []settings.Field[OnboardResult] {
 		{Key: "a2a_enabled", Label: "Agent-to-Agent (A2A)", Type: settings.Bool, Group: groupServices, Apply: settings.Restart,
 			Help: "Publish the A2A agent card and endpoints on the REST server.",
 			Bind: func(c *OnboardResult) any {
-				if c.A2AEnabled == nil { // unset means on
-					on := true
-					c.A2AEnabled = &on
+				val := true
+				if c.A2AEnabled != nil { // unset means on
+					val = *c.A2AEnabled
 				}
+				c.A2AEnabled = &val
 				return c.A2AEnabled
 			}},
 		{Key: "a2a_base_url", Label: "A2A agent card base URL", Type: settings.Text, Group: groupServices, Apply: settings.Restart,
@@ -745,7 +772,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 func loadSettings() (*OnboardResult, error) {
 	var r OnboardResult
 	r.embMaxCharsLoaded, r.embMaxChars = true, -1
-	data, err := os.ReadFile(configPath())
+	data, err := fsretry.ReadFile(configPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return &r, nil
 	}
@@ -757,6 +784,19 @@ func loadSettings() (*OnboardResult, error) {
 			return nil, fmt.Errorf("%s is not valid JSON: %w", configPath(), err)
 		}
 	}
+	// Normalize legacy/alias "bitllm" provider to canonical "eif" for the
+	// settings select options.
+	normBitLLM := func(s string) string {
+		if s == "bitllm" {
+			return "eif"
+		}
+		return s
+	}
+	r.EmbeddingProvider = normBitLLM(r.EmbeddingProvider)
+	r.CodeEmbeddingProvider = normBitLLM(r.CodeEmbeddingProvider)
+	r.DocEmbeddingProvider = normBitLLM(r.DocEmbeddingProvider)
+	r.LLMProvider = normBitLLM(r.LLMProvider)
+	r.RerankProvider = normBitLLM(r.RerankProvider)
 	if r.EmbeddingMaxChars != nil {
 		r.embMaxChars = *r.EmbeddingMaxChars
 	}
@@ -837,7 +877,7 @@ func checkProvider(what string) func(*OnboardResult, any) (any, error) {
 		switch v {
 		case "eif", "bitllm":
 			if !gleann.IsEIFSupported() {
-				return nil, fmt.Errorf("this gleann build has no built-in %s engine (needs the eif build, e.g. gleann-full)", what)
+				return nil, fmt.Errorf("this gleann build has no built-in %s engine (needs the eif build, e.g. gleann-eif)", what)
 			}
 		case "native":
 			if !gleann.IsNativeSupported() {

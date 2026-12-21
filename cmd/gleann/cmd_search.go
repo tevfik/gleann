@@ -278,10 +278,20 @@ func cmdSearch(args []string) {
 			stderrf(args, "note: --explain works for a single index only; showing results without explanations\n")
 		}
 		start := time.Now()
-		multiResults, err := gleann.SearchMultiple(ctx, config, embedder, indexNames, query, searchOpts...)
+		var multiStatus gleann.SearchStatus
+		multiOpts := append(append([]gleann.SearchOption(nil), searchOpts...), gleann.WithSearchStatus(&multiStatus))
+		multiResults, err := gleann.SearchMultiple(ctx, config, embedder, indexNames, query, multiOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error in multi-search: %v\n", err)
 			exitFunc(1)
+		}
+		if lw := multiStatus.LexicalWarning(); lw != "" {
+			fmt.Fprintf(os.Stderr, "note: %s\n", lw)
+			if hasFlag(args, "--strict-embedding") {
+				fmt.Fprintf(os.Stderr, "error: embedding fallback rejected (--strict-embedding)\n")
+				exitFunc(1)
+				return
+			}
 		}
 		elapsed := time.Since(start)
 

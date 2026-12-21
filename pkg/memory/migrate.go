@@ -337,6 +337,19 @@ func migrateFromBbolt(legacyPath, sqlitePath string, notify func(int)) error {
 		return fmt.Errorf("copying legacy memory data: %w", err)
 	}
 
+	// Re-run legacy bare-scope inventory NOW that bbolt rows are populated:
+	// openSQLite ran it on the empty target DB before rows were copied, which
+	// otherwise permanently suppressed pre-v1.22 bare-scope aliasing.
+	if err := tmp.writeTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM memory_meta WHERE key LIKE 'migration:scope_collision_prefix_v122%'`)
+		return err
+	}); err != nil {
+		return fmt.Errorf("resetting scope migration marker: %w", err)
+	}
+	if err := tmp.migrateLegacyScopeNames(); err != nil {
+		return fmt.Errorf("migrating legacy scope names: %w", err)
+	}
+
 	// Step 3: verify every table's row count against the source, then mark
 	// the copy as migrated. memory_meta already holds store_format from the
 	// schema, so it is excluded from the meta count.

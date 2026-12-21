@@ -397,7 +397,10 @@ export function Chat() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ path: path })
         });
-        if (!response.ok) throw new Error('Failed to index path');
+        if (!response.ok) {
+          const errData = await response.json().catch(() => null);
+          throw new Error(errData?.error || `Failed to index path (${response.status})`);
+        }
         setMessages(prev => [...prev, { 
           role: 'assistant', 
           content: `✅ Indexing started in background for \`${path}\` into \`${selectedIndex}\`!`
@@ -413,7 +416,10 @@ export function Chat() {
           body: JSON.stringify({ query: userQuery, top_k: 10 })
         });
         
-        if (!response.ok) throw new Error(`Search failed: ${response.statusText}`);
+        if (!response.ok) {
+          const errData = await response.json().catch(() => null);
+          throw new Error(errData?.error || `Search failed: ${response.statusText}`);
+        }
         
         const data = await response.json();
         
@@ -442,13 +448,84 @@ export function Chat() {
         });
   
         if (!response.ok) {
-          throw new Error(`Error: ${response.statusText}`);
+          const errData = await response.json().catch(() => null);
+          throw new Error(errData?.error || `Error: ${response.statusText}`);
         }
   
         const reader = response.body?.getReader();
         const decoder = new TextDecoder();
         if (!reader) throw new Error("No reader available");
   
+        const processFrame = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data: ')) return;
+          const dataStr = trimmed.slice(6);
+          if (dataStr === '[DONE]') return;
+          try {
+            const data = JSON.parse(dataStr);
+            if (data.error) {
+              setMessages(prev => {
+                const newMsgs = [...prev];
+                const lastIdx = newMsgs.length - 1;
+                if (lastIdx >= 0) {
+                  newMsgs[lastIdx] = {
+                    ...newMsgs[lastIdx],
+                    content: newMsgs[lastIdx].content + `\n❌ **Error:** ${data.error}`,
+                  };
+                }
+                return newMsgs;
+              });
+            } else if (data.sources) {
+              setMessages(prev => {
+                const newMsgs = [...prev];
+                const lastIdx = newMsgs.length - 1;
+                if (lastIdx >= 0) {
+                  newMsgs[lastIdx] = {
+                    ...newMsgs[lastIdx],
+                    sources: data.sources,
+                  };
+                }
+                return newMsgs;
+              });
+            } else if (data.status) {
+              setMessages(prev => {
+                const newMsgs = [...prev];
+                const lastIdx = newMsgs.length - 1;
+                if (lastIdx >= 0) {
+                  newMsgs[lastIdx] = {
+                    ...newMsgs[lastIdx],
+                    status: data.status,
+                  };
+                }
+                return newMsgs;
+              });
+            } else if (data.token) {
+              setMessages(prev => {
+                const newMsgs = [...prev];
+                const lastIdx = newMsgs.length - 1;
+                if (lastIdx >= 0) {
+                  newMsgs[lastIdx] = {
+                    ...newMsgs[lastIdx],
+                    content: newMsgs[lastIdx].content + data.token,
+                    status: undefined,
+                  };
+                }
+                return newMsgs;
+              });
+            } else if (data.conversation_id) {
+              setActiveConvId(data.conversation_id);
+              if (!activeConvTitle || activeConvTitle === 'New Conversation') {
+                setActiveConvTitle(userQuery.length > 50 ? userQuery.substring(0, 47) + '...' : userQuery);
+              }
+              setTimeout(() => {
+                loadConversations();
+              }, 500);
+            }
+          } catch (e) {
+            // ignore parse errors
+          }
+        };
+
         let buffer = '';
         while (true) {
           const { value, done } = await reader.read();
@@ -459,88 +536,30 @@ export function Chat() {
           buffer = lines.pop() || ''; 
           
           for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const dataStr = line.slice(6);
-              if (dataStr === '[DONE]') continue;
-              try {
-                const data = JSON.parse(dataStr);
-                if (data.error) {
-                  setMessages(prev => {
-                    const newMsgs = [...prev];
-                    const lastIdx = newMsgs.length - 1;
-                    if (lastIdx >= 0) {
-                      newMsgs[lastIdx] = {
-                        ...newMsgs[lastIdx],
-                        content: newMsgs[lastIdx].content + `\n❌ **Error:** ${data.error}`,
-                      };
-                    }
-                    return newMsgs;
-                  });
-                } else if (data.sources) {
-                  setMessages(prev => {
-                    const newMsgs = [...prev];
-                    const lastIdx = newMsgs.length - 1;
-                    if (lastIdx >= 0) {
-                      newMsgs[lastIdx] = {
-                        ...newMsgs[lastIdx],
-                        sources: data.sources,
-                      };
-                    }
-                    return newMsgs;
-                  });
-                } else if (data.status) {
-                  setMessages(prev => {
-                    const newMsgs = [...prev];
-                    const lastIdx = newMsgs.length - 1;
-                    if (lastIdx >= 0) {
-                      newMsgs[lastIdx] = {
-                        ...newMsgs[lastIdx],
-                        status: data.status,
-                      };
-                    }
-                    return newMsgs;
-                  });
-                } else if (data.token) {
-                  setMessages(prev => {
-                    const newMsgs = [...prev];
-                    const lastIdx = newMsgs.length - 1;
-                    if (lastIdx >= 0) {
-                      newMsgs[lastIdx] = {
-                        ...newMsgs[lastIdx],
-                        content: newMsgs[lastIdx].content + data.token,
-                        status: undefined,
-                      };
-                    }
-                    return newMsgs;
-                  });
-                } else if (data.conversation_id) {
-                  setActiveConvId(data.conversation_id);
-                  if (!activeConvTitle || activeConvTitle === 'New Conversation') {
-                    setActiveConvTitle(userQuery.length > 50 ? userQuery.substring(0, 47) + '...' : userQuery);
-                  }
-                  setTimeout(() => {
-                    loadConversations();
-                  }, 500);
-                }
-              } catch (e) {
-                // ignore parse errors
-              }
-            }
+            processFrame(line);
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const line of buffer.split('\n\n')) {
+            processFrame(line);
           }
         }
         
         // Refresh conversations to get updated title or new convo ID
         loadConversations();
       }
-    } catch (error) {
+    } catch (error: any) {
+      const msg = error?.message
+        ? `❌ ${error.message}`
+        : `❌ Connection Error: Failed to reach the Gleann backend. Please ensure the index is built and the server is running.`;
       setMessages(prev => {
         const newMsgs = [...prev];
         const lastIdx = newMsgs.length - 1;
-        if (lastIdx >= 0) {
-          newMsgs[lastIdx] = {
-            ...newMsgs[lastIdx],
-            content: `❌ Connection Error: Failed to reach the Gleann backend. Please ensure the index is built and the server is running.`,
-          };
+        if (lastIdx >= 0 && newMsgs[lastIdx].role === 'assistant' && !newMsgs[lastIdx].content) {
+          newMsgs[lastIdx] = { ...newMsgs[lastIdx], content: msg, status: undefined };
+        } else {
+          newMsgs.push({ role: 'assistant', content: msg });
         }
         return newMsgs;
       });
@@ -567,15 +586,18 @@ export function Chat() {
         body: formData
       });
 
-      if (!response.ok) throw new Error('Failed to index file');
+      if (!response.ok) {
+        const errData = await response.json().catch(() => null);
+        throw new Error(errData?.error || `Failed to index file (${response.status})`);
+      }
       
       setMessages(prev => [...prev, { 
         role: 'assistant', 
         content: `✅ File \`${file.name}\` successfully indexed into \`${selectedIndex}\` and ready to be queried!`
       }]);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setMessages(prev => [...prev, { role: 'assistant', content: '❌ Failed to index file.' }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: `❌ ${err?.message || 'Failed to index file.'}` }]);
     } finally {
       setIsLoading(false);
     }

@@ -46,9 +46,10 @@ func newSchedulerConfig() schedulerConfig {
 }
 
 // startMaintenanceScheduler launches a background goroutine that periodically
-// calls RunMaintenance on the server's block memory manager.  It stops when
-// stopCh is closed.
-func startMaintenanceScheduler(mgr *memory.Manager, stopCh <-chan struct{}) {
+// calls RunMaintenance on the server's block memory manager. It stops when
+// stopCh is closed. If spawn is non-nil, the goroutine is started through it
+// so callers can wait for shutdown before closing the memory store.
+func startMaintenanceScheduler(mgr *memory.Manager, stopCh <-chan struct{}, spawn ...func(func())) {
 	cfg := newSchedulerConfig()
 	if !cfg.enabled || mgr == nil {
 		return
@@ -56,13 +57,15 @@ func startMaintenanceScheduler(mgr *memory.Manager, stopCh <-chan struct{}) {
 
 	log.Printf("memory maintenance scheduler started (interval: %v)", cfg.interval)
 
-	go func() {
+	run := func() {
 		// Run once shortly after server starts to catch any missed maintenance.
 		initialDelay := 5 * time.Minute
+		timer := time.NewTimer(initialDelay)
 		select {
 		case <-stopCh:
+			timer.Stop()
 			return
-		case <-time.After(initialDelay):
+		case <-timer.C:
 		}
 
 		runOnce(mgr)
@@ -79,7 +82,12 @@ func startMaintenanceScheduler(mgr *memory.Manager, stopCh <-chan struct{}) {
 				runOnce(mgr)
 			}
 		}
-	}()
+	}
+	if len(spawn) > 0 && spawn[0] != nil {
+		spawn[0](run)
+		return
+	}
+	go run()
 }
 
 func runOnce(mgr *memory.Manager) {

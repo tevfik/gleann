@@ -31,13 +31,24 @@ static int c_eif_count_tokens(eif_llm_t *llm, const char *text) {
     return n;
 }
 
+static inline int eif_llm_host_has_avx2(void) {
+#if (defined(__x86_64__) || defined(_M_X64)) && defined(__GNUC__)
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#else
+    return 1;
+#endif
+}
+
 extern void goEIFChatTokenCallback(char *piece, int token_id, uintptr_t handle_val);
 
 static inline void c_eif_chat_token_cb(const char *piece, int token_id, void *user_data) {
     goEIFChatTokenCallback((char *)piece, token_id, (uintptr_t)user_data);
 }
 
-static inline int c_eif_chat_generate_wrap(eif_llm_t *llm, const char *prompt, const eif_llm_gen_config_t *cfg, uintptr_t handle_val) {
+static inline int c_eif_chat_generate_wrap(eif_llm_t *llm, const char *prompt, const eif_llm_gen_config_t *cfg, uintptr_t handle_val, int threads) {
+    if (threads > 0) {
+        omp_set_num_threads(threads);
+    }
     return eif_llm_generate(llm, prompt, cfg, c_eif_chat_token_cb, (void *)handle_val);
 }
 */
@@ -81,7 +92,8 @@ var (
 )
 
 func resolveEIFLLMPath(model string) (string, error) {
-	if model == "" {
+	explicit := model != ""
+	if !explicit {
 		model = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
 	}
 
@@ -98,7 +110,9 @@ func resolveEIFLLMPath(model string) (string, error) {
 		filepath.Join(modelsDir, base),
 		filepath.Join(modelsDir, model+".gguf"),
 		filepath.Join(modelsDir, base+".gguf"),
-		filepath.Join(modelsDir, "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"),
+	}
+	if !explicit {
+		candidates = append(candidates, filepath.Join(modelsDir, "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"))
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
@@ -106,14 +120,16 @@ func resolveEIFLLMPath(model string) (string, error) {
 		}
 	}
 
-	// Look for any .gguf in ~/.gleann/models/
-	entries, _ := os.ReadDir(modelsDir)
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
-			name := strings.ToLower(e.Name())
-			// prefer instruct / coder models
-			if strings.Contains(name, "coder") || strings.Contains(name, "instruct") || strings.Contains(name, "qwen") {
-				return filepath.Join(modelsDir, e.Name()), nil
+	// Only fall back to arbitrary installed instruct/coder/qwen models when
+	// the caller did not name an explicit model.
+	if !explicit {
+		entries, _ := os.ReadDir(modelsDir)
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
+				name := strings.ToLower(e.Name())
+				if strings.Contains(name, "coder") || strings.Contains(name, "instruct") || strings.Contains(name, "qwen") {
+					return filepath.Join(modelsDir, e.Name()), nil
+				}
 			}
 		}
 	}
@@ -122,6 +138,9 @@ func resolveEIFLLMPath(model string) (string, error) {
 }
 
 func getOrLoadEIFLLM(modelPath string) (*eifLLMInstance, error) {
+	if C.eif_llm_host_has_avx2() == 0 {
+		return nil, fmt.Errorf("in-process EIF LLM requires AVX2+FMA instruction support on x86_64 hosts; current CPU does not support these instructions")
+	}
 	eifLLMMu.Lock()
 	defer eifLLMMu.Unlock()
 
@@ -246,7 +265,10 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 
-	limitEIFThreads()
+	nThreads := runtime.NumCPU()
+	if nThreads > 8 {
+		nThreads = 8
+	}
 	C.eif_llm_reset(&inst.llm)
 
 	prompt := formatEIFPrompt(fitEIFMessages(inst, messages))
@@ -281,7 +303,7 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 	h := cgo.NewHandle(streamFn)
 	defer h.Delete()
 
-	rc := C.c_eif_chat_generate_wrap(&inst.llm, cPrompt, &cfg, C.uintptr_t(h))
+	rc := C.c_eif_chat_generate_wrap(&inst.llm, cPrompt, &cfg, C.uintptr_t(h), C.int(nThreads))
 	if rc < 0 {
 		return fmt.Errorf("eif_llm_generate failed with code %d", int(rc))
 	}

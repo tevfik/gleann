@@ -121,8 +121,7 @@ func RunChat(chat *gleann.LeannChat, indexName, modelName string) error {
 		memMgr.Close()
 	}
 
-	home, _ := os.UserHomeDir()
-	sessionDir := filepath.Join(home, ".gleann", "chatsessions")
+	sessionDir := filepath.Join(gleannConfigDir(), "chatsessions")
 	savedFile, saveErr := chat.SaveSession(sessionDir, indexName)
 	if saveErr != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not save chat session: %v\n", saveErr)
@@ -317,7 +316,7 @@ func runChatFlow() error {
 	return RunChat(chat, indexName, chatCfg.Model)
 }
 
-// loadConfig returns a gleann.Config from saved config or defaults.
+// loadConfig returns a gleann.Config from saved config, env overrides, or defaults.
 func loadConfig() gleann.Config {
 	cfg := gleann.DefaultConfig()
 	cfg.IndexDir = DefaultIndexDir()
@@ -329,6 +328,12 @@ func loadConfig() gleann.Config {
 		}
 		if saved.EmbeddingModel != "" {
 			cfg.EmbeddingModel = saved.EmbeddingModel
+		}
+		if saved.Backend != "" {
+			cfg.Backend = saved.Backend
+		}
+		if saved.StorageMode != "" {
+			cfg.StorageMode = saved.StorageMode
 		}
 		if saved.OllamaHost != "" {
 			cfg.OllamaHost = saved.OllamaHost
@@ -342,10 +347,35 @@ func loadConfig() gleann.Config {
 		if saved.OllamaAPIKey != "" {
 			cfg.OllamaAPIKey = saved.OllamaAPIKey
 		}
+		if saved.TopK > 0 {
+			cfg.SearchConfig.TopK = saved.TopK
+		}
+		if saved.RerankEnabled {
+			cfg.SearchConfig.UseReranker = true
+		}
+		if saved.QueryExpand {
+			cfg.SearchConfig.Expand = true
+		}
+		if saved.ExpandModel != "" {
+			cfg.SearchConfig.ExpandModel = saved.ExpandModel
+		}
+		if saved.RAG != nil {
+			saved.RAG.ApplyTo(&cfg)
+		}
+		saved.ApplyRerankerTo(&cfg)
 		saved.ApplyEmbeddingTo(&cfg)
 		if saved.IndexDir != "" {
 			cfg.IndexDir = saved.IndexDir // already expanded by LoadSavedConfig
 		}
+	}
+	if envHost := os.Getenv("OLLAMA_HOST"); envHost != "" && (saved == nil || saved.OllamaHost == "") {
+		cfg.OllamaHost = gleann.NormalizeOllamaHost(envHost)
+	}
+	if envKey := os.Getenv("OLLAMA_API_KEY"); envKey != "" && (saved == nil || saved.OllamaAPIKey == "") {
+		cfg.OllamaAPIKey = envKey
+	}
+	if envDir := os.Getenv("GLEANN_INDEX_DIR"); envDir != "" && (saved == nil || saved.IndexDir == "") {
+		cfg.IndexDir = envDir
 	}
 	return cfg
 }

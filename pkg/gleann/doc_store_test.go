@@ -78,6 +78,42 @@ func TestDocumentOutline(t *testing.T) {
 	}
 }
 
+func TestIsBinaryFilePDFMagicHeader(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "extensionless_pdf")
+	if err := os.WriteFile(f, []byte("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := IsBinaryFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bin {
+		t.Fatal("expected extensionless %PDF- file without NUL bytes to be detected as binary")
+	}
+}
+
+func TestBuildPassagesPersistsSourceDir(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.IndexDir = t.TempDir()
+	srcDir := t.TempDir()
+	b, err := NewBuilder(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.SetSourceDir(srcDir)
+	items := []Item{{Text: "hello world", Metadata: map[string]any{"source": "a.txt"}}}
+	if _, err := b.BuildPassages("partial", items); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := GetIndexMeta(cfg.IndexDir, "partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.SourceDir != srcDir {
+		t.Fatalf("meta.SourceDir = %q, want %q", meta.SourceDir, srcDir)
+	}
+}
+
 func TestStoredDocumentInfo(t *testing.T) {
 	dir := seedDocIndex(t)
 	ctx := context.Background()

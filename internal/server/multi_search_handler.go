@@ -2,13 +2,17 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tevfik/gleann/pkg/gleann"
+	"golang.org/x/sync/errgroup"
 )
 
 // multiSearchRequest is the request body for POST /api/search.
@@ -22,7 +26,7 @@ type multiSearchRequest struct {
 	TopK        int      `json:"top_k,omitempty"`
 	HybridAlpha *float32 `json:"hybrid_alpha,omitempty"` // nil: configured weight; 0: lexical only
 	MinScore    float32  `json:"min_score,omitempty"`
-	Rerank      bool     `json:"rerank,omitempty"`
+	Rerank      *bool    `json:"rerank,omitempty"`
 	RerankModel string   `json:"rerank_model,omitempty"`
 	// RerankerConfig overrides the saved reranker settings (base_url, max_doc_chars) for this request.
 	RerankerConfig *rerankerRequest        `json:"reranker_config,omitempty"`
@@ -251,7 +255,12 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, gleann.WithFilterLogic(req.FilterLogic))
 	}
 	notes := &rerankNotes{}
-	if cfg := s.cfg(); req.Rerank || cfg.SearchConfig.UseReranker {
+	cfg, _ := s.cfgAndEmbedder()
+	useRerank := cfg.SearchConfig.UseReranker
+	if req.Rerank != nil {
+		useRerank = *req.Rerank
+	}
+	if useRerank {
 		if err := req.RerankerConfig.apply(&cfg, callerIsAdmin(r)); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -283,10 +292,80 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 
-	results, err := gleann.SearchMultiple(r.Context(), s.cfg(), s.getEmbedder(), resolvedNames, req.Query, opts...)
-	if err != nil {
+	type indexResults struct {
+		name    string
+		results []gleann.SearchResult
+	}
+	var (
+		mu       sync.Mutex
+		allParts []indexResults
+	)
+
+	g, gctx := errgroup.WithContext(r.Context())
+	for _, name := range resolvedNames {
+		name := name
+		g.Go(func() error {
+			searcher, release, err := s.acquireSearcher(gctx, name)
+			if err != nil {
+				return fmt.Errorf("load index %q: %w", name, err)
+			}
+			defer release()
+
+			res, err := searcher.Search(gctx, req.Query, opts...)
+			if errors.Is(err, gleann.ErrIndexChanged) {
+				release()
+				searcher, release, err = s.acquireSearcher(gctx, name)
+				if err != nil {
+					return fmt.Errorf("load index %q: %w", name, err)
+				}
+				defer release()
+				res, err = searcher.Search(gctx, req.Query, opts...)
+			}
+			if err != nil {
+				return fmt.Errorf("search index %q: %w", name, err)
+			}
+			mu.Lock()
+			allParts = append(allParts, indexResults{name: name, results: res})
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("multi-search failed: %v", err))
 		return
+	}
+
+	var results []gleann.MultiSearchResult
+	for _, part := range allParts {
+		for _, res := range part.results {
+			results = append(results, gleann.MultiSearchResult{
+				SearchResult: res,
+				Index:        part.name,
+			})
+		}
+	}
+	searchOpts := cfg.SearchConfig
+	for _, opt := range opts {
+		opt(&searchOpts)
+	}
+	plain := make([]gleann.SearchResult, len(results))
+	for i := range results {
+		plain[i] = results[i].SearchResult
+	}
+	if scores, ok := gleann.CrossIndexScores(plain, len(allParts), searchOpts.HybridAlpha); ok {
+		for i := range results {
+			results[i].Score = scores[i]
+		}
+	}
+	sort.SliceStable(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
+	topK := searchOpts.TopK
+	if topK <= 0 {
+		topK = 10
+	}
+	if len(results) > topK {
+		results = results[:topK]
 	}
 
 	serverMetrics.RecordMultiSearch()

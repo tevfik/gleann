@@ -40,12 +40,6 @@ func getConfig(args []string) gleann.Config {
 	args = expandFlagValues(args, configFlags)
 	config := gleann.DefaultConfig()
 
-	if hasFlag(args, "--no-mmap") {
-		f := false
-		config.UseMmap = &f
-		config.HNSWConfig.UseMmap = false
-		config.DiskANNConfig.UseMmap = false
-	}
 	if env := os.Getenv("GLEANN_MMAP"); env != "" {
 		if strings.EqualFold(env, "0") || strings.EqualFold(env, "false") || strings.EqualFold(env, "off") || strings.EqualFold(env, "no") {
 			f := false
@@ -58,6 +52,12 @@ func getConfig(args []string) gleann.Config {
 			config.HNSWConfig.UseMmap = true
 			config.DiskANNConfig.UseMmap = true
 		}
+	}
+	if hasFlag(args, "--no-mmap") {
+		f := false
+		config.UseMmap = &f
+		config.HNSWConfig.UseMmap = false
+		config.DiskANNConfig.UseMmap = false
 	}
 	if env := os.Getenv("GLEANN_SEARCHER_CACHE_BUDGET"); env != "" {
 		if b, err := gleann.ParseByteSize(env); err == nil {
@@ -358,7 +358,9 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if savedCfg.OpenAIKey != "" && config.OpenAIAPIKey == "" {
 		config.OpenAIAPIKey = savedCfg.OpenAIKey
 	}
-	if savedCfg.OllamaAPIKey != "" && config.OllamaAPIKey == "" {
+	if envKey := os.Getenv(gleann.OllamaAPIKeyEnv); envKey != "" && config.OllamaAPIKey == "" {
+		config.OllamaAPIKey = envKey
+	} else if savedCfg.OllamaAPIKey != "" && config.OllamaAPIKey == "" {
 		config.OllamaAPIKey = savedCfg.OllamaAPIKey
 	}
 	savedCfg.ApplyEmbeddingTo(config)
@@ -378,6 +380,22 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	}
 	if getFlag(args, "--llm-model") == "" && savedCfg.LLMModel != "" {
 		config.LLMModel = savedCfg.LLMModel
+	}
+	if savedCfg.AnthropicKey != "" && config.AnthropicAPIKey == "" {
+		config.AnthropicAPIKey = savedCfg.AnthropicKey
+	}
+	if savedCfg.SystemPrompt != "" && config.SystemPrompt == "" {
+		config.SystemPrompt = savedCfg.SystemPrompt
+	}
+	if savedCfg.Temperature > 0 && config.Temperature == nil {
+		t := savedCfg.Temperature
+		config.Temperature = &t
+	}
+	if savedCfg.RepeatPenalty > 0 && config.RepeatPenalty == 0 {
+		config.RepeatPenalty = savedCfg.RepeatPenalty
+	}
+	if savedCfg.MaxTokens > 0 && config.MaxTokens == 0 {
+		config.MaxTokens = savedCfg.MaxTokens
 	}
 	// Result count from saved config (an explicit --top-k wins).
 	if getFlag(args, "--top-k") == "" && savedCfg.TopK > 0 {
@@ -481,7 +499,14 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	// restore explicit CLI flags that must win over the file.
 	if savedCfg.RAG != nil {
 		prev := config.SearchConfig
+		prevChunk := config.ChunkConfig
 		savedCfg.RAG.ApplyTo(config)
+		if getFlag(args, "--chunk-size") != "" {
+			config.ChunkConfig.ChunkSize = prevChunk.ChunkSize
+		}
+		if getFlag(args, "--chunk-overlap") != "" {
+			config.ChunkConfig.ChunkOverlap = prevChunk.ChunkOverlap
+		}
 		if getFlag(args, "--top-k") != "" {
 			config.SearchConfig.TopK = prev.TopK
 		}
@@ -613,7 +638,7 @@ func withModeModel(args []string, mode IndexMode) []string {
 			return append(args[:len(args):len(args)], "--model", m)
 		}
 	case IndexModeDocs:
-		if m := pick("--doc-model", "--docs-model"); m != "" {
+		if m := pick("--doc-model", "--docs-model", "--doc-embedding-model"); m != "" {
 			return append(args[:len(args):len(args)], "--model", m)
 		}
 	}

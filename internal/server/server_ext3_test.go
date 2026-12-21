@@ -376,7 +376,7 @@ func TestHandleSearchWithOptionsExt3(t *testing.T) {
 		TopK:        5,
 		HybridAlpha: ptrF32(0.5),
 		MinScore:    0.1,
-		Rerank:      true,
+		Rerank:      func() *bool { b := true; return &b }(),
 		MetadataFilters: []gleann.MetadataFilter{
 			{Field: "lang", Operator: gleann.OpEqual, Value: "go"},
 		},

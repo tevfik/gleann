@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/fsretry"
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 // Scope limits what a token may do.
@@ -66,12 +67,19 @@ type Entry struct {
 
 // Store is a file-backed token store. It is safe for concurrent use.
 type Store struct {
-	dir string
-	mu  sync.Mutex
+	dir        string
+	mu         sync.Mutex
+	cached     []Entry
+	cachedMod  time.Time
+	cachedSize int64
+	hasCache   bool
 }
 
-// DefaultDir returns ~/.gleann/auth.
+// DefaultDir returns <configDir>/auth, honouring GLEANN_CONFIG_DIR.
 func DefaultDir() string {
+	if dir, err := configpath.GetConfigDir(); err == nil && dir != "" {
+		return filepath.Join(dir, "auth")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
@@ -126,7 +134,9 @@ func (s *Store) save(es []Entry) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.tokensPath(), data, 0o600)
+	err = writeFileAtomic(s.tokensPath(), data, 0o600)
+	s.hasCache = false
+	return err
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -224,7 +234,7 @@ func (s *Store) Verify(raw string) (Scope, bool) {
 	h := hashToken(raw)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	es, err := s.load()
+	es, err := s.loadCached()
 	if err != nil {
 		return "", false
 	}
@@ -234,6 +244,30 @@ func (s *Store) Verify(raw string) (Scope, bool) {
 		}
 	}
 	return "", false
+}
+
+func (s *Store) loadCached() ([]Entry, error) {
+	fi, err := os.Stat(s.tokensPath())
+	if errors.Is(err, os.ErrNotExist) {
+		s.cached = nil
+		s.hasCache = false
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.hasCache && fi.ModTime().Equal(s.cachedMod) && fi.Size() == s.cachedSize {
+		return s.cached, nil
+	}
+	es, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	s.cached = es
+	s.cachedMod = fi.ModTime()
+	s.cachedSize = fi.Size()
+	s.hasCache = true
+	return es, nil
 }
 
 // List returns all entries (hashes only).

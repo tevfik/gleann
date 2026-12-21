@@ -144,15 +144,7 @@ func (s *Server) handleBatchAsk(ctx context.Context, req mcpsdk.CallToolRequest)
 			defer func() { <-sem }()
 
 			start := time.Now()
-			chatCfg := gleann.DefaultChatConfig()
-			if s.config.LLMModel != "" {
-				chatCfg.Model = s.config.LLMModel
-			}
-			if s.config.LLMProvider != "" {
-				chatCfg.Provider = gleann.LLMProvider(s.config.LLMProvider)
-			}
-			s.config.ApplyChatEndpoint(&chatCfg)
-			chat := gleann.NewChat(searcher, chatCfg)
+			chat := gleann.NewChat(searcher, s.chatConfig())
 
 			opts := []gleann.SearchOption{gleann.WithTopK(topK)}
 			answer, err := chat.Ask(ctx, question, opts...)

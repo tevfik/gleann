@@ -20,12 +20,14 @@ const RedactedSecret = "********"
 //
 // Current secrets:
 //   - OpenAIAPIKey                             (openai_api_key)
+//   - AnthropicAPIKey                          (anthropic_api_key)
 //   - OllamaAPIKey                             (ollama_api_key)
 //   - EmbeddingAPIKey                          (embedding_api_key)
 //   - SearchConfig.RerankerConfig.APIKey       (search_config.reranker_config.api_key)
 func (c *Config) secretFields() []*string {
 	return []*string{
 		&c.OpenAIAPIKey,
+		&c.AnthropicAPIKey,
 		&c.OllamaAPIKey,
 		&c.EmbeddingAPIKey,
 		&c.SearchConfig.RerankerConfig.APIKey,
@@ -82,8 +84,10 @@ func (c *Config) secretEndpoints() []*string {
 	if embEP == "" {
 		embEP = c.OpenAIBaseURL
 	}
+	anthEP := "https://api.anthropic.com"
 	return []*string{
 		&c.OpenAIBaseURL,
+		&anthEP,
 		&c.OllamaHost,
 		&embEP,
 		&c.SearchConfig.RerankerConfig.BaseURL,

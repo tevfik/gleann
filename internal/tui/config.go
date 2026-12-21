@@ -17,12 +17,28 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
+// gleannConfigDir returns the resolved gleann config directory, honouring
+// GLEANN_CONFIG_DIR and falling back to ~/.gleann.
+func gleannConfigDir() string {
+	if dir, err := configpath.GetConfigDir(); err == nil && dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gleann")
+}
+
 // DefaultIndexDir returns the platform-appropriate default index directory.
 //   - Linux/Mac: /home/user/.gleann/indexes
 //   - Windows:   C:\Users\user\.gleann\indexes
+//
+// Honours GLEANN_CONFIG_DIR (via configpath.GetConfigDir).
 func DefaultIndexDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gleann", "indexes")
+	dir, err := configpath.GetConfigDir()
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, ".gleann", "indexes")
+	}
+	return filepath.Join(dir, "indexes")
 }
 
 // DefaultModelsDir returns the platform-appropriate default models directory.
@@ -60,10 +76,15 @@ func ExpandPath(p string) string {
 	return filepath.Clean(p)
 }
 
-// configPath returns the platform-appropriate config file path.
+// configPath returns the platform-appropriate config file path, honouring
+// GLEANN_CONFIG_DIR.
 func configPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gleann", "config.json")
+	dir, err := configpath.GetConfigDir()
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, ".gleann", "config.json")
+	}
+	return filepath.Join(dir, "config.json")
 }
 
 // mergeConfig overlays non-empty incoming values on top of existing configuration.
@@ -250,25 +271,101 @@ func overlayNonZero(dst, src *OnboardResult) {
 	}
 }
 
-// SaveConfig persists r on top of the saved configuration: every non-empty value of r is set, and every key r does
-// not set keeps its value on disk (unknown keys included). The few things a completed wizard result clears (see
-// mergeConfig) are removed. Use SaveConfigExact to clear any key.
-// Exported so chat settings can call it after applying changes.
-func SaveConfig(r OnboardResult) error {
-	existing := LoadSavedConfig()
-	merged := mergeConfig(existing, &r)
-	var cleared []string
-	if existing != nil {
-		have, now := jsonKeys(*existing), jsonKeys(merged)
-		for k := range have {
-			if _, ok := now[k]; !ok {
-				cleared = append(cleared, k)
-			}
+// stripNestedRerankerInUpdate removes the named keys from
+// search_config.reranker_config inside a cfgfile.Update callback so nested
+// legacy spellings cannot resurrect flat rerank_url / rerank_max_chars values.
+func stripNestedRerankerInUpdate(cur map[string]json.RawMessage, set map[string]any, remove *[]string, keys ...string) {
+	raw, ok := cur["search_config"]
+	if !ok {
+		return
+	}
+	var sc map[string]any
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		return
+	}
+	rc, ok := sc["reranker_config"].(map[string]any)
+	if !ok {
+		return
+	}
+	changed := false
+	for _, k := range keys {
+		if _, exists := rc[k]; exists {
+			delete(rc, k)
+			changed = true
 		}
 	}
-	// Without a readable saved config (missing, or a value of the wrong type) a zero field of r means "not set",
-	// not "reset": it must not overwrite what the file has.
-	return saveExact(configPath(), merged, cleared, existing == nil)
+	if !changed {
+		return
+	}
+	if len(rc) == 0 {
+		delete(sc, "reranker_config")
+	} else {
+		sc["reranker_config"] = rc
+	}
+	if len(sc) == 0 {
+		delete(set, "search_config")
+		*remove = append(*remove, "search_config")
+	} else {
+		set["search_config"] = sc
+	}
+}
+
+// SaveConfig persists r on top of the saved configuration atomically inside
+// cfgfile.Update's lock so concurrent writers cannot lose updates.
+// Exported so chat settings can call it after applying changes.
+func SaveConfig(r OnboardResult) error {
+	return cfgfile.Update(configPath(), func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		var existing *OnboardResult
+		if len(cur) > 0 {
+			// Rebuild raw JSON object from cur to reuse OnboardResult's UnmarshalJSON.
+			if raw, err := json.Marshal(cur); err == nil {
+				var parsed OnboardResult
+				if err := json.Unmarshal(raw, &parsed); err == nil {
+					existing = &parsed
+				}
+			}
+		}
+		merged := mergeConfig(existing, &r)
+		set := jsonKeys(merged)
+		var remove []string
+		skipZero := existing == nil
+		if skipZero {
+			for k, v := range set {
+				if k == "a2a_enabled" && merged.A2AEnabled != nil {
+					continue
+				}
+				if k == "embedding_max_chars" && merged.EmbeddingMaxChars != nil {
+					continue
+				}
+				if z, ok := v.(string); (ok && z == "") || v == false || v == nil || v == 0.0 {
+					delete(set, k)
+				} else if m, ok := v.(map[string]any); ok && allZero(m) {
+					delete(set, k)
+				}
+			}
+		} else {
+			have, now := jsonKeys(*existing), set
+			for k := range have {
+				if _, ok := now[k]; !ok {
+					remove = append(remove, k)
+				}
+			}
+		}
+		// Never rewrite or hydrate "rag" unless caller explicitly provided it.
+		if r.RAG == nil {
+			delete(set, "rag")
+			if existing != nil && existing.RAG != nil {
+				var kept []string
+				for _, k := range remove {
+					if k != "rag" {
+						kept = append(kept, k)
+					}
+				}
+				remove = kept
+			}
+		}
+		return set, remove, nil
+	})
 }
 
 // SaveConfigExact writes r as the whole value of every key OnboardResult owns (an empty value clears its key), as
@@ -299,6 +396,15 @@ func saveExactAdjusted(path string, merged OnboardResult, cleared []string, skip
 	set := jsonKeys(merged)
 	if skipZero {
 		for k, v := range set {
+			// Never drop explicit pointer fields (a2a_enabled: false,
+			// embedding_max_chars: 0) on first save: their zero values differ
+			// from being absent.
+			if k == "a2a_enabled" && merged.A2AEnabled != nil {
+				continue
+			}
+			if k == "embedding_max_chars" && merged.EmbeddingMaxChars != nil {
+				continue
+			}
 			if z, ok := v.(string); (ok && z == "") || v == false || v == nil || v == 0.0 {
 				delete(set, k)
 			} else if m, ok := v.(map[string]any); ok && allZero(m) {
@@ -345,14 +451,15 @@ func onboardJSONKeys() []string {
 }
 
 // UpdateConfig reads the existing config, applies the mutator function,
-// and writes it back. Creates a new config if none exists.
+// and writes it back atomically without dropping cleared strings or explicit
+// zero values. Creates a new config if none exists.
 func UpdateConfig(mutate func(cfg *OnboardResult)) error {
 	cfg := LoadSavedConfig()
 	if cfg == nil {
 		cfg = &OnboardResult{}
 	}
 	mutate(cfg)
-	return SaveConfig(*cfg)
+	return SaveConfigExact(*cfg)
 }
 
 // ConfigError reports a config.json that exists but is not valid JSON. Line

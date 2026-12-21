@@ -20,6 +20,14 @@ static inline int eif_rank_one_thread(eif_bert_t *bert, const char *q, const cha
 #endif
     return eif_bert_rank(bert, q, d, score);
 }
+
+static inline int eif_ranker_host_has_avx2(void) {
+#if (defined(__x86_64__) || defined(_M_X64)) && defined(__GNUC__)
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#else
+    return 1;
+#endif
+}
 */
 import "C"
 
@@ -79,6 +87,9 @@ func loadRankEngine(path string) (*C.eif_bert_t, error) {
 
 // GetOrLoadEIFRanker returns the cached ranker for model, loading it once.
 func GetOrLoadEIFRanker(model string) (*EIFRanker, error) {
+	if C.eif_ranker_host_has_avx2() == 0 {
+		return nil, fmt.Errorf("in-process EIF reranker requires AVX2+FMA instruction support on x86_64 hosts; current CPU does not support these instructions")
+	}
 	path, err := ResolveRerankModelPath(model)
 	if err != nil {
 		return nil, err

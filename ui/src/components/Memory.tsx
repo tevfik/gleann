@@ -22,12 +22,15 @@ export function Memory() {
 
   const handleCompact = async () => {
     try {
-      const res = await fetch('/api/blocks/compact', {
+      const res = await fetch('/api/blocks/compact?min_validity=0.2', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ min_validity: 0.2 })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCompactMsg(data.error || `Compaction failed (${res.status})`);
+        setTimeout(() => setCompactMsg(null), 4000);
+        return;
+      }
       setCompactMsg(`Compacted: ${data.pruned || 0} stale/unreliable block(s) pruned`);
       setTimeout(() => setCompactMsg(null), 4000);
       loadBlocks();
@@ -42,11 +45,17 @@ export function Memory() {
     e.preventDefault();
     if (!newContent.trim()) return;
     try {
-      await fetch('/api/blocks', {
+      const res = await fetch('/api/blocks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: newContent, tier: newTier })
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setCompactMsg(data.error || `Add failed (${res.status})`);
+        setTimeout(() => setCompactMsg(null), 4000);
+        return;
+      }
       setNewContent('');
       loadBlocks();
     } catch (err) {
@@ -57,7 +66,13 @@ export function Memory() {
   const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this memory block?')) return;
     try {
-      await fetch(`/api/blocks/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/blocks/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setCompactMsg(data.error || `Delete failed (${res.status})`);
+        setTimeout(() => setCompactMsg(null), 4000);
+        return;
+      }
       loadBlocks();
     } catch (err) {
       console.error(err);
@@ -67,7 +82,13 @@ export function Memory() {
   const handleClearAll = async () => {
     if (!confirm('Are you sure you want to clear ALL memory blocks?')) return;
     try {
-      await fetch('/api/blocks', { method: 'DELETE' });
+      const res = await fetch('/api/blocks', { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setCompactMsg(data.error || `Clear failed (${res.status})`);
+        setTimeout(() => setCompactMsg(null), 4000);
+        return;
+      }
       loadBlocks();
     } catch (err) {
       console.error(err);

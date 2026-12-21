@@ -118,7 +118,11 @@ func (m SettingsModel) updateBrowsing(key tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		}
 	case "delete", "backspace":
 		if cur != "" {
-			m.change(cur, func(c *OnboardResult) error { return m.reg.Reset(c, cur) })
+			if cur == "embedding_max_chars" {
+				m.change(cur, func(c *OnboardResult) error { return m.reg.Set(c, cur, -1) })
+			} else {
+				m.change(cur, func(c *OnboardResult) error { return m.reg.Reset(c, cur) })
+			}
 		}
 	case "d":
 		if e, ok := m.missingCatalogModel(cur); ok && m.downloading == "" {
@@ -190,7 +194,14 @@ func (m SettingsModel) updatePicking(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var v string
 		switch {
 		case len(opts) > 0:
-			v = opts[m.pick].Value
+			pick := m.pick
+			if pick >= len(opts) {
+				pick = len(opts) - 1
+			}
+			if pick < 0 {
+				pick = 0
+			}
+			v = opts[pick].Value
 		case m.field(cur).AllowCustom && strings.TrimSpace(m.input) != "":
 			v = strings.TrimSpace(m.input)
 		default:

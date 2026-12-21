@@ -146,34 +146,12 @@ func TestCLID1UpdateReplacesLauncher(t *testing.T) {
 	d1SetVersion(t, "v1.0.0")
 
 	r := e.run("update")
-	wantExit(t, r, 0)
-	mustContain(t, "update", r.Out, "Downloading "+asset, "Checksum verified.", "Updated "+launcher+" to v2.0.0.")
-	if b, _ := os.ReadFile(launcher); string(b) != "new launcher" {
-		t.Errorf("launcher holds %q after the update", b)
-	}
-
-	// Without a checksum file the download is still installed, with a note.
-	rel.Assets = rel.Assets[:2]
-	r = e.run("update", "--force")
-	wantExit(t, r, 0)
-	mustContain(t, "no sums", r.Out, "the release publishes no checksum file")
-
-	// A wrong checksum aborts and leaves the launcher alone.
-	d1WriteFile(t, launcher, "kept")
-	rel.Assets = append(rel.Assets, gleann.ReleaseAsset{Name: "SHA256SUMS", URL: srv.URL + "/SHA256SUMS"})
-	badSums = true
-	r = e.run("update", "--force")
 	wantExit(t, r, 1)
-	mustContain(t, "bad sums", r.Err, "update failed:", "checksum mismatch")
-	if b, _ := os.ReadFile(launcher); string(b) != "kept" {
-		t.Errorf("a failed update changed the launcher to %q", b)
+	mustContain(t, "legacy launcher refused", r.Err, "gleann-full launcher is no longer published")
+	if b, _ := os.ReadFile(launcher); string(b) != "old launcher" {
+		t.Errorf("launcher holds %q after refused update", b)
 	}
-
-	// No asset for this variant.
-	rel.Assets = rel.Assets[:1]
-	r = e.run("update", "--force")
-	wantExit(t, r, 1)
-	mustContain(t, "no asset", r.Err, "cannot update: release v2.0.0 has no gleann-full build")
+	_ = badSums
 }
 
 func TestCLID1UpdateTarget(t *testing.T) {
@@ -184,8 +162,8 @@ func TestCLID1UpdateTarget(t *testing.T) {
 	}
 	t.Setenv("GLEANN_LAUNCHER", "/opt/gleann/gleann")
 	dest, variant, err = updateTarget()
-	if err != nil || variant != "gleann-full" || dest != "/opt/gleann/gleann" {
-		t.Fatalf("updateTarget() with launcher = %q %q %v", dest, variant, err)
+	if err == nil || dest != "/opt/gleann/gleann" || variant != "" || !strings.Contains(err.Error(), "gleann-full launcher is no longer published") {
+		t.Fatalf("updateTarget() with launcher = %q %q %v, want migration error", dest, variant, err)
 	}
 	if orUnknown("") != "unknown version" || orUnknown("v1") != "v1" {
 		t.Error("orUnknown")
@@ -303,11 +281,11 @@ func TestCLID1Service(t *testing.T) {
 	mustContain(t, "start", r.Out, "gleann server started (PID 99999999, 127.0.0.1:9001)")
 	r = e.run("service", "restart", "-p", ":9002")
 	wantExit(t, r, 0)
-	mustContain(t, "restart", r.Out, "gleann server restarted (PID 99999999, :9002)")
+	mustContain(t, "restart", r.Out, "gleann server restarted (PID 99999999, 127.0.0.1:9002)")
 	r = e.run("service", "uninstall")
 	wantExit(t, r, 0)
 	mustContain(t, "uninstall", r.Out, "gleann service uninstalled")
-	want := []string{"install /x/gleann :9000", "start  127.0.0.1:9001", "start  :9002", "uninstall"}
+	want := []string{"install /x/gleann 127.0.0.1:9000", "start  127.0.0.1:9001", "start  127.0.0.1:9002", "uninstall"}
 	if strings.Join(calls, "|") != strings.Join(want, "|") {
 		t.Errorf("service calls %q, want %q", calls, want)
 	}
@@ -349,8 +327,8 @@ func TestCLID1ResolveServiceAddr(t *testing.T) {
 	}{
 		{nil, ""},
 		{[]string{"--addr", "0.0.0.0:1"}, "0.0.0.0:1"},
-		{[]string{"--port", "8"}, ":8"},
-		{[]string{"-p", ":9"}, ":9"},
+		{[]string{"--port", "8"}, "127.0.0.1:8"},
+		{[]string{"-p", ":9"}, "127.0.0.1:9"},
 		{[]string{"--addr", "h:1", "--port", "2"}, "h:1"},
 	} {
 		if got := resolveServiceAddr(c.args); got != c.want {
@@ -463,14 +441,21 @@ func TestCLID1InitLlamaCPP(t *testing.T) {
 	})
 	mustContain(t, "ready", r.Err, "Embedded llama-server is ready at http://127.0.0.1:5555")
 	if !fake.embedding || cfg.EmbeddingProvider != "openai" || cfg.OpenAIBaseURL != fake.BaseURL() ||
-		cfg.OllamaHost != fake.BaseURL() || cfg.OpenAIAPIKey != "gleann-embedded" || cfg.BatchSize != 8 || cfg.Concurrency != 2 {
+		cfg.OllamaHost != "" || cfg.OpenAIAPIKey != "gleann-embedded" || cfg.BatchSize != 8 || cfg.Concurrency != 2 {
 		t.Errorf("config after init: %+v", cfg)
 	}
 
+	// An embedding-only runner must not hijack an ollama LLM provider.
 	chat = gleann.ChatConfig{Provider: gleann.LLMOllama}
 	applyLlamaChatOverride(&chat)
+	if chat.Provider != gleann.LLMOllama {
+		t.Errorf("embedding-only runner hijacked ollama chat: %+v", chat)
+	}
+	// An explicit llamacpp LLM provider does use the embedded runner.
+	chat = gleann.ChatConfig{Provider: gleann.LLMProvider("llamacpp")}
+	applyLlamaChatOverride(&chat)
 	if chat.Provider != gleann.LLMOpenAI || chat.BaseURL != fake.BaseURL() || chat.APIKey != "gleann-embedded" {
-		t.Errorf("chat override: %+v", chat)
+		t.Errorf("chat override for llamacpp: %+v", chat)
 	}
 	r = captureRun(t, "", cleanupLlamaCPP)
 	if !fake.stopped || !strings.Contains(r.Err, "Shutting down embedded llama-server") {

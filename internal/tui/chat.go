@@ -291,7 +291,7 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 		if savedCfg.Temperature > 0 {
 			temperature = savedCfg.Temperature
 		}
-		if savedCfg.RepeatPenalty > 0 {
+		if savedCfg.RepeatPenalty > 0 && (cfg.RepeatPenalty <= 0 || cfg.RepeatPenalty == 1.1) {
 			repeatPenalty = savedCfg.RepeatPenalty
 		}
 		if savedCfg.MaxTokens > 0 {
@@ -379,6 +379,9 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 		contextLimit:      lookupContextLimit(chat.Config()),
 	}
 	// Initialize layout with defaults so View renders immediately.
+	if m.rerankEnabled {
+		m.applyReranker()
+	}
 	m = m.relayout()
 	return m
 }
@@ -1188,7 +1191,7 @@ func (m ChatModel) View() tea.View {
 	}
 
 	b.WriteString(header + indexBadge + modelBadge + tempBadge + repBadge + budgetBadge + imageBadge + attachBadge + "\n")
-	sep := lipgloss.NewStyle().Foreground(ColorMuted).Render(strings.Repeat("─", m.width-2))
+	sep := lipgloss.NewStyle().Foreground(ColorMuted).Render(strings.Repeat("─", max(0, m.width-2)))
 	b.WriteString(sep + "\n")
 
 	// Viewport with scrollbar.
@@ -1675,11 +1678,7 @@ func (m *ChatModel) handleScreenshotCommand(path string) string {
 		return m.handleImageCommand(path)
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = "."
-	}
-	shotsDir := filepath.Join(home, ".gleann", "screenshots")
+	shotsDir := filepath.Join(gleannConfigDir(), "screenshots")
 	_ = os.MkdirAll(shotsDir, 0o755)
 	target := filepath.Join(shotsDir, fmt.Sprintf("screenshot_%s.png", time.Now().Format("20060102_150405")))
 
@@ -1987,8 +1986,37 @@ func (m *ChatModel) handleIndexCommand(args string) string {
 		return fmt.Sprintf("⚠ Index %q not found. Use `/index` to list available indexes.", newIndex)
 	}
 
-	m.indexName = newIndex
+	if err := m.applyScope([]string{newIndex}); err != nil {
+		return fmt.Sprintf("⚠ Failed to switch to index %q: %s", newIndex, err)
+	}
 	return fmt.Sprintf("✅ Switched to index %q", newIndex)
+}
+
+// applyScope switches the active searcher when SearcherLoader is wired.
+// If SearcherLoader is nil (e.g. unit tests without a live store), it updates
+// only the name/activeIndexes fields so existing command tests stay valid.
+func (m *ChatModel) applyScope(names []string) error {
+	if len(names) == 0 {
+		return fmt.Errorf("at least one index is required")
+	}
+	if SearcherLoader != nil && m.chat != nil {
+		s, err := SearcherLoader(context.Background(), names)
+		if err != nil {
+			return err
+		}
+		old := m.chat.GetSearcher()
+		m.chat.SetSearcher(s)
+		m.indexName = names[0]
+		m.activeIndexes = append([]string(nil), names[1:]...)
+		m.applyReranker()
+		if old != nil {
+			_ = old.Close()
+		}
+		return nil
+	}
+	m.indexName = names[0]
+	m.activeIndexes = append([]string(nil), names[1:]...)
+	return nil
 }
 
 // handleIndexAdd adds an additional index for concurrent multi-index search.
@@ -2023,7 +2051,11 @@ func (m *ChatModel) handleIndexAdd(name string) string {
 	if !found {
 		return fmt.Sprintf("⚠ Index %q not found.", name)
 	}
-	m.activeIndexes = append(m.activeIndexes, name)
+	next := append([]string{m.indexName}, m.activeIndexes...)
+	next = append(next, name)
+	if err := m.applyScope(next); err != nil {
+		return fmt.Sprintf("⚠ Failed to add index %q: %s", name, err)
+	}
 	return fmt.Sprintf("➕ Added index %q. Queries now search: %s, %s",
 		name, m.indexName, strings.Join(m.activeIndexes, ", "))
 }
@@ -2036,7 +2068,12 @@ func (m *ChatModel) handleIndexRemove(name string) string {
 	}
 	for i, n := range m.activeIndexes {
 		if n == name {
-			m.activeIndexes = append(m.activeIndexes[:i], m.activeIndexes[i+1:]...)
+			nextActive := append([]string(nil), m.activeIndexes[:i]...)
+			nextActive = append(nextActive, m.activeIndexes[i+1:]...)
+			next := append([]string{m.indexName}, nextActive...)
+			if err := m.applyScope(next); err != nil {
+				return fmt.Sprintf("⚠ Failed to remove index %q: %s", name, err)
+			}
 			msg := fmt.Sprintf("➖ Removed index %q.", name)
 			if len(m.activeIndexes) > 0 {
 				msg += fmt.Sprintf(" Active: %s, %s", m.indexName, strings.Join(m.activeIndexes, ", "))

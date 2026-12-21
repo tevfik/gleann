@@ -242,3 +242,12 @@ func TestWantsHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpModels(t *testing.T) {
+	for _, h := range []string{"--help", "-h"} {
+		out := helpOut(t, "models", h)
+		if !strings.Contains(out, "Usage: gleann models") {
+			t.Errorf("models %s: no usage text:\n%s", h, out)
+		}
+	}
+}

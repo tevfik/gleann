@@ -317,6 +317,6 @@ func FormatDefinitions(defs []DefinitionResult) string {
 		}
 	}
 
-	sb.WriteString("\n---\nTip: To view full surrounding file context, run: gleann read <file> --lines <N>\n")
+	sb.WriteString("\n---\nTip: To view full surrounding file context, run: gleann doc read <file> --lines <N>\n")
 	return sb.String()
 }

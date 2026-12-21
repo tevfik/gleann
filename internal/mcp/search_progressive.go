@@ -106,6 +106,9 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 	}
 
 	indexName, _ := args["index"].(string)
+	if indexName == "" {
+		indexName = s.resolveIndexName()
+	}
 	query, _ := args["query"].(string)
 	topK := 10
 	if limit, ok := args["top_k"].(float64); ok {
@@ -137,7 +140,8 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 		searchOpts = append(searchOpts, gleann.WithOnePerFile(true))
 	}
 	if rerank, ok := args["rerank"].(bool); ok && rerank {
-		searchOpts = append(searchOpts, gleann.WithReranker(true))
+		rc := gleann.ResolveRerankerConfig(s.currentConfig(), "")
+		searchOpts = append(searchOpts, gleann.WithCustomReranker(gleann.NewReranker(rc)))
 	}
 
 	results, err := searcher.Search(ctx, query, searchOpts...)

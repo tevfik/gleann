@@ -108,8 +108,7 @@ func RunAgentChat(chat *gleann.LeannChat, indexName, modelName string) error {
 		_ = memMgr.EndSession()
 		memMgr.Close()
 	}
-	home, _ := os.UserHomeDir()
-	if saved, saveErr := chat.SaveSession(filepath.Join(home, ".gleann", "chatsessions"), indexName); saveErr != nil {
+	if saved, saveErr := chat.SaveSession(filepath.Join(gleannConfigDir(), "chatsessions"), indexName); saveErr != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not save chat session: %v\n", saveErr)
 	} else if saved != "" {
 		fmt.Printf("\nChat session saved to %s\n", saved)

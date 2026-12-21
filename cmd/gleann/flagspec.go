@@ -253,6 +253,8 @@ func expandFlagValues(args []string, known flagSet) []string {
 			out = append(out, name, value)
 		case parseBoolFlag(value):
 			out = append(out, name)
+		default:
+			out = append(out, name+"=false")
 		}
 	}
 	return out

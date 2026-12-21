@@ -465,10 +465,10 @@ func TestSyncReportsHowTheVectorIndexWasUpdated(t *testing.T) {
 		t.Fatalf("changing a file should remove its old passages: %+v (%v)", res.Update, err)
 	}
 	if format2 {
-		// Three of eight slots die: past the dead-share limit, so this sync also
-		// merges (rebuilds the main file from the stored vectors).
-		if (res.Update.Mode != gleann.UpdateInPlace && res.Update.Mode != gleann.UpdateMerge) || res.Update.Embedded != res.Update.Added {
-			t.Fatalf("format-2 change should embed only the new passages: %+v", res.Update)
+		// Unchanged chunks of the modified file reuse their stored vectors
+		// (Embedded + Reused == Added).
+		if (res.Update.Mode != gleann.UpdateInPlace && res.Update.Mode != gleann.UpdateMerge) || res.Update.Embedded+res.Update.Reused != res.Update.Added || res.Update.Reused == 0 {
+			t.Fatalf("format-2 change should reuse unchanged chunks and embed only new ones: %+v", res.Update)
 		}
 	} else if res.Update.Mode != gleann.UpdateCompact || res.Update.Embedded != res.Update.Passages {
 		t.Fatalf("changing a file should compact and re-embed every passage: %+v", res.Update)

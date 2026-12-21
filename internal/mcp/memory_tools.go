@@ -153,6 +153,9 @@ func (s *Server) handleInjectKG(ctx context.Context, req mcpsdk.CallToolRequest)
 	if indexName == "" {
 		return mcpsdk.NewToolResultError("index is required"), nil
 	}
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
 	// Decode nodes.
 	var nodes []gleann.MemoryGraphNode
@@ -228,6 +231,9 @@ func (s *Server) handleDeleteEntity(ctx context.Context, req mcpsdk.CallToolRequ
 	if indexName == "" || entityID == "" {
 		return mcpsdk.NewToolResultError("index and id are required"), nil
 	}
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
 	svc, err := s.memPool.get(indexName)
 	if err != nil {
@@ -284,6 +290,9 @@ func (s *Server) handleTraverseKG(ctx context.Context, req mcpsdk.CallToolReques
 	startID, _ := args["start_id"].(string)
 	if indexName == "" || startID == "" {
 		return mcpsdk.NewToolResultError("index and start_id are required"), nil
+	}
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
 	depth := 2

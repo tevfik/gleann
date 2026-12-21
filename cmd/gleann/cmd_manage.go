@@ -96,9 +96,11 @@ Options:
 
 	// Perform removal.
 	successCount := 0
+	failCount := 0
 	for name := range toBeRemoved {
 		if err := gleann.RemoveIndex(config.IndexDir, name); err != nil {
 			fmt.Fprintf(os.Stderr, "error removing %q: %v\n", name, err)
+			failCount++
 		} else {
 			fmt.Printf("🗑️  Index %q removed.\n", name)
 			successCount++
@@ -107,6 +109,9 @@ Options:
 
 	if successCount > 1 {
 		fmt.Printf("✅ Successfully removed %d indexes.\n", successCount)
+	}
+	if failCount > 0 {
+		exitFunc(1)
 	}
 }
 
@@ -142,9 +147,9 @@ func cmdTag(args []string) {
 	config := getConfig(args)
 	applySavedConfig(&config, args)
 
-	addTagsStr := getFlag(args, "--add")
-	remTagsStr := getFlag(args, "--remove")
-	setTagsStr := getFlag(args, "--set")
+	addTagsStr := strings.Join(getAllFlags(args, "--add"), ",")
+	remTagsStr := strings.Join(getAllFlags(args, "--remove"), ",")
+	setTagsStr := strings.Join(getAllFlags(args, "--set"), ",")
 	clearTags := hasFlag(args, "--clear")
 
 	if addTagsStr == "" && remTagsStr == "" && setTagsStr == "" && !clearTags {
@@ -216,7 +221,11 @@ func cmdTag(args []string) {
 		exitFunc(1)
 	}
 
-	meta, _ := gleann.GetIndexMeta(config.IndexDir, name)
+	meta, merr := gleann.GetIndexMeta(config.IndexDir, name)
+	if merr != nil {
+		fmt.Printf("✅ Updated tags for %q.\n", name)
+		return
+	}
 	if len(meta.Tags) == 0 {
 		fmt.Printf("✅ Updated tags for %q: (none)\n", name)
 	} else {
@@ -269,7 +278,11 @@ func cmdSet(args []string) {
 		exitFunc(1)
 	}
 
-	meta, _ := gleann.GetIndexMeta(config.IndexDir, name)
+	meta, merr := gleann.GetIndexMeta(config.IndexDir, name)
+	if merr != nil {
+		fmt.Printf("✅ Index %q updated.\n", name)
+		return
+	}
 	status := "🟢 Public (MCP Exposed)"
 	if !meta.IsMCPExposed() {
 		status = "🔒 Private (Hidden from MCP)"

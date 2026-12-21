@@ -154,6 +154,15 @@ func (b *LeannBuilder) BuildPassages(name string, items []Item) ([]int64, error)
 		if !prevMeta.CreatedAt.IsZero() {
 			meta.CreatedAt = prevMeta.CreatedAt
 		}
+		// Keep HasGraph when the existing SQLite database was kept in place.
+		if !b.dbRecreated && prevMeta.HasGraph {
+			meta.HasGraph = true
+		}
+	}
+	if b.sourceDir != "" {
+		meta.SourceDir = b.sourceDir
+	} else if prevMeta != nil && prevMeta.SourceDir != "" && meta.SourceDir == "" {
+		meta.SourceDir = prevMeta.SourceDir
 	}
 
 	if b.metaHook != nil {

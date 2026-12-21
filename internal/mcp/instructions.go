@@ -49,6 +49,16 @@ func serverInstructionsFor(profile string) string {
 // converted documents the configured indexes hold ("docs: 92 pdf, 14 audio"),
 // which is added when it is not empty (see documentSummary).
 func serverInstructionsWithDocs(profile, docSummary string) string {
+	return serverInstructionsWithDocsClean(profile, docSummary, false)
+}
+
+var cleanGleannToolRefRe = regexp.MustCompile(`\bgleann_([a-z0-9_]+)\b`)
+
+// serverInstructionsWithDocsClean builds initialize instructions matching the
+// tool names actually registered by this server. When cleanNames is true
+// (--clean-names), canonical gleann_* tool references drop the gleann_ prefix
+// while memory_* names and prose remain untouched.
+func serverInstructionsWithDocsClean(profile, docSummary string, cleanNames bool) string {
 	enabled := func(name string) bool { return toolEnabledForProfile(profile, name) }
 
 	search, ids, fetch := enabled("gleann_search"), enabled("gleann_search_ids"), enabled("gleann_fetch")
@@ -316,7 +326,11 @@ func serverInstructionsWithDocs(profile, docSummary string) string {
 		b.WriteString("\nThis server registers a custom tool profile; only the tools named above are\n" +
 			"available.")
 	}
-	return b.String()
+	out := b.String()
+	if cleanNames {
+		out = cleanGleannToolRefRe.ReplaceAllString(out, "$1")
+	}
+	return out
 }
 
 // instructionToolName matches the tool names the rule text can mention. The KG

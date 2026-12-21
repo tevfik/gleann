@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -96,8 +98,11 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 		SourcePath: pdfPath,
 		TotalPages: len(pageImages),
 	}
-	// Ensure temp page images are cleaned up after processing.
+	// Always clean up the temp directory, even if cancelled before page 1.
 	defer func() {
+		if len(pageImages) > 0 {
+			_ = os.RemoveAll(filepath.Dir(pageImages[0]))
+		}
 		CleanupPDFPages(analysis.Pages)
 	}()
 
@@ -159,6 +164,22 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 		analysis.Pages = append(analysis.Pages, result)
 	}
 
+	// If zero pages produced usable content and at least one page errored,
+	// return an error so callers can trigger strict-mode reporting or native fallback.
+	var usablePages int
+	var pageErrs []error
+	for _, pg := range analysis.Pages {
+		if strings.TrimSpace(pg.Description) != "" || strings.TrimSpace(pg.MarkerText) != "" {
+			usablePages++
+		}
+		if pg.Error != nil {
+			pageErrs = append(pageErrs, fmt.Errorf("page %d: %w", pg.PageNum, pg.Error))
+		}
+	}
+	if usablePages == 0 && len(pageErrs) > 0 {
+		return nil, fmt.Errorf("all PDF vision pages failed: %w", errors.Join(pageErrs...))
+	}
+
 	return analysis, nil
 }
 
@@ -210,15 +231,23 @@ func renderPDFPages(pdfPath string, dpi, maxPages int) ([]string, error) {
 	}
 
 	// Try pdftoppm first (poppler-utils), then mutool (mupdf).
+	var (
+		pages []string
+		rerr  error
+	)
 	if path, err := exec.LookPath("pdftoppm"); err == nil {
-		return renderWithPdftoppm(path, pdfPath, outDir, dpi, maxPages)
+		pages, rerr = renderWithPdftoppm(path, pdfPath, outDir, dpi, maxPages)
+	} else if path, err := exec.LookPath("mutool"); err == nil {
+		pages, rerr = renderWithMutool(path, pdfPath, outDir, dpi, maxPages)
+	} else {
+		os.RemoveAll(outDir)
+		return nil, fmt.Errorf("no PDF renderer found: install poppler-utils (pdftoppm) or mupdf-tools (mutool)")
 	}
-	if path, err := exec.LookPath("mutool"); err == nil {
-		return renderWithMutool(path, pdfPath, outDir, dpi, maxPages)
+	if rerr != nil {
+		os.RemoveAll(outDir)
+		return nil, rerr
 	}
-
-	os.RemoveAll(outDir)
-	return nil, fmt.Errorf("no PDF renderer found: install poppler-utils (pdftoppm) or mupdf-tools (mutool)")
+	return pages, nil
 }
 
 func renderWithPdftoppm(bin, pdfPath, outDir string, dpi, maxPages int) ([]string, error) {
@@ -240,7 +269,7 @@ func renderWithPdftoppm(bin, pdfPath, outDir string, dpi, maxPages int) ([]strin
 
 func renderWithMutool(bin, pdfPath, outDir string, dpi, maxPages int) ([]string, error) {
 	args := []string{
-		"draw", "-o", filepath.Join(outDir, "page-%d.png"),
+		"draw", "-o", filepath.Join(outDir, "page-%06d.png"),
 		"-r", strconv.Itoa(dpi),
 	}
 	if maxPages > 0 {
@@ -272,7 +301,34 @@ func collectPageImages(dir string) ([]string, error) {
 			paths = append(paths, filepath.Join(dir, e.Name()))
 		}
 	}
+	sort.Slice(paths, func(i, j int) bool {
+		ni, oki := trailingPageNum(filepath.Base(paths[i]))
+		nj, okj := trailingPageNum(filepath.Base(paths[j]))
+		if oki && okj && ni != nj {
+			return ni < nj
+		}
+		return paths[i] < paths[j]
+	})
 	return paths, nil
+}
+
+// trailingPageNum extracts the trailing integer before the file extension
+// (e.g. "page-10.png" -> 10, true) so unpadded renders sort numerically.
+func trailingPageNum(name string) (int, bool) {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	end := len(stem)
+	start := end
+	for start > 0 && stem[start-1] >= '0' && stem[start-1] <= '9' {
+		start--
+	}
+	if start == end {
+		return 0, false
+	}
+	n, err := strconv.Atoi(stem[start:end])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // tryMarkerExtraction attempts to get text from the gleann-plugin-marker.

@@ -16,7 +16,7 @@ func TestCLIFSetupAutoFailures(t *testing.T) {
 	// An unknown vector backend stops the build before anything is indexed.
 	r := e.run("setup", "--auto", "--yes", "--host", host, "--docs", e.Docs, "--name", "badbackend", "--backend", "nope")
 	wantExit(t, r, 1)
-	mustContain(t, "bad backend", r.Err, "error:", "nope")
+	mustContain(t, "bad backend", r.Err, "error building index", "nope")
 
 	// A failing embedding backend is reported as a build error.
 	e.Ollama.mu.Lock()
@@ -52,7 +52,7 @@ func TestCLIFSetupAutoWithoutVault(t *testing.T) {
 	}
 	r := e.run("setup", "--auto", "--yes", "--host", e.Ollama.URL, "--docs", e.Docs, "--name", "novault")
 	wantExit(t, r, 0)
-	mustContain(t, "vault warning", r.Err, "warning: vault tracker unavailable")
+	mustContain(t, "vault warning", r.Err, "warning: could not initialize vault tracker")
 	mustContain(t, "built", r.Out, "passages indexed")
 }
 

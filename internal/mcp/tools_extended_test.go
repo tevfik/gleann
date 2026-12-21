@@ -360,10 +360,9 @@ func TestHandleSessionStatusNoSession(t *testing.T) {
 	s := testMCPServer()
 	defer s.Close()
 
-	// Clear any global state.
-	serverSession.mu.Lock()
-	serverSession.name = ""
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	s.session.name = ""
+	s.session.mu.Unlock()
 
 	req := makeCallToolReq(nil)
 	result, err := s.handleSessionStatus(context.Background(), req)
@@ -379,9 +378,9 @@ func TestHandleSessionEndNoSession(t *testing.T) {
 	s := testMCPServer()
 	defer s.Close()
 
-	serverSession.mu.Lock()
-	serverSession.name = ""
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	s.session.name = ""
+	s.session.mu.Unlock()
 
 	req := makeCallToolReq(map[string]any{})
 	result, err := s.handleSessionEnd(context.Background(), req)
@@ -685,9 +684,9 @@ func TestSessionLogNoSession(t *testing.T) {
 	s := testMCPServer()
 	defer s.Close()
 
-	serverSession.mu.Lock()
-	serverSession.name = ""
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	s.session.name = ""
+	s.session.mu.Unlock()
 
 	// Should not panic even without an active session.
 	s.sessionLog("search", "testidx", "query", 5)

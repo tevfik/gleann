@@ -40,21 +40,18 @@ func TestDocumentTOCSiblingOrder(t *testing.T) {
 	}
 }
 
-// TestFullDocumentUnindexedFileOnDisk: a path the graph does not know is
-// still served from disk when the file exists; only a path that is neither
-// indexed nor on disk is an error.
+// TestFullDocumentUnindexedFileOnDisk verifies that FullDocument never reads
+// unindexed paths from disk (prevents arbitrary host file read via MCP/ReAct).
 func TestFullDocumentUnindexedFileOnDisk(t *testing.T) {
 	g, _ := openTestGraph(t)
 	path := filepath.Join(t.TempDir(), "loose.md")
 	if err := os.WriteFile(path, []byte("loose notes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := g.FullDocument(path)
-	if err != nil || got != "loose notes" {
-		t.Fatalf("FullDocument(unindexed file) = %q, %v; want the disk content", got, err)
+	if got, err := g.FullDocument(path); err == nil {
+		t.Fatalf("FullDocument(unindexed file) succeeded with %q, want not-found error", got)
 	}
 
-	// An empty file on disk does not count as content: the lookup error wins.
 	empty := filepath.Join(t.TempDir(), "empty.md")
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
 		t.Fatal(err)

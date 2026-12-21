@@ -75,6 +75,7 @@ type UploadRequest struct {
 	Content    io.Reader
 	Config     gleann.Config
 	Embedder   gleann.EmbeddingComputer
+	Tags       []string
 	MaxBytes   int64 // 0 = no additional limit (REST multipart limit applies)
 	Hooks      UploadHooks
 }
@@ -156,6 +157,7 @@ func UploadFile(ctx context.Context, req UploadRequest) (UploadResult, error) {
 		Options: indexing.Options{Config: req.Config, Embedder: req.Embedder},
 		Name:    req.Index,
 		DocsDir: tmpDir,
+		Tags:    req.Tags,
 	}
 	opts.NoTracker = true
 	opts.NoEmbeddingDiskCache = true

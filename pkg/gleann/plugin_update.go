@@ -37,7 +37,11 @@ func pluginBinary(name string) (string, error) {
 			}
 		}
 	}
-	p := filepath.Join(home, ".gleann", "plugins", name, name)
+	cfgDir, cfgErr := gleannConfigDir()
+	if cfgErr != nil {
+		cfgDir = filepath.Join(home, ".gleann")
+	}
+	p := filepath.Join(cfgDir, "plugins", name, name)
 	if _, err := os.Stat(p); err != nil {
 		return "", fmt.Errorf("plugin %s is not installed as a binary (%s)", name, p)
 	}

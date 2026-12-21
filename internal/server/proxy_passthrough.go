@@ -203,7 +203,7 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		if s.beforePassthroughRetrieve != nil {
 			s.beforePassthroughRetrieve(ctx)
 		}
-		block, sources, skipped, err := s.retrieveProxyContextLimited(ctx, question, indexNames,
+		block, sources, skipped, err := s.retrieveProxyContextLimited(ctx, retrievalQuery(question), indexNames,
 			searchOpts, maxChars, coverFromRequest(s.cfg(), r))
 		if stopped() {
 			writeError(w, statusRequestStopped, "request stopped")

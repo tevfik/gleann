@@ -152,16 +152,8 @@ func TestAnalyzePDFRecordsPerPageVLMErrors(t *testing.T) {
 	pdf := writeFile(t, filepath.Join(t.TempDir(), "doc.pdf"), "%PDF")
 
 	an, err := NewProcessor(stub.srv.URL, "vlm").AnalyzePDF(pdf, PDFVisionConfig{})
-	if err != nil {
-		t.Fatalf("a VLM failure must not fail the whole document: %v", err)
-	}
-	if len(an.Pages) != 2 {
-		t.Fatalf("pages = %d", len(an.Pages))
-	}
-	for _, pg := range an.Pages {
-		if pg.Error == nil || !strings.Contains(pg.Error.Error(), "500") || pg.Description != "" {
-			t.Errorf("page %d = %+v", pg.PageNum, pg)
-		}
+	if err == nil || !strings.Contains(err.Error(), "all PDF vision pages failed") || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("expected all-pages-failed error when every VLM call fails, got an=%+v err=%v", an, err)
 	}
 }
 

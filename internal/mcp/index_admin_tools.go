@@ -54,7 +54,8 @@ func (s *Server) handleIndexDelete(ctx context.Context, request mcp.CallToolRequ
 		return newStructuredError(mcpErrInvalidArgument, "invalid index name: "+err.Error(), 0), nil
 	}
 	// An existing metadata row must be visible to MCP before deletion.
-	if meta, err := gleann.GetIndexMeta(s.config.IndexDir, index); err == nil {
+	indexDir := s.currentConfig().IndexDir
+	if meta, err := gleann.GetIndexMeta(indexDir, index); err == nil {
 		if err := docIndexAllowed(meta); err != nil {
 			return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
 		}
@@ -62,9 +63,22 @@ func (s *Server) handleIndexDelete(ctx context.Context, request mcp.CallToolRequ
 	if s.isSyncRunning(index) {
 		return newStructuredError(mcpErrBusy, fmt.Sprintf("index %q is currently being built or synced; retry shortly", index), 5), nil
 	}
-	existed, err := indexadmin.DeleteIndex(ctx, s.config.IndexDir, index, indexadmin.DeleteHooks{
-		Invalidate: func() { s.evictIndex(index) },
-	})
+	var (
+		existed bool
+		err     error
+	)
+	if deleter, ok := s.runtime.(IndexDeleter); ok {
+		existed, err = deleter.DeleteIndex(ctx, index)
+	} else {
+		hooks := indexadmin.DeleteHooks{
+			Invalidate: func() { s.evictIndex(index) },
+		}
+		if dh, ok := s.runtime.(DeleteHookRuntime); ok {
+			hooks.StopWatch = func(wctx context.Context) (func(), error) { return dh.StopWatch(wctx, index) }
+			hooks.MarkDeleting = func() func() { return dh.MarkDeleting(index) }
+		}
+		existed, err = indexadmin.DeleteIndex(ctx, indexDir, index, hooks)
+	}
 	if !existed {
 		return newStructuredError(mcpErrNotFound, fmt.Sprintf("index %q not found", index), 0), nil
 	}
@@ -122,7 +136,7 @@ func (s *Server) handleIndexFile(ctx context.Context, request mcp.CallToolReques
 	if hasB64 == hasPath {
 		return newStructuredError(mcpErrInvalidArgument, "provide exactly one of content_base64 or path", 0), nil
 	}
-	if meta, err := gleann.GetIndexMeta(s.config.IndexDir, index); err == nil {
+	if meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index); err == nil {
 		if err := docIndexAllowed(meta); err != nil {
 			return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
 		}
@@ -185,7 +199,7 @@ func (s *Server) handleIndexFile(ctx context.Context, request mcp.CallToolReques
 	stop := context.AfterFunc(ctx, cancelBuild)
 	defer stop()
 	res, err := indexadmin.UploadFile(buildCtx, indexadmin.UploadRequest{
-		IndexDir:   s.config.IndexDir,
+		IndexDir:   s.currentConfig().IndexDir,
 		Index:      index,
 		SourceName: sourceName,
 		Content:    reader,

@@ -17,8 +17,26 @@ import (
 // downloadModel fetches a catalog model; a seam for tests.
 var downloadModel = modelcatalog.Download
 
+func printModelsUsage() {
+	fmt.Println(`Usage: gleann models [list | download <id>...]
+
+List and download local GGUF models from the built-in catalog for the
+bitllm/eif and llamacpp providers.
+
+Subcommands:
+  list                 Show catalog models and install status (default)
+  download <id>...     Download one or more catalog models by ID
+
+Options:
+  -h, --help           Show this help message`)
+}
+
 func cmdModels(args []string) {
 	rejectUnknownFlags("models", args, flagSet{})
+	if wantsHelpIn(args, flagSet{}) {
+		printModelsUsage()
+		return
+	}
 	if len(args) == 0 || args[0] == "list" {
 		fmt.Printf("Models for the llamacpp and eif providers (stored in %s):\n\n", modelcatalog.Dir())
 		kind := ""

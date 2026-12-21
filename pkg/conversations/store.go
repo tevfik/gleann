@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 // Message represents a single chat message.
@@ -49,10 +51,14 @@ func NewStore(dir string) *Store {
 	return &Store{dir: dir}
 }
 
-// DefaultStore returns a store at ~/.gleann/conversations/.
+// DefaultStore returns a store at GLEANN_CONVERSATIONS_DIR or
+// <configDir>/conversations/, honouring GLEANN_CONFIG_DIR.
 func DefaultStore() *Store {
 	if env := os.Getenv("GLEANN_CONVERSATIONS_DIR"); env != "" {
 		return NewStore(env)
+	}
+	if base, err := configpath.GetConfigDir(); err == nil && base != "" {
+		return NewStore(filepath.Join(base, "conversations"))
 	}
 	home, _ := os.UserHomeDir()
 	return NewStore(filepath.Join(home, ".gleann", "conversations"))

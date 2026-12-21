@@ -138,6 +138,7 @@ func fakePluginHome(t *testing.T, name, installedVersion string) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("GLEANN_CONFIG_DIR", filepath.Join(home, ".gleann"))
 	dir := filepath.Join(home, ".gleann", "plugins", name)
 	os.MkdirAll(dir, 0o755)
 	bin := filepath.Join(dir, name)

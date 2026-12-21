@@ -436,6 +436,7 @@ func readFileBatch(
 									Metadata: ch.Metadata,
 								})
 							}
+							items = applyPageMarks(items)
 
 							// Save plugin result for graph indexing (if --graph is active).
 							addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
@@ -522,6 +523,9 @@ func readFileBatch(
 						for _, ch := range mdChunks {
 							ch.Metadata["source"] = relPath
 							ch.Metadata["extractor"] = "native"
+							ch.Metadata["kind"] = "docs"
+							ch.Metadata["is_test"] = false
+							ch.Metadata["is_vendor"] = false
 							items = append(items, gleann.Item{
 								Text:     ch.Text,
 								Metadata: ch.Metadata,
@@ -713,6 +717,9 @@ func looksBinary(data []byte) bool {
 	if len(check) > 512 {
 		check = check[:512]
 	}
+	if bytes.HasPrefix(check, []byte("%PDF-")) {
+		return true
+	}
 	return bytes.ContainsRune(check, 0)
 }
 
@@ -885,16 +892,21 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					if len(mdChunks) == 0 && pResult.Markdown != "" {
 						mdChunks = mdChunker.ChunkMarkdown(promoteSemanticHeadings(pResult.Markdown), relPath)
 					}
+					var pluginItems []gleann.Item
 					for _, ch := range mdChunks {
 						ch.Metadata["source"] = relPath
 						setPluginProvenance(ch.Metadata, plugin, doc.Document.PageCount)
-						allItems = append(allItems, gleann.Item{Text: ch.Text, Metadata: ch.Metadata})
+						pluginItems = append(pluginItems, gleann.Item{Text: ch.Text, Metadata: ch.Metadata})
 					}
+					allItems = append(allItems, applyPageMarks(pluginItems)...)
 					pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
 					addRecord(filePath, info, nil)
 					continue
 				}
-				recordReadErr(filePath, "extracting", perr)
+				if strict && perr != nil {
+					readErrs = append(readErrs, fmt.Errorf("extracting %s: %w", filePath, perr))
+					continue
+				}
 				if !strict {
 					nativeFallbacks++
 					p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(filePath), perr)
@@ -940,6 +952,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 								Metadata: map[string]any{
 									"source":       relPath,
 									"extractor":    "native",
+									"kind":         "docs",
+									"is_test":      false,
+									"is_vendor":    false,
 									"chunk_index":  idx,
 									"total_chunks": len(textChunks),
 									"ext":          chunking.FileExt(relPath),
@@ -950,6 +965,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 						for _, ch := range mdChunks {
 							ch.Metadata["source"] = relPath
 							ch.Metadata["extractor"] = "native"
+							ch.Metadata["kind"] = "docs"
+							ch.Metadata["is_test"] = false
+							ch.Metadata["is_vendor"] = false
 							allItems = append(allItems, gleann.Item{Text: ch.Text, Metadata: ch.Metadata})
 						}
 					}
@@ -1033,7 +1051,14 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 
 		// Code or sentence chunking.
 		var rawChunks []chunking.Chunk
-		if chunking.IsCodeFile(filePath) {
+		isCode := chunking.IsCodeFile(filePath)
+		if !isCode {
+			sn := walker.SniffBytes(filePath, data)
+			if sn.Category == walker.CategoryCode || sn.Category == walker.CategoryConfig {
+				isCode = true
+			}
+		}
+		if isCode {
 			rawChunks = codeSplitter.ChunkWithMetadata(text, metadata)
 		} else {
 			metadata["kind"] = "docs"

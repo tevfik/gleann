@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -99,7 +100,7 @@ func (s *Server) buildReadTool() mcp.Tool {
 				},
 				"lines": map[string]interface{}{
 					"type":        "string",
-					"description": "Line range(s) for mode=lines, e.g. '10:50' or '1:20,80:100'",
+					"description": "Line range(s) for mode=lines, e.g. '10:50', '10-50', '42', or '1:20,80:100' (auto-selects mode=lines when mode is omitted or auto)",
 				},
 				"query": map[string]interface{}{
 					"type":        "string",
@@ -143,6 +144,16 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 		maxLines = int(ml)
 	}
 
+	// Promote default/auto mode when the caller explicitly passes lines or query
+	// so `gleann_read({ path, lines: "10-50" })` never silently returns signatures.
+	if modeStr == "" || modeStr == "auto" {
+		if strings.TrimSpace(lineRanges) != "" {
+			modeStr = string(gleann.ReadModeLines)
+		} else if strings.TrimSpace(query) != "" {
+			modeStr = string(gleann.ReadModeTask)
+		}
+	}
+
 	mode := gleann.ReadMode(modeStr)
 
 	opts := gleann.ReadModeOptions{
@@ -158,7 +169,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	if metas, mErr := s.docIndexes(""); mErr == nil {
 		if text, info, ref, blocked, ok := s.indexedDocument(ctx, locateDocs(path, metas)); ok {
 			if section != "" {
-				if sec, found, err := gleann.ReadIndexedSection(ctx, s.config.IndexDir, ref.Index, ref.Source, section); err == nil && found {
+				if sec, found, err := gleann.ReadIndexedSection(ctx, s.currentConfig().IndexDir, ref.Index, ref.Source, section); err == nil && found {
 					return s.renderExtractedSection(ref.Source, info.Method, sec, maxLines), nil
 				}
 				return s.renderDocumentSection(ref.Source, text, info.Method, section, maxLines), nil
@@ -169,7 +180,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 		if section != "" {
 			for _, ref := range locateDocs(path, metas) {
-				if sec, found, err := gleann.ReadIndexedSection(ctx, s.config.IndexDir, ref.Index, ref.Source, section); err == nil && found {
+				if sec, found, err := gleann.ReadIndexedSection(ctx, s.currentConfig().IndexDir, ref.Index, ref.Source, section); err == nil && found {
 					return s.renderExtractedSection(ref.Source, "index", sec, maxLines), nil
 				}
 			}
@@ -294,21 +305,21 @@ func (s *Server) readRoots() []string {
 			roots = append(roots, dir)
 		}
 	}
-	if cwd, err := os.Getwd(); err == nil && filepath.Dir(cwd) != cwd {
+	if cwd := s.workspaceDir(); cwd != "" && filepath.Dir(cwd) != cwd {
 		home, _ := os.UserHomeDir()
 		if home == "" || filepath.Clean(cwd) != filepath.Clean(home) {
 			add(cwd)
 		}
 	}
 	if idxName := s.resolveIndexName(); idxName != "" {
-		if meta, err := gleann.GetIndexMeta(s.config.IndexDir, idxName); err == nil {
+		if meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, idxName); err == nil && docIndexAllowed(meta) == nil {
 			add(meta.SourceDir)
 		}
 	}
-	if indexes, err := gleann.ListIndexes(s.config.IndexDir); err == nil {
-		for _, idx := range indexes {
-			if idx.IsMCPExposed() {
-				add(idx.SourceDir)
+	if indexes, err := gleann.ListIndexes(s.currentConfig().IndexDir); err == nil {
+		for i := range indexes {
+			if docIndexAllowed(&indexes[i]) == nil {
+				add(indexes[i].SourceDir)
 			}
 		}
 	}

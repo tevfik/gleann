@@ -460,7 +460,7 @@ func entropyScore(line string) float64 {
 }
 
 // extractLineRanges returns specific line ranges.
-// Format: "10:50" or "1:20,80:100"
+// Format: "10:50", "10-50", "42", or comma-separated combinations like "1:20,80:100".
 func extractLineRanges(content, ranges string) (string, error) {
 	if ranges == "" {
 		return content, nil
@@ -473,9 +473,33 @@ func extractLineRanges(content, ranges string) (string, error) {
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		var start, end int
-		n, err := fmt.Sscanf(part, "%d:%d", &start, &end)
-		if err != nil || n != 2 {
-			return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+		switch {
+		case strings.Count(part, ":") == 1 && !strings.Contains(part, "-"):
+			n, err := fmt.Sscanf(part, "%d:%d", &start, &end)
+			var tail string
+			if err != nil || n != 2 {
+				return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+			}
+			if extra, _ := fmt.Sscanf(part, "%d:%d%s", &start, &end, &tail); extra > 2 {
+				return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+			}
+		case strings.Count(part, "-") == 1 && !strings.Contains(part, ":") && !strings.HasPrefix(part, "-"):
+			var tail string
+			if n, err := fmt.Sscanf(part, "%d-%d", &start, &end); err != nil || n != 2 {
+				return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+			}
+			if extra, _ := fmt.Sscanf(part, "%d-%d%s", &start, &end, &tail); extra > 2 {
+				return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+			}
+		default:
+			var tail string
+			if n, err := fmt.Sscanf(part, "%d", &start); err != nil || n != 1 {
+				return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+			}
+			if extra, _ := fmt.Sscanf(part, "%d%s", &start, &tail); extra > 1 || start < 0 {
+				return "", fmt.Errorf("invalid line range %q: expected start:end", part)
+			}
+			end = start
 		}
 		if start < 1 {
 			start = 1

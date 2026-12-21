@@ -517,7 +517,9 @@ func cmdAsk(args []string) {
 		codeChat.SetSystemPrompt("You are a Senior Coding Agent. Synthesize the context provided by the Search Agent and answer the user's question directly with well-formatted code or explanation. Do not mention that you received context.")
 		prompt := fmt.Sprintf("User Question: %s\n\nSearch Agent Context:\n%s", question, searchAnswer)
 
+		var codeAnswer strings.Builder
 		_, err = codeChat.AskStream(ctx, prompt, func(token string) {
+			codeAnswer.WriteString(token)
 			wrapper.Write(token)
 		})
 		if err != nil {
@@ -531,9 +533,9 @@ func cmdAsk(args []string) {
 		}
 		fmt.Println()
 
-		// Save for transparency
+		// Save the Coding Agent's final answer (not Search Agent notes).
 		chat.AppendHistory(gleann.ChatMessage{Role: "user", Content: question})
-		chat.AppendHistory(gleann.ChatMessage{Role: "assistant", Content: "(Swarm Result)\n" + searchAnswer})
+		chat.AppendHistory(gleann.ChatMessage{Role: "assistant", Content: codeAnswer.String()})
 		saveConversation()
 	} else {
 		fmt.Print("")
@@ -626,6 +628,7 @@ Options:
   --repeat-penalty N     Repetition penalty for LLM sampling
   --repetition-penalty N Alias for --repeat-penalty
   --api-key KEY          API key for the active LLM provider
+  --base-url URL         LLM endpoint (overrides the saved endpoint)
   --session FILE         Load session from FILE
   -h, --help             Show this help message`)
 		return
@@ -651,39 +654,8 @@ Options:
 	}
 
 	cfg := getConfig(args)
-	if getFlag(args, "--index-dir") == "" && os.Getenv("GLEANN_INDEX_DIR") == "" {
-		if saved := tui.LoadSavedConfig(); saved != nil && saved.IndexDir != "" {
-			cfg.IndexDir = tui.ExpandPath(saved.IndexDir)
-		}
-	}
-	if cfg.IndexDir == "" {
-		cfg.IndexDir = tui.DefaultIndexDir()
-	}
-
-	// Load saved TUI config for LLM settings.
+	applySavedConfig(&cfg, args)
 	savedCfg := tui.LoadSavedConfig()
-	if savedCfg != nil {
-		// Command-line flags win over the saved configuration.
-		if savedCfg.EmbeddingProvider != "" && getFlag(args, "--provider") == "" {
-			cfg.EmbeddingProvider = savedCfg.EmbeddingProvider
-		}
-		if savedCfg.EmbeddingModel != "" && getFlag(args, "--model") == "" {
-			cfg.EmbeddingModel = savedCfg.EmbeddingModel
-		}
-		if savedCfg.OllamaHost != "" && getFlag(args, "--host") == "" {
-			cfg.OllamaHost = savedCfg.OllamaHost
-		}
-		if savedCfg.OllamaAPIKey != "" && cfg.OllamaAPIKey == "" {
-			cfg.OllamaAPIKey = savedCfg.OllamaAPIKey
-		}
-		if savedCfg.OpenAIBaseURL != "" && cfg.OpenAIBaseURL == "" {
-			cfg.OpenAIBaseURL = savedCfg.OpenAIBaseURL
-		}
-		if savedCfg.OpenAIKey != "" && cfg.OpenAIAPIKey == "" {
-			cfg.OpenAIAPIKey = savedCfg.OpenAIKey
-		}
-		savedCfg.ApplyEmbeddingTo(&cfg)
-	}
 
 	// If no index given, launch index picker.
 	if indexName == "" {
@@ -1008,6 +980,18 @@ func extractPositionalArgs(args []string) ([]string, []string) {
 			attachFiles = append(attachFiles, args[i])
 			continue
 		}
+		if strings.HasPrefix(args[i], "--attach=") {
+			if v := strings.TrimPrefix(args[i], "--attach="); v != "" {
+				attachFiles = append(attachFiles, v)
+			}
+			continue
+		}
+		if strings.HasPrefix(args[i], "--image=") {
+			if v := strings.TrimPrefix(args[i], "--image="); v != "" {
+				attachFiles = append(attachFiles, v)
+			}
+			continue
+		}
 		if strings.HasPrefix(args[i], "--") {
 			if flagsWithValue[args[i]] && i+1 < len(args) { // value-taking flag of askFlags
 				i++ // skip flag value
@@ -1191,7 +1175,7 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 	if baseURL := getFlag(args, "--base-url"); baseURL != "" {
 		chatConfig.BaseURL = baseURL
 	}
-	if openAIBaseURL := getFlag(args, "--openai-base-url"); openAIBaseURL != "" {
+	if openAIBaseURL := getFlag(args, "--openai-base-url"); openAIBaseURL != "" && chatConfig.Provider == gleann.LLMOpenAI {
 		chatConfig.BaseURL = openAIBaseURL
 	}
 	if llmModel := getFlag(args, "--llm-model"); llmModel != "" {
@@ -1220,9 +1204,6 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 		chatConfig.ContextMode = rag.Context.Mode
 		chatConfig.PreserveTopM = rag.Context.PreserveTopM
 		chatConfig.Trace = rag.Context.Trace
-		if hasFlag(args, "--trace") {
-			chatConfig.Trace = true
-		}
 		chatConfig.PromptOverheadTokens = rag.Context.PromptOverheadTokens
 		chatConfig.CELFAlpha = rag.Context.CELF.Alpha
 		chatConfig.CELFGamma = rag.Context.CELF.Gamma
@@ -1237,6 +1218,9 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 		if rag.Context.TokenBudget > 0 {
 			chatConfig.ContextBudget = rag.Context.TokenBudget
 		}
+	}
+	if hasFlag(args, "--trace") {
+		chatConfig.Trace = true
 	}
 	// Pipeline feature switches: saved config defaults, then explicit CLI flags.
 	if config.Pipeline.DisableParentMerge {

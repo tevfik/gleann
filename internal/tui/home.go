@@ -8,6 +8,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+// BuildVersion is set by cmd/gleann from ldflags so the home screen footer
+// displays the real build version instead of a hardcoded literal.
+var BuildVersion string
+
 // Screen represents the active screen.
 type Screen int
 
@@ -145,7 +149,14 @@ func (m HomeModel) View() tea.View {
 	}
 
 	// Footer.
-	ver := lipgloss.NewStyle().Foreground(ColorMuted).Render(fmt.Sprintf("v%s", "1.0.0"))
+	verStr := BuildVersion
+	if verStr == "" {
+		verStr = "dev"
+	}
+	if !strings.HasPrefix(verStr, "v") && verStr != "dev" {
+		verStr = "v" + verStr
+	}
+	ver := lipgloss.NewStyle().Foreground(ColorMuted).Render(verStr)
 	help := HelpStyle.Render("  ↑/↓ navigate • enter select • q quit")
 	b.WriteString(help + "  " + ver + "\n")
 

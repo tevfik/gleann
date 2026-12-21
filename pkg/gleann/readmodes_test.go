@@ -187,9 +187,42 @@ func TestReadModeLinesMultiRange(t *testing.T) {
 
 func TestReadModeLinesInvalid(t *testing.T) {
 	path := tmpFile(t, "data.txt", "hello\nworld\n")
-	_, err := ReadFileWithMode(path, ReadModeOptions{Mode: ReadModeLines, LineRanges: "invalid"})
-	if err == nil {
-		t.Error("expected error for invalid line range")
+	for _, bad := range []string{"invalid", "10:20:30", "-5", "10-20-30", "1:2abc"} {
+		if _, err := ReadFileWithMode(path, ReadModeOptions{Mode: ReadModeLines, LineRanges: bad}); err == nil {
+			t.Errorf("expected error for invalid line range %q", bad)
+		}
+	}
+}
+
+func TestReadModeLinesHyphenAndSingle(t *testing.T) {
+	lines := make([]string, 20)
+	for i := range lines {
+		lines[i] = "line " + string(rune('A'+i))
+	}
+	path := tmpFile(t, "data.txt", strings.Join(lines, "\n"))
+
+	got, err := ReadFileWithMode(path, ReadModeOptions{Mode: ReadModeLines, LineRanges: "5-7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "line E") || !strings.Contains(got, "line G") || strings.Contains(got, "line H") {
+		t.Fatalf("unexpected hyphen range output:\n%s", got)
+	}
+
+	single, err := ReadFileWithMode(path, ReadModeOptions{Mode: ReadModeLines, LineRanges: "4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(single, "line D") || strings.Contains(single, "line E") {
+		t.Fatalf("unexpected single-line output:\n%s", single)
+	}
+
+	mixed, err := ReadFileWithMode(path, ReadModeOptions{Mode: ReadModeLines, LineRanges: "1-2,19:20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mixed, "line A") || !strings.Contains(mixed, "line T") {
+		t.Fatalf("unexpected mixed range output:\n%s", mixed)
 	}
 }
 

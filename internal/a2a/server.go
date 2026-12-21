@@ -8,6 +8,7 @@
 package a2a
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -163,6 +164,7 @@ type SkillHandler func(ctx SkillContext) (string, error)
 
 // SkillContext carries information for a skill handler invocation.
 type SkillContext struct {
+	Context  context.Context
 	Query    string
 	Metadata map[string]interface{}
 	Files    []FilePart // Attached media files from A2A message parts
@@ -262,6 +264,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Execute synchronously (blocking mode — default per spec).
 	result, err := handler(SkillContext{
+		Context:  r.Context(),
 		Query:    query,
 		Metadata: req.Metadata,
 		Files:    files,

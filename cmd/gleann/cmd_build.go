@@ -74,6 +74,9 @@ func applyRAGIngestionEnv(cfg gleann.Config) {
 	if cfg.RAG == nil {
 		return
 	}
+	if _, ok := os.LookupEnv("GLEANN_SEMANTIC_HEADINGS"); ok {
+		return
+	}
 	if cfg.RAG.Ingestion.SemanticHeadings {
 		os.Setenv("GLEANN_SEMANTIC_HEADINGS", "1")
 		return
@@ -317,22 +320,7 @@ func cmdBuild(args []string) {
 
 	// Honour saved per-role provider/model when building a single-role index
 	// without an explicit --provider / --model on the command line.
-	switch mode {
-	case IndexModeCode:
-		if getFlag(args, "--provider") == "" && config.CodeEmbeddingProvider != "" {
-			config.EmbeddingProvider = config.CodeEmbeddingProvider
-		}
-		if getFlag(args, "--model") == "" && config.CodeEmbeddingModel != "" {
-			config.EmbeddingModel = config.CodeEmbeddingModel
-		}
-	case IndexModeDocs:
-		if getFlag(args, "--provider") == "" && config.DocEmbeddingProvider != "" {
-			config.EmbeddingProvider = config.DocEmbeddingProvider
-		}
-		if getFlag(args, "--model") == "" && config.DocEmbeddingModel != "" {
-			config.EmbeddingModel = config.DocEmbeddingModel
-		}
-	}
+	applyRoleEmbeddingConfig(&config, args, mode)
 
 	if err := initLlamaCPPQuiet(context.Background(), &config, hasFlag(args, "--quiet")); err != nil {
 		fmt.Fprintf(os.Stderr, "error initializing llamacpp: %v\n", err)
@@ -340,18 +328,28 @@ func cmdBuild(args []string) {
 		return
 	}
 
-	tagsFlag := getFlag(args, "--tags")
-	if tagsFlag == "" {
-		tagsFlag = getFlag(args, "--tag")
-	}
 	var tags []string
-	if tagsFlag != "" {
-		tags = strings.Split(tagsFlag, ",")
+	for _, t := range append(getAllFlags(args, "--tags"), getAllFlags(args, "--tag")...) {
+		for _, part := range strings.Split(t, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				tags = append(tags, part)
+			}
+		}
 	}
 	var mcpExposed *bool
-	if mcpFlag := getFlag(args, "--mcp"); mcpFlag != "" {
-		exp := mcpFlag == "true" || mcpFlag == "1" || mcpFlag == "yes"
-		mcpExposed = &exp
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--mcp" {
+			exp := true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				v := strings.ToLower(args[i+1])
+				exp = v == "true" || v == "1" || v == "yes"
+			}
+			mcpExposed = &exp
+		} else if strings.HasPrefix(args[i], "--mcp=") {
+			v := strings.ToLower(strings.TrimPrefix(args[i], "--mcp="))
+			exp := v == "true" || v == "1" || v == "yes"
+			mcpExposed = &exp
+		}
 	}
 
 	opts := indexing.BuildOptions{
@@ -410,25 +408,35 @@ func cmdBuild(args []string) {
 // pass-specific mode, model, and provider.
 func dualPassArgs(args []string, name, passName, passMode, passModel, passProvider string) []string {
 	out := make([]string, 0, len(args)+6)
-	for i := 0; i < len(args); i++ {
-		if args[i] == name {
-			out = append(out, passName)
-		} else if args[i] == "--model" || args[i] == "--mode" ||
-			(passProvider != "" && args[i] == "--provider") ||
-			strings.HasPrefix(args[i], "--code-model") ||
-			strings.HasPrefix(args[i], "--code-embedding-model") ||
-			strings.HasPrefix(args[i], "--code-provider") ||
-			strings.HasPrefix(args[i], "--code-embedding-provider") ||
-			strings.HasPrefix(args[i], "--doc-model") ||
-			strings.HasPrefix(args[i], "--docs-model") ||
-			strings.HasPrefix(args[i], "--doc-embedding-model") ||
-			strings.HasPrefix(args[i], "--doc-provider") ||
-			strings.HasPrefix(args[i], "--docs-provider") ||
-			strings.HasPrefix(args[i], "--doc-embedding-provider") {
-			i++ // skip flag and value
-		} else {
-			out = append(out, args[i])
+	nameReplaced := false
+	isDualFlag := func(a string) bool {
+		switch a {
+		case "--model", "--mode",
+			"--code-model", "--code-embedding-model", "--code-provider", "--code-embedding-provider",
+			"--doc-model", "--docs-model", "--doc-embedding-model", "--doc-provider", "--docs-provider", "--doc-embedding-provider":
+			return true
 		}
+		return passProvider != "" && a == "--provider"
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !nameReplaced && a == name && (i == 0 || !strings.HasPrefix(args[i-1], "--")) {
+			out = append(out, passName)
+			nameReplaced = true
+			continue
+		}
+		if idx := strings.IndexByte(a, '='); idx > 0 {
+			if isDualFlag(a[:idx]) {
+				continue // value is inline after '=', do not skip next arg
+			}
+			out = append(out, a)
+			continue
+		}
+		if isDualFlag(a) {
+			i++ // skip separate flag value
+			continue
+		}
+		out = append(out, a)
 	}
 	out = append(out, "--mode", passMode)
 	if passModel != "" {
@@ -477,9 +485,52 @@ Options:
 	applySavedConfig(&config, args)
 	applyRAGIngestionEnv(config)
 	args = rebuildArgs(args, config.IndexDir, name)
-	if getFlag(args, "--docs") == "" {
+	docsDir := getFlag(args, "--docs")
+	if docsDir == "" {
 		fmt.Fprintf(os.Stderr, "error: index %q records no source directory; pass --docs <dir>\n", name)
 		exitFunc(1)
+		return
+	}
+
+	// Pre-flight checks BEFORE deleting the existing index so --dry-run,
+	// missing/broad --docs, or a triggered decision gate never destroy it.
+	dryRun := hasFlag(args, "--dry-run")
+	approve := getFlag(args, "--approve")
+	if approve == "" && (hasFlag(args, "--yes") || hasFlag(args, "-y")) {
+		approve = "proceed"
+	}
+	if what := broadDocsTarget(docsDir); what != "" && approve == "" && !dryRun {
+		fmt.Fprintf(os.Stderr, "error: --docs %s is %s; a rebuild would read every file below it.\n", docsDir, what)
+		fmt.Fprintln(os.Stderr, "Run the command from the project directory or pass its path, or add --yes to index this directory anyway.")
+		exitFunc(2)
+		return
+	}
+	est, estErr := gleann.EstimateJobWalk(docsDir, runtime.NumCPU(),
+		walker.Options{IncludeSubmodules: hasFlag(args, "--include-submodules"), FollowSymlinks: true})
+	if estErr != nil {
+		fmt.Fprintf(os.Stderr, "error estimating job: %v\n", estErr)
+		exitFunc(1)
+		return
+	}
+	if dryRun {
+		cmdBuild(args)
+		return
+	}
+	var maxMinutes float64
+	if ms := getFlag(args, "--max-minutes"); ms != "" {
+		if val, err := strconv.ParseFloat(ms, 64); err == nil {
+			maxMinutes = val
+		}
+	}
+	if gate := gleann.EvaluateDecisionGate(est, maxMinutes, approve); gate.Triggered {
+		data, _ := json.MarshalIndent(gate, "", "  ")
+		fmt.Println(string(data))
+		exitFunc(4)
+		return
+	}
+	if strings.EqualFold(approve, "cancel") {
+		fmt.Println("Build cancelled.")
+		return
 	}
 
 	// Step 1: Remove existing index (ignore error if it doesn't exist)
@@ -539,6 +590,27 @@ func rebuildArgs(args []string, indexDir, name string) []string {
 	return out
 }
 
+// applyRoleEmbeddingConfig maps per-role embedding provider/model onto the
+// active config when building, syncing, or watching a single-role index.
+func applyRoleEmbeddingConfig(config *gleann.Config, args []string, mode IndexMode) {
+	switch mode {
+	case IndexModeCode:
+		if getFlag(args, "--provider") == "" && config.CodeEmbeddingProvider != "" {
+			config.EmbeddingProvider = config.CodeEmbeddingProvider
+		}
+		if getFlag(args, "--model") == "" && config.CodeEmbeddingModel != "" {
+			config.EmbeddingModel = config.CodeEmbeddingModel
+		}
+	case IndexModeDocs:
+		if getFlag(args, "--provider") == "" && config.DocEmbeddingProvider != "" {
+			config.EmbeddingProvider = config.DocEmbeddingProvider
+		}
+		if getFlag(args, "--model") == "" && config.DocEmbeddingModel != "" {
+			config.EmbeddingModel = config.DocEmbeddingModel
+		}
+	}
+}
+
 func cmdWatch(args []string) {
 	if len(args) < 1 || wantsHelpIn(args, indexFlagSets["watch"]) {
 		if wantsHelpIn(args, indexFlagSets["watch"]) {
@@ -588,6 +660,7 @@ Options:
 	args = withModeModel(args, mode)
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRoleEmbeddingConfig(&config, args, mode)
 	applyRAGIngestionEnv(config)
 
 	// --quiet silences the status lines and the embedded llama-server start,
@@ -699,8 +772,21 @@ Options:
 			fmt.Fprintln(out, "\nStopping watcher...")
 			return
 		case <-buildRequested:
-			// Wait for debounce interval to coalesce changes
-			time.Sleep(interval)
+			// Wait for debounce interval to coalesce changes without blocking stop.
+			timer := time.NewTimer(interval)
+			select {
+			case <-stop:
+				timer.Stop()
+				fmt.Fprintln(out, "\nStopping watcher...")
+				return
+			case <-timer.C:
+			}
+
+			// Drain any trigger queued during debounce before snapshotting files.
+			select {
+			case <-buildRequested:
+			default:
+			}
 
 			// Collect changed files accumulated during debounce window.
 			changedMu.Lock()
@@ -710,6 +796,9 @@ Options:
 			}
 			changedFiles = make(map[string]bool) // reset
 			changedMu.Unlock()
+			if len(files) == 0 {
+				continue
+			}
 
 			fmt.Fprintf(out, "🔄 %d file(s) changed, updating index %q...\n", len(files), name)
 			start := time.Now()
@@ -718,14 +807,17 @@ Options:
 			if _, err := indexing.SyncChanged(ctx, syncOpts, files); err != nil {
 				if errors.Is(err, indexing.ErrIndexLocked) {
 					// Another gleann process is building/syncing this index.
-					// Keep the pending changes and retry on the next watch
-					// tick instead of dropping them or exiting.
-					fmt.Fprintf(os.Stderr, "index %q is busy: %v; retrying on next change\n", name, err)
+					// Keep the pending changes and schedule a retry.
+					fmt.Fprintf(os.Stderr, "index %q is busy: %v; retrying shortly\n", name, err)
 					changedMu.Lock()
 					for _, f := range files {
 						changedFiles[f] = true
 					}
 					changedMu.Unlock()
+					select {
+					case buildRequested <- struct{}{}:
+					default:
+					}
 				} else {
 					fmt.Fprintf(os.Stderr, "error: %v\n", err)
 				}
@@ -733,10 +825,15 @@ Options:
 				fmt.Fprintf(out, "⚡ Update complete in %s\n", time.Since(start).Round(time.Millisecond))
 			}
 
-			// drain any queued up builds during sleep
-			select {
-			case <-buildRequested:
-			default:
+			// If new edits arrived while SyncChanged ran, keep the trigger.
+			changedMu.Lock()
+			hasMore := len(changedFiles) > 0
+			changedMu.Unlock()
+			if hasMore {
+				select {
+				case buildRequested <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}
@@ -783,6 +880,7 @@ func cmdSync(args []string) {
 
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	applyRoleEmbeddingConfig(&config, args, mode)
 	applyRAGIngestionEnv(config)
 
 	instant := hasFlag(args, "--instant") || hasFlag(args, "--lexical-only")
@@ -831,21 +929,6 @@ func cmdSync(args []string) {
 }
 
 // ── Thin wrappers kept for the rest of package main and its tests ─────
-
-// buildGraphIndex builds the AST + document graph for an index, printing
-// to stdout/stderr. An index in the old store format is refused with a warning.
-func buildGraphIndex(name, docsDir, indexDir string, pluginDocs []*PluginDoc, changedFiles []string, includeSubmodules bool) {
-	indexing.BuildGraphIndex(indexing.GraphOptions{
-		Name:              name,
-		DocsDir:           docsDir,
-		IndexDir:          indexDir,
-		PluginDocs:        pluginDocs,
-		ChangedFiles:      changedFiles,
-		IncludeSubmodules: includeSubmodules,
-		Stdout:            os.Stdout,
-		Stderr:            os.Stderr,
-	})
-}
 
 // generateGraphReportFile generates a Markdown graph report to outputPath.
 func generateGraphReportFile(indexName, indexDir, docsDir, outputPath string) error {

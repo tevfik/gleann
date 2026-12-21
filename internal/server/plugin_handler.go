@@ -111,6 +111,9 @@ func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Stop any running plugin manager processes before uninstalling binaries.
+	s.closePluginManager()
+
 	result, err := gleann.UninstallPlugin(name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

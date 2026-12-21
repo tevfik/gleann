@@ -404,6 +404,15 @@ type Config struct {
 	// OpenAIAPIKey is the OpenAI API key.
 	OpenAIAPIKey string `json:"openai_api_key,omitempty"`
 
+	// AnthropicAPIKey is the Anthropic API key (ANTHROPIC_API_KEY env fallback).
+	AnthropicAPIKey string `json:"anthropic_api_key,omitempty"`
+
+	// Default chat settings applied when a request or command does not override them.
+	SystemPrompt  string   `json:"system_prompt,omitempty"`
+	Temperature   *float64 `json:"temperature,omitempty"`
+	RepeatPenalty float64  `json:"repeat_penalty,omitempty"`
+	MaxTokens     int      `json:"max_tokens,omitempty"`
+
 	// EmbeddingBaseURL is a separate OpenAI-compatible server for embeddings.
 	// When set (or GLEANN_EMBEDDING_BASE_URL), the openai embedding provider
 	// uses it instead of OpenAIBaseURL, so chat and embeddings can live on

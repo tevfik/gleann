@@ -1,10 +1,12 @@
 package graphstore
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -426,21 +428,19 @@ chunks(id) AS (
 )`
 
 // FullDocument returns the complete text of a document (the port of
-// kuzu.FullDocument): the physical file when it is still on disk, otherwise
-// the stored chunks in start_char order joined by blank lines.
+// kuzu.FullDocument): the physical file when it is an indexed text file still
+// on disk, otherwise the stored chunks in start_char order joined by blank
+// lines. It never reads unindexed paths from disk.
 func (g *SQLite) FullDocument(path string) (string, error) {
 	path = slashPath(path)
 	doc, docErr := g.findDocument(path)
-	if docErr == nil && doc.RPath != "" {
-		if data, err := os.ReadFile(doc.RPath); err == nil && len(data) > 0 {
-			return string(data), nil
-		}
-	}
-	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-		return string(data), nil
-	}
 	if docErr != nil {
 		return "", fmt.Errorf("full document %q: %w", path, docErr)
+	}
+	if doc.RPath != "" && !isLikelyBinaryPath(doc.RPath) {
+		if data, err := os.ReadFile(doc.RPath); err == nil && len(data) > 0 && !containsNUL(data) {
+			return string(data), nil
+		}
 	}
 	rows, err := g.reader.QueryContext(readCtx(), docChunksCTE+`
 SELECT text FROM doc_nodes
@@ -467,6 +467,28 @@ ORDER BY start_char, id`, doc.ID, maxDocTreeDepth, doc.ID)
 		return "", fmt.Errorf("full document %q: no content found", path)
 	}
 	return strings.Join(parts, "\n\n"), nil
+}
+
+// isLikelyBinaryPath reports whether ext denotes a binary/non-text document
+// format whose raw bytes should never be returned instead of extracted chunks.
+func isLikelyBinaryPath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
+		".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif", ".ico",
+		".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac",
+		".mp4", ".mkv", ".mov", ".avi", ".webm",
+		".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".wasm", ".bin", ".exe", ".dll", ".so", ".dylib":
+		return true
+	}
+	return false
+}
+
+// containsNUL reports whether data contains a NUL byte in its leading sample.
+func containsNUL(data []byte) bool {
+	if len(data) > 8192 {
+		data = data[:8192]
+	}
+	return bytes.IndexByte(data, 0) >= 0
 }
 
 // DocumentSymbols returns the first-party symbols explained by the

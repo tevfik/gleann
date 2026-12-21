@@ -31,12 +31,7 @@ import (
 // deliberately do not reach gleann.Config, with the reason. Every other
 // persisted field must be mapped by applySavedConfig.
 var savedConfigFieldAllowlist = map[string]string{
-	"AnthropicKey":       "gleann.Config holds no Anthropic key by design (pkg/gleann/endpoint.go); chat, ask and memory read the saved value directly",
 	"Completed":          "wizard progress marker, not a runtime setting",
-	"SystemPrompt":       "chat-client setting read from the saved config by cmd_query/chat, not an index setting",
-	"Temperature":        "chat-client setting read from the saved config, not an index setting",
-	"RepeatPenalty":      "chat-client setting read from the saved config, not an index setting",
-	"MaxTokens":          "chat-client setting read from the saved config, not an index setting",
 	"ServerEnabled":      "setup/TUI server toggle; gleann.Config has no field",
 	"ServerAddr":         "read straight from the saved config by cmd_serve.go:77; gleann.Config has no field",
 	"MCPEnabled":         "MCP server toggle consumed by the MCP command/TUI; gleann.Config has no field",
@@ -224,6 +219,25 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		},
 		"LLMModel": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "LLMModel", c.LLMModel, s.LLMModel)
+		},
+		"AnthropicKey": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "AnthropicKey→AnthropicAPIKey", c.AnthropicAPIKey, s.AnthropicKey)
+		},
+		"SystemPrompt": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "SystemPrompt", c.SystemPrompt, s.SystemPrompt)
+		},
+		"Temperature": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			if c.Temperature == nil {
+				t.Errorf("Temperature = nil, want %v", s.Temperature)
+				return
+			}
+			eq(t, "Temperature", *c.Temperature, s.Temperature)
+		},
+		"RepeatPenalty": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "RepeatPenalty", c.RepeatPenalty, s.RepeatPenalty)
+		},
+		"MaxTokens": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "MaxTokens", c.MaxTokens, s.MaxTokens)
 		},
 		"RerankEnabled": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "RerankEnabled→SearchConfig.UseReranker", c.SearchConfig.UseReranker, s.RerankEnabled)

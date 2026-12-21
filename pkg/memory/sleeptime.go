@@ -414,7 +414,7 @@ func (e *SleepTimeEngine) Reflect(ctx context.Context, dryRun bool) (*ChangeSet,
 			}
 
 			// 2. Extract memories (facts, preferences, decisions).
-			blocks, err := e.summarizer.ExtractMemories(ctx, conv)
+			blocks, err = e.summarizer.ExtractMemories(ctx, conv)
 			if err != nil {
 				if !dryRun {
 					e.recordFailure(prog, conv, "extract memories", err)
@@ -490,7 +490,9 @@ func (e *SleepTimeEngine) reflectBlocks(conv *conversations.Conversation, blocks
 
 		// Check contradictions against existing knowledge to determine superseded blocks.
 		if e.manager != nil {
+			e.manager.mu.RLock()
 			contradictions := e.manager.checkContradictions(&blocks[i])
+			e.manager.mu.RUnlock()
 			for _, c := range contradictions {
 				found := false
 				for _, sid := range cs.BlocksSuperseded {
@@ -514,7 +516,9 @@ func (e *SleepTimeEngine) reflectBlocks(conv *conversations.Conversation, blocks
 		isNew := true
 		var existing *Block
 		if e.manager != nil && e.manager.Store() != nil {
+			e.manager.mu.RLock()
 			dup, err := e.manager.Store().FindDuplicate(&blocks[i])
+			e.manager.mu.RUnlock()
 			if err != nil || dup != nil {
 				isNew = false
 			}
@@ -529,12 +533,13 @@ func (e *SleepTimeEngine) reflectBlocks(conv *conversations.Conversation, blocks
 			// run can report it).
 			conf := BlockConfirmation{ID: existing.ID, PriorConfirms: existing.Confirms, PriorUpdatedAt: existing.UpdatedAt}
 			if !dryRun && e.manager != nil {
-				existing.Confirm()
-				conf.NewUpdatedAt = existing.UpdatedAt
-				if err := e.manager.Store().Update(existing); err != nil {
+				updated, err := e.manager.ConfirmBlock(existing.ID)
+				if err != nil {
 					log.Printf("sleep-time: confirm block %s: %v", conversations.ShortID(existing.ID), err)
 					continue
 				}
+				conf.PriorConfirms = updated.Confirms - 1
+				conf.NewUpdatedAt = updated.UpdatedAt
 			}
 			cs.BlocksConfirmed = append(cs.BlocksConfirmed, conf)
 		} else if isNew {

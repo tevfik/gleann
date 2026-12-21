@@ -26,6 +26,14 @@ func getAgentsMDContent(indexName string) string {
 	}
 
 	sb.WriteString("### 1 — Before exploring source files\n\n")
+	sb.WriteString("**Tool routing (prefer MCP tools over bash CLI when `gleann mcp` is connected):**\n")
+	sb.WriteString("- Exact literal, regex, or filename glob → use built-in `grep` / `glob` (faster and exact).\n")
+	sb.WriteString("- Known symbol declaration (`file:line` + signature) → `gleann_def`.\n")
+	sb.WriteString("- Direct callers/callees or refactor blast radius → `gleann_graph_neighbors` / `gleann_impact`.\n")
+	sb.WriteString("- Conceptual, behavioral, or cross-file questions → `gleann_search`.\n")
+	sb.WriteString("- File outlines or indexed PDFs/DOCX/recordings → `gleann_read` (`mode=signatures|map|task`) / `gleann_doc_info`.\n")
+	sb.WriteString("- After editing files → `gleann_sync`.\n")
+	sb.WriteString("- Note: OpenCode V2 installs with `--clean-names` and `\"codemode\": false`, exposing all 12 tools directly as `gleann_def`, `gleann_graph_neighbors`, `gleann_impact`, `gleann_search`, `gleann_read`, `gleann_doc_info`, `gleann_sync`, and `gleann_memory_*` (if `\"codemode\": true` is enabled manually, use `tools.gleann.<name>` inside `execute`).\n\n")
 	sb.WriteString("Get the repo overview with `gleann graph map --index " + idxDisplay + "` (compact, to stdout). If a **GRAPH_REPORT.md** exists you may read it too; `gleann graph report --index " + idxDisplay + "` writes one.\n\n")
 
 	sb.WriteString("Key graph / search commands:\n")

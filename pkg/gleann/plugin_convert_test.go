@@ -20,6 +20,9 @@ func convertPlugin(t *testing.T, status int, body string) (*Plugin, *string) {
 		case "/health":
 			_, _ = io.WriteString(w, `{"status":"ok"}`)
 		case "/convert":
+			if got := r.Header.Get("X-Gleann-Page-Marks"); got != "1" {
+				t.Errorf("X-Gleann-Page-Marks = %q, want 1", got)
+			}
 			f, hdr, err := r.FormFile("file")
 			if err == nil {
 				data, _ := io.ReadAll(f)

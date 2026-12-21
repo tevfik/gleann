@@ -12,6 +12,13 @@ export function System() {
   const [serverVersion, setServerVersion] = useState<string>('Unknown');
   const [customUrl, setCustomUrl] = useState('');
 
+  const fetchPlugins = () => {
+    fetch('/api/plugins')
+      .then(res => res.json())
+      .then(data => setPlugins(data.plugins || []))
+      .catch(console.error);
+  };
+
   useEffect(() => {
     const fetchSystemInfo = () => {
       if (document.visibilityState !== 'visible') {
@@ -33,10 +40,7 @@ export function System() {
         .then(data => setLogs(data.logs || []))
         .catch(console.error);
 
-      fetch('/api/plugins')
-        .then(res => res.json())
-        .then(data => setPlugins(data.plugins || []))
-        .catch(console.error);
+      fetchPlugins();
 
       fetch('/health')
         .then(res => res.json())
@@ -61,11 +65,16 @@ export function System() {
 
   const handleInstallPlugin = async (name: string) => {
     try {
-      await fetch(`/api/plugins/${name}/install`, { method: 'POST' });
+      const res = await fetch(`/api/plugins/${name}/install`, { method: 'POST' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || `HTTP ${res.status}`);
+      }
       alert('Installation task started in the background. Check Background Tasks.');
-    } catch (err) {
+      fetchPlugins();
+    } catch (err: any) {
       console.error(err);
-      alert('Failed to start installation.');
+      alert(`Failed to start installation: ${err?.message || err}`);
     }
   };
 
@@ -87,11 +96,16 @@ export function System() {
   const handleUninstallPlugin = async (name: string) => {
     if (!confirm(`Are you sure you want to uninstall ${name}?`)) return;
     try {
-      await fetch(`/api/plugins/${name}`, { method: 'DELETE' });
+      const res = await fetch(`/api/plugins/${name}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || `HTTP ${res.status}`);
+      }
       alert('Plugin uninstalled successfully.');
-    } catch (err) {
+      fetchPlugins();
+    } catch (err: any) {
       console.error(err);
-      alert('Failed to uninstall plugin.');
+      alert(`Failed to uninstall plugin: ${err?.message || err}`);
     }
   };
 
@@ -149,7 +163,7 @@ export function System() {
             <div className="space-y-3">
               <div className="flex justify-between items-center border-b border-white/5 pb-2">
                 <span className="text-gray-400 text-sm">Server Mode</span>
-                <span className="text-gray-200 font-mono text-sm">Online (Port 8080)</span>
+                <span className="text-gray-200 font-mono text-sm">Online ({window.location.host})</span>
               </div>
               {stats && (
                 <>

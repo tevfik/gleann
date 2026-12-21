@@ -5,10 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/tevfik/gleann/internal/tui"
+	"github.com/tevfik/gleann/pkg/configpath"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 func cmdTasks(args []string) {
@@ -22,7 +27,20 @@ func cmdTasks(args []string) {
 	statusFilter := getFlag(args, "--status")
 	serverAddr := getFlag(args, "--addr")
 	if serverAddr == "" {
-		serverAddr = "http://localhost:8080"
+		serverAddr = os.Getenv("GLEANN_REMOTE_ADDR")
+	}
+	if serverAddr == "" {
+		if saved := tui.LoadSavedConfig(); saved != nil && strings.TrimSpace(saved.ServerAddr) != "" {
+			serverAddr = strings.TrimSpace(saved.ServerAddr)
+		} else {
+			serverAddr = gleann.DefaultServerAddr
+		}
+	}
+	if strings.HasPrefix(serverAddr, ":") {
+		serverAddr = "127.0.0.1" + serverAddr
+	}
+	if !strings.Contains(serverAddr, "://") {
+		serverAddr = "http://" + serverAddr
 	}
 	serverAddr = strings.TrimRight(serverAddr, "/")
 
@@ -31,8 +49,25 @@ func cmdTasks(args []string) {
 		url += "?status=" + statusFilter
 	}
 
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: invalid server URL %s: %v\n", serverAddr, err)
+		exitFunc(1)
+	}
+	token := strings.TrimSpace(os.Getenv("GLEANN_API_TOKEN"))
+	if token == "" {
+		if dir, derr := configpath.GetConfigDir(); derr == nil {
+			if b, rerr := os.ReadFile(filepath.Join(dir, "auth", "admin.token")); rerr == nil {
+				token = strings.TrimSpace(string(b))
+			}
+		}
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(url)
+	resp, err := client.Do(req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: cannot reach gleann server at %s: %v\n", serverAddr, err)
 		fmt.Fprintln(os.Stderr, "hint: is 'gleann serve' running?")

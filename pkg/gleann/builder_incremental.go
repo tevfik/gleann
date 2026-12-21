@@ -140,9 +140,15 @@ func (b *LeannBuilder) updateIncremental(ctx context.Context, name, basePath str
 		drop[s] = true
 	}
 	var changed []string
+	var modifiedSources []string
 	seenChanged := map[string]bool{}
+	seenModified := map[string]bool{}
 	for _, it := range d.newItems {
 		src := itemSource(it.Metadata)
+		if src != "" && !seenModified[src] {
+			seenModified[src] = true
+			modifiedSources = append(modifiedSources, src)
+		}
 		if !drop[src] && !seenChanged[src] {
 			seenChanged[src] = true
 			changed = append(changed, src)
@@ -216,14 +222,18 @@ func (b *LeannBuilder) updateIncremental(ctx context.Context, name, basePath str
 		// new texts. A backend that cannot hand its vectors back (pruned
 		// embeddings, mmap) takes the full path instead.
 		return b.mergeVectors(ctx, name, basePath, st, d, mergePlan{
-			meta: meta, removed: removed, drop: drop, changed: changed, oldDelta: oldDelta,
+			meta: meta, removed: removed, drop: drop, changed: changed, modifiedSources: modifiedSources, oldDelta: oldDelta,
 			live: live, vslots: vslots,
 		})
 	}
 
 	// Embed only the genuinely new or modified chunks, reusing stored vectors
 	// for unchanged chunks of modified sources before any file changes.
-	embeddings, err := b.embedItemsWithReuse(ctx, name, basePath, meta, storeDB, changed, oldDelta, nil, d.newItems, st)
+	reuseSources := modifiedSources
+	if len(reuseSources) == 0 {
+		reuseSources = changed
+	}
+	embeddings, err := b.embedItemsWithReuse(ctx, name, basePath, meta, storeDB, reuseSources, oldDelta, nil, d.newItems, st)
 	if err != nil {
 		return false, err
 	}
@@ -433,13 +443,14 @@ func (b *LeannBuilder) openMainVectorExtractor(ctx context.Context, basePath str
 // mergePlan is what updateIncremental worked out before it found a limit
 // crossed.
 type mergePlan struct {
-	meta     *IndexMeta
-	removed  map[int64]bool // slots the update kills
-	drop     map[string]bool
-	changed  []string
-	oldDelta *vectorDelta
-	live     int64 // passages after the update
-	vslots   int64
+	meta            *IndexMeta
+	removed         map[int64]bool // slots the update kills
+	drop            map[string]bool
+	changed         []string
+	modifiedSources []string
+	oldDelta        *vectorDelta
+	live            int64 // passages after the update
+	vslots          int64
 }
 
 // mergeVectors rebuilds the main vector file from the vectors already stored
@@ -507,7 +518,11 @@ func (b *LeannBuilder) mergeVectors(ctx context.Context, name, basePath string, 
 		}
 	}
 
-	embeddings, err := b.embedItemsWithReuse(ctx, name, basePath, p.meta, storeDB, p.changed, p.oldDelta, extractor, d.newItems, st)
+	reuseSources := p.modifiedSources
+	if len(reuseSources) == 0 {
+		reuseSources = p.changed
+	}
+	embeddings, err := b.embedItemsWithReuse(ctx, name, basePath, p.meta, storeDB, reuseSources, p.oldDelta, extractor, d.newItems, st)
 	if err != nil {
 		return false, err
 	}

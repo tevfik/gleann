@@ -20,7 +20,7 @@ func (s *Server) openAPISpec() map[string]any {
 		"openapi": "3.0.3",
 		"info": map[string]any{
 			"title":       "Gleann API",
-			"description": "Unified vector + graph search engine. Index, search, and query code and documents with DiskANN, HNSW, FAISS, BM25, and a SQLite code graph.",
+			"description": "Unified vector + graph search engine. Index, search, and query code and documents with DiskANN, HNSW, FAISS, BM25, a SQLite code graph, and in-process bitllm.c (eif) models. Pass --mcp-tools to `gleann serve` to also enable the opt-in Streamable HTTP MCP endpoint at /mcp.",
 			"version":     s.version,
 			"license": map[string]any{
 				"name": "MIT",

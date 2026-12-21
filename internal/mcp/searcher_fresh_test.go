@@ -2,8 +2,13 @@ package mcp
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexing"
 	_ "github.com/tevfik/gleann/pkg/backends"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -134,5 +139,134 @@ func TestGetSearcher_MergeReplacesAndClosesAfterLastBorrower(t *testing.T) {
 	}
 	if _, err := first.Search(ctx, "banana bread", gleann.WithTopK(1), gleann.WithHybridAlpha(1.0)); err == nil {
 		t.Fatal("a retired searcher must be closed once its last borrower released it")
+	}
+}
+
+// An external `gleann index sync` (for example from the OpenCode plugin's
+// background execute.after hook) updates both lexical passages and the AST
+// graph; a long-lived MCP server must observe both without restart or eviction.
+func TestGetSearcher_ExternalSyncUpdatesGraphAndSearch(t *testing.T) {
+	repoDir := t.TempDir()
+	indexDir := t.TempDir()
+	const idxName = "sync-fresh"
+	ctx := context.Background()
+
+	if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/fresh\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(repoDir, "main.go")
+	initialSrc := "package main\n\nfunc Alpha() {}\nfunc Beta() { Alpha() }\n"
+	if err := os.WriteFile(mainPath, []byte(initialSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	glCfg := gleann.DefaultConfig()
+	glCfg.IndexDir = indexDir
+	common := indexing.Options{
+		Config:    glCfg,
+		Mode:      indexing.ModeCode,
+		NoPlugins: true,
+	}
+	if _, err := indexing.Build(ctx, indexing.BuildOptions{
+		Options:     common,
+		Name:        idxName,
+		DocsDir:     repoDir,
+		InstantOnly: true,
+		Graph:       true,
+	}); err != nil {
+		t.Fatalf("indexing.Build: %v", err)
+	}
+
+	srv := NewServer(Config{IndexDir: indexDir})
+	defer srv.Close()
+	t.Setenv("GLEANN_INDEX", idxName)
+
+	call := func(h func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error), args map[string]any) string {
+		t.Helper()
+		res, err := h(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}})
+		if err != nil {
+			t.Fatalf("tool error: %v", err)
+		}
+		if res.IsError {
+			t.Fatalf("tool returned error: %v", res.Content)
+		}
+		return extractText(res)
+	}
+
+	// Verify initial state (and auto-resolution without passing index).
+	if out := call(srv.handleSearch, map[string]any{"query": "Alpha"}); !strings.Contains(out, "Alpha") {
+		t.Fatalf("initial search missing Alpha: %s", out)
+	}
+	if out := call(srv.handleDef, map[string]any{"symbol": "Alpha"}); !strings.Contains(out, "main.go") {
+		t.Fatalf("initial def missing Alpha: %s", out)
+	}
+	alphaFQN := "example.com/fresh.Alpha"
+	if out := call(srv.handleGraphNeighbors, map[string]any{"node_fqn": alphaFQN}); !strings.Contains(out, "Beta") || strings.Contains(out, "Gamma") {
+		t.Fatalf("unexpected initial graph neighbors: %s", out)
+	}
+
+	// Edit source and run external indexing.Sync on the same index.
+	updatedSrc := initialSrc + "func Gamma() { Alpha() }\n"
+	if err := os.WriteFile(mainPath, []byte(updatedSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := indexing.Sync(ctx, indexing.SyncOptions{
+		Options:     common,
+		Name:        idxName,
+		DocsDir:     repoDir,
+		Graph:       true,
+		InstantOnly: true,
+	}); err != nil {
+		t.Fatalf("indexing.Sync: %v", err)
+	}
+
+	// Same long-lived MCP server (no restart, no evictIndex) must see Gamma everywhere.
+	if out := call(srv.handleSearch, map[string]any{"query": "Gamma"}); !strings.Contains(out, "Gamma") {
+		t.Fatalf("search after external sync missing Gamma: %s", out)
+	}
+	if out := call(srv.handleDef, map[string]any{"symbol": "Gamma"}); !strings.Contains(out, "Gamma") {
+		t.Fatalf("def after external sync missing Gamma: %s", out)
+	}
+	if out := call(srv.handleGraphNeighbors, map[string]any{"node_fqn": alphaFQN}); !strings.Contains(out, "Gamma") {
+		t.Fatalf("graph_neighbors after external sync missing Gamma caller: %s", out)
+	}
+	if out := call(srv.handleImpact, map[string]any{"symbol": alphaFQN}); !strings.Contains(out, "Gamma") {
+		t.Fatalf("impact after external sync missing Gamma caller: %s", out)
+	}
+}
+
+func TestCoreToolSchemas_IndexOptional(t *testing.T) {
+	srv := NewServer(Config{IndexDir: t.TempDir()})
+	defer srv.Close()
+
+	checks := []struct {
+		name string
+		tool mcp.Tool
+		want []string
+	}{
+		{"gleann_search", srv.buildSearchTool(), []string{"query"}},
+		{"gleann_graph_neighbors", srv.buildGraphNeighborsTool(), []string{"node_fqn"}},
+		{"gleann_impact", srv.buildImpactTool(), []string{"symbol"}},
+	}
+	for _, tc := range checks {
+		got := tc.tool.InputSchema.Required
+		if len(got) != len(tc.want) || got[0] != tc.want[0] {
+			t.Errorf("%s Required = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// With no resolvable index, omitted index still fails cleanly.
+	t.Setenv("GLEANN_INDEX", "")
+	res, err := srv.handleGraphNeighbors(context.Background(), mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Arguments: map[string]any{"node_fqn": "pkg.Foo"}},
+	})
+	if err != nil || !res.IsError || !strings.Contains(extractText(res), "index and node_fqn are required") {
+		t.Errorf("handleGraphNeighbors without index = err:%v isError:%v content:%v", err, res.IsError, res.Content)
+	}
+	res, err = srv.handleImpact(context.Background(), mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Arguments: map[string]any{"symbol": "pkg.Foo"}},
+	})
+	if err != nil || !res.IsError || !strings.Contains(extractText(res), "index and symbol are required") {
+		t.Errorf("handleImpact without index = err:%v isError:%v content:%v", err, res.IsError, res.Content)
 	}
 }

@@ -132,15 +132,28 @@ func pluginStopGraceValue() time.Duration {
 // spawned with the channel that is closed once it is reaped. Test-only.
 var pluginStartedHook func(cmd *exec.Cmd, exited <-chan struct{})
 
-// LoadPlugins reads the plugin registry from ~/.gleann/plugins.json
-// (Kept for compatibility, but NewPluginManager is preferred for lifecycle management)
-func LoadPlugins() (*PluginRegistry, error) {
+// gleannConfigDir returns the gleann config/data directory, honouring
+// GLEANN_CONFIG_DIR.
+func gleannConfigDir() (string, error) {
+	if dir, err := configpath.GetConfigDir(); err == nil && dir != "" {
+		return dir, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("user home dir: %w", err)
+		return "", fmt.Errorf("user home dir: %w", err)
+	}
+	return filepath.Join(home, ".gleann"), nil
+}
+
+// LoadPlugins reads the plugin registry from <configDir>/plugins.json
+// (Kept for compatibility, but NewPluginManager is preferred for lifecycle management)
+func LoadPlugins() (*PluginRegistry, error) {
+	cfgDir, err := gleannConfigDir()
+	if err != nil {
+		return nil, err
 	}
 
-	pluginFile := filepath.Join(home, ".gleann", "plugins.json")
+	pluginFile := filepath.Join(cfgDir, "plugins.json")
 	data, err := os.ReadFile(pluginFile)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -644,8 +657,8 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 	}
 	cmd.Env = append(os.Environ(), PluginTokenEnv+"="+token)
 
-	home, _ := os.UserHomeDir()
-	logDir := filepath.Join(home, ".gleann", "logs")
+	cfgDir, _ := gleannConfigDir()
+	logDir := filepath.Join(cfgDir, "logs")
 	os.MkdirAll(logDir, 0755)
 	logFile, err := os.OpenFile(filepath.Join(logDir, p.Name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err == nil {
@@ -868,6 +881,7 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 		return nil, fmt.Errorf("new http request: %w", err)
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("X-Gleann-Page-Marks", "1")
 	m.AuthorizeRequest(req, plugin)
 
 	client := &http.Client{Timeout: time.Duration(m.requestTimeout(plugin)) * time.Second}

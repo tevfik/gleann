@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -82,6 +83,10 @@ func (rl *rateLimiter) applyConfigRates(rate, burst int) {
 	}
 }
 
+// maxRateBuckets caps the in-memory bucket map so spoofed forwarded IPs cannot
+// exhaust server memory.
+const maxRateBuckets = 50000
+
 // allow returns true if the request from ip is within the rate limit.
 func (rl *rateLimiter) allow(ip string) bool {
 	now := time.Now()
@@ -89,8 +94,8 @@ func (rl *rateLimiter) allow(ip string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	// Periodic GC: remove stale entries every 5 minutes.
-	if now.Sub(rl.cleaned) > 5*time.Minute {
+	// Periodic GC: remove stale entries every 5 minutes (or when near cap).
+	if now.Sub(rl.cleaned) > 5*time.Minute || len(rl.buckets) >= maxRateBuckets {
 		for k, b := range rl.buckets {
 			if now.Sub(b.lastSeen) > rl.ttl {
 				delete(rl.buckets, k)
@@ -101,6 +106,19 @@ func (rl *rateLimiter) allow(ip string) bool {
 
 	b, ok := rl.buckets[ip]
 	if !ok {
+		if len(rl.buckets) >= maxRateBuckets {
+			// Evict oldest seen entry to keep memory strictly bounded.
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range rl.buckets {
+				if oldestKey == "" || v.lastSeen.Before(oldestTime) {
+					oldestKey, oldestTime = k, v.lastSeen
+				}
+			}
+			if oldestKey != "" {
+				delete(rl.buckets, oldestKey)
+			}
+		}
 		// New IP — start with a full bucket.
 		rl.buckets[ip] = &bucket{tokens: rl.burst - 1, lastSeen: now}
 		return true
@@ -158,21 +176,31 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 }
 
 // clientIP extracts the real client IP, respecting X-Forwarded-For from trusted
-// proxies. We only trust the header if it is present; otherwise fall back to
-// RemoteAddr.  We do NOT blindly trust all X-Forwarded-For values to avoid
-// header spoofing attacks.
+// proxies. It parses X-Forwarded-For from the RIGHT (skipping trusted private
+// or loopback proxy hops) so a remote client cannot spoof a leading 127.0.0.1
+// to bypass rate limiting.
 func clientIP(r *http.Request) string {
 	// Only trust X-Real-IP / X-Forwarded-For if the immediate peer is a
 	// loopback/private address (i.e. a local proxy/load-balancer).
 	if isPrivate(r.RemoteAddr) {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			// Take the leftmost (original client) IP.
-			i := 0
-			for i < len(xff) && xff[i] != ',' {
-				i++
+			parts := strings.Split(xff, ",")
+			var fallback string
+			for i := len(parts) - 1; i >= 0; i-- {
+				ip := sanitizeIP(strings.TrimSpace(parts[i]))
+				if ip == "" {
+					continue
+				}
+				if fallback == "" {
+					fallback = ip
+				}
+				// Stop at the rightmost non-private/non-loopback hop.
+				if !isPrivate(ip) {
+					return ip
+				}
 			}
-			if ip := sanitizeIP(xff[:i]); ip != "" {
-				return ip
+			if fallback != "" {
+				return fallback
 			}
 		}
 		if xri := r.Header.Get("X-Real-IP"); xri != "" {

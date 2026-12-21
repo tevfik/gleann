@@ -239,12 +239,13 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 	c.mu.Lock()
 	tmpl := c.promptTemplate
 	c.mu.Unlock()
-	processedTexts := texts
+	processedTexts := make([]string, len(texts))
 	if tmpl != "" {
-		processedTexts = make([]string, len(texts))
 		for i, t := range texts {
 			processedTexts[i] = tmpl + t
 		}
+	} else {
+		copy(processedTexts, texts)
 	}
 
 	// Cut texts that exceed the model's limit (or the configured cap).
@@ -678,12 +679,9 @@ func TruncateToTokenLimit(text string, maxTokens int) string {
 	if len(text) <= maxChars {
 		return text
 	}
-	// Truncate at word boundary.
-	truncated := text[:maxChars]
-	lastSpace := len(truncated) - 1
-	for lastSpace > 0 && truncated[lastSpace] != ' ' {
-		lastSpace--
-	}
+	// Truncate on a valid UTF-8 rune boundary, then prefer a word boundary.
+	truncated := capText(text, maxChars)
+	lastSpace := strings.LastIndexByte(truncated, ' ')
 	if lastSpace > 0 {
 		return truncated[:lastSpace]
 	}
@@ -843,7 +841,7 @@ func (c *Computer) computeOpenAI(ctx context.Context, texts []string) ([][]float
 		}
 	} else {
 		for _, d := range result.Data {
-			if d.Index < len(embeddings) {
+			if d.Index >= 0 && d.Index < len(embeddings) {
 				embeddings[d.Index] = d.Embedding
 			}
 		}
@@ -921,14 +919,16 @@ func (c *Computer) computeGemini(ctx context.Context, texts []string) ([][]float
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
-	url := fmt.Sprintf("%s/v1beta/models/%s:batchEmbedContents?key=%s",
-		c.baseURL, model, c.apiKey)
+	url := fmt.Sprintf("%s/v1beta/models/%s:batchEmbedContents", c.baseURL, model)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.apiKey != "" {
+		req.Header.Set("x-goog-api-key", c.apiKey)
+	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -949,6 +949,9 @@ func (c *Computer) computeGemini(ctx context.Context, texts []string) ([][]float
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
+	if len(result.Embeddings) != len(texts) {
+		return nil, fmt.Errorf("gemini returned %d embeddings for %d texts", len(result.Embeddings), len(texts))
+	}
 	embeddings := make([][]float32, len(result.Embeddings))
 	for i, emb := range result.Embeddings {
 		embeddings[i] = emb.Values

@@ -18,8 +18,8 @@ func TestBuildSearchToolExt3(t *testing.T) {
 	if tool.Name != "gleann_search" {
 		t.Errorf("name = %q", tool.Name)
 	}
-	if len(tool.InputSchema.Required) != 2 {
-		t.Errorf("expected 2 required fields, got %d", len(tool.InputSchema.Required))
+	if len(tool.InputSchema.Required) != 1 || tool.InputSchema.Required[0] != "query" {
+		t.Errorf("expected required fields [query], got %v", tool.InputSchema.Required)
 	}
 }
 
@@ -462,9 +462,9 @@ func TestHandleSessionStatusNoActiveExt3(t *testing.T) {
 	defer s.Close()
 
 	// Ensure no active session.
-	serverSession.mu.Lock()
-	serverSession.name = ""
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	s.session.name = ""
+	s.session.mu.Unlock()
 
 	req := mcpsdk.CallToolRequest{}
 	result, err := s.handleSessionStatus(context.Background(), req)
@@ -513,9 +513,9 @@ func TestHandleSessionEndNoActiveExt3(t *testing.T) {
 	s := NewServer(cfg)
 	defer s.Close()
 
-	serverSession.mu.Lock()
-	serverSession.name = ""
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	s.session.name = ""
+	s.session.mu.Unlock()
 
 	req := mcpsdk.CallToolRequest{}
 	result, err := s.handleSessionEnd(context.Background(), req)
@@ -776,9 +776,9 @@ func TestSessionLogNoActiveSessionExt3(t *testing.T) {
 	s := NewServer(cfg)
 	defer s.Close()
 
-	serverSession.mu.Lock()
-	serverSession.name = ""
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	s.session.name = ""
+	s.session.mu.Unlock()
 
 	// Should not panic.
 	s.sessionLog("search", "idx", "query", 5)

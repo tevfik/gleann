@@ -16,6 +16,7 @@ import (
 
 	"github.com/maypok86/otter/v2"
 	"github.com/tevfik/gleann/internal/fsretry"
+	"github.com/tevfik/gleann/pkg/configpath"
 	gleann "github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -31,6 +32,9 @@ type CachedComputer struct {
 	dim        int // vector size seen in this process; guarded by mu
 	hits       int
 	total      int
+	progressCB ProgressCallback
+	waveBase   int
+	waveTotal  int
 	l1         *otter.Cache[string, []float32] // hot in-memory cache
 }
 
@@ -60,8 +64,12 @@ func NewCachedComputer(inner gleann.EmbeddingComputer, opts CacheOptions) *Cache
 		dir = ""
 	} else {
 		if dir == "" {
-			home, _ := os.UserHomeDir()
-			dir = filepath.Join(home, ".gleann", "cache", "embeddings")
+			cfgDir, _ := configpath.GetConfigDir()
+			if cfgDir == "" {
+				home, _ := os.UserHomeDir()
+				cfgDir = filepath.Join(home, ".gleann")
+			}
+			dir = filepath.Join(cfgDir, "cache", "embeddings")
 		}
 		_ = os.MkdirAll(dir, 0o755)
 		removeStaleTemps(dir)
@@ -167,6 +175,7 @@ func (c *CachedComputer) Compute(ctx context.Context, texts []string) ([][]float
 	// before the next one starts, so a build killed halfway keeps every
 	// vector already computed (RFC 003 §3.3). Result order is unchanged:
 	// vectors land at their original input indices.
+	cachedCount := len(texts) - len(uncached)
 	for start := 0; start < len(uncached); start += c.batchSize {
 		end := start + c.batchSize
 		if end > len(uncached) {
@@ -177,6 +186,10 @@ func (c *CachedComputer) Compute(ctx context.Context, texts []string) ([][]float
 		for j, idx := range batchIdx {
 			batchTexts[j] = texts[idx]
 		}
+		c.mu.Lock()
+		c.waveBase = cachedCount + start
+		c.waveTotal = len(texts)
+		c.mu.Unlock()
 
 		// Stop between batches when the caller has given up; the batches
 		// already written stay on disk.
@@ -391,12 +404,30 @@ func float32FromUint32(u uint32) float32 {
 	return math.Float32frombits(u)
 }
 
-// SetProgressCallback forwards the progress callback to the underlying embedder if supported.
+// SetProgressCallback wraps the progress callback so wave progress from the
+// underlying embedder maps to overall [0..len(texts)] progress.
 func (c *CachedComputer) SetProgressCallback(cb ProgressCallback) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.progressCB = cb
+	c.mu.Unlock()
 	if reporter, ok := c.inner.(interface{ SetProgressCallback(ProgressCallback) }); ok {
-		reporter.SetProgressCallback(cb)
+		if cb == nil {
+			reporter.SetProgressCallback(nil)
+			return
+		}
+		reporter.SetProgressCallback(func(done, _ int) {
+			c.mu.RLock()
+			base := c.waveBase
+			total := c.waveTotal
+			fn := c.progressCB
+			c.mu.RUnlock()
+			if fn != nil {
+				if total > 0 && base+done > total {
+					done = total - base
+				}
+				fn(base+done, total)
+			}
+		})
 	}
 }
 

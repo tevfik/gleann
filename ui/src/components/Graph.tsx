@@ -7,6 +7,8 @@ export function Graph() {
   const [selectedIndex, setSelectedIndex] = useState<string>('');
   const [queryType, setQueryType] = useState<string>('callees');
   const [inputVal, setInputVal] = useState<string>('');
+  const [queriedRoot, setQueriedRoot] = useState<string>('');
+  const [queriedType, setQueriedType] = useState<string>('callees');
   const [results, setResults] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -14,32 +16,38 @@ export function Graph() {
 
   const graphData = useMemo(() => {
     if (!results || !results.results) return null;
-    const nodes: any[] = [];
+    const nodeMap = new Map<string, any>();
     const links: any[] = [];
     
     // Root node
-    const rootId = inputVal;
-    nodes.push({ id: rootId, name: rootId, kind: 'query', val: 5, color: '#06b6d4' }); // cyan-500
+    const rootId = queriedRoot;
+    if (rootId) {
+      nodeMap.set(rootId, { id: rootId, name: rootId, kind: 'query', val: 5, color: '#06b6d4' }); // cyan-500
+    }
     
     results.results.forEach((node: any) => {
-      nodes.push({
-        id: node.fqn,
-        name: node.name,
-        kind: node.kind,
-        val: 2,
-        color: node.kind === 'struct' || node.kind === 'class' ? '#3b82f6' : (node.kind === 'interface' ? '#10b981' : '#8b5cf6')
-      });
+      if (!nodeMap.has(node.fqn)) {
+        nodeMap.set(node.fqn, {
+          id: node.fqn,
+          name: node.name,
+          kind: node.kind,
+          val: 2,
+          color: node.kind === 'struct' || node.kind === 'class' ? '#3b82f6' : (node.kind === 'interface' ? '#10b981' : '#8b5cf6')
+        });
+      }
       
-      // Directed edges based on query type
-      const isCaller = queryType === 'callers';
-      links.push({
-        source: isCaller ? node.fqn : rootId,
-        target: isCaller ? rootId : node.fqn,
-      });
+      if (rootId) {
+        // Directed edges based on queried type
+        const isCaller = queriedType === 'callers';
+        links.push({
+          source: isCaller ? node.fqn : rootId,
+          target: isCaller ? rootId : node.fqn,
+        });
+      }
     });
     
-    return { nodes, links };
-  }, [results, inputVal, queryType]);
+    return { nodes: Array.from(nodeMap.values()), links };
+  }, [results, queriedRoot, queriedType]);
 
   useEffect(() => {
     fetch('/api/indexes')
@@ -77,6 +85,8 @@ export function Graph() {
       if (!res.ok) {
         throw new Error(data.error || 'Query failed');
       }
+      setQueriedRoot(inputVal);
+      setQueriedType(queryType);
       setResults(data);
     } catch (err: any) {
       setError(err.message);
@@ -172,14 +182,36 @@ export function Graph() {
             </div>
           </div>
           
-          {queryType === 'impact' ? (
+          {queriedType === 'impact' ? (
             <div className="space-y-4 text-sm text-gray-300">
-              <p><strong>Total Affected:</strong> {results.total_affected}</p>
+              {results.notice && (
+                <div className="bg-amber-500/10 border border-amber-500/20 text-amber-300 p-3 rounded-lg text-xs">
+                  {results.notice}
+                </div>
+              )}
+              <div className="flex gap-6">
+                <p><strong>Total Affected:</strong> {results.total_affected}</p>
+                {typeof results.depth === 'number' && <p><strong>Depth:</strong> {results.depth}</p>}
+              </div>
               <div>
                 <strong>Direct Callers:</strong>
                 <ul className="list-disc list-inside ml-2 mt-1 opacity-80">
                   {results.direct_callers?.map((c: string, i: number) => <li key={i}>{c}</li>)}
                   {!results.direct_callers?.length && <li>None</li>}
+                </ul>
+              </div>
+              <div>
+                <strong>Transitive Callers:</strong>
+                <ul className="list-disc list-inside ml-2 mt-1 opacity-80">
+                  {results.transitive_callers?.map((c: string, i: number) => <li key={i}>{c}</li>)}
+                  {!results.transitive_callers?.length && <li>None</li>}
+                </ul>
+              </div>
+              <div>
+                <strong>Test Callers:</strong>
+                <ul className="list-disc list-inside ml-2 mt-1 opacity-80">
+                  {results.test_callers?.map((c: string, i: number) => <li key={i}>{c}</li>)}
+                  {!results.test_callers?.length && <li>None</li>}
                 </ul>
               </div>
               <div>
@@ -210,7 +242,7 @@ export function Graph() {
                   <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-cyan-500"></span><span className="text-[10px] text-gray-400 uppercase">Search Root</span></div>
                   <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-500"></span><span className="text-[10px] text-gray-400 uppercase">Struct/Class</span></div>
                   <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-green-500"></span><span className="text-[10px] text-gray-400 uppercase">Interface</span></div>
-                  <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-500"></span><span className="text-[10px] text-gray-400 uppercase">Method/Function</span></div>
+                  <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-purple-500"></span><span className="text-[10px] text-gray-400 uppercase">Method/Function</span></div>
                 </div>
               </div>
             ) : (

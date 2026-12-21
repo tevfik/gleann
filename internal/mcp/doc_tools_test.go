@@ -377,23 +377,27 @@ func TestDocInfo_Listing(t *testing.T) {
 	)
 	seedDocStore(t, srv, "src", docs...)
 
-	text, isErr := callDocInfo(t, srv, map[string]any{})
+	// Without index and from an unrelated workspace, doc_info must not leak src.
+	if _, isErr := callDocInfo(t, srv, map[string]any{}); !isErr {
+		t.Errorf("expected error when index is omitted from an unrelated workspace")
+	}
+	text, isErr := callDocInfo(t, srv, map[string]any{"index": "src"})
 	if isErr || !strings.Contains(text, "6 total") || strings.Contains(text, "notes.md") {
 		t.Errorf("default listing:\n%s", text)
 	}
-	text, _ = callDocInfo(t, srv, map[string]any{"type": "audio"})
+	text, _ = callDocInfo(t, srv, map[string]any{"index": "src", "type": "audio"})
 	if !strings.Contains(text, "1 total") || !strings.Contains(text, "talks/a.flac") || !strings.Contains(text, "speech-to-text") {
 		t.Errorf("audio listing:\n%s", text)
 	}
-	text, _ = callDocInfo(t, srv, map[string]any{"prefix": "scans/", "limit": float64(2)})
+	text, _ = callDocInfo(t, srv, map[string]any{"index": "src", "prefix": "scans/", "limit": float64(2)})
 	if !strings.Contains(text, "5 total, showing 1-2") || !strings.Contains(text, "offset=2") || strings.Contains(text, "s2.pdf") {
 		t.Errorf("page 1:\n%s", text)
 	}
-	text, _ = callDocInfo(t, srv, map[string]any{"prefix": "scans/", "limit": float64(2), "offset": float64(4)})
+	text, _ = callDocInfo(t, srv, map[string]any{"index": "src", "prefix": "scans/", "limit": float64(2), "offset": float64(4)})
 	if !strings.Contains(text, "showing 5-5") || strings.Contains(text, "More:") || !strings.Contains(text, "s4.pdf") {
 		t.Errorf("last page:\n%s", text)
 	}
-	text, _ = callDocInfo(t, srv, map[string]any{"type": "all", "format": "json"})
+	text, _ = callDocInfo(t, srv, map[string]any{"index": "src", "type": "all", "format": "json"})
 	var got struct {
 		Total     int
 		Documents []struct{ Source string }

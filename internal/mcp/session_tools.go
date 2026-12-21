@@ -30,25 +30,21 @@ type activeSession struct {
 	logCount  int
 }
 
-// serverSession is embedded in Server to hold per-server session state.
-// It is initialised lazily on first call to gleann_session_start.
-var serverSession activeSession
-
 // ── sessionLog is called by other MCP handlers ────────────────────────────────
 
 // sessionLog records a search or ask event to BBolt if a session is active.
 // It is intentionally fire-and-forget (errors are silently dropped) so that
 // session tracking never disrupts the primary tool call.
 func (s *Server) sessionLog(action, index, query string, resultCount int) {
-	serverSession.mu.Lock()
-	name := serverSession.name
-	serverSession.logCount++
-	count := serverSession.logCount
-	serverSession.mu.Unlock()
-
+	s.session.mu.Lock()
+	name := s.session.name
 	if name == "" {
+		s.session.mu.Unlock()
 		return
 	}
+	s.session.logCount++
+	count := s.session.logCount
+	s.session.mu.Unlock()
 
 	content := fmt.Sprintf("[%s] %s on index=%q query=%q → %d results",
 		time.Now().Format("15:04:05"), action, index, query, resultCount)
@@ -99,12 +95,12 @@ func (s *Server) handleSessionStart(_ context.Context, request mcp.CallToolReque
 		return mcp.NewToolResultError("name must not be empty"), nil
 	}
 
-	serverSession.mu.Lock()
-	prev := serverSession.name
-	serverSession.name = name
-	serverSession.startedAt = time.Now()
-	serverSession.logCount = 0
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	prev := s.session.name
+	s.session.name = name
+	s.session.startedAt = time.Now()
+	s.session.logCount = 0
+	s.session.mu.Unlock()
 
 	note := fmt.Sprintf("Session started at %s", time.Now().Format(time.RFC3339))
 	if rc := remoteMemoryClient(); rc != nil {
@@ -141,13 +137,13 @@ func (s *Server) buildSessionEndTool() mcp.Tool {
 }
 
 func (s *Server) handleSessionEnd(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	serverSession.mu.Lock()
-	name := serverSession.name
-	started := serverSession.startedAt
-	count := serverSession.logCount
-	serverSession.name = ""
-	serverSession.logCount = 0
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	name := s.session.name
+	started := s.session.startedAt
+	count := s.session.logCount
+	s.session.name = ""
+	s.session.logCount = 0
+	s.session.mu.Unlock()
 
 	if name == "" {
 		return mcp.NewToolResultText("No active session."), nil
@@ -183,11 +179,11 @@ func (s *Server) buildSessionStatusTool() mcp.Tool {
 }
 
 func (s *Server) handleSessionStatus(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	serverSession.mu.Lock()
-	name := serverSession.name
-	started := serverSession.startedAt
-	count := serverSession.logCount
-	serverSession.mu.Unlock()
+	s.session.mu.Lock()
+	name := s.session.name
+	started := s.session.startedAt
+	count := s.session.logCount
+	s.session.mu.Unlock()
 
 	if name == "" {
 		return mcp.NewToolResultText("No active session. Use gleann_session_start to begin one."), nil

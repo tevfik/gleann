@@ -113,6 +113,11 @@ func IsBinaryFile(path string) (bool, error) {
 	if bytes.HasPrefix(head, []byte{0xff, 0xfe}) || bytes.HasPrefix(head, []byte{0xfe, 0xff}) {
 		return false, nil
 	}
+	// PDFs without a .pdf extension (or with ASCII-only headers in the first
+	// 8 KiB) must still be treated as binary rather than returned as raw text.
+	if bytes.HasPrefix(head, []byte("%PDF-")) {
+		return true, nil
+	}
 	return bytes.IndexByte(head, 0) >= 0, nil
 }
 

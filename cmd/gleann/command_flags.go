@@ -136,7 +136,7 @@ var chatFlags = configFlags.union(flagSet{
 	"--list": false, "--pick": false, "--show-last": false, "--show": true,
 	"--delete": true, "--delete-older-than": true, "--classic": false,
 	"--modular": false, "--repeat-penalty": true, "--repetition-penalty": true,
-	"--api-key": true, "--session": true,
+	"--api-key": true, "--base-url": true, "--session": true,
 })
 
 var serveFlags = configFlags.union(flagSet{"--addr": true, "--port": true, "--mcp-tools": true})
@@ -158,6 +158,7 @@ var uninstallFlags = flagSet{"--all": false, "--purge": false, "--data": false, 
 var installFlags = flagSet{
 	"--user": false, "--system": false, "--dir": true, "--index": true,
 	"--follow-symlink": false, "--list": false, "--platform": true, "--project": false,
+	"--no-index": false,
 }
 
 var setupFlags = configFlags.union(flagSet{

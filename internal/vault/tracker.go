@@ -17,6 +17,8 @@ import (
 
 	"go.etcd.io/bbolt"
 	bolterrors "go.etcd.io/bbolt/errors"
+
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 var (
@@ -37,10 +39,15 @@ type Tracker struct {
 	db *bbolt.DB
 }
 
-// DefaultDBPath returns the standard vault database location.
+// DefaultDBPath returns the standard vault database location, honouring
+// GLEANN_CONFIG_DIR.
 func DefaultDBPath() string {
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".gleann", "vault")
+	base, err := configpath.GetConfigDir()
+	if err != nil || base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".gleann")
+	}
+	dir := filepath.Join(base, "vault")
 	os.MkdirAll(dir, 0700)
 	return filepath.Join(dir, "vault.db")
 }

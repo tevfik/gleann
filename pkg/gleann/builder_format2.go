@@ -289,6 +289,7 @@ func (b *LeannBuilder) replacePassagesInPlace(ctx context.Context, basePath, nam
 		{"analyzer", analyzer.Identity()},
 		{"language", analyzer.Language},
 		{"vector_generation", strconv.Itoa(nextGen)},
+		{metaVectorMainGeneration, strconv.Itoa(nextGen)},
 		// Every slot is NULL now; the next vector publication assigns 0..n-1.
 		{metaVectorSlots, "0"},
 	} {

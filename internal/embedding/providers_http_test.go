@@ -26,7 +26,10 @@ func TestComputeGemini(t *testing.T) {
 	var gotPath, gotKey string
 	var gotReq geminiEmbedRequest
 	c := newProviderComputer(t, ProviderGemini, func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotKey = r.URL.Path, r.URL.Query().Get("key")
+		gotPath, gotKey = r.URL.Path, r.Header.Get("x-goog-api-key")
+		if r.URL.Query().Get("key") != "" {
+			t.Errorf("API key leaked in query string: %q", r.URL.RawQuery)
+		}
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
 		_, _ = w.Write([]byte(`{"embeddings":[{"values":[1,2]},{"values":[3,4]}]}`))
 	})

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 // Status represents the current state of the gleann service.
@@ -25,8 +27,12 @@ type Status struct {
 	Installed bool   `json:"installed"`
 }
 
-// gleannDir returns the base directory for gleann data.
+// gleannDir returns the base directory for gleann data, honouring
+// GLEANN_CONFIG_DIR.
 func gleannDir() string {
+	if dir, err := configpath.GetConfigDir(); err == nil && dir != "" {
+		return dir
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".gleann")
 }
@@ -41,42 +47,79 @@ func logFile() string {
 	return filepath.Join(gleannDir(), "server.log")
 }
 
-// DefaultAddr returns the configured REST server address from ~/.gleann/config.json
-// or ":8080" as fallback.
+// normalizeAddr converts a bare port ("8081") into a loopback bind address
+// ("127.0.0.1:8081") to match `gleann serve`.
+func normalizeAddr(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return DefaultAddr()
+	}
+	if !strings.Contains(addr, ":") {
+		return "127.0.0.1:" + addr
+	}
+	if strings.HasPrefix(addr, ":") {
+		return "127.0.0.1" + addr
+	}
+	return addr
+}
+
+// DefaultAddr returns the configured REST server address from config.json
+// or "127.0.0.1:8081" as fallback.
 func DefaultAddr() string {
-	home, err := os.UserHomeDir()
-	if err == nil {
-		cfgPath := filepath.Join(home, ".gleann", "config.json")
-		if data, err := os.ReadFile(cfgPath); err == nil {
-			var raw struct {
-				ServerAddr string `json:"server_addr"`
-			}
-			if err := json.Unmarshal(data, &raw); err == nil && raw.ServerAddr != "" {
-				addr := strings.TrimSpace(raw.ServerAddr)
-				if !strings.Contains(addr, ":") {
-					addr = ":" + addr
-				}
-				return addr
-			}
+	cfgPath := filepath.Join(gleannDir(), "config.json")
+	if data, err := os.ReadFile(cfgPath); err == nil {
+		var raw struct {
+			ServerAddr string `json:"server_addr"`
+		}
+		if err := json.Unmarshal(data, &raw); err == nil && strings.TrimSpace(raw.ServerAddr) != "" {
+			return normalizeAddr(raw.ServerAddr)
 		}
 	}
-	return ":8080"
+	return "127.0.0.1:8081"
+}
+
+// resolveServiceBin prefers GLEANN_LAUNCHER / installed binary over an
+// ephemeral runtime executable path.
+func resolveServiceBin(gleannBin string) string {
+	if gleannBin != "" {
+		return gleannBin
+	}
+	if l := strings.TrimSpace(os.Getenv("GLEANN_LAUNCHER")); l != "" {
+		return l
+	}
+	if p, err := exec.LookPath("gleann"); err == nil && p != "" {
+		return p
+	}
+	if exe, err := os.Executable(); err == nil {
+		return exe
+	}
+	return "gleann"
+}
+
+func xmlEscape(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		`"`, "&quot;",
+		"'", "&apos;",
+	)
+	return r.Replace(s)
+}
+
+func systemdQuote(s string) string {
+	if strings.ContainsAny(s, " \t\"\\") {
+		s = strings.ReplaceAll(s, `\`, `\\`)
+		s = strings.ReplaceAll(s, `"`, `\"`)
+		return `"` + s + `"`
+	}
+	return s
 }
 
 // Install creates the platform-appropriate service configuration.
 func Install(gleannBin, addr string) error {
-	if gleannBin == "" {
-		var err error
-		gleannBin, err = os.Executable()
-		if err != nil {
-			gleannBin = "gleann"
-		}
-	}
-	if addr == "" {
-		addr = DefaultAddr()
-	} else if !strings.Contains(addr, ":") {
-		addr = ":" + addr
-	}
+	gleannBin = resolveServiceBin(gleannBin)
+	addr = normalizeAddr(addr)
 
 	switch runtime.GOOS {
 	case "linux":
@@ -106,18 +149,8 @@ func Uninstall() error {
 
 // Start starts the gleann server as a background process.
 func Start(gleannBin, addr string) error {
-	if gleannBin == "" {
-		var err error
-		gleannBin, err = os.Executable()
-		if err != nil {
-			gleannBin = "gleann"
-		}
-	}
-	if addr == "" {
-		addr = DefaultAddr()
-	} else if !strings.Contains(addr, ":") {
-		addr = ":" + addr
-	}
+	gleannBin = resolveServiceBin(gleannBin)
+	addr = normalizeAddr(addr)
 
 	// Check if already running.
 	if st := GetStatus(); st.Running {
@@ -155,6 +188,9 @@ func Start(gleannBin, addr string) error {
 	}
 	pidData, _ := json.Marshal(pidInfo)
 	if err := os.WriteFile(pidFile(), pidData, 0o644); err != nil {
+		logF.Close()
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
 		return fmt.Errorf("warning: server started but PID file write failed: %w", err)
 	}
 
@@ -174,6 +210,18 @@ func Stop() error {
 		// Clean up stale PID file.
 		os.Remove(pidFile())
 		return fmt.Errorf("gleann server is not running")
+	}
+
+	// Stop via systemd when it manages the running service.
+	if runtime.GOOS == "linux" && systemdInstalled() {
+		if spid := systemdMainPID(); spid > 0 && spid == st.PID {
+			if out, err := exec.Command("systemctl", "--user", "stop", "gleann.service").CombinedOutput(); err == nil {
+				os.Remove(pidFile())
+				return nil
+			} else {
+				return fmt.Errorf("systemctl stop failed: %w (%s)", err, strings.TrimSpace(string(out)))
+			}
+		}
 	}
 
 	proc, err := os.FindProcess(st.PID)
@@ -223,34 +271,75 @@ func GetStatus() Status {
 
 	// Check PID file.
 	data, err := os.ReadFile(pidFile())
-	if err != nil {
-		return st
-	}
-
-	var pidInfo struct {
-		PID     int    `json:"pid"`
-		Addr    string `json:"addr"`
-		Started string `json:"started"`
-	}
-	if err := json.Unmarshal(data, &pidInfo); err != nil {
-		return st
-	}
-
-	st.PID = pidInfo.PID
-	st.Addr = pidInfo.Addr
-
-	// Check if process is alive.
-	if isProcessAlive(pidInfo.PID) {
-		st.Running = true
-		if started, err := time.Parse(time.RFC3339, pidInfo.Started); err == nil {
-			st.Uptime = time.Since(started).Round(time.Second).String()
+	if err == nil {
+		var pidInfo struct {
+			PID     int    `json:"pid"`
+			Addr    string `json:"addr"`
+			Started string `json:"started"`
 		}
-	} else {
-		// Stale PID file.
-		os.Remove(pidFile())
+		if json.Unmarshal(data, &pidInfo) == nil {
+			st.PID = pidInfo.PID
+			st.Addr = pidInfo.Addr
+			if isProcessAlive(pidInfo.PID) {
+				st.Running = true
+				if started, perr := time.Parse(time.RFC3339, pidInfo.Started); perr == nil {
+					st.Uptime = time.Since(started).Round(time.Second).String()
+				}
+				return st
+			}
+			// Stale PID file.
+			os.Remove(pidFile())
+		}
+	}
+
+	// Reconcile against OS-managed service when PID file is absent or stale.
+	switch runtime.GOOS {
+	case "linux":
+		if st.Installed {
+			if spid := systemdMainPID(); spid > 0 && isProcessAlive(spid) {
+				st.Running = true
+				st.PID = spid
+				st.Addr = DefaultAddr()
+			}
+		}
+	case "darwin":
+		if st.Installed {
+			if lpid := launchdPID(); lpid > 0 && isProcessAlive(lpid) {
+				st.Running = true
+				st.PID = lpid
+				st.Addr = DefaultAddr()
+			}
+		}
 	}
 
 	return st
+}
+
+func systemdMainPID() int {
+	out, err := exec.Command("systemctl", "--user", "show", "-p", "MainPID", "--value", "gleann.service").Output()
+	if err != nil {
+		return 0
+	}
+	var pid int
+	fmt.Sscanf(strings.TrimSpace(string(out)), "%d", &pid)
+	return pid
+}
+
+func launchdPID() int {
+	out, err := exec.Command("launchctl", "list", "com.gleann.server").Output()
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, `"PID"`) {
+			var pid int
+			if i := strings.IndexByte(line, '='); i >= 0 {
+				fmt.Sscanf(strings.Trim(line[i+1:], " \t;"), "%d", &pid)
+				return pid
+			}
+		}
+	}
+	return 0
 }
 
 // Logs returns the last N lines of the service log.
@@ -320,7 +409,7 @@ Environment=HOME=%%h
 
 [Install]
 WantedBy=default.target
-`, gleannBin, addr)
+`, systemdQuote(gleannBin), addr)
 
 	dir := filepath.Dir(systemdUnitPath())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -330,9 +419,13 @@ WantedBy=default.target
 		return err
 	}
 
-	// Enable and start.
-	exec.Command("systemctl", "--user", "daemon-reload").Run()
-	exec.Command("systemctl", "--user", "enable", "gleann.service").Run()
+	// Reload and enable the user unit.
+	if out, err := exec.Command("systemctl", "--user", "daemon-reload").CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl daemon-reload failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if out, err := exec.Command("systemctl", "--user", "enable", "gleann.service").CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl enable failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
 
 	return nil
 }
@@ -383,13 +476,21 @@ func installLaunchd(gleannBin, addr string) error {
     <string>%s</string>
 </dict>
 </plist>
-`, gleannBin, addr, logPath, logPath)
+`, xmlEscape(gleannBin), xmlEscape(addr), xmlEscape(logPath), xmlEscape(logPath))
 
 	dir := filepath.Dir(launchdPlistPath())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(launchdPlistPath(), []byte(plist), 0o644)
+	if err := os.WriteFile(launchdPlistPath(), []byte(plist), 0o644); err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("launchctl", "load", launchdPlistPath()).CombinedOutput(); err != nil {
+			return fmt.Errorf("launchctl load failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
 }
 
 func uninstallLaunchd() error {
