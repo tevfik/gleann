@@ -219,6 +219,63 @@ else
     fi
 fi
 
+# ── Test 7: bitllm variant (and eif alias) resolve to gleann-eif asset ───────
+setup_eif_fixture() {
+    FIXTURE_DIR="${TMPDIR_ROOT}/fixtures_eif"
+    DOWNLOAD_DIR="${FIXTURE_DIR}/download/${VERSION}"
+    EIF_ASSET="gleann-eif-${VERSION}-${OS}-${ARCH}.tar.gz"
+    rm -rf "${FIXTURE_DIR}"
+    mkdir -p "${DOWNLOAD_DIR}"
+    BUILD_DIR="${TMPDIR_ROOT}/build_eif"
+    rm -rf "${BUILD_DIR}"
+    mkdir -p "${BUILD_DIR}"
+    cat <<'EOF' > "${BUILD_DIR}/gleann-eif"
+#!/bin/sh
+echo "gleann eif test binary v9.9.9"
+exit 0
+EOF
+    chmod +x "${BUILD_DIR}/gleann-eif"
+    tar -czf "${DOWNLOAD_DIR}/${EIF_ASSET}" -C "${BUILD_DIR}" gleann-eif
+    VALID_SUM=$(compute_sha256 "${DOWNLOAD_DIR}/${EIF_ASSET}")
+    printf "%s  %s\n" "${VALID_SUM}" "${EIF_ASSET}" > "${DOWNLOAD_DIR}/SHA256SUMS"
+}
+
+if [ "${OS}-${ARCH}" = "linux-amd64" ] || [ "${OS}-${ARCH}" = "linux-arm64" ] || [ "${OS}-${ARCH}" = "darwin-arm64" ]; then
+    setup_eif_fixture
+    for vcase in "variant_bitllm:GLEANN_VARIANT=bitllm" "env_bitllm:GLEANN_BITLLM=1" "variant_eif:GLEANN_VARIANT=eif"; do
+        cname="${vcase%%:*}"
+        cenv="${vcase#*:}"
+        INSTALL_DIR="${TMPDIR_ROOT}/install_${cname}"
+        OUTPUT="${TMPDIR_ROOT}/out_${cname}.txt"
+        if env GLEANN_VERSION="${VERSION}" GLEANN_INSTALL_DIR="${INSTALL_DIR}" GLEANN_RELEASES_URL="file://${FIXTURE_DIR}" HOME="${TMPDIR_ROOT}/home" "${cenv}" sh "${INSTALL_SH}" > "${OUTPUT}" 2>&1; then
+            if [ -x "${INSTALL_DIR}/gleann" ] && grep -q "Build:.*bitllm" "${OUTPUT}"; then
+                pass "${cname} resolved to gleann-eif asset and installed"
+            else
+                fail "${cname} succeeded but binary or bitllm log missing" "$(cat "${OUTPUT}")"
+            fi
+        else
+            fail "${cname} failed unexpectedly" "$(cat "${OUTPUT}")"
+        fi
+    done
+fi
+
+# ── Test 8: full variant rejected with source-build hint ─────────────────────
+OUTPUT="${TMPDIR_ROOT}/out_full.txt"
+if GLEANN_VERSION="${VERSION}" \
+   GLEANN_VARIANT=full \
+   GLEANN_INSTALL_DIR="${TMPDIR_ROOT}/install_full" \
+   GLEANN_RELEASES_URL="file://${FIXTURE_DIR}" \
+   HOME="${TMPDIR_ROOT}/home" \
+   sh "${INSTALL_SH}" > "${OUTPUT}" 2>&1; then
+    fail "GLEANN_VARIANT=full should have been rejected" "$(cat "${OUTPUT}")"
+else
+    if grep -q "make build-full" "${OUTPUT}" && grep -q "no longer published" "${OUTPUT}"; then
+        pass "GLEANN_VARIANT=full cleanly rejected with make build-full hint"
+    else
+        fail "GLEANN_VARIANT=full failed without expected hint" "$(cat "${OUTPUT}")"
+    fi
+fi
+
 printf "\n\033[1mResults:\033[0m %d passed, %d failed\n\n" "${PASS_COUNT}" "${FAIL_COUNT}"
 
 if [ "${FAIL_COUNT}" -gt 0 ]; then

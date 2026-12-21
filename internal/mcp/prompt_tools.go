@@ -9,11 +9,20 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
+// promptName strips the "gleann-" prefix when --clean-names is active so
+// OpenCode does not render double-prefixed commands like gleann:gleann-bug-hunter.
+func (s *Server) promptName(canonical string) string {
+	if s.cleanToolNames {
+		return strings.TrimPrefix(canonical, "gleann-")
+	}
+	return canonical
+}
+
 // registerPrompts adds the predefined prompt templates to the MCP server.
 func (s *Server) registerPrompts() {
 	// 1. Deep Refactor Prompt
 	s.mcpServer.AddPrompt(mcp.Prompt{
-		Name:        "gleann-deep-refactor",
+		Name:        s.promptName("gleann-deep-refactor"),
 		Description: "Generate a comprehensive refactoring plan for a specific component using Gleann's codebase knowledge.",
 		Arguments: []mcp.PromptArgument{
 			{
@@ -31,7 +40,7 @@ func (s *Server) registerPrompts() {
 
 	// 2. Bug Hunter Prompt
 	s.mcpServer.AddPrompt(mcp.Prompt{
-		Name:        "gleann-bug-hunter",
+		Name:        s.promptName("gleann-bug-hunter"),
 		Description: "Analyze a specific error or bug using Gleann's graph context and search capabilities.",
 		Arguments: []mcp.PromptArgument{
 			{

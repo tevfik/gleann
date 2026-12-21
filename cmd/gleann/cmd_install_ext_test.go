@@ -3,9 +3,12 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // ── platformByName ─────────────────────────────
@@ -164,6 +167,248 @@ func TestPatchOpenCodeJSONNew(t *testing.T) {
 	}
 	if _, ok := servers["gleann"]; !ok {
 		t.Fatal("expected gleann in mcp.servers")
+	}
+	entry := servers["gleann"].(map[string]interface{})
+	if _, hasEnabled := entry["enabled"]; hasEnabled {
+		t.Fatalf("OpenCode V2 mcp.servers.gleann must not include deprecated enabled key: %+v", entry)
+	}
+	if cm, ok := entry["codemode"].(bool); !ok || cm {
+		t.Fatalf("OpenCode V2 mcp.servers.gleann should default codemode to false, got %#v", entry["codemode"])
+	}
+}
+
+func TestInstallOpenCodeV2PluginSkillAndUninstall(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	if err := installOpenCode(dir, home); err != nil {
+		t.Fatalf("installOpenCode: %v", err)
+	}
+
+	pluginPath := filepath.Join(dir, ".opencode", "plugins", "gleann.js")
+	pluginBytes, err := os.ReadFile(pluginPath)
+	if err != nil {
+		t.Fatalf("reading plugin: %v", err)
+	}
+	pluginText := string(pluginBytes)
+	for _, want := range []string{
+		`import { Plugin } from "@opencode/plugin"`,
+		`Plugin.define({`,
+		`id: "gleann"`,
+		`ctx.session.hook("context"`,
+		`ctx.session.hook("compaction"`,
+		`ctx.tool.hook("execute.after"`,
+		`ctx.command?.transform`,
+		`name: "gleann-impact"`,
+		`name: "gleann-map"`,
+		`name: "gleann-remember"`,
+		`name: "gleann-sync"`,
+		`gleann_def`,
+		`gleann_impact`,
+		`gleann_graph_neighbors`,
+		`gleann_search`,
+		`gleann_memory_context`,
+		`["graph", "map", "--index"`,
+		`resolveGleannBin(projectDir)`,
+		`isRelevantEditEvent(event, projectDir)`,
+		`SKIP_SYNC_SEGMENTS`,
+		`["index", "sync", indexName, "--quiet"]`,
+		`runBackgroundSync(startupIdx.name)`,
+		`clearTimeout(syncTimer)`,
+		`ctx.session.instructions.entry.put`,
+		`key: "gleann-failure-hint"`,
+		`gleann_memory_failure_add`,
+		`["memory", "context", "--scope"`,
+		`["memory", "context", "--scope", projectDir || ".", "--command", cmd, "--max-bytes", "1500"]`,
+		`event.system.push({ type: "text", text: context })`,
+		`ctx.location?.directory`,
+	} {
+		if !strings.Contains(pluginText, want) {
+			t.Errorf("plugin missing %q:\n%s", want, pluginText)
+		}
+	}
+	for _, bad := range []string{"experimental.session.compacting", "output.context.push", "<name>"} {
+		if strings.Contains(pluginText, bad) {
+			t.Errorf("plugin must not contain %q", bad)
+		}
+	}
+
+	skillPath := filepath.Join(dir, ".opencode", "skills", "gleann-code-intelligence", "SKILL.md")
+	skillBytes, err := os.ReadFile(skillPath)
+	if err != nil {
+		t.Fatalf("reading OpenCode skill: %v", err)
+	}
+	skillText := string(skillBytes)
+	if !strings.HasPrefix(skillText, "---\nname: gleann-code-intelligence\n") {
+		t.Errorf("OpenCode skill missing YAML frontmatter:\n%s", skillText)
+	}
+	for _, want := range []string{"gleann_def", "gleann_impact", "gleann_graph_neighbors", "gleann_search", "/gleann-impact", "/gleann-map", "/gleann-remember", "/gleann-sync", "@gleann-explorer", "Built-in `grep` / `glob`"} {
+		if !strings.Contains(skillText, want) {
+			t.Errorf("OpenCode skill missing %q:\n%s", want, skillText)
+		}
+	}
+
+	agentPath := filepath.Join(dir, ".opencode", "agents", "gleann-explorer.md")
+	agentBytes, err := os.ReadFile(agentPath)
+	if err != nil {
+		t.Fatalf("reading OpenCode explorer agent: %v", err)
+	}
+	agentText := string(agentBytes)
+	for _, want := range []string{"mode: subagent", "action: edit", "action: shell", "effect: deny", "gleann_impact"} {
+		if !strings.Contains(agentText, want) {
+			t.Errorf("OpenCode explorer agent missing %q:\n%s", want, agentText)
+		}
+	}
+
+	// Repeat install must be idempotent.
+	ocPath := filepath.Join(dir, "opencode.json")
+	oc1, _ := os.ReadFile(ocPath)
+	if err := installOpenCode(dir, home); err != nil {
+		t.Fatalf("second installOpenCode: %v", err)
+	}
+	oc2, _ := os.ReadFile(ocPath)
+	if string(oc1) != string(oc2) {
+		t.Errorf("installOpenCode not idempotent on opencode.json:\n%s\nvs\n%s", oc1, oc2)
+	}
+
+	// Heal stale entry containing V2-invalid "enabled": true.
+	stale := filepath.Join(t.TempDir(), "opencode.json")
+	if err := os.WriteFile(stale, []byte(`{"mcp":{"servers":{"gleann":{"type":"local","command":["gleann","mcp"],"enabled":true}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := patchOpenCodeJSON(stale); err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	staleData, _ := os.ReadFile(stale)
+	if err := json.Unmarshal(staleData, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	entry := cfg["mcp"].(map[string]any)["servers"].(map[string]any)["gleann"].(map[string]any)
+	if _, hasEnabled := entry["enabled"]; hasEnabled {
+		t.Fatalf("patchOpenCodeJSON should strip legacy enabled key: %+v", entry)
+	}
+	if cm, ok := entry["codemode"].(bool); !ok || cm {
+		t.Fatalf("patchOpenCodeJSON should default codemode to false when unset: %+v", entry)
+	}
+
+	// Preserve explicit user codemode: true preference.
+	customCM := filepath.Join(t.TempDir(), "opencode.json")
+	if err := os.WriteFile(customCM, []byte(`{"mcp":{"servers":{"gleann":{"type":"local","command":["gleann","mcp","--clean-names"],"codemode":true}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := patchOpenCodeJSON(customCM); err != nil {
+		t.Fatal(err)
+	}
+	var customCfg map[string]any
+	customData, _ := os.ReadFile(customCM)
+	if err := json.Unmarshal(customData, &customCfg); err != nil {
+		t.Fatal(err)
+	}
+	customEntry := customCfg["mcp"].(map[string]any)["servers"].(map[string]any)["gleann"].(map[string]any)
+	if cm, ok := customEntry["codemode"].(bool); !ok || !cm {
+		t.Fatalf("patchOpenCodeJSON must preserve explicit user codemode=true: %+v", customEntry)
+	}
+
+	// Global ~/.config/opencode/opencode.json must leave codemode unset (default true)
+	// so unrelated unindexed projects do not pay native tool schema tokens.
+	globalPath := filepath.Join(home, ".config", "opencode", "opencode.json")
+	globalData, err := os.ReadFile(globalPath)
+	if err != nil {
+		t.Fatalf("reading global opencode.json: %v", err)
+	}
+	var globalCfg map[string]any
+	if err := json.Unmarshal(globalData, &globalCfg); err != nil {
+		t.Fatal(err)
+	}
+	globalEntry := globalCfg["mcp"].(map[string]any)["servers"].(map[string]any)["gleann"].(map[string]any)
+	if _, hasCM := globalEntry["codemode"]; hasCM {
+		t.Fatalf("global opencode.json must not force codemode=false: %+v", globalEntry)
+	}
+
+	// Uninstall removes plugin, skill, mcp.servers.gleann, and AGENTS.md section.
+	if err := uninstallOpenCode(dir, home); err != nil {
+		t.Fatalf("uninstallOpenCode: %v", err)
+	}
+	if _, err := os.Stat(pluginPath); !os.IsNotExist(err) {
+		t.Errorf("plugin file should be removed, err=%v", err)
+	}
+	if _, err := os.Stat(skillPath); !os.IsNotExist(err) {
+		t.Errorf("skill file should be removed, err=%v", err)
+	}
+	var afterUninstall map[string]any
+	ocAfter, _ := os.ReadFile(ocPath)
+	_ = json.Unmarshal(ocAfter, &afterUninstall)
+	if mcp, ok := afterUninstall["mcp"].(map[string]any); ok {
+		if servers, ok := mcp["servers"].(map[string]any); ok {
+			if _, exists := servers["gleann"]; exists {
+				t.Errorf("mcp.servers.gleann should be removed on uninstall: %s", ocAfter)
+			}
+		}
+	}
+}
+
+func TestInstallOpenCodeAutoBootstrapsInstantGraphIndex(t *testing.T) {
+	indexDir := t.TempDir()
+	t.Setenv("GLEANN_INDEX_DIR", indexDir)
+	t.Setenv("GLEANN_INDEX", "")
+
+	projDir := filepath.Join(t.TempDir(), "SampleApp")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "go.mod"), []byte("module example.com/sampleapp\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "main.go"), []byte("package main\n\nfunc Hello() {}\nfunc main() { Hello() }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	oldNoIndex := noIndexFlag
+	noIndexFlag = false
+	defer func() { noIndexFlag = oldNoIndex }()
+
+	if err := installOpenCode(projDir, home); err != nil {
+		t.Fatalf("installOpenCode: %v", err)
+	}
+
+	meta, err := gleann.GetIndexMeta(indexDir, "sampleapp")
+	if err != nil {
+		t.Fatalf("expected auto-bootstrapped index 'sampleapp': %v", err)
+	}
+	if !meta.HasGraph {
+		t.Fatalf("expected auto-bootstrapped index to have AST graph enabled: %+v", meta)
+	}
+
+	agentsBytes, err := os.ReadFile(filepath.Join(projDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agentsBytes), "index name **`sampleapp`**") {
+		t.Errorf("AGENTS.md should reference auto-bootstrapped index 'sampleapp':\n%s", string(agentsBytes))
+	}
+	skillBytes, err := os.ReadFile(filepath.Join(projDir, ".opencode", "skills", "gleann-code-intelligence", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(skillBytes), "<name>") || !strings.Contains(string(skillBytes), "`sampleapp`") {
+		t.Errorf("SKILL.md should embed real index 'sampleapp':\n%s", string(skillBytes))
+	}
+
+	// With --no-index, another source directory must not create an index.
+	noIdxDir := filepath.Join(t.TempDir(), "SkipApp")
+	if err := os.MkdirAll(noIdxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noIdxDir, "main.go"), []byte("package main\nfunc Skip() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noIndexFlag = true
+	if err := installOpenCode(noIdxDir, home); err != nil {
+		t.Fatalf("installOpenCode --no-index: %v", err)
+	}
+	if _, err := gleann.GetIndexMeta(indexDir, "skipapp"); err == nil {
+		t.Fatalf("expected --no-index to skip creating 'skipapp'")
 	}
 }
 
@@ -901,5 +1146,139 @@ func TestPatchOpenCodeJSON_OpenCodeV2Schema(t *testing.T) {
 				t.Error("servers section should be removed when empty")
 			}
 		}
+	}
+}
+
+func TestUninstallOpenCodeCleansGlobalAndRespectsProjectScope(t *testing.T) {
+	projDir := t.TempDir()
+	homeDir := t.TempDir()
+	globalDir := filepath.Join(homeDir, ".config", "opencode")
+	globalOC := filepath.Join(globalDir, "opencode.json")
+	globalAgents := filepath.Join(globalDir, "AGENTS.md")
+
+	oldScoped := installProjectScoped
+	t.Cleanup(func() { installProjectScoped = oldScoped })
+
+	// Install globally + project.
+	installProjectScoped = false
+	if err := installOpenCode(projDir, homeDir); err != nil {
+		t.Fatalf("installOpenCode: %v", err)
+	}
+	if _, err := os.Stat(globalOC); err != nil {
+		t.Fatalf("expected global opencode.json: %v", err)
+	}
+	if b, err := os.ReadFile(globalAgents); err != nil || !strings.Contains(string(b), "<!-- gleann:agents -->") {
+		t.Fatalf("expected global AGENTS.md gleann section: %v", err)
+	}
+
+	// Project-scoped uninstall must leave global entries untouched.
+	installProjectScoped = true
+	if err := uninstallOpenCode(projDir, homeDir); err != nil {
+		t.Fatalf("project-scoped uninstallOpenCode: %v", err)
+	}
+	if b, _ := os.ReadFile(globalOC); !strings.Contains(string(b), `"gleann"`) {
+		t.Errorf("project-scoped uninstall removed global mcp.servers.gleann: %s", b)
+	}
+	if b, _ := os.ReadFile(globalAgents); !strings.Contains(string(b), "<!-- gleann:agents -->") {
+		t.Errorf("project-scoped uninstall removed global AGENTS.md section")
+	}
+
+	// Full uninstall removes both global mcp.servers.gleann and AGENTS.md gleann block.
+	installProjectScoped = false
+	if err := uninstallOpenCode(projDir, homeDir); err != nil {
+		t.Fatalf("full uninstallOpenCode: %v", err)
+	}
+	if b, _ := os.ReadFile(globalOC); strings.Contains(string(b), `"gleann"`) {
+		t.Errorf("full uninstall left global mcp.servers.gleann behind: %s", b)
+	}
+	if b, _ := os.ReadFile(globalAgents); strings.Contains(string(b), "<!-- gleann:agents -->") {
+		t.Errorf("full uninstall left global AGENTS.md gleann section behind: %s", b)
+	}
+}
+
+func TestOpenCodePluginFailureMemoryRegex(t *testing.T) {
+	for _, want := range []string{
+		`<failure_memory>([\s\S]*?)<\/failure_memory>`,
+		`ctx.location?.directory || ctx.directory || ctx.worktree || ""`,
+	} {
+		if !strings.Contains(openCodePlugin, want) {
+			t.Errorf("openCodePlugin missing %q", want)
+		}
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+
+	tmp := t.TempDir()
+	fakeBin := filepath.Join(tmp, "fake-gleann.sh")
+	script := `#!/bin/sh
+if [ "$1" = "memory" ] && [ "$2" = "context" ]; then
+  cat <<'EOF'
+<memory_context>
+<long_term_memory>
+[auth-policy] All tokens must start with gl_ prefix
+</long_term_memory>
+<failure_memory>
+[failure] go test -tags faiss ./... — missing header (fix: omit -tags faiss)
+</failure_memory>
+</memory_context>
+EOF
+  exit 0
+fi
+exit 0
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pluginSrc := strings.Replace(
+		openCodePlugin,
+		`import { Plugin } from "@opencode/plugin";`,
+		`const Plugin = { define(def) { return def; } };`,
+		1,
+	)
+	pluginFile := filepath.Join(tmp, "gleann.mjs")
+	if err := os.WriteFile(pluginFile, []byte(pluginSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	harness := `
+import mod from "./gleann.mjs";
+const hooks = {};
+const puts = [];
+await mod.setup({
+  directory: process.cwd(),
+  session: {
+    hook(name, fn) { hooks[name] = fn; },
+    instructions: { entry: { async put(p) { puts.push(p); } } },
+  },
+  tool: { hook(name, fn) { hooks["tool." + name] = fn; } },
+});
+await hooks["tool.execute.after"]({
+  sessionID: "s1",
+  tool: "bash",
+  status: "error",
+  input: { command: "go test -tags faiss ./..." },
+  result: { metadata: { exit: 1 } },
+});
+if (puts.length !== 1) throw new Error("expected 1 instruction put, got " + puts.length);
+const val = puts[0].value;
+if (!val.includes("[failure] go test -tags faiss ./...")) throw new Error("missing failure line: " + val);
+if (!val.includes("(fix: omit -tags faiss)")) throw new Error("missing fix clause: " + val);
+if (val.includes("</failure_memory>") || val.includes("</memory_context>")) throw new Error("leaked XML tag: " + val);
+`
+	harnessFile := filepath.Join(tmp, "harness.mjs")
+	if err := os.WriteFile(harnessFile, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(nodeBin, harnessFile)
+	cmd.Dir = tmp
+	cmd.Env = append(os.Environ(), "GLEANN_BIN="+fakeBin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node harness failed: %v\n%s", err, out)
 	}
 }

@@ -9,14 +9,14 @@
 #   GLEANN_VERSION=v1.2.3   Install a specific version (default: latest)
 #   GLEANN_INSTALL_DIR=...  Install directory (default: ~/.local/bin)
 #   GLEANN_VARIANT=...      Which build to install:
-#                             lite (default)  pure Go, no native code
-#                             eif             + bitllm.c local embeddings (EIF runtime)
-#                             full            + bitllm.c, FAISS, tree-sitter parsers
-#                           eif and full exist for linux-amd64, linux-arm64, darwin-arm64.
-#   GLEANN_EIF=1            Same as GLEANN_VARIANT=eif
-#   GLEANN_FULL=1           Same as GLEANN_VARIANT=full
+#                             lite (default)  pure Go, no native code (works with instant BM25 + AST graph or external Ollama/OpenAI)
+#                             bitllm          + bitllm.c local in-process embeddings & reranking (alias: eif)
+#                           bitllm exists for linux-amd64, linux-arm64, darwin-arm64.
+#                           Prebuilt `full` (FAISS) archives are no longer published; build from source with `make build-full`.
+#   GLEANN_BITLLM=1         Same as GLEANN_VARIANT=bitllm
+#   GLEANN_EIF=1            Backward-compatible alias for GLEANN_VARIANT=bitllm
 #
-#   e.g. curl -sSfL .../install.sh | GLEANN_VARIANT=full sh
+#   e.g. curl -sSfL .../install.sh | GLEANN_VARIANT=bitllm sh
 #
 set -e
 
@@ -99,18 +99,19 @@ main() {
     log "Platform: ${OS}/${ARCH}"
     log "Version:  ${VERSION}"
 
-    # Build variant: lite, eif (bitllm.c) or full (bitllm.c + FAISS + tree-sitter).
+    # Build variant: lite (pure Go) or bitllm (in-process bitllm.c; alias: eif).
     KIND="${GLEANN_VARIANT:-}"
     if [ -z "${KIND}" ]; then
         KIND="lite"
-        [ "${GLEANN_EIF}" = "1" ] && KIND="eif"
-        [ "${GLEANN_FULL}" = "1" ] && KIND="full"
+        [ "${GLEANN_EIF:-}" = "1" ] && KIND="bitllm"
+        [ "${GLEANN_BITLLM:-}" = "1" ] && KIND="bitllm"
+        [ "${GLEANN_FULL:-}" = "1" ] && KIND="full"
     fi
     case "${KIND}" in
-        lite) VARIANT="gleann" ;;
-        eif)  VARIANT="gleann-eif" ;;
-        full) VARIANT="gleann-full" ;;
-        *)    fail "Unknown GLEANN_VARIANT=${KIND}. Use lite, eif or full." ;;
+        lite)        VARIANT="gleann" ;;
+        bitllm|eif)  KIND="bitllm"; VARIANT="gleann-eif" ;;
+        full)        fail "Prebuilt gleann-full (FAISS) archives are no longer published in GitHub Releases. Use GLEANN_VARIANT=bitllm for in-process bitllm.c embeddings with DiskANN/HNSW, or build FAISS from source with 'make build-full'." ;;
+        *)           fail "Unknown GLEANN_VARIANT=${KIND}. Use lite or bitllm (alias: eif)." ;;
     esac
     if [ "${KIND}" != "lite" ]; then
         case "${OS}-${ARCH}" in
@@ -119,9 +120,8 @@ main() {
         esac
     fi
     case "${KIND}" in
-        lite) log "Build:    lite (pure Go; bitllm.c embeddings and FAISS not included — GLEANN_VARIANT=eif or full adds them)" ;;
-        eif)  log "Build:    eif (bitllm.c local embeddings)" ;;
-        full) log "Build:    full (bitllm.c, FAISS, tree-sitter; unpacks to ~/.gleann/runtime on first run)" ;;
+        lite)   log "Build:    lite (pure Go; works immediately with instant BM25 + AST graph or external Ollama/OpenAI — GLEANN_VARIANT=bitllm adds local in-process embeddings)" ;;
+        bitllm) log "Build:    bitllm (in-process bitllm.c local embeddings & reranking; release asset: gleann-eif)" ;;
     esac
 
     # Construct download URL.
@@ -222,7 +222,7 @@ main() {
     chmod +x "${DEST}"
     log "Installed to ${DEST}"
 
-    # Copy libraries for full/FAISS variant
+    # Copy any bundled shared libraries alongside the binary
     for lib in "${TMPDIR}/extracted"/*.so* "${TMPDIR}/extracted"/*.dylib "${TMPDIR}/extracted"/*.dll; do
         if [ -f "$lib" ]; then
             mv "$lib" "${INSTALL_DIR}/"
@@ -248,9 +248,10 @@ main() {
     fi
 
     printf "\n\033[1mNext steps:\033[0m\n"
-    printf "  gleann setup --bootstrap    # Quick auto-configuration\n"
-    printf "  gleann doctor               # Check system health\n"
-    printf "  gleann setup                # Interactive wizard\n"
+    printf "  gleann install --platform opencode  # Configure OpenCode V2 + instant code/graph index\n"
+    printf "  gleann setup --bootstrap            # Quick auto-configuration for semantic embeddings\n"
+    printf "  gleann doctor                       # Check system health\n"
+    printf "  gleann setup                        # Interactive wizard\n"
     printf "\n  Docs: https://github.com/${REPO}#readme\n\n"
 }
 

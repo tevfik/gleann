@@ -63,4 +63,20 @@ func TestRegisterPrompts(t *testing.T) {
 	if err == nil || err.Error() != "error_description argument is required" {
 		t.Errorf("Expected error_description argument error, got: %v", err)
 	}
+
+	// Verify clean-names strips the "gleann-" prefix on prompt names.
+	cleanSrv := NewServer(Config{
+		IndexDir:          t.TempDir(),
+		EmbeddingProvider: "mock",
+		CleanToolNames:    true,
+	})
+	if got := server.promptName("gleann-bug-hunter"); got != "gleann-bug-hunter" {
+		t.Errorf("default promptName = %q, want gleann-bug-hunter", got)
+	}
+	if got := cleanSrv.promptName("gleann-bug-hunter"); got != "bug-hunter" {
+		t.Errorf("clean promptName = %q, want bug-hunter", got)
+	}
+	if got := cleanSrv.promptName("gleann-deep-refactor"); got != "deep-refactor" {
+		t.Errorf("clean promptName = %q, want deep-refactor", got)
+	}
 }
