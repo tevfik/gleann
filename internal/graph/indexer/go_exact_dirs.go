@@ -145,7 +145,7 @@ func loadExactDirsModule(m Module, dirs []string, timeout time.Duration) (*Exact
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedModule |
 			packages.NeedTypes | packages.NeedSyntax | packages.NeedTypesInfo | packages.NeedForTest,
 		Dir:   m.Dir,
-		Env:   exactLoadEnvForModule(os.Environ(), m.Dir, m.Work),
+		Env:   ensureGoInPath(exactLoadEnvForModule(os.Environ(), m.Dir, m.Work)),
 		Fset:  fset,
 		Tests: true,
 	}

@@ -309,7 +309,7 @@ func contradictionNotice(b *memory.Block) string {
 func (s *Server) buildMemoryForgetTool() mcpsdk.Tool {
 	return mcpsdk.Tool{
 		Name:        "memory_forget",
-		Description: "Remove a memory block by its ID (or unique ID prefix of 8+ hex characters), or delete the block whose content matches the given query string. A query that matches several blocks deletes nothing and lists them; pass all=true to delete every match. Destructive: use this only when a remembered fact is wrong or obsolete, after checking memory_search to be sure you are deleting the right block.",
+		Description: "Remove a memory block by its ID (or unique ID prefix of 8+ hex characters), or delete the block whose content matches the given query string (aliases: `query`, `id`). A query that matches several blocks deletes nothing and lists them; pass all=true to delete every match. Destructive: use this only when a remembered fact is wrong or obsolete, after checking memory_search to be sure you are deleting the right block.",
 		InputSchema: mcpsdk.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{
@@ -335,7 +335,13 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 
 	idOrQuery, _ := args["id_or_query"].(string)
 	if idOrQuery == "" {
-		return mcpsdk.NewToolResultError("id_or_query is required"), nil
+		idOrQuery, _ = args["query"].(string)
+	}
+	if idOrQuery == "" {
+		idOrQuery, _ = args["id"].(string)
+	}
+	if idOrQuery == "" {
+		return mcpsdk.NewToolResultError("id_or_query (or query/id) is required"), nil
 	}
 
 	all, _ := args["all"].(bool)

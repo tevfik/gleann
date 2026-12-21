@@ -635,12 +635,35 @@ func TestBuildAnswers409WhenOtherProcessHoldsIndexLock(t *testing.T) {
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestIndexLockHelperProcess$", "-test.timeout=60s")
 	cmd.Env = append(os.Environ(), "GLEANN_INDEX_LOCK_HELPER="+filepath.Join(cfg.IndexDir, "idx.lock"))
+	stdin, err := cmd.StdinPipe()
+	must(t, err)
 	out, err := cmd.StdoutPipe()
 	must(t, err)
 	must(t, cmd.Start())
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	})
 	sc := bufio.NewScanner(out)
-	for sc.Scan() && sc.Text() != "locked" {
+	locked := false
+	for sc.Scan() {
+		if sc.Text() == "locked" {
+			locked = true
+			break
+		}
+	}
+	if !locked {
+		t.Fatalf("index lock helper exited before acquiring lock")
 	}
 
 	w := doJSON(h, "POST", "/api/indexes/idx/build", `{"items":[{"text":"hello"}]}`, nil)
@@ -661,7 +684,9 @@ func TestIndexLockHelperProcess(t *testing.T) {
 		os.Exit(2)
 	}
 	os.Stdout.WriteString("locked\n")
-	time.Sleep(time.Minute)
+	// Hold the lock until the parent closes stdin (or the test timeout hits).
+	buf := make([]byte, 1)
+	_, _ = os.Stdin.Read(buf)
 	_ = l.Release()
 }
 

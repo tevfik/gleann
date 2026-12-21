@@ -229,9 +229,19 @@ func FormatSearchResultsWithBudget(results []SearchResult, opts TokenBudgetOptio
 	return finalOutput, report
 }
 
+// FormatScore formats a retrieval score for human-readable output. Positive
+// scores smaller than 0.0001 (common for FTS5 BM25 on tiny corpora where
+// df > N/2) are shown in scientific notation instead of a misleading "0.0000".
+func FormatScore(score float32) string {
+	if score > 0 && score < 0.0001 {
+		return fmt.Sprintf("%.2e", score)
+	}
+	return fmt.Sprintf("%.4f", score)
+}
+
 func renderFullItem(idx int, r SearchResult) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("---\nResult [%d] (Score: %.4f)\n", idx, r.Score))
+	sb.WriteString(fmt.Sprintf("---\nResult [%d] (Score: %s)\n", idx, FormatScore(r.Score)))
 	if metaSource, ok := r.Metadata["source"]; ok {
 		sb.WriteString(fmt.Sprintf("Source: %v\n", metaSource))
 	}
@@ -258,7 +268,7 @@ func renderFullItem(idx int, r SearchResult) string {
 
 func renderLocatorItem(idx int, r SearchResult) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("---\nResult [%d] (Score: %.4f) [Locator only]\n", idx, r.Score))
+	sb.WriteString(fmt.Sprintf("---\nResult [%d] (Score: %s) [Locator only]\n", idx, FormatScore(r.Score)))
 	if metaSource, ok := r.Metadata["source"]; ok {
 		sb.WriteString(fmt.Sprintf("Source: %v\n", metaSource))
 	}

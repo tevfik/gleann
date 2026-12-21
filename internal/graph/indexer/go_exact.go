@@ -9,6 +9,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -175,6 +176,65 @@ func exactLoadEnv(environ []string, root string) []string {
 		"GONOSUMDB=*",
 		"GOFLAGS="+strings.Join(flags, " "),
 	)
+}
+
+// ensureGoInPath prepends a standard Go toolchain bin directory to PATH when
+// the provided environment cannot already locate `go` (for example, inside GUI
+// or daemon processes that do not inherit a login shell PATH).
+func ensureGoInPath(env []string) []string {
+	exe := "go"
+	if runtime.GOOS == "windows" {
+		exe = "go.exe"
+	}
+	pathVal := ""
+	gorootVal := ""
+	for _, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			pathVal = strings.TrimPrefix(e, "PATH=")
+		} else if strings.HasPrefix(e, "GOROOT=") {
+			gorootVal = strings.TrimPrefix(e, "GOROOT=")
+		}
+	}
+	for _, dir := range filepath.SplitList(pathVal) {
+		if dir == "" {
+			continue
+		}
+		if isExecutableFile(filepath.Join(dir, exe)) {
+			return env
+		}
+	}
+	var candidates []string
+	if gorootVal != "" {
+		candidates = append(candidates, filepath.Join(gorootVal, "bin"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates,
+			filepath.Join(home, ".local", "go", "bin"),
+			filepath.Join(home, "go", "bin"),
+		)
+	}
+	candidates = append(candidates, "/usr/local/go/bin", "/opt/homebrew/bin")
+	for _, dir := range candidates {
+		if isExecutableFile(filepath.Join(dir, exe)) {
+			newPath := dir
+			if pathVal != "" {
+				newPath = dir + string(os.PathListSeparator) + pathVal
+			}
+			return setEnvValue(env, "PATH", newPath)
+		}
+	}
+	return env
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
 }
 
 // exactLoadEnvForModule is exactLoadEnv rooted at one module's directory, with
@@ -508,7 +568,7 @@ func loadExactModule(m Module, timeout time.Duration) (*ExactResolver, error) {
 			packages.NeedDeps | packages.NeedTypes | packages.NeedSyntax |
 			packages.NeedTypesInfo | packages.NeedForTest,
 		Dir:   m.Dir,
-		Env:   exactLoadEnvForModule(os.Environ(), m.Dir, m.Work),
+		Env:   ensureGoInPath(exactLoadEnvForModule(os.Environ(), m.Dir, m.Work)),
 		Fset:  fset,
 		Tests: true,
 	}

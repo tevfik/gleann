@@ -151,7 +151,7 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			text = text[:300] + "..."
 		}
 		source, _ := r.Metadata["source"].(string)
-		fmt.Fprintf(&sb, "[%d] (index: %s, score: %.4f", i+1, r.Index, r.Score)
+		fmt.Fprintf(&sb, "[%d] (index: %s, score: %s", i+1, r.Index, gleann.FormatScore(r.Score))
 		if source != "" {
 			fmt.Fprintf(&sb, ", file: %s", source)
 		}

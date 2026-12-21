@@ -253,9 +253,10 @@ func cmdMemoryRemember(args []string) {
 		exitFunc(1)
 	}
 
-	// Normalize the scope; a sentinel means global, never a literal "all"
+	// Resolve repo aliases and existing directory paths before NormalizeScope
+	// strips leading slashes; a sentinel means global, never a literal "all"
 	// block. Without --scope, remember stays global (v3 repair, finding 1).
-	scope := resolveRepoScopeAlias(memory.NormalizeScope(rawScope))
+	scope := memory.NormalizeScope(resolveRepoScopeAlias(rawScope))
 	if memory.IsAllScopesSentinel(scope) {
 		scope = ""
 	}
@@ -389,7 +390,7 @@ func cmdMemoryList(args []string) {
 	// Same scope default as `memory context`: the detected repository plus
 	// global. --scope all (or *) lists every scope; --scope <name> lists one.
 	rawScope := getFlag(args, "--scope")
-	scope := resolveRepoScopeAlias(memory.NormalizeScope(rawScope))
+	scope := memory.NormalizeScope(resolveRepoScopeAlias(rawScope))
 	if memory.IsAllScopesSentinel(scope) {
 		scope = ""
 	} else if scope == "" {
@@ -1040,7 +1041,7 @@ func cmdMemoryContext(args []string) {
 	// Same default as MCP memory_context: the detected repository scope (plus
 	// the global blocks); outside a repository that is the directory name.
 	// --scope all shows every scope.
-	scope := resolveRepoScopeAlias(memory.NormalizeScope(getFlag(args, "--scope")))
+	scope := memory.NormalizeScope(resolveRepoScopeAlias(getFlag(args, "--scope")))
 	if scope == "" {
 		scope = memory.DetectRepoScope()
 	} else if memory.IsAllScopesSentinel(scope) {
@@ -1123,12 +1124,19 @@ func truncateOnRune(s string, max int) string {
 }
 
 // resolveRepoScopeAlias maps the scope words "repo" and "." to the detected
-// repository scope (the default of memory context and failure); any other
-// scope passes through. A scope literally named "repo" is not addressable
-// from the CLI that way, which is the price of the shorthand.
+// repository scope of the current working directory, and maps an existing
+// directory path (such as one passed by an editor hook) to DetectRepoScopeAt.
+// Any other scope passes through. Callers must pass the raw --scope value
+// before NormalizeScope strips leading slashes.
 func resolveRepoScopeAlias(scope string) string {
-	if scope == "repo" || scope == "." {
+	trimmed := strings.TrimSpace(scope)
+	if trimmed == "repo" || trimmed == "." {
 		return memory.DetectRepoScope()
+	}
+	if trimmed != "" {
+		if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
+			return memory.DetectRepoScopeAt(trimmed)
+		}
 	}
 	return scope
 }
@@ -1155,7 +1163,7 @@ func cmdMemoryFailureAdd(args []string) {
 	fix := getFlag(args, "--fix")
 	paths := getAllFlags(args, "--path")
 	symbols := getAllFlags(args, "--symbol")
-	scope := resolveRepoScopeAlias(memory.NormalizeScope(getFlag(args, "--scope")))
+	scope := memory.NormalizeScope(resolveRepoScopeAlias(getFlag(args, "--scope")))
 
 	if command == "" || errText == "" {
 		fmt.Fprintln(os.Stderr, "usage: gleann memory failure add --command <c> --error <text> --fix <text> [--path <p>]... [--symbol <s>]... [--scope <s>]")
@@ -1193,7 +1201,7 @@ func cmdMemoryFailureAdd(args []string) {
 
 func cmdMemoryFailureList(args []string) {
 	asJSON := hasFlag(args, "--json")
-	scope := resolveRepoScopeAlias(memory.NormalizeScope(getFlag(args, "--scope")))
+	scope := memory.NormalizeScope(resolveRepoScopeAlias(getFlag(args, "--scope")))
 
 	if scope == "" {
 		scope = memory.DetectRepoScope()
@@ -1327,7 +1335,7 @@ func cmdMemoryExport(args []string) {
 	// Default: every scope, skipping the session-scoped short-term blocks and
 	// the ones already past their expiry. --scope narrows the run, --include-*
 	// widen it back to the full dump.
-	scope := resolveRepoScopeAlias(memory.NormalizeScope(getFlag(args, "--scope")))
+	scope := memory.NormalizeScope(resolveRepoScopeAlias(getFlag(args, "--scope")))
 	if memory.IsAllScopesSentinel(scope) {
 		scope = ""
 	}

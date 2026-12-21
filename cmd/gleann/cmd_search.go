@@ -307,7 +307,7 @@ func cmdSearch(args []string) {
 			if len(text) > 200 {
 				text = text[:200] + "..."
 			}
-			fmt.Printf("[%d] Score: %.4f  Index: %s\n", i+1, result.Score, result.Index)
+			fmt.Printf("[%d] Score: %s  Index: %s\n", i+1, gleann.FormatScore(result.Score), result.Index)
 			fmt.Printf("    %s\n\n", strings.ReplaceAll(text, "\n", "\n    "))
 		}
 		return
@@ -372,7 +372,7 @@ func cmdSearch(args []string) {
 
 	fmt.Printf("🔍 Results for %q (%d results in %s):\n\n", query, len(results), elapsed.Round(time.Millisecond))
 	for i, result := range results {
-		fmt.Printf("[%d] Score: %.4f\n", i+1, result.Score)
+		fmt.Printf("[%d] Score: %s\n", i+1, gleann.FormatScore(result.Score))
 		if explanations != nil && explanations[i] != nil {
 			printExplanation(result, explanations[i])
 			continue
