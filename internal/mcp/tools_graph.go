@@ -171,11 +171,13 @@ func (p *graphPool) releaseFunc(e *graphEntry) func() {
 	}
 }
 
-// get returns the open graph of an index, opening it on first use. An index
-// without graph data is an error and is not cached, so a graph built later is
-// picked up by the next call.
+// get returns the open graph of an index without holding a borrower refcount,
+// so close/closeAll release it immediately. Production handlers use borrow.
 func (p *graphPool) get(name string) (analysisGraph, error) {
-	db, _, err := p.borrow(name)
+	db, release, err := p.borrow(name)
+	if release != nil {
+		release()
+	}
 	return db, err
 }
 

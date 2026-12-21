@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,7 +39,12 @@ func TestH2RootsListChanged_UpdatesWorkspaceHintWithoutClobberingIndexDir(t *tes
 	release()
 
 	ws := filepath.Join(t.TempDir(), "my repo")
-	uri := "file://" + filepath.ToSlash(filepath.Join(filepath.Dir(ws), "my%20repo"))
+	slashed := filepath.ToSlash(filepath.Join(filepath.Dir(ws), "my%20repo"))
+	prefix := "file://"
+	if !strings.HasPrefix(slashed, "/") {
+		prefix = "file:///"
+	}
+	uri := prefix + slashed
 	sess := &h2RootsSession{
 		roots: []mcpsdk.Root{{URI: uri, Name: "ws"}, {URI: "file:///ignored"}},
 		ch:    make(chan mcpsdk.JSONRPCNotification, 1),

@@ -281,7 +281,7 @@ func (e *EIFComputer) computeBatch(ctx context.Context, texts []string) ([][]flo
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if e.closed {
+	if e.closed.Load() {
 		return nil, fmt.Errorf("EIF engine is closed")
 	}
 

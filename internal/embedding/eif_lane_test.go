@@ -145,8 +145,8 @@ func TestEIFCloseFreesBothLanes(t *testing.T) {
 		t.Fatal("lane not loaded")
 	}
 	e.Close()
-	if e.query != nil || !e.closed {
-		t.Fatalf("after Close: query=%v closed=%v", e.query, e.closed)
+	if e.query != nil || !e.closed.Load() {
+		t.Fatalf("after Close: query=%v closed=%v", e.query, e.closed.Load())
 	}
 	if _, err := e.Compute(context.Background(), []string{"after close"}); err == nil {
 		t.Error("a closed engine computed a short call")

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -35,7 +36,7 @@ func TestHandleRootsListChanged_NoSession(t *testing.T) {
 
 func TestRootsDirectoryTransformation(t *testing.T) {
 	got := parseFileURI("file:///home/user/workspace/my%20project")
-	want := "/home/user/workspace/my project"
+	want := filepath.FromSlash("/home/user/workspace/my project")
 	if got != want {
 		t.Errorf("parseFileURI = %q, want %q", got, want)
 	}

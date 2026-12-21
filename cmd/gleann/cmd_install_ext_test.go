@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1206,6 +1207,9 @@ func TestOpenCodePluginFailureMemoryRegex(t *testing.T) {
 		}
 	}
 
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script stub for GLEANN_BIN")
+	}
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

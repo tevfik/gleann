@@ -35,6 +35,7 @@ What is the lease renewal notice period?`
 func TestPassthroughSearchesTheQuestionWithoutTheCard(t *testing.T) {
 	up := &fakeLLM{status: http.StatusOK, body: `{"choices":[{"message":{"content":"ok"}}]}`}
 	s := newPassthroughServer(t, up)
+	t.Cleanup(s.invalidateAllSearchers)
 
 	ollama := newFakeOllama(t)
 	s.config.EmbeddingProvider = "ollama"
