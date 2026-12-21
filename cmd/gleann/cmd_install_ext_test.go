@@ -219,7 +219,8 @@ func TestInstallOpenCodeV2PluginSkillAndUninstall(t *testing.T) {
 		`key: "gleann-failure-hint"`,
 		`gleann_memory_failure_add`,
 		`["memory", "context", "--scope"`,
-		`["memory", "context", "--scope", projectDir || ".", "--command", cmd, "--max-bytes", "1500"]`,
+		`["memory", "context", "--scope", ".", "--command", cmd, "--max-bytes", "1500"]`,
+		`{ cwd: projectDir || process.cwd(), encoding: "utf8", timeout: 3000 }`,
 		`event.system.push({ type: "text", text: context })`,
 		`ctx.location?.directory`,
 	} {
@@ -242,7 +243,7 @@ func TestInstallOpenCodeV2PluginSkillAndUninstall(t *testing.T) {
 	if !strings.HasPrefix(skillText, "---\nname: gleann-code-intelligence\n") {
 		t.Errorf("OpenCode skill missing YAML frontmatter:\n%s", skillText)
 	}
-	for _, want := range []string{"gleann_def", "gleann_impact", "gleann_graph_neighbors", "gleann_search", "/gleann-impact", "/gleann-map", "/gleann-remember", "/gleann-sync", "@gleann-explorer", "Built-in `grep` / `glob`"} {
+	for _, want := range []string{"gleann_def", "gleann_impact", "gleann_graph_neighbors", "gleann_search", "gleann_memory_remember", "gleann_memory_failure_add", "gleann_memory_forget", "/gleann-impact", "/gleann-map", "/gleann-remember", "/gleann-sync", "@gleann-explorer", "Built-in `grep` / `glob`"} {
 		if !strings.Contains(skillText, want) {
 			t.Errorf("OpenCode skill missing %q:\n%s", want, skillText)
 		}
@@ -385,7 +386,7 @@ func TestInstallOpenCodeAutoBootstrapsInstantGraphIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(agentsBytes), "index name **`sampleapp`**") {
+	if !strings.Contains(string(agentsBytes), "index **`sampleapp`**") {
 		t.Errorf("AGENTS.md should reference auto-bootstrapped index 'sampleapp':\n%s", string(agentsBytes))
 	}
 	skillBytes, err := os.ReadFile(filepath.Join(projDir, ".opencode", "skills", "gleann-code-intelligence", "SKILL.md"))
@@ -659,7 +660,7 @@ func TestInstallUninstallOpenCode(t *testing.T) {
 	}
 	// Verify AGENTS.md
 	data, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
-	if !strings.Contains(string(data), "gleann: Code Intelligence") {
+	if !strings.Contains(string(data), "gleann Code Intelligence") {
 		t.Fatal("AGENTS.md should contain gleann section")
 	}
 	// Verify plugin file
@@ -1171,6 +1172,18 @@ func TestUninstallOpenCodeCleansGlobalAndRespectsProjectScope(t *testing.T) {
 	if b, err := os.ReadFile(globalAgents); err != nil || !strings.Contains(string(b), "<!-- gleann:agents -->") {
 		t.Fatalf("expected global AGENTS.md gleann section: %v", err)
 	}
+	if len(getOpenCodeAgentsMDContent("demo")) >= 2200 {
+		t.Errorf("OpenCode AGENTS.md too verbose (%d bytes), expected < 2200 bytes", len(getOpenCodeAgentsMDContent("demo")))
+	}
+	for _, gp := range []string{
+		filepath.Join(globalDir, "plugins", "gleann.js"),
+		filepath.Join(globalDir, "skills", "gleann-code-intelligence", "SKILL.md"),
+		filepath.Join(globalDir, "agents", "gleann-explorer.md"),
+	} {
+		if _, err := os.Stat(gp); err != nil {
+			t.Fatalf("expected global OpenCode artifact %s: %v", gp, err)
+		}
+	}
 
 	// Project-scoped uninstall must leave global entries untouched.
 	installProjectScoped = true
@@ -1184,7 +1197,7 @@ func TestUninstallOpenCodeCleansGlobalAndRespectsProjectScope(t *testing.T) {
 		t.Errorf("project-scoped uninstall removed global AGENTS.md section")
 	}
 
-	// Full uninstall removes both global mcp.servers.gleann and AGENTS.md gleann block.
+	// Full uninstall removes global mcp.servers.gleann, AGENTS.md block, plugin, skill, and agent.
 	installProjectScoped = false
 	if err := uninstallOpenCode(projDir, homeDir); err != nil {
 		t.Fatalf("full uninstallOpenCode: %v", err)
@@ -1194,6 +1207,71 @@ func TestUninstallOpenCodeCleansGlobalAndRespectsProjectScope(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(globalAgents); strings.Contains(string(b), "<!-- gleann:agents -->") {
 		t.Errorf("full uninstall left global AGENTS.md gleann section behind: %s", b)
+	}
+	for _, gp := range []string{
+		filepath.Join(globalDir, "plugins", "gleann.js"),
+		filepath.Join(globalDir, "skills", "gleann-code-intelligence", "SKILL.md"),
+		filepath.Join(globalDir, "agents", "gleann-explorer.md"),
+	} {
+		if _, err := os.Stat(gp); !os.IsNotExist(err) {
+			t.Errorf("full uninstall left global OpenCode artifact behind: %s", gp)
+		}
+	}
+}
+
+func TestInstallOpenCodeRemoteMCPURL(t *testing.T) {
+	projDir := t.TempDir()
+	homeDir := t.TempDir()
+	oldURL := mcpURLFlag
+	oldScoped := installProjectScoped
+	oldNoIdx := noIndexFlag
+	t.Cleanup(func() {
+		mcpURLFlag = oldURL
+		installProjectScoped = oldScoped
+		noIndexFlag = oldNoIdx
+	})
+	mcpURLFlag = "http://127.0.0.1:8081/mcp"
+	installProjectScoped = true
+	noIndexFlag = true
+
+	if err := installOpenCode(projDir, homeDir); err != nil {
+		t.Fatalf("installOpenCode --mcp-url: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(projDir, "opencode.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	entry := cfg["mcp"].(map[string]any)["servers"].(map[string]any)["gleann"].(map[string]any)
+	if entry["type"] != "remote" {
+		t.Errorf("type = %v, want remote", entry["type"])
+	}
+	if entry["url"] != "http://127.0.0.1:8081/mcp" {
+		t.Errorf("url = %v, want http://127.0.0.1:8081/mcp", entry["url"])
+	}
+	if entry["codemode"] != false {
+		t.Errorf("codemode = %v, want false", entry["codemode"])
+	}
+}
+
+func TestResolveRepoScopeAliasAcceptsDirectoryPath(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("remote", "add", "origin", "https://github.com/example/myrepo.git")
+	got := resolveRepoScopeAlias(repo)
+	if got != "github.com/example/myrepo" {
+		t.Fatalf("resolveRepoScopeAlias(%q) = %q, want github.com/example/myrepo", repo, got)
 	}
 }
 

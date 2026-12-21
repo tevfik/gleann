@@ -297,6 +297,8 @@ func cmdInstall(args []string) {
 
 	dirFlag := getFlag(args, "--dir")
 	indexFlag := getFlag(args, "--index")
+	mcpURLFlag = strings.TrimSpace(getFlag(args, "--mcp-url"))
+	defer func() { mcpURLFlag = "" }()
 	followSymlinkFlag = hasFlag(args, "--follow-symlink")
 	defer func() { followSymlinkFlag = false }()
 	noIndexFlag = hasFlag(args, "--no-index")
@@ -339,7 +341,7 @@ func cmdInstall(args []string) {
 	uninstalling := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--dir" || a == "--platform" || a == "--index" {
+		if a == "--dir" || a == "--platform" || a == "--index" || a == "--mcp-url" {
 			i++
 			continue
 		}
@@ -438,7 +440,7 @@ func cmdInstall(args []string) {
 func positionalPlatform(args []string) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--dir" || a == "--platform" || a == "--index" {
+		if a == "--dir" || a == "--platform" || a == "--index" || a == "--mcp-url" {
 			i++
 			continue
 		}
@@ -478,6 +480,7 @@ Flags:
                       instead of ~/.claude and ~/.gemini
   --follow-symlink    Allow modifying files that are symlinks
   --no-index          Skip automatic instant code/graph index bootstrap on opencode install
+  --mcp-url <url>     Register a shared HTTP /mcp endpoint (type: remote) for OpenCode instead of spawning stdio processes
   --list              List supported platforms
 
 Supported platforms:
@@ -490,6 +493,7 @@ Supported platforms:
 var (
 	followSymlinkFlag  bool
 	noIndexFlag        bool
+	mcpURLFlag         string
 	activeInstallIndex string
 )
 
@@ -1056,8 +1060,8 @@ function getFailureHint(command, projectDir) {
   try {
     const r = spawnSync(
       resolveGleannBin(projectDir),
-      ["memory", "context", "--scope", projectDir || ".", "--command", cmd, "--max-bytes", "1500"],
-      { encoding: "utf8", timeout: 3000 }
+      ["memory", "context", "--scope", ".", "--command", cmd, "--max-bytes", "1500"],
+      { cwd: projectDir || process.cwd(), encoding: "utf8", timeout: 3000 }
     );
     if (r.status === 0 && r.stdout && r.stdout.trim()) {
       const out = r.stdout.trim();
@@ -1101,8 +1105,8 @@ function getGleannCompactionContext(projectDir) {
   try {
     const r = spawnSync(
       resolveGleannBin(projectDir),
-      ["memory", "context", "--scope", projectDir || ".", "--max-bytes", "2000"],
-      { encoding: "utf8", timeout: 3000 }
+      ["memory", "context", "--scope", ".", "--max-bytes", "2000"],
+      { cwd: projectDir || process.cwd(), encoding: "utf8", timeout: 3000 }
     );
     if (r.status === 0 && r.stdout.trim() && !r.stdout.includes("(empty memory context)")) {
       parts.push("## gleann Memory (repo-scoped)\n\n" + r.stdout.trim());
@@ -1114,8 +1118,8 @@ function getGleannCompactionContext(projectDir) {
     try {
       const r = spawnSync(
         resolveGleannBin(projectDir),
-        ["memory", "list", "--scope", projectDir || ".", "--json"],
-        { encoding: "utf8", timeout: 3000 }
+        ["memory", "list", "--scope", ".", "--json"],
+        { cwd: projectDir || process.cwd(), encoding: "utf8", timeout: 3000 }
       );
       if (r.status === 0 && r.stdout.trim()) {
         const blocks = JSON.parse(r.stdout);
@@ -1362,7 +1366,7 @@ This repository uses index **` + "`<name>`" + `** when indexed in gleann.
 | File outline or function body | ` + "`gleann_read`" + ` (` + "`path`" + `, ` + "`mode`" + `) | Use ` + "`mode: \"signatures\"`" + ` for outline, ` + "`mode: \"lines\", lines: \"100:180\"`" + ` for full body |
 | Indexed PDF/DOCX/audio metadata | ` + "`gleann_doc_info`" + ` (` + "`path`" + `) | Lists converted documents and extracted text status |
 | Refresh index after edits | ` + "`gleann_sync`" + ` (` + "`index: \"<name>\"`" + `) | Plugin also auto-syncs at startup and after edits |
-| Recall session memory & past fixes | ` + "`gleann_memory_context`" + ` / ` + "`gleann_memory_search`" + ` | Also ` + "`memory_remember`" + `, ` + "`memory_failure_add`" + `, ` + "`memory_forget`" + ` |
+| Recall session memory & past fixes | ` + "`gleann_memory_context`" + ` / ` + "`gleann_memory_search`" + ` | Also ` + "`gleann_memory_remember`" + `, ` + "`gleann_memory_failure_add`" + `, ` + "`gleann_memory_forget`" + ` |
 
 ## Subagent
 - ` + "`@gleann-explorer`" + ` — read-only subagent (` + "`.opencode/agents/gleann-explorer.md`" + `) for architecture exploration and refactor blast-radius reports without modifying files or filling the main context window.
@@ -1522,6 +1526,48 @@ func bootstrapOpenCodeIndex(dir string) (string, error) {
 	return name, nil
 }
 
+func getOpenCodeAgentsMDContent(indexName string) string {
+	idxLine := "When this repository is indexed in [gleann](https://github.com/tevfik/gleann), load the `gleann-code-intelligence` skill for full tool details."
+	if indexName != "" {
+		idxLine = fmt.Sprintf("This project is indexed in [gleann](https://github.com/tevfik/gleann) under index **`%s`**. See the `gleann-code-intelligence` skill for full details.", indexName)
+	}
+	return fmt.Sprintf(`<!-- gleann:agents -->
+## gleann Code Intelligence & Memory
+
+%s
+
+- Exact literal / regex / glob → built-in `+"`grep`"+` / `+"`glob`"+`.
+- Symbol declaration (`+"`file:line`"+` + sig) → `+"`gleann_def`"+`.
+- Direct callers / callees or blast radius → `+"`gleann_graph_neighbors`"+` / `+"`gleann_impact`"+`.
+- Conceptual or cross-file search → `+"`gleann_search`"+`, then `+"`gleann_read`"+` (`+"`mode=\"lines\"`"+` for bodies).
+- Indexed PDF/DOCX/audio → `+"`gleann_doc_info`"+` / `+"`gleann_read`"+`.
+- After editing files → `+"`gleann_sync`"+` (auto-synced by plugin too).
+- Memory → `+"`gleann_memory_context`"+` (start), `+"`gleann_memory_search`"+`, `+"`gleann_memory_remember`"+`, `+"`gleann_memory_failure_add`"+`, `+"`gleann_memory_forget`"+`.
+- Subagent: `+"`@gleann-explorer`"+` (read-only exploration & impact). Commands: `+"`/gleann-impact`"+`, `+"`/gleann-map`"+`, `+"`/gleann-remember`"+`, `+"`/gleann-sync`"+`.
+<!-- /gleann:agents -->
+`, idxLine)
+}
+
+func writeOpenCodeFile(path string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if sym, target, _ := isSymlink(path); sym && !followSymlinkFlag {
+		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
+		return nil
+	}
+	return os.WriteFile(path, content, 0o644)
+}
+
+func removeOpenCodeFileAndEmptyParent(path string) {
+	if sym, target, _ := isSymlink(path); sym && !followSymlinkFlag {
+		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
+		return
+	}
+	_ = os.Remove(path)
+	_ = os.Remove(filepath.Dir(path))
+}
+
 func installOpenCode(dir, home string) error {
 	activeIdx := getActiveInstallIndex(dir)
 	if activeIdx == "" && !noIndexFlag && hasIndexableSourceFiles(dir) {
@@ -1534,72 +1580,46 @@ func installOpenCode(dir, home string) error {
 		}
 	}
 
-	// 1. AGENTS.md
+	// 1. AGENTS.md (compact routing card; full reference lives in SKILL.md)
 	agentsPath := filepath.Join(dir, "AGENTS.md")
-	content := getAgentsMDContent(activeIdx)
-	if err := upsertAgentsSection(os.Stdout, os.Stdout, agentsPath, content); err != nil {
+	if err := upsertAgentsSection(os.Stdout, os.Stdout, agentsPath, getOpenCodeAgentsMDContent(activeIdx)); err != nil {
 		return fmt.Errorf("writing AGENTS.md: %w", err)
 	}
 	fmt.Printf("  • %s\n", agentsPath)
 
 	// 2. .opencode/plugins/gleann.js — auto-loaded by OpenCode V2 at startup.
-	pluginDir := filepath.Join(dir, ".opencode", "plugins")
-	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+	pluginPath := filepath.Join(dir, ".opencode", "plugins", "gleann.js")
+	if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 		return fmt.Errorf("creating plugin dir: %w", err)
 	}
-	pluginPath := filepath.Join(pluginDir, "gleann.js")
-	if sym, target, _ := isSymlink(pluginPath); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", pluginPath, target)
-	} else {
-		if err := os.WriteFile(pluginPath, []byte(openCodePlugin), 0o644); err != nil {
-			return fmt.Errorf("writing plugin: %w", err)
-		}
-		fmt.Printf("  • %s  (auto-loaded, OpenCode V2 context/compaction/auto-sync hooks)\n", pluginPath)
+	if err := writeOpenCodeFile(pluginPath, []byte(openCodePlugin)); err != nil {
+		return fmt.Errorf("writing plugin: %w", err)
 	}
+	fmt.Printf("  • %s  (auto-loaded, OpenCode V2 context/compaction/auto-sync hooks)\n", pluginPath)
 
 	// 3. .opencode/skills/gleann-code-intelligence/SKILL.md — auto-discovered by OpenCode V2.
 	skillPath := openCodeSkillPath(dir)
-	if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
-		return fmt.Errorf("creating skill dir: %w", err)
+	if err := writeOpenCodeFile(skillPath, []byte(getOpenCodeSkillMDContent(activeIdx))); err != nil {
+		return fmt.Errorf("writing SKILL.md: %w", err)
 	}
-	if sym, target, _ := isSymlink(skillPath); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", skillPath, target)
-	} else {
-		skillContent := getOpenCodeSkillMDContent(activeIdx)
-		if err := os.WriteFile(skillPath, []byte(skillContent), 0o644); err != nil {
-			return fmt.Errorf("writing SKILL.md: %w", err)
-		}
-		fmt.Printf("  • %s  (auto-discovered OpenCode V2 MCP-first skill)\n", skillPath)
-	}
+	fmt.Printf("  • %s  (auto-discovered OpenCode V2 MCP-first skill)\n", skillPath)
 
 	// 4. .opencode/agents/gleann-explorer.md — read-only subagent for exploration & impact analysis.
 	agentPath := openCodeAgentPath(dir)
-	if err := os.MkdirAll(filepath.Dir(agentPath), 0o755); err != nil {
-		return fmt.Errorf("creating agents dir: %w", err)
+	if err := writeOpenCodeFile(agentPath, []byte(getOpenCodeExplorerAgentContent(activeIdx))); err != nil {
+		return fmt.Errorf("writing gleann-explorer agent: %w", err)
 	}
-	if sym, target, _ := isSymlink(agentPath); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", agentPath, target)
-	} else {
-		agentContent := getOpenCodeExplorerAgentContent(activeIdx)
-		if err := os.WriteFile(agentPath, []byte(agentContent), 0o644); err != nil {
-			return fmt.Errorf("writing gleann-explorer agent: %w", err)
-		}
-		fmt.Printf("  • %s  (auto-discovered read-only OpenCode V2 subagent)\n", agentPath)
-	}
+	fmt.Printf("  • %s  (auto-discovered read-only OpenCode V2 subagent)\n", agentPath)
 
-	// 5. opencode.json — MCP server config (gleann mcp).
-	// Local plugin files in .opencode/plugins/ are auto-loaded; only MCP servers
-	// need to be registered in opencode.json under "mcp.servers".
+	// 5. opencode.json — MCP server config (local stdio or remote --mcp-url).
 	ocConfigPath := filepath.Join(dir, "opencode.json")
-	if err := patchOpenCodeJSON(ocConfigPath); err != nil {
+	if err := patchOpenCodeJSONWithMode(ocConfigPath, true); err != nil {
 		return fmt.Errorf("patching opencode.json: %w", err)
 	}
 	fmt.Printf("  • %s  (mcp.servers.gleann registered)\n", ocConfigPath)
 
-	// 5. Global ~/.config/opencode/opencode.json & ~/.config/opencode/AGENTS.md
-	// Skip when invoked with --project / --dir so project-scoped installs never
-	// mutate global user configuration. Leave global codemode unset (OpenCode
-	// default: true) so unrelated unindexed projects do not pay native tool schema tokens.
+	// 6. Global ~/.config/opencode/ — skip when invoked with --project / --dir so
+	// project-scoped installs never mutate global user configuration.
 	if !installProjectScoped {
 		globalConfigDir := filepath.Join(home, ".config", "opencode")
 		_ = os.MkdirAll(globalConfigDir, 0o755)
@@ -1608,9 +1628,12 @@ func installOpenCode(dir, home string) error {
 			fmt.Printf("  • %s  (mcp.servers.gleann registered globally)\n", globalConfigPath)
 		}
 		globalAgentsPath := filepath.Join(globalConfigDir, "AGENTS.md")
-		if err := upsertAgentsSection(os.Stdout, os.Stdout, globalAgentsPath, getAgentsMDContent("")); err == nil {
+		if err := upsertAgentsSection(os.Stdout, os.Stdout, globalAgentsPath, getOpenCodeAgentsMDContent("")); err == nil {
 			fmt.Printf("  • %s  (global instructions for OpenCode agents)\n", globalAgentsPath)
 		}
+		_ = writeOpenCodeFile(filepath.Join(globalConfigDir, "plugins", "gleann.js"), []byte(openCodePlugin))
+		_ = writeOpenCodeFile(filepath.Join(globalConfigDir, "skills", "gleann-code-intelligence", "SKILL.md"), []byte(getOpenCodeSkillMDContent("")))
+		_ = writeOpenCodeFile(filepath.Join(globalConfigDir, "agents", "gleann-explorer.md"), []byte(getOpenCodeExplorerAgentContent("")))
 	}
 
 	if activeIdx == "" {
@@ -1629,7 +1652,58 @@ func patchOpenCodeJSON(path string) error {
 }
 
 func patchOpenCodeJSONWithMode(path string, defaultCodemodeFalse bool) error {
+	if mcpURLFlag != "" {
+		return patchOpenCodeRemoteMCPServer(path, "gleann", mcpURLFlag, defaultCodemodeFalse)
+	}
 	return patchOpenCodeMCPServer(path, "gleann", resolveInstalledGleannBin(), []string{"mcp", "--clean-names"}, defaultCodemodeFalse)
+}
+
+func patchOpenCodeRemoteMCPServer(path, serverName, mcpURL string, defaultCodemodeFalse bool) error {
+	if serverName == "" {
+		serverName = "gleann"
+	}
+	sym, target, _ := isSymlink(path)
+	if sym && !followSymlinkFlag {
+		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
+		return nil
+	}
+	var config map[string]interface{}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(data, &config); err != nil {
+			return fmt.Errorf("invalid JSON in %s: %w", path, err)
+		}
+	} else {
+		config = map[string]interface{}{
+			"$schema": "https://opencode.ai/config.json",
+		}
+	}
+	mcpSection, _ := config["mcp"].(map[string]interface{})
+	if mcpSection == nil {
+		mcpSection = make(map[string]interface{})
+	}
+	servers, _ := mcpSection["servers"].(map[string]interface{})
+	if servers == nil {
+		servers = make(map[string]interface{})
+	}
+	delete(mcpSection, serverName)
+
+	entry := map[string]interface{}{
+		"type": "remote",
+		"url":  mcpURL,
+	}
+	if defaultCodemodeFalse {
+		entry["codemode"] = false
+	}
+	servers[serverName] = entry
+	mcpSection["servers"] = servers
+	config["mcp"] = mcpSection
+
+	out, err := marshalKeepingOrder(data, config)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(out, '\n'), 0o644)
 }
 
 func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, defaultCodemodeFalse bool) error {
@@ -1801,18 +1875,9 @@ func removeOpenCodeMCPEntry(ocConfigPath string) {
 
 func uninstallOpenCode(dir, home string) error {
 	// Remove plugin file, skill file, and explorer subagent.
-	pluginPath := filepath.Join(dir, ".opencode", "plugins", "gleann.js")
-	_ = os.Remove(pluginPath)
-	skillPath := openCodeSkillPath(dir)
-	_ = os.Remove(skillPath)
-	_ = os.Remove(filepath.Dir(skillPath))
-	agentPath := openCodeAgentPath(dir)
-	if sym, target, _ := isSymlink(agentPath); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", agentPath, target)
-	} else {
-		_ = os.Remove(agentPath)
-		_ = os.Remove(filepath.Dir(agentPath))
-	}
+	removeOpenCodeFileAndEmptyParent(filepath.Join(dir, ".opencode", "plugins", "gleann.js"))
+	removeOpenCodeFileAndEmptyParent(openCodeSkillPath(dir))
+	removeOpenCodeFileAndEmptyParent(openCodeAgentPath(dir))
 
 	// Deregister mcp.servers.gleann (and legacy mcp.gleann) from project opencode.json.
 	removeOpenCodeMCPEntry(filepath.Join(dir, "opencode.json"))
@@ -1822,6 +1887,9 @@ func uninstallOpenCode(dir, home string) error {
 		globalConfigDir := filepath.Join(home, ".config", "opencode")
 		removeOpenCodeMCPEntry(filepath.Join(globalConfigDir, "opencode.json"))
 		_ = removeAgentsSection(filepath.Join(globalConfigDir, "AGENTS.md"))
+		removeOpenCodeFileAndEmptyParent(filepath.Join(globalConfigDir, "plugins", "gleann.js"))
+		removeOpenCodeFileAndEmptyParent(filepath.Join(globalConfigDir, "skills", "gleann-code-intelligence", "SKILL.md"))
+		removeOpenCodeFileAndEmptyParent(filepath.Join(globalConfigDir, "agents", "gleann-explorer.md"))
 	}
 
 	// Remove AGENTS.md section.

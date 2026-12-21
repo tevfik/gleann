@@ -158,7 +158,7 @@ var uninstallFlags = flagSet{"--all": false, "--purge": false, "--data": false, 
 var installFlags = flagSet{
 	"--user": false, "--system": false, "--dir": true, "--index": true,
 	"--follow-symlink": false, "--list": false, "--platform": true, "--project": false,
-	"--no-index": false,
+	"--no-index": false, "--mcp-url": true,
 }
 
 var setupFlags = configFlags.union(flagSet{

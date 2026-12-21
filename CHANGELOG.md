@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.29.1] — 2026-12-21
+
+### Added
+- **Shared HTTP `/mcp` install mode (`--mcp-url`) and global OpenCode V2 artifacts:** `gleann install --platform opencode --mcp-url <url>` registers a single shared `type: "remote"` MCP server instead of spawning per-workspace stdio `gleann mcp` processes, and global (non-`--project`) installs now also place `plugins/gleann.js`, `skills/gleann-code-intelligence/SKILL.md`, and `agents/gleann-explorer.md` under `~/.config/opencode/` (cleaned up cleanly on global uninstall).
+- **Upgraded `bug-hunter` and `deep-refactor` MCP prompts:** `index` is now optional (auto-resolved from the active workspace), prompts include AST call-graph caller / blast-radius summaries for matched symbols, `bug-hunter` injects matching repo-scoped `<failure_memory>` entries, and both guide the agent to verify with `gleann_def`/`gleann_impact`/`gleann_read` and record fixes via `gleann_memory_failure_add`.
+- **Standard Go toolchain `PATH` fallback for exact Go call resolution:** `internal/graph/indexer` now probes `GOROOT/bin`, `~/.local/go/bin`, `~/go/bin`, `/usr/local/go/bin`, and `/opt/homebrew/bin` when `go` is absent from a daemon's inherited `PATH`.
+- **`memory_forget` parameter aliases:** accepts `query` and `id` as aliases for `id_or_query`.
+
+### Changed
+- **Compact OpenCode `AGENTS.md` and consistent native tool naming:** OpenCode project and global `AGENTS.md` now emit a compact routing card (~350 tokens instead of ~1,500 tokens) delegating full command details to the auto-discovered `gleann-code-intelligence` skill, and align all OpenCode tool references to their prefixed names (`gleann_memory_remember`, `gleann_memory_failure_add`, `gleann_memory_forget`, ...).
+- **Readable tiny lexical BM25 scores:** added `gleann.FormatScore` so positive scores below `0.0001` (common on tiny FTS5 corpora where `df > N/2`) render in scientific notation (e.g. `1.63e-06`) instead of a misleading `0.0000`.
+
+### Fixed
+- **OpenCode `gleann.js` repo-scope memory lookup:** fixed `getFailureHint` and `getGleannCompactionContext` to invoke `gleann memory context/list --scope .` with `cwd: projectDir` instead of passing the raw absolute directory path (which silently missed git-remote-scoped memories and failures). `resolveRepoScopeAlias` now also resolves existing directory paths via `memory.DetectRepoScopeAt` before `NormalizeScope` strips leading slashes.
+- **`TestBuildAnswers409WhenOtherProcessHoldsIndexLock` cleanup race:** switched the lock helper child process to exit cleanly on stdin EOF (with bounded `t.Cleanup` wait) instead of sleeping and relying on `SIGKILL`.
+
 ## [v1.29.0] — 2026-12-21
 
 ### Added
