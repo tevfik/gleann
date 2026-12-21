@@ -123,12 +123,12 @@ func TestMCPStreamableHTTP_TimeoutsAndParity(t *testing.T) {
 	t.Run("tool_exceeding_timeout_returns_structured_timeout", func(t *testing.T) {
 		globalTimeouts = timeoutConfig{
 			ask:    2 * time.Second,
-			search: 40 * time.Millisecond,
+			search: 80 * time.Millisecond,
 			build:  5 * time.Second,
 			dflt:   2 * time.Second,
 		}
 		s, _, ts, admin, _ := newMCPHTTPFixture(t, "full")
-		slow := newSlowFakeOllama(t, 250*time.Millisecond)
+		slow := newSlowFakeOllama(t, 400*time.Millisecond)
 		s.cfgMu.Lock()
 		s.config.OllamaHost = slow.URL
 		s.embedder = embedding.NewComputer(embedding.Options{
@@ -138,6 +138,12 @@ func TestMCPStreamableHTTP_TimeoutsAndParity(t *testing.T) {
 		})
 		s.cfgMu.Unlock()
 		s.invalidateAllSearchers()
+		sr, release, err := s.acquireSearcher(context.Background(), "idx")
+		if err != nil {
+			t.Fatalf("pre-warm acquireSearcher: %v", err)
+		}
+		release()
+		_ = sr
 
 		c := newMCPHTTPClient(t, ts.URL+"/mcp", admin)
 		res := callMCPTool(t, c, "gleann_retrieve", map[string]any{
@@ -149,6 +155,29 @@ func TestMCPStreamableHTTP_TimeoutsAndParity(t *testing.T) {
 		}
 		if code := structuredErrorCode(t, res); code != "timeout" {
 			t.Fatalf("error code = %q, want timeout", code)
+		}
+	})
+
+	t.Run("caller_timeout_does_not_retire_healthy_searcher", func(t *testing.T) {
+		globalTimeouts = orig
+		s, _, _, _, _ := newMCPHTTPFixture(t, "full")
+		want, release, err := s.acquireSearcher(context.Background(), "idx")
+		if err != nil {
+			t.Fatalf("initial acquireSearcher: %v", err)
+		}
+		release()
+
+		expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		if _, _, err := s.acquireSearcher(expiredCtx, "idx"); err != context.DeadlineExceeded {
+			t.Fatalf("expired acquireSearcher err = %v, want %v", err, context.DeadlineExceeded)
+		}
+
+		s.mu.RLock()
+		got := s.searchers["idx"]
+		s.mu.RUnlock()
+		if got != want {
+			t.Fatalf("cached searcher was retired on caller timeout: got %p, want %p", got, want)
 		}
 	})
 

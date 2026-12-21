@@ -116,6 +116,10 @@ func (s *Server) acquireSearcherLocked(ctx context.Context, name string) (*glean
 					serr = rerr
 				}
 			}
+			if serr != nil && ctx.Err() != nil {
+				release()
+				return nil, nil, ctx.Err()
+			}
 			if change != gleann.IndexUnchanged || serr != nil {
 				release()
 				if serr != nil {
@@ -127,6 +131,10 @@ func (s *Server) acquireSearcherLocked(ctx context.Context, name string) (*glean
 			return sr, release, nil
 		}
 		s.mu.Unlock()
+
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 
 		ch := s.loadGroup.DoChan(name, func() (any, error) {
 			return nil, s.loadSearcher(name)

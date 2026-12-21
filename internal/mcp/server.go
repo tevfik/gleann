@@ -652,6 +652,10 @@ func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.L
 		if change == gleann.IndexUnchanged && serr == nil {
 			return searcher, release, nil
 		}
+		if serr != nil && ctx.Err() != nil {
+			release()
+			return nil, nil, ctx.Err()
+		}
 		if serr != nil {
 			log.Printf("ℹ️  Index %q freshness check failed (%v); reloading", name, serr)
 		}
