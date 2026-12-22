@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -88,7 +89,10 @@ func resolveIndexNameForDir(dir, explicitIndex string) string {
 		}
 	}
 
-	// 2. Directory contains or is contained in SourceDir (require absolute SourceDir)
+	// 2. The closest index: the deepest SourceDir that contains the directory,
+	// otherwise the shallowest one below it (require absolute SourceDir).
+	above, below := "", ""
+	aboveLen, belowLen := -1, -1
 	for _, idx := range indexes {
 		src := strings.TrimSpace(idx.SourceDir)
 		if src == "" || !filepath.IsAbs(src) {
@@ -98,14 +102,21 @@ func resolveIndexNameForDir(dir, explicitIndex string) string {
 		if realSrc, err := filepath.EvalSymlinks(cleanSrc); err == nil {
 			cleanSrc = filepath.Clean(realSrc)
 		}
-		rel, err1 := filepath.Rel(cleanSrc, absDir)
-		if err1 == nil && !strings.HasPrefix(rel, "..") {
-			return idx.Name
+		if pathpolicy.Within(cleanSrc, absDir) {
+			if len(cleanSrc) > aboveLen {
+				above, aboveLen = idx.Name, len(cleanSrc)
+			}
+		} else if pathpolicy.Within(absDir, cleanSrc) {
+			if depth := strings.Count(cleanSrc, string(filepath.Separator)); belowLen < 0 || depth < belowLen {
+				below, belowLen = idx.Name, depth
+			}
 		}
-		rel2, err2 := filepath.Rel(absDir, cleanSrc)
-		if err2 == nil && !strings.HasPrefix(rel2, "..") {
-			return idx.Name
-		}
+	}
+	if above != "" {
+		return above
+	}
+	if below != "" {
+		return below
 	}
 
 	// 3. Name matches base directory

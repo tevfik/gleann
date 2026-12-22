@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -122,6 +124,73 @@ curl -X POST http://localhost:8080/a2a/v1/message:send \
 
 `
 
+// skillFrontmatter heads the generic skill. Copilot and OpenClaw both require
+// name (the directory name) and a one-line description.
+const skillFrontmatter = `---
+name: gleann
+description: Local code search, code graph and persistent memory with gleann. Use when exploring a codebase or before changing a symbol.
+---
+
+`
+
+// skillMarkPrefix starts the last line of a skill file. The line holds a
+// checksum of everything before it, which tells an untouched file from an
+// edited one.
+const skillMarkPrefix = "<!-- gleann:skill "
+
+// releasedSkillHashes identify the skill files written before the checksum
+// line existed, by the hash of their text without the index name.
+var releasedSkillHashes = map[string]bool{
+	"c335b2c523ed3b12": true, // v1.3.0 to v1.6.0
+	"888da0d81afa188d": true, // v1.7.0 to v1.8.10
+	"e3a293e79154e570": true, // v1.8.11 to v1.9.0
+	"f847f956f073ad61": true, // v1.20.0 to v1.20.2
+	"804d7f82376a7e9d": true, // v1.21.0 to v1.25.0
+	"5da4c17335feb24a": true, // v1.26.0 to v1.29.1
+	"a9331e1fd5de22d4": true, // v1.29.2
+}
+
+// skillIndexName matches the places of a skill text that hold the index name.
+var skillIndexName = regexp.MustCompile(`(--index |gleann search |gleann ask    |index watch |model="gleann/)[^\s"]+`)
+
+func skillHash(s string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(s)))[:16]
+}
+
+// skillFileContent is the complete SKILL.md: frontmatter, text, checksum line.
+func skillFileContent(indexName string) string {
+	s := skillFrontmatter + getSkillMDContent(indexName)
+	return s + skillMarkPrefix + skillHash(s) + " -->\n"
+}
+
+// isUntouchedSkill reports whether content is exactly what some version of
+// gleann wrote.
+func isUntouchedSkill(content string) bool {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	if i := strings.LastIndex(content, skillMarkPrefix); i >= 0 {
+		return content[i:] == skillMarkPrefix+skillHash(content[:i])+" -->\n"
+	}
+	return releasedSkillHashes[skillHash(skillIndexName.ReplaceAllString(content, "${1}@"))]
+}
+
+// writeSkillFile writes or updates the generic skill at path. A symlink is
+// left alone unless --follow-symlink is given, and so is a file the user
+// changed.
+func writeSkillFile(path, indexName string) error {
+	if skipSymlink(os.Stdout, path) {
+		return nil
+	}
+	if old, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(old)) != "" && !isUntouchedSkill(string(old)) {
+		fmt.Printf("  ⚠ %s was changed by hand; left unchanged (delete it and install again to get the current version)\n", path)
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(skillFileContent(indexName)), 0o644); err != nil {
+		return fmt.Errorf("writing SKILL.md: %w", err)
+	}
+	fmt.Printf("  • %s\n", path)
+	return nil
+}
+
 // ─── OpenClaw ─────────────────────────────────────────────────────────────────
 
 func installClaw(dir, home string) error {
@@ -138,11 +207,9 @@ func installClaw(dir, home string) error {
 			return fmt.Errorf("creating skill dir: %w", err)
 		}
 		skillPath := filepath.Join(skillDir, "SKILL.md")
-		skillContent := getSkillMDContent(getActiveInstallIndex(dir))
-		if err := os.WriteFile(skillPath, []byte(skillContent), 0o644); err != nil {
-			return fmt.Errorf("writing SKILL.md: %w", err)
+		if err := writeSkillFile(skillPath, getActiveInstallIndex(dir)); err != nil {
+			return err
 		}
-		fmt.Printf("  • %s\n", skillPath)
 	}
 	return nil
 }
@@ -150,29 +217,34 @@ func installClaw(dir, home string) error {
 func uninstallClaw(dir, home string) error {
 	if !installProjectScoped {
 		skillPath := filepath.Join(home, ".openclaw", "skills", "gleann", "SKILL.md")
-		_ = os.Remove(skillPath)
+		_ = removeFileUnlessSymlink(skillPath)
 	}
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── GitHub Copilot CLI ───────────────────────────────────────────────────────
 
+// copilotSkillPath is the personal skill, or the repository's own skill when
+// --project or --dir keeps the install out of the home directory.
+func copilotSkillPath(dir, home string) string {
+	if installProjectScoped {
+		return filepath.Join(dir, ".github", "skills", "gleann", "SKILL.md")
+	}
+	return filepath.Join(home, ".copilot", "skills", "gleann", "SKILL.md")
+}
+
 func installCopilot(dir, home string) error {
-	skillDir := filepath.Join(home, ".copilot", "skills", "gleann")
-	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+	skillPath := copilotSkillPath(dir, home)
+	if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
 		return fmt.Errorf("creating skill dir: %w", err)
 	}
-	skillPath := filepath.Join(skillDir, "SKILL.md")
-	if err := os.WriteFile(skillPath, []byte(getSkillMDContent("")), 0o644); err != nil {
-		return fmt.Errorf("writing SKILL.md: %w", err)
+	indexName := "" // the personal skill serves every project
+	if installProjectScoped {
+		indexName = getActiveInstallIndex(dir)
 	}
-	fmt.Printf("  • %s\n", skillPath)
-	return nil
+	return writeSkillFile(skillPath, indexName)
 }
 
 func uninstallCopilot(dir, home string) error {
-	if err := os.Remove(filepath.Join(home, ".copilot", "skills", "gleann", "SKILL.md")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeFileUnlessSymlink(copilotSkillPath(dir, home))
 }

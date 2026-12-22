@@ -1,24 +1,21 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
-const codexHooksContent = `{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "command": "if [ -f GRAPH_REPORT.md ]; then echo '[gleann] GRAPH_REPORT.md exists. Check god nodes before exploring files.' >&2; fi"
-      }
-    ]
-  }
+// codexSessionHook prints the report hint; Codex adds the plain stdout of a
+// SessionStart hook to the context.
+func codexSessionHook() map[string]interface{} {
+	return map[string]interface{}{
+		"type":           "command",
+		"command":        `if [ -f GRAPH_REPORT.md ]; then echo "` + reportHintText + `"; fi ` + gleannHookMarker,
+		"commandWindows": `powershell -NoProfile -Command "if (Test-Path GRAPH_REPORT.md) { '` + reportHintText + `' }"`,
+		"timeout":        10,
+	}
 }
-`
 
 func installCodex(dir, home string) error {
 	agentsPath := filepath.Join(dir, "AGENTS.md")
@@ -33,86 +30,16 @@ func installCodex(dir, home string) error {
 		return fmt.Errorf("creating .codex: %w", err)
 	}
 	hooksPath := filepath.Join(codexDir, "hooks.json")
-	if err := writeJSONIfAbsent(hooksPath, codexHooksContent); err != nil {
+	if err := addSessionStartHook(hooksPath, codexSessionHook(), removeLegacyCodexHooks); err != nil {
 		return fmt.Errorf("writing hooks.json: %w", err)
 	}
-	fmt.Printf("  • %s\n", hooksPath)
+	fmt.Printf("  • %s  (SessionStart hook; Codex asks you to trust it once, see /hooks)\n", hooksPath)
 	return nil
 }
 
 func uninstallCodex(dir, home string) error {
-	removeCodexGleannHook(filepath.Join(dir, ".codex", "hooks.json"))
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
-}
-
-// removeCodexGleannHook removes only gleann's GRAPH_REPORT.md PreToolUse hook
-// entry from .codex/hooks.json, deleting the file only if nothing else remains.
-func removeCodexGleannHook(path string) {
-	if sym, target, _ := isSymlink(path); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
-		return
+	if err := removeSessionStartHook(filepath.Join(dir, ".codex", "hooks.json"), removeLegacyCodexHooks); err != nil {
+		return err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(data, &root); err != nil {
-		return
-	}
-	rawHooks, ok := root["hooks"]
-	if !ok {
-		return
-	}
-	var hooks map[string]json.RawMessage
-	if err := json.Unmarshal(rawHooks, &hooks); err != nil {
-		return
-	}
-	rawPre, ok := hooks["PreToolUse"]
-	if !ok {
-		return
-	}
-	var entries []json.RawMessage
-	if err := json.Unmarshal(rawPre, &entries); err != nil {
-		return
-	}
-	var kept []json.RawMessage
-	removed := false
-	for _, e := range entries {
-		if strings.Contains(string(e), "[gleann] GRAPH_REPORT.md") {
-			removed = true
-			continue
-		}
-		kept = append(kept, e)
-	}
-	if !removed {
-		return
-	}
-	if len(kept) == 0 {
-		delete(hooks, "PreToolUse")
-	} else {
-		b, err := json.Marshal(kept)
-		if err != nil {
-			return
-		}
-		hooks["PreToolUse"] = b
-	}
-	if len(hooks) == 0 {
-		delete(root, "hooks")
-	} else {
-		b, err := json.Marshal(hooks)
-		if err != nil {
-			return
-		}
-		root["hooks"] = b
-	}
-	if len(root) == 0 {
-		_ = os.Remove(path)
-		return
-	}
-	out, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = os.WriteFile(path, append(out, '\n'), 0o644)
+	return removeSharedAgentsSection(dir)
 }

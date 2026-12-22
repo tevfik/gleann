@@ -326,3 +326,49 @@ func removeMarkedSection(path, startSentinel, endSentinel string) error {
 	}
 	return writeAfterSectionRemoval(path, spliceSpans(s, spans, ""))
 }
+
+// agentsSectionUser names a platform that still uses gleann in dir, judged by
+// the files gleann wrote for it there, or "". Only these four leave a file of
+// their own; the other AGENTS.md platforms cannot be told apart on disk.
+func agentsSectionUser(dir string) string {
+	if codexHasGleannHook(dir) {
+		return "codex"
+	}
+	if _, root, err := readJSONObject(filepath.Join(dir, ".cline", "mcp.json")); err == nil {
+		if servers, _ := root["mcpServers"].(map[string]interface{}); servers["gleann"] != nil {
+			return "cline"
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".junie", "guidelines.md")); err == nil && strings.Contains(string(data), agentsSectionStart) {
+		return "jetbrains"
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".opencode", "plugins", "gleann.js")); err == nil {
+		return "opencode"
+	}
+	return ""
+}
+
+// removeSharedAgentsSection removes the gleann section from dir/AGENTS.md for
+// one platform, after that platform's own files are gone. The section stays
+// while another platform visibly uses it, and removing it says what to do for
+// the platforms that leave no trace.
+func removeSharedAgentsSection(dir string) error {
+	path := filepath.Join(dir, "AGENTS.md")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	if user := agentsSectionUser(dir); user != "" {
+		if strings.Contains(string(before), agentsSectionStart) || strings.Contains(string(before), agentsHeading) {
+			fmt.Printf("  Kept the gleann section in AGENTS.md: %s still uses it (gleann install uninstall agents removes it)\n", user)
+		}
+		return nil
+	}
+	if err := removeAgentsSection(path); err != nil {
+		return err
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		fmt.Println("  Note: AGENTS.md is shared. If another tool here still uses gleann through it, run: gleann install <name>")
+	}
+	return nil
+}

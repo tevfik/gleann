@@ -193,7 +193,7 @@ func printDoctorQuickActions(indexes []gleann.IndexMeta) {
 	if !hasDocs || !hasSound {
 		fmt.Println("  • Optional media plugins: gleann-plugin-docs (PDF/Office/OCR), gleann-plugin-sound (ASR)")
 	}
-	fmt.Println("  • Connect AI editors:     gleann install   (registers MCP for Claude Code, Cursor, Zed, etc.)")
+	fmt.Println("  • Connect AI editors:     gleann install   (sets up Claude Code, Cursor, Codex, Gemini CLI, etc.)")
 }
 
 // configFilePath returns the expected config path without loading it.

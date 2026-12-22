@@ -21,7 +21,7 @@ The installer parses existing JSON configuration files, cleanly merges `gleann` 
 
 ## One-command Platform Setup (`gleann install`)
 
-The `gleann install` command auto-detects your AI coding platform and writes all required integration files (AGENTS.md, MCP config, platform-specific plugins) in one step.
+The `gleann install` command auto-detects your AI coding platform and writes its integration files in one step: instructions for every platform, plus an MCP config, hook, skill or plugin where the table below lists one.
 
 ```bash
 # Auto-detect and install for all platforms found in the current directory
@@ -44,7 +44,7 @@ gleann install --platform kiro      # Kiro IDE
 gleann install --platform amazonq   # Amazon Q Developer
 gleann install --platform continue  # Continue
 gleann install --platform zed       # Zed IDE
-gleann install --platform neovim    # Neovim (avante/codecompanion)
+gleann install --platform neovim    # Neovim
 gleann install --platform jetbrains # JetBrains IDEs (.junie)
 
 # List all supported platforms and detection status
@@ -57,11 +57,11 @@ gleann install uninstall --platform cursor
 
 ### User-level vs project-level files
 
-`claude` and `gemini` install **user-level** by default, so the instructions apply
+`claude`, `gemini` and `copilot` install **user-level** by default, so the instructions apply
 to every project and nothing is written into the directory you ran the command in:
-`~/.claude/CLAUDE.md` + `~/.claude/settings.json`, and `~/.gemini/GEMINI.md` +
-`~/.gemini/settings.json`. Pass `--project` (or an explicit `--dir <path>`) to write
-`CLAUDE.md` / `GEMINI.md` / `.gemini/` into the current project instead. `uninstall`
+`~/.claude/CLAUDE.md` + `~/.claude/settings.json`, `~/.gemini/GEMINI.md` +
+`~/.gemini/settings.json`, and `~/.copilot/skills/gleann/SKILL.md`. Pass `--project` (or an explicit `--dir <path>`) to write
+`CLAUDE.md` / `GEMINI.md` / `.gemini/` / `.github/skills/` into the current project instead. `uninstall`
 follows the same rule. All other platforms are project-level, as listed below.
 
 ### What gets written per platform
@@ -71,22 +71,30 @@ follows the same rule. All other platforms are project-level, as listed below.
 | **opencode** | `AGENTS.md` · `.opencode/plugins/gleann.js` · `.opencode/skills/gleann-code-intelligence/SKILL.md` · `.opencode/agents/gleann-explorer.md` · `opencode.json` · `~/.config/opencode/{opencode.json,AGENTS.md}` | OpenCode V2 keyed instructions, scoped compaction, failure-memory loop, auto-sync, read-only subagent, skill + MCP |
 | **claude** | `~/.claude/CLAUDE.md` (or `CLAUDE.md` with `--project`) · `~/.claude/settings.json` | `SessionStart` hook (once per session: memory context, bounded to 2000 bytes; hint when a `GRAPH_REPORT.md` exists). Older `PreToolUse` gleann hooks are removed on install |
 | **cursor** | `.cursor/rules/gleann.mdc` · `.cursor/mcp.json` | `alwaysApply: true` rules file |
-| **codex** | `AGENTS.md` · `.codex/hooks.json` | `PreToolUse` on Bash |
-| **gemini** | `~/.gemini/GEMINI.md` + `settings.json` (or `GEMINI.md` · `.gemini/settings.json` with `--project`) | `BeforeTool` hook |
+| **codex** | `AGENTS.md` · `.codex/hooks.json` | `SessionStart` hook (hint when a `GRAPH_REPORT.md` exists). Codex runs it after you trust it with `/hooks` |
+| **gemini** | `~/.gemini/GEMINI.md` + `settings.json` (or `GEMINI.md` · `.gemini/settings.json` with `--project`) | `SessionStart` hook (hint when a `GRAPH_REPORT.md` exists) |
 | **claw** | `AGENTS.md` · `~/.openclaw/skills/gleann/SKILL.md` | Always-on skill |
 | **aider** | `AGENTS.md` | Always-on AGENTS.md |
-| **copilot** | `~/.copilot/skills/gleann/SKILL.md` | CLI skill |
-| **windsurf** | `.windsurf/rules/gleann.md` · `.windsurf/mcp.json` | Rules + MCP config |
-| **cline** | `.clinerules` · `.cline/mcp.json` | Rules + MCP config |
-| **amp** | `AGENTS.md` · `.amp/mcp.json` | MCP config |
-| **kiro** | `.kiro/rules/gleann.md` · `.kiro/mcp.json` | Rules + MCP config |
-| **amazonq** | `AGENTS.md` · `.amazonq/mcp.json` | MCP config |
-| **continue** | `AGENTS.md` · `.continue/config.json` | MCP config block |
-| **zed** | `~/.config/zed/settings.json` | MCP config |
-| **neovim** | `AGENTS.md` | MCP instructions |
-| **jetbrains** | `AGENTS.md` · `.junie/guidelines.md` | Guidelines + MCP |
+| **copilot** | `~/.copilot/skills/gleann/SKILL.md` (or `.github/skills/gleann/SKILL.md` with `--project`) | CLI skill |
+| **windsurf** | `.windsurf/rules/gleann.md` | Rules |
+| **cline** | `AGENTS.md` · `.cline/mcp.json` | Instructions + MCP config |
+| **amp** | `AGENTS.md` | Instructions |
+| **kiro** | `.kiro/rules/gleann.md` | Rules |
+| **amazonq** | `AGENTS.md` | Instructions |
+| **continue** | `AGENTS.md` | Instructions |
+| **zed** | `AGENTS.md` | Instructions |
+| **neovim** | `AGENTS.md` | Instructions |
+| **jetbrains** | `AGENTS.md` · `.junie/guidelines.md` | Instructions + guidelines |
 
-The `claude` and `gemini` sections are delimited by `<!-- gleann ... -->` / `<!-- /gleann -->`; `gleann install` replaces an older variant of the section instead of adding a second one. The user-level text applies only to projects that have a gleann index; a project-level install names the index. Hooks written by gleann carry the `[gleann]` marker in their command, and install and uninstall remove every gleann-owned hook from `PreToolUse` and `SessionStart` (foreign hooks stay).
+The `claude` and `gemini` sections are delimited by `<!-- gleann ... -->` / `<!-- /gleann -->`; `gleann install` replaces an older variant of the section instead of adding a second one. The user-level text applies only to projects that have a gleann index; a project-level install names the index. Hooks written by gleann end in the comment `# gleann-managed-hook`, and install and uninstall remove every gleann-owned hook from `PreToolUse` and `SessionStart` (foreign hooks stay).
+
+`gleann install` adds its entry to an existing `mcp.json`, `hooks.json` or `settings.json` and keeps everything else in it. A file that is not valid JSON is left unchanged and reported as an error. Files that are symlinks are skipped unless you pass `--follow-symlink`.
+
+Several platforms share the gleann section in `AGENTS.md`. Uninstalling one of them keeps the section while `codex`, `cline`, `jetbrains` or `opencode` still has gleann files in the project. The other platforms leave no trace of their own, so gleann removes the section and prints a note; run `gleann install <name>` again for a tool that still needs it. `gleann install uninstall agents` always removes the section.
+
+For a platform without an MCP config in the table, register the server in the editor's own settings; see [Manual MCP Configuration](#manual-mcp-configuration).
+
+The `claw` and `copilot` skill files end in a checksum line. `gleann install` updates a file it wrote and leaves one you edited unchanged.
 
 ### OpenCode in depth
 
@@ -135,7 +143,7 @@ Register the MCP server manually in OpenCode V2 (`opencode.json`):
 }
 ```
 
-OpenCode V2 connects configured servers automatically (use `"disabled": true` instead of `"enabled"` if you need to pause a server). `gleann install --platform opencode` writes and maintains these files automatically, and `gleann uninstall --platform opencode` removes the plugin, skill, `mcp.servers.gleann` entry, and `AGENTS.md` section.
+OpenCode V2 connects configured servers automatically (use `"disabled": true` instead of `"enabled"` if you need to pause a server). `gleann install --platform opencode` writes and maintains these files automatically, and `gleann install uninstall --platform opencode` removes the plugin, skill, `mcp.servers.gleann` entry, and `AGENTS.md` section.
 
 ---
 

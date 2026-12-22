@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -83,28 +84,117 @@ func removeSection(path, startSentinel, endSentinel string) error {
 	return writeAfterSectionRemoval(path, s)
 }
 
+// readJSONObject reads the JSON object in path. A missing file, or one that
+// holds only null, gives an empty object. Numbers keep their written form. Any
+// other content (invalid JSON, comments, an array) is an error, so callers
+// never rewrite a file they could not read completely.
+func readJSONObject(path string) ([]byte, map[string]interface{}, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, map[string]interface{}{}, nil
+		}
+		return nil, nil, err
+	}
+	var obj map[string]interface{}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return nil, nil, fmt.Errorf("invalid JSON in %s (left unchanged): %w", path, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	obj = nil
+	if err := dec.Decode(&obj); err != nil {
+		return nil, nil, fmt.Errorf("invalid JSON in %s (left unchanged): %w", path, err)
+	}
+	if obj == nil {
+		obj = map[string]interface{}{}
+	}
+	return data, obj, nil
+}
+
+// jsonChildObject returns the object under key, or a new one when the key is
+// absent or null. A value of another type belongs to the user and is an error.
+func jsonChildObject(path string, obj map[string]interface{}, key string) (map[string]interface{}, error) {
+	switch v := obj[key].(type) {
+	case nil:
+		return map[string]interface{}{}, nil
+	case map[string]interface{}:
+		return v, nil
+	default:
+		return nil, fmt.Errorf("%q in %s is not a JSON object (left unchanged)", key, path)
+	}
+}
+
+// writeJSONObject writes obj to path in the key order of original.
+func writeJSONObject(path string, original []byte, obj map[string]interface{}) error {
+	out, err := marshalKeepingOrder(original, obj)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(out, '\n'), 0o644)
+}
+
+// writeJSONOrRemove writes obj to path, or deletes the file when gleann's
+// entry was all it held. A symlink (reached only with --follow-symlink) is
+// never deleted.
+func writeJSONOrRemove(path string, original []byte, obj map[string]interface{}) error {
+	if sym, _, _ := isSymlink(path); len(obj) == 0 && !sym {
+		return os.Remove(path)
+	}
+	return writeJSONObject(path, original, obj)
+}
+
+// gleannMCPServersJSON is the MCP config file of the editors that use the
+// common "mcpServers" layout.
+const gleannMCPServersJSON = `{
+  "mcpServers": {
+    "gleann": {
+      "command": "gleann",
+      "args": ["mcp"]
+    }
+  }
+}
+`
+
+// addMCPServer registers gleann under "mcpServers" in path. Other servers and
+// unknown keys are kept, and so is a gleann entry that is already there.
+func addMCPServer(path string) error {
+	if skipSymlink(os.Stdout, path) {
+		return nil
+	}
+	data, root, err := readJSONObject(path)
+	if err != nil {
+		return err
+	}
+	if data == nil {
+		return os.WriteFile(path, []byte(gleannMCPServersJSON), 0o644)
+	}
+	servers, err := jsonChildObject(path, root, "mcpServers")
+	if err != nil {
+		return err
+	}
+	if _, exists := servers["gleann"]; exists {
+		fmt.Printf("  (gleann already registered in %s)\n", filepath.Base(path))
+		return nil
+	}
+	servers["gleann"] = map[string]interface{}{"command": "gleann", "args": []interface{}{"mcp"}}
+	root["mcpServers"] = servers
+	return writeJSONObject(path, data, root)
+}
+
 // removeMCPServerFromJSON removes only serverName from the top-level mapKey
 // object in path, deleting the file only if no other servers or top-level keys
-// remain. User-owned entries are preserved.
+// remain. User-owned entries and their order are preserved.
 func removeMCPServerFromJSON(path, mapKey, serverName string) {
-	if sym, target, _ := isSymlink(path); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
+	if skipSymlink(os.Stdout, path) {
 		return
 	}
-	data, err := os.ReadFile(path)
+	data, root, err := readJSONObject(path)
 	if err != nil {
 		return
 	}
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(data, &root); err != nil {
-		return
-	}
-	rawMap, ok := root[mapKey]
+	servers, ok := root[mapKey].(map[string]interface{})
 	if !ok {
-		return
-	}
-	var servers map[string]json.RawMessage
-	if err := json.Unmarshal(rawMap, &servers); err != nil {
 		return
 	}
 	if _, exists := servers[serverName]; !exists {
@@ -113,34 +203,30 @@ func removeMCPServerFromJSON(path, mapKey, serverName string) {
 	delete(servers, serverName)
 	if len(servers) == 0 {
 		delete(root, mapKey)
-	} else {
-		b, err := json.Marshal(servers)
-		if err != nil {
-			return
-		}
-		root[mapKey] = b
 	}
-	if len(root) == 0 {
-		_ = os.Remove(path)
-		return
-	}
-	out, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = os.WriteFile(path, append(out, '\n'), 0o644)
+	_ = writeJSONOrRemove(path, data, root)
 }
 
-// writeJSONIfAbsent writes content to path only if the file does not already exist.
-func writeJSONIfAbsent(path, content string) error {
-	sym, target, _ := isSymlink(path)
-	if sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
+// writeFileUnlessSymlink writes a file gleann owns completely, creating its
+// directory. A symlink is left alone unless --follow-symlink is given.
+func writeFileUnlessSymlink(path string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if skipSymlink(os.Stdout, path) {
 		return nil
 	}
-	if _, err := os.Stat(path); err == nil {
-		fmt.Printf("  (already exists: %s)\n", filepath.Base(path))
+	return os.WriteFile(path, content, 0o644)
+}
+
+// removeFileUnlessSymlink deletes a file gleann owns completely, with the same
+// symlink rule. A missing file is not an error.
+func removeFileUnlessSymlink(path string) error {
+	if skipSymlink(os.Stdout, path) {
 		return nil
 	}
-	return os.WriteFile(path, []byte(content), 0o644)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }

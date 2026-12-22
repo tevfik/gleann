@@ -57,23 +57,14 @@ func installCursor(dir, home string) error {
 	}
 	rulesPath := filepath.Join(rulesDir, "gleann.mdc")
 	content := getCursorRulesContent(getActiveInstallIndex(dir))
-	if err := os.WriteFile(rulesPath, []byte(content), 0o644); err != nil {
+	if err := writeFileUnlessSymlink(rulesPath, []byte(content)); err != nil {
 		return fmt.Errorf("writing rules file: %w", err)
 	}
 	fmt.Printf("  • %s  (alwaysApply: true)\n", rulesPath)
 
-	// Write .cursor/mcp.json with correct Cursor MCP format.
+	// Register the MCP server in .cursor/mcp.json.
 	mcpPath := filepath.Join(dir, ".cursor", "mcp.json")
-	cursorMCP := `{
-  "mcpServers": {
-    "gleann": {
-      "command": "gleann",
-      "args": ["mcp"]
-    }
-  }
-}
-`
-	if err := writeJSONIfAbsent(mcpPath, cursorMCP); err != nil {
+	if err := addMCPServer(mcpPath); err != nil {
 		return fmt.Errorf("writing mcp.json: %w", err)
 	}
 	fmt.Printf("  • %s\n", mcpPath)
@@ -81,7 +72,7 @@ func installCursor(dir, home string) error {
 }
 
 func uninstallCursor(dir, home string) error {
-	_ = os.Remove(filepath.Join(dir, ".cursor", "rules", "gleann.mdc"))
+	_ = removeFileUnlessSymlink(filepath.Join(dir, ".cursor", "rules", "gleann.mdc"))
 	removeMCPServerFromJSON(filepath.Join(dir, ".cursor", "mcp.json"), "mcpServers", "gleann")
 	return nil
 }
@@ -95,7 +86,7 @@ func installWindsurf(dir, home string) error {
 	}
 	rulesPath := filepath.Join(rulesDir, "gleann.md")
 	content := getCursorRulesContent(getActiveInstallIndex(dir))
-	if err := os.WriteFile(rulesPath, []byte(content), 0o644); err != nil {
+	if err := writeFileUnlessSymlink(rulesPath, []byte(content)); err != nil {
 		return fmt.Errorf("writing rules: %w", err)
 	}
 	fmt.Printf("  • %s\n", rulesPath)
@@ -103,10 +94,7 @@ func installWindsurf(dir, home string) error {
 }
 
 func uninstallWindsurf(dir, home string) error {
-	if err := os.Remove(filepath.Join(dir, ".windsurf", "rules", "gleann.md")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeFileUnlessSymlink(filepath.Join(dir, ".windsurf", "rules", "gleann.md"))
 }
 
 // ─── Kiro ─────────────────────────────────────────────────────────────────────
@@ -118,7 +106,7 @@ func installKiro(dir, home string) error {
 	}
 	rulesPath := filepath.Join(rulesDir, "gleann.md")
 	content := getCursorRulesContent(getActiveInstallIndex(dir))
-	if err := os.WriteFile(rulesPath, []byte(content), 0o644); err != nil {
+	if err := writeFileUnlessSymlink(rulesPath, []byte(content)); err != nil {
 		return fmt.Errorf("writing rules: %w", err)
 	}
 	fmt.Printf("  • %s\n", rulesPath)
@@ -126,8 +114,5 @@ func installKiro(dir, home string) error {
 }
 
 func uninstallKiro(dir, home string) error {
-	if err := os.Remove(filepath.Join(dir, ".kiro", "rules", "gleann.md")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeFileUnlessSymlink(filepath.Join(dir, ".kiro", "rules", "gleann.md"))
 }

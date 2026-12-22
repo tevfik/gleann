@@ -90,7 +90,7 @@ var platforms = []Platform{
 	},
 	{
 		Name:        "codex",
-		Description: "OpenAI Codex CLI (AGENTS.md + .codex/hooks.json)",
+		Description: "OpenAI Codex CLI (AGENTS.md + SessionStart hook in .codex/hooks.json)",
 		Detect: func(dir, home string) bool {
 			_, err := os.Stat(filepath.Join(dir, ".codex"))
 			return err == nil
@@ -100,7 +100,7 @@ var platforms = []Platform{
 	},
 	{
 		Name:        "gemini",
-		Description: "Gemini CLI (GEMINI.md + .gemini/settings.json hook)",
+		Description: "Gemini CLI (GEMINI.md + SessionStart hook in .gemini/settings.json)",
 		Detect: func(dir, home string) bool {
 			_, err := os.Stat(filepath.Join(dir, ".gemini"))
 			if err == nil {
@@ -140,7 +140,7 @@ var platforms = []Platform{
 	},
 	{
 		Name:        "copilot",
-		Description: "GitHub Copilot CLI (~/.copilot/skills/gleann/SKILL.md)",
+		Description: "GitHub Copilot CLI (~/.copilot/skills/gleann/SKILL.md, or .github/skills with --project)",
 		Detect: func(dir, home string) bool {
 			_, err := os.Stat(filepath.Join(home, ".copilot"))
 			return err == nil
@@ -160,7 +160,7 @@ var platforms = []Platform{
 	},
 	{
 		Name:        "cline",
-		Description: "Cline / Roo Code (.clinerules + MCP config)",
+		Description: "Cline / Roo Code (AGENTS.md + .cline/mcp.json)",
 		Detect: func(dir, home string) bool {
 			_, err := os.Stat(filepath.Join(dir, ".clinerules"))
 			if err == nil {
@@ -222,7 +222,7 @@ var platforms = []Platform{
 	},
 	{
 		Name:        "zed",
-		Description: "Zed IDE (~/.config/zed/settings.json MCP)",
+		Description: "Zed IDE (AGENTS.md)",
 		Detect: func(dir, home string) bool {
 			_, err := os.Stat(filepath.Join(home, ".config", "zed"))
 			return err == nil
@@ -232,7 +232,7 @@ var platforms = []Platform{
 	},
 	{
 		Name:        "neovim",
-		Description: "Neovim (AGENTS.md + MCP via avante/codecompanion)",
+		Description: "Neovim (AGENTS.md)",
 		Detect: func(dir, home string) bool {
 			_, err := os.Stat(filepath.Join(home, ".config", "nvim"))
 			return err == nil

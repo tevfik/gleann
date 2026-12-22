@@ -114,17 +114,6 @@ func bootstrapOpenCodeIndex(dir string) (string, error) {
 	return name, nil
 }
 
-func writeOpenCodeFile(path string, content []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if sym, target, _ := isSymlink(path); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
-		return nil
-	}
-	return os.WriteFile(path, content, 0o644)
-}
-
 func removeOpenCodeFileAndEmptyParent(path string) {
 	if sym, target, _ := isSymlink(path); sym && !followSymlinkFlag {
 		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
@@ -160,21 +149,21 @@ func installOpenCode(dir, home string) error {
 	if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 		return fmt.Errorf("creating plugin dir: %w", err)
 	}
-	if err := writeOpenCodeFile(pluginPath, []byte(openCodePlugin)); err != nil {
+	if err := writeFileUnlessSymlink(pluginPath, []byte(openCodePlugin)); err != nil {
 		return fmt.Errorf("writing plugin: %w", err)
 	}
 	fmt.Printf("  • %s  (auto-loaded, OpenCode V2 context/compaction/auto-sync hooks)\n", pluginPath)
 
 	// 3. .opencode/skills/gleann-code-intelligence/SKILL.md — auto-discovered by OpenCode V2.
 	skillPath := openCodeSkillPath(dir)
-	if err := writeOpenCodeFile(skillPath, []byte(getOpenCodeSkillMDContent(activeIdx))); err != nil {
+	if err := writeFileUnlessSymlink(skillPath, []byte(getOpenCodeSkillMDContent(activeIdx))); err != nil {
 		return fmt.Errorf("writing SKILL.md: %w", err)
 	}
 	fmt.Printf("  • %s  (auto-discovered OpenCode V2 MCP-first skill)\n", skillPath)
 
 	// 4. .opencode/agents/gleann-explorer.md — read-only subagent for exploration & impact analysis.
 	agentPath := openCodeAgentPath(dir)
-	if err := writeOpenCodeFile(agentPath, []byte(getOpenCodeExplorerAgentContent(activeIdx))); err != nil {
+	if err := writeFileUnlessSymlink(agentPath, []byte(getOpenCodeExplorerAgentContent(activeIdx))); err != nil {
 		return fmt.Errorf("writing gleann-explorer agent: %w", err)
 	}
 	fmt.Printf("  • %s  (auto-discovered read-only OpenCode V2 subagent)\n", agentPath)
@@ -199,9 +188,9 @@ func installOpenCode(dir, home string) error {
 		if err := upsertAgentsSection(os.Stdout, os.Stdout, globalAgentsPath, getOpenCodeAgentsMDContent("")); err == nil {
 			fmt.Printf("  • %s  (global instructions for OpenCode agents)\n", globalAgentsPath)
 		}
-		_ = writeOpenCodeFile(filepath.Join(globalConfigDir, "plugins", "gleann.js"), []byte(openCodePlugin))
-		_ = writeOpenCodeFile(filepath.Join(globalConfigDir, "skills", "gleann-code-intelligence", "SKILL.md"), []byte(getOpenCodeSkillMDContent("")))
-		_ = writeOpenCodeFile(filepath.Join(globalConfigDir, "agents", "gleann-explorer.md"), []byte(getOpenCodeExplorerAgentContent("")))
+		_ = writeFileUnlessSymlink(filepath.Join(globalConfigDir, "plugins", "gleann.js"), []byte(openCodePlugin))
+		_ = writeFileUnlessSymlink(filepath.Join(globalConfigDir, "skills", "gleann-code-intelligence", "SKILL.md"), []byte(getOpenCodeSkillMDContent("")))
+		_ = writeFileUnlessSymlink(filepath.Join(globalConfigDir, "agents", "gleann-explorer.md"), []byte(getOpenCodeExplorerAgentContent("")))
 	}
 
 	if activeIdx == "" {
@@ -235,6 +224,5 @@ func uninstallOpenCode(dir, home string) error {
 	}
 
 	// Remove AGENTS.md section.
-	agentsPath := filepath.Join(dir, "AGENTS.md")
-	return removeAgentsSection(agentsPath)
+	return removeSharedAgentsSection(dir)
 }

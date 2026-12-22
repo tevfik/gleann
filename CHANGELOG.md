@@ -14,6 +14,12 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - **Qwen2.5-0.5B Q4_K_M and other models with `Q5_0` or `Q5_1` tensors work in `gleann-eif`.** Those tensors were skipped silently, so the model only produced `!`.
 - **`gleann service start` and `restart` wait until the server answers** (up to 15 seconds). They reported success even when the server died a moment later; now that is an error that points to the log, and a port that another program already uses is refused up front.
+- **`gleann install` hooks for Codex and Gemini CLI use the documented format** and run at session start; the old entries were not in a format either tool reads. Reinstall to replace them. Codex asks you to trust the hook once (`/hooks`).
+- **`gleann install` keeps your editor settings intact.** It adds gleann to an existing Cursor or Cline `mcp.json` next to your other servers, moves an old OpenCode entry with all its keys (a server you disabled stays disabled), replaces a registered binary path only when it is temporary or gone, and leaves a file that is not valid JSON unchanged with an error. A settings file that holds only `null` no longer crashes it.
+- **`gleann install` writes only where it should.** The Cursor, Windsurf, Kiro, OpenClaw and Copilot installs no longer write through a symlink without `--follow-symlink`, `copilot --project` writes `.github/skills/gleann/SKILL.md` in the project instead of your home directory, and nested projects get the closest index.
+- **The Copilot and OpenClaw skills have the `name` and `description` both tools require.** `gleann install` updates files written by earlier releases and leaves a file you edited unchanged.
+- **`gleann install --platform opencode`** registers a working command when the existing `gleann` entry has none, and the docs show the correct command to remove it (`gleann install uninstall --platform opencode`).
+- **Uninstalling one platform keeps the gleann section in `AGENTS.md`** while Codex, Cline, JetBrains or OpenCode still uses it, and otherwise prints how to restore it.
 
 ## [v1.29.2] — 2026-12-22
 

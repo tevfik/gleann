@@ -34,6 +34,9 @@ func patchOpenCodeRemoteMCPServer(path, serverName, mcpURL string, defaultCodemo
 		if err := json.Unmarshal(data, &config); err != nil {
 			return fmt.Errorf("invalid JSON in %s: %w", path, err)
 		}
+		if config == nil { // the file holds only null
+			config = make(map[string]interface{})
+		}
 	} else {
 		config = map[string]interface{}{
 			"$schema": "https://opencode.ai/config.json",
@@ -47,7 +50,7 @@ func patchOpenCodeRemoteMCPServer(path, serverName, mcpURL string, defaultCodemo
 	if servers == nil {
 		servers = make(map[string]interface{})
 	}
-	delete(mcpSection, serverName)
+	moveLegacyMCPEntry(mcpSection, servers, serverName)
 
 	entry := map[string]interface{}{
 		"type": "remote",
@@ -112,6 +115,9 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 		if err := json.Unmarshal(data, &config); err != nil {
 			return fmt.Errorf("invalid JSON in %s: %w", path, err)
 		}
+		if config == nil { // the file holds only null
+			config = make(map[string]interface{})
+		}
 	} else {
 		// New file — start with $schema
 		config = map[string]interface{}{
@@ -119,9 +125,14 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 		}
 	}
 
+	// changed records edits that must be saved even when the entry itself is
+	// already right.
+	changed := false
+
 	// Clean up any legacy gleann entry under "plugins" from old installs.
 	if serverName == "gleann" {
 		if plugins, ok := config["plugins"].(map[string]interface{}); ok {
+			_, changed = plugins["gleann"]
 			delete(plugins, "gleann")
 			if len(plugins) == 0 {
 				delete(config, "plugins")
@@ -141,11 +152,10 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 	servers, _ := mcpSection["servers"].(map[string]interface{})
 	if servers == nil {
 		servers = make(map[string]interface{})
-		if legacy, ok := mcpSection[serverName].(map[string]interface{}); ok {
-			servers[serverName] = legacy
-		}
 	}
-	delete(mcpSection, serverName) // purge legacy flat key to prevent OpenCode V2 validation warnings
+	if moveLegacyMCPEntry(mcpSection, servers, serverName) {
+		changed = true
+	}
 
 	// Check if already registered.
 	if existing, exists := servers[serverName]; exists {
@@ -179,10 +189,17 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 		if exMap, ok := existing.(map[string]interface{}); ok {
 			cmdList, _ := exMap["command"].([]interface{})
 			hasClean := false
-			updatedCmd := false
+			updatedCmd := changed
+			if len(cmdList) == 0 { // nothing to run: register the default command
+				cmdList = append(cmdList, binPath)
+				for _, a := range args {
+					cmdList = append(cmdList, a)
+				}
+				updatedCmd = true
+			}
 			for i, arg := range cmdList {
 				if str, ok := arg.(string); ok && i == 0 {
-					if strings.Contains(str, ".gleann/runtime") || strings.Contains(str, "/tmp") {
+					if isStaleBinPath(str) && str != binPath {
 						cmdList[0] = binPath
 						updatedCmd = true
 					}
@@ -196,7 +213,10 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 				updatedCmd = true
 			}
 			// OpenCode V2 MCP servers connect automatically and use "disabled" rather than "enabled".
-			if _, hasEnabled := exMap["enabled"]; hasEnabled {
+			if enabled, hasEnabled := exMap["enabled"]; hasEnabled {
+				if enabled == false { // keep a server the user switched off
+					exMap["disabled"] = true
+				}
 				delete(exMap, "enabled")
 				updatedCmd = true
 			}
@@ -214,8 +234,11 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 				mcpSection["servers"] = servers
 				config["mcp"] = mcpSection
 				out, err := marshalKeepingOrder(data, config)
-				if err == nil {
-					_ = os.WriteFile(path, append(out, '\n'), 0o644)
+				if err != nil {
+					return err
+				}
+				if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+					return err
 				}
 			}
 		}
@@ -246,6 +269,21 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 		return err
 	}
 	return os.WriteFile(path, append(out, '\n'), 0o644)
+}
+
+// moveLegacyMCPEntry moves an OpenCode V1 entry (mcp.<name>) with all its keys
+// to the V2 place (mcp.servers.<name>), where an existing entry wins. It
+// reports whether there was one.
+func moveLegacyMCPEntry(mcpSection, servers map[string]interface{}, name string) bool {
+	legacy, ok := mcpSection[name]
+	if !ok {
+		return false
+	}
+	delete(mcpSection, name)
+	if entry, isMap := legacy.(map[string]interface{}); isMap && servers[name] == nil {
+		servers[name] = entry
+	}
+	return true
 }
 
 func removeOpenCodeMCPEntry(ocConfigPath string) {

@@ -27,6 +27,17 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
+	// A developer's exported locations would win over the temporary HOME.
+	for _, k := range []string{
+		"GLEANN_AUTO_INDEX_DIRS", "GLEANN_CONFIG_DIR", "GLEANN_CONVERSATIONS_DIR", "GLEANN_DATA_DIR",
+		"GLEANN_HOME", "GLEANN_INDEX", "GLEANN_INDEX_DIR", "GLEANN_MEMORY_DB", "GLEANN_MEMORY_DIR",
+		"GLEANN_MULTIMODAL_CACHE_DIR", "GLEANN_PACKS_DIR",
+	} {
+		if err := os.Unsetenv(k); err != nil {
+			fmt.Fprintf(os.Stderr, "clearing %s: %v\n", k, err)
+			os.Exit(1)
+		}
+	}
 	testenv.PinOllamaHost() // tests never default to localhost:11434
 	code := m.Run()
 	_ = os.RemoveAll(home)

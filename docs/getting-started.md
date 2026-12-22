@@ -215,7 +215,7 @@ gleann install --platform jetbrains  # JetBrains IDEs
 gleann install --list
 ```
 
-This writes `AGENTS.md`, MCP config, and platform-specific hooks automatically.
+This writes the instructions for each platform, plus an MCP config, hook, skill or plugin where the platform has one; see [what gets written](mcp.md#what-gets-written-per-platform).
 
 ### MCP Token-Saving Tools (available to all platforms)
 

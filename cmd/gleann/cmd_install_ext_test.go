@@ -118,33 +118,6 @@ func TestRemoveSectionNoEndSentinel(t *testing.T) {
 	}
 }
 
-// ── writeJSONIfAbsent ──────────────────────────
-
-func TestWriteJSONIfAbsentNew(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "config.json")
-	if err := writeJSONIfAbsent(path, `{"key":"val"}`); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), `"key":"val"`) {
-		t.Fatal("expected content")
-	}
-}
-
-func TestWriteJSONIfAbsentExists(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "config.json")
-	os.WriteFile(path, []byte(`{"original":true}`), 0o644)
-	if err := writeJSONIfAbsent(path, `{"key":"val"}`); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "original") {
-		t.Fatal("should not overwrite existing file")
-	}
-}
-
 // ── patchOpenCodeJSON ──────────────────────────
 
 func TestPatchOpenCodeJSONNew(t *testing.T) {
@@ -534,8 +507,8 @@ func TestPatchGeminiSettingsNew(t *testing.T) {
 	var settings map[string]interface{}
 	json.Unmarshal(data, &settings)
 	hooks := settings["hooks"].(map[string]interface{})
-	if hooks["gleann"] == nil {
-		t.Fatal("expected gleann hook")
+	if start, _ := hooks["SessionStart"].([]interface{}); len(start) != 1 || hooks["gleann"] != nil {
+		t.Fatalf("expected one SessionStart group and no gleann key: %v", hooks)
 	}
 }
 

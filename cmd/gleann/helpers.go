@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/internal/indexing"
+	"github.com/tevfik/gleann/internal/pathpolicy"
 )
 
 // PluginDoc holds a plugin result for deferred graph indexing.
@@ -49,9 +50,41 @@ func resolveInstalledGleannBin() string {
 		return pathBin
 	}
 
-	if exe, err := os.Executable(); err == nil && !strings.Contains(exe, ".gleann/runtime") && !strings.Contains(exe, "/tmp") {
+	if exe, err := os.Executable(); err == nil && !isEphemeralPath(exe) {
 		return exe
 	}
 
 	return "gleann"
+}
+
+// isEphemeralPath reports whether path is in gleann's own extraction directory
+// or in a temporary directory, so it may be gone after a restart. Only the
+// directories themselves count: "tmp" elsewhere in a path means nothing.
+func isEphemeralPath(path string) bool {
+	if strings.Contains(filepath.ToSlash(path), ".gleann/runtime") {
+		return true
+	}
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	path = filepath.Clean(path)
+	for _, dir := range []string{os.TempDir(), "/tmp", "/var/tmp", "/private/tmp"} {
+		if pathpolicy.Within(filepath.Clean(dir), path) {
+			return true
+		}
+	}
+	return false
+}
+
+// isStaleBinPath reports whether a registered command must be replaced: it is
+// ephemeral, or an absolute path to a file that no longer exists.
+func isStaleBinPath(path string) bool {
+	if isEphemeralPath(path) {
+		return true
+	}
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	_, err := os.Stat(path)
+	return os.IsNotExist(err)
 }

@@ -186,13 +186,13 @@ Running `gleann install` auto-detects and installs configuration for:
 |---|---|---|
 | **Claude Code** | SessionStart Hook + CLAUDE.md | MCP Tools + Auto Memory Injection |
 | **Cursor** | `.cursor/rules` + MCP Config | Semantic Code Search + Full Documents |
-| **Windsurf** | `.windsurf/rules` + MCP Config | Graph Traversal + Impact Analysis |
-| **Cline / Roo Code** | `.clinerules` + MCP Config | File Maps + AST Breadcrumbs |
-| **Zed** | `settings.json` MCP | Fast Codebase Retrieval |
-| **Neovim** | Avante / CodeCompanion MCP | In-editor RAG & Context |
-| **JetBrains** | `.junie/guidelines.md` + MCP | Multi-Index Knowledge Retrieval |
+| **Windsurf** | `.windsurf/rules` | Graph Traversal + Impact Analysis |
+| **Cline / Roo Code** | `AGENTS.md` + MCP Config | File Maps + AST Breadcrumbs |
+| **Zed** | `AGENTS.md` | Fast Codebase Retrieval |
+| **Neovim** | `AGENTS.md` | In-editor RAG & Context |
+| **JetBrains** | `AGENTS.md` + `.junie/guidelines.md` | Multi-Index Knowledge Retrieval |
 | **Gemini CLI / Codex** | Agent Hooks + Config | Shell Compression + Token Gain |
-| **Aider / OpenClaw** | Skills + System Prompt | Long-Term Memory Recall |
+| **Aider / OpenClaw** | `AGENTS.md` (+ OpenClaw skill) | Long-Term Memory Recall |
 
 ---
 

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -32,7 +32,16 @@ this section. Below, ` + "`<name>`" + ` is that index's name.
 <!-- /gleann -->
 `
 
-const geminiHook = `if [ -f GRAPH_REPORT.md ]; then echo '[gleann] GRAPH_REPORT.md found — review it before searching.' >&2; fi`
+// geminiHookCommand prints the report hint as the JSON object Gemini CLI
+// expects on stdout; plain text there would be a parse failure. Gemini CLI
+// runs hooks with bash, and with PowerShell on Windows.
+func geminiHookCommand(goos string) string {
+	out := `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"` + reportHintText + `"}}`
+	if goos == "windows" {
+		return `if (Test-Path GRAPH_REPORT.md) { '` + out + `' } else { '{}' } ` + gleannHookMarker
+	}
+	return `if [ -f GRAPH_REPORT.md ]; then echo '` + out + `'; else echo '{}'; fi ` + gleannHookMarker
+}
 
 // installGemini writes the project-level GEMINI.md and .gemini/ into dir.
 func installGemini(dir, home string) error {
@@ -63,47 +72,17 @@ func installGeminiAt(geminiMDPath, geminiDir, content string) error {
 	if err := patchGeminiSettings(settingsPath); err != nil {
 		return fmt.Errorf("patching .gemini/settings.json: %w", err)
 	}
-	fmt.Printf("  • %s  (BeforeTool hook added)\n", settingsPath)
+	fmt.Printf("  • %s  (SessionStart hook)\n", settingsPath)
 	return nil
 }
 
 func patchGeminiSettings(path string) error {
-	sym, target, _ := isSymlink(path)
-	if sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", path, target)
-		return nil
-	}
-
-	var settings map[string]interface{}
-	data, err := os.ReadFile(path)
-	if err == nil {
-		if err := json.Unmarshal(data, &settings); err != nil {
-			return fmt.Errorf("invalid JSON: %w", err)
-		}
-	} else {
-		settings = make(map[string]interface{})
-	}
-
-	hooks, _ := settings["hooks"].(map[string]interface{})
-	if hooks == nil {
-		hooks = make(map[string]interface{})
-	}
-	if hooks["gleann"] != nil {
-		fmt.Printf("  (gleann hook already in %s)\n", path)
-		return nil
-	}
-	hooks["gleann"] = map[string]interface{}{
-		"event":   "BeforeTool",
-		"matcher": "read_file|list_files|search_files",
-		"command": geminiHook,
-	}
-	settings["hooks"] = hooks
-
-	out, err := marshalKeepingOrder(data, settings)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(out, '\n'), 0o644)
+	return addSessionStartHook(path, map[string]interface{}{
+		"name":    "gleann",
+		"type":    "command",
+		"command": geminiHookCommand(runtime.GOOS),
+		"timeout": 10000, // milliseconds
+	}, removeLegacyGeminiHooks)
 }
 
 func uninstallGemini(dir, home string) error {
@@ -117,20 +96,5 @@ func uninstallGeminiUser(home string) error {
 
 func uninstallGeminiAt(geminiMDPath, geminiDir string) error {
 	_ = removeMarkedSection(geminiMDPath, "<!-- gleann -->", "<!-- /gleann -->")
-	settingsPath := filepath.Join(geminiDir, "settings.json")
-	if sym, target, _ := isSymlink(settingsPath); sym && !followSymlinkFlag {
-		fmt.Printf("  ⚠ Skipped %s (points to symlink %s; use --follow-symlink to modify)\n", settingsPath, target)
-	} else if data, err := os.ReadFile(settingsPath); err == nil {
-		var settings map[string]interface{}
-		if json.Unmarshal(data, &settings) == nil {
-			if hooks, ok := settings["hooks"].(map[string]interface{}); ok {
-				delete(hooks, "gleann")
-				settings["hooks"] = hooks
-				if out, err := marshalKeepingOrder(data, settings); err == nil {
-					_ = os.WriteFile(settingsPath, append(out, '\n'), 0o644)
-				}
-			}
-		}
-	}
-	return nil
+	return removeSessionStartHook(filepath.Join(geminiDir, "settings.json"), removeLegacyGeminiHooks)
 }

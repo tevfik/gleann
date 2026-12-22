@@ -213,8 +213,8 @@ Flags:
   --platform <name>   Target a specific AI platform (default: auto-detect)
   --index <name>      Target a specific gleann index name
   --dir <path>        Target directory for platform integration (default: git root or cwd)
-  --project           Write claude/gemini files into the project (cwd or --dir)
-                      instead of ~/.claude and ~/.gemini
+  --project           Write claude/gemini/copilot files into the project (cwd or
+                      --dir) instead of ~/.claude, ~/.gemini and ~/.copilot
   --follow-symlink    Allow modifying files that are symlinks
   --no-index          Skip automatic instant code/graph index bootstrap on opencode install
   --mcp-url <url>     Register a shared HTTP /mcp endpoint (type: remote) for OpenCode instead of spawning stdio processes

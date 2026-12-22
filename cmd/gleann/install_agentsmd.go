@@ -19,7 +19,7 @@ func installAider(dir, home string) error {
 }
 
 func uninstallAider(dir, home string) error {
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── Cline / Roo Code ────────────────────────────────────────────────────────
@@ -33,20 +33,11 @@ func installCline(dir, home string) error {
 	fmt.Printf("  • %s\n", agentsPath)
 
 	mcpPath := filepath.Join(dir, ".cline", "mcp.json")
-	clineMCP := `{
-  "mcpServers": {
-    "gleann": {
-      "command": "gleann",
-      "args": ["mcp"]
-    }
-  }
-}
-`
 	clineDir := filepath.Join(dir, ".cline")
 	if err := os.MkdirAll(clineDir, 0o755); err != nil {
 		return fmt.Errorf("creating .cline: %w", err)
 	}
-	if err := writeJSONIfAbsent(mcpPath, clineMCP); err != nil {
+	if err := addMCPServer(mcpPath); err != nil {
 		return fmt.Errorf("writing mcp.json: %w", err)
 	}
 	fmt.Printf("  • %s\n", mcpPath)
@@ -55,7 +46,7 @@ func installCline(dir, home string) error {
 
 func uninstallCline(dir, home string) error {
 	removeMCPServerFromJSON(filepath.Join(dir, ".cline", "mcp.json"), "mcpServers", "gleann")
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── Amp ──────────────────────────────────────────────────────────────────────
@@ -71,7 +62,7 @@ func installAmp(dir, home string) error {
 }
 
 func uninstallAmp(dir, home string) error {
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── Amazon Q ─────────────────────────────────────────────────────────────────
@@ -87,7 +78,7 @@ func installAmazonQ(dir, home string) error {
 }
 
 func uninstallAmazonQ(dir, home string) error {
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── Continue ─────────────────────────────────────────────────────────────────
@@ -103,7 +94,7 @@ func installContinue(dir, home string) error {
 }
 
 func uninstallContinue(dir, home string) error {
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── Zed ──────────────────────────────────────────────────────────────────────
@@ -119,7 +110,7 @@ func installZed(dir, home string) error {
 }
 
 func uninstallZed(dir, home string) error {
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── Neovim ───────────────────────────────────────────────────────────────────
@@ -135,7 +126,7 @@ func installNeovim(dir, home string) error {
 }
 
 func uninstallNeovim(dir, home string) error {
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
 
 // ─── JetBrains ────────────────────────────────────────────────────────────────
@@ -163,5 +154,5 @@ func installJetBrains(dir, home string) error {
 
 func uninstallJetBrains(dir, home string) error {
 	_ = removeAgentsSection(filepath.Join(dir, ".junie", "guidelines.md"))
-	return removeAgentsSection(filepath.Join(dir, "AGENTS.md"))
+	return removeSharedAgentsSection(dir)
 }
