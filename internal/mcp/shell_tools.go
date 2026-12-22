@@ -305,10 +305,12 @@ func (s *Server) readRoots() []string {
 			roots = append(roots, dir)
 		}
 	}
-	if cwd := s.workspaceDir(); cwd != "" && filepath.Dir(cwd) != cwd {
-		home, _ := os.UserHomeDir()
-		if home == "" || filepath.Clean(cwd) != filepath.Clean(home) {
-			add(cwd)
+	if s.runtime == nil {
+		if cwd := s.workspaceDir(); cwd != "" && filepath.Dir(cwd) != cwd {
+			home, _ := os.UserHomeDir()
+			if home == "" || filepath.Clean(cwd) != filepath.Clean(home) {
+				add(cwd)
+			}
 		}
 	}
 	if idxName := s.resolveIndexName(); idxName != "" {

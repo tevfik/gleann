@@ -75,6 +75,7 @@ These variables configure the REST API server (`gleann serve`).
 | `GLEANN_TIMEOUT_BUILD_S` | `600` | Timeout in seconds for `/build` endpoints; the HTTP write timeout follows it (`max(30 min, value + 5 min)`) |
 | `GLEANN_TIMEOUT_DEFAULT_S` | `60` | Default timeout in seconds for all other endpoints |
 | `GLEANN_MAX_BODY_BYTES` | `16777216` | Maximum POST/PUT/PATCH body size in bytes (16 MiB default; `0` disables the cap) |
+| `GLEANN_MAX_UPLOAD_BYTES` | `2147483648` | Maximum uploaded file size in bytes for `POST /api/indexes/{name}/upload` (2 GiB default; `0` disables the cap) |
 | `GLEANN_WEBHOOK_ALLOW_PRIVATE` | _(unset)_ | Set to `1` to allow webhook URLs whose hostname resolves to loopback / link-local / private addresses (off by default to block SSRF) |
 
 | `GLEANN_PROXY_CONTEXT_INTRO` | config `proxy_context_intro` | Replaces the sentence that opens the retrieved context in pass-through proxy mode; gleann always appends the instruction to answer in the language of the user's question (Turkish and English questions get their own text; see the API reference) |

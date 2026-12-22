@@ -4,11 +4,13 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	mcpbackend "github.com/tevfik/gleann/internal/mcp"
 	"github.com/tevfik/gleann/pkg/gleann"
+	"github.com/tevfik/gleann/pkg/memory"
 )
 
 // mcpRuntimeAdapter lets the embedded MCP server borrow the REST server's
@@ -79,6 +81,10 @@ func (a mcpRuntimeAdapter) StorageReport() (gleann.StorageReport, error) {
 	return a.s.storageReport()
 }
 
+func (a mcpRuntimeAdapter) BlockManager() (*memory.Manager, error) {
+	return a.s.blockManager()
+}
+
 // SetMCPTools enables the Streamable HTTP MCP endpoint at /mcp with the given
 // tools profile (core, full, or comma-separated list). An empty profile leaves
 // the endpoint disabled.
@@ -102,6 +108,8 @@ func (s *Server) ensureMCPBackend() *mcpbackend.Server {
 	}
 	cfg := s.cfg()
 	buildCfg := cfg
+	cleanNames := strings.TrimSpace(os.Getenv("GLEANN_MCP_CLEAN_NAMES")) == "1" ||
+		strings.TrimSpace(os.Getenv("GLEANN_MCP_STRIP_PREFIX")) == "1"
 	s.mcpBackend = mcpbackend.NewServer(mcpbackend.Config{
 		IndexDir:              cfg.IndexDir,
 		EmbeddingProvider:     cfg.EmbeddingProvider,
@@ -122,6 +130,7 @@ func (s *Server) ensureMCPBackend() *mcpbackend.Server {
 		LLMModel:              cfg.LLMModel,
 		Version:               s.version,
 		ToolsProfile:          s.mcpToolsProfile,
+		CleanToolNames:        cleanNames,
 		BuildConfig:           &buildCfg,
 		SearcherCacheBudget:   cfg.SearcherCacheBudget,
 		Runtime:               mcpRuntimeAdapter{s: s},

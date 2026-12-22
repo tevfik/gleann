@@ -385,7 +385,7 @@ func TestImpact_NonGoNotice(t *testing.T) {
 		"index":  analysisgolden.IndexName,
 		"symbol": "example.com/fixture/py.clean",
 	})
-	wantNotice := "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+	wantNotice := "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 	if chunking.TreeSitterAvailable() {
 		if strings.Contains(out, "without tree-sitter") {
 			t.Errorf("treesitter build must not include notice, got:\n%s", out)
@@ -459,7 +459,7 @@ func TestNeighbors_NonGoNotice(t *testing.T) {
 		"index":    analysisgolden.IndexName,
 		"node_fqn": "example.com/fixture/py.clean",
 	})
-	wantNotice := "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+	wantNotice := "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 	if chunking.TreeSitterAvailable() {
 		if strings.Contains(out, "without tree-sitter") {
 			t.Errorf("treesitter build must not include notice, got:\n%s", out)

@@ -276,9 +276,9 @@ func (s *Server) handleAddBlock(w http.ResponseWriter, r *http.Request) {
 		StaleReason: req.StaleReason,
 	}
 
-	// Parse optional expiry.
+	// Parse optional expiry (supports h/m/s plus d/w suffixes matching OpenAPI).
 	if req.ExpiresIn != "" {
-		d, err := time.ParseDuration(req.ExpiresIn)
+		d, err := parseDuration(req.ExpiresIn)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid expires_in: "+err.Error())
 			return

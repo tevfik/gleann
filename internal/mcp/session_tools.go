@@ -49,12 +49,12 @@ func (s *Server) sessionLog(action, index, query string, resultCount int) {
 	content := fmt.Sprintf("[%s] %s on index=%q query=%q → %d results",
 		time.Now().Format("15:04:05"), action, index, query, resultCount)
 
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		_, _ = rc.AddScopedNote(name, memory.TierShort, fmt.Sprintf("log#%d", count), content)
 		return
 	}
 
-	mgr, err := s.blockMem.get()
+	mgr, err := s.getBlockManager()
 	if err != nil {
 		return
 	}
@@ -103,9 +103,9 @@ func (s *Server) handleSessionStart(_ context.Context, request mcp.CallToolReque
 	s.session.mu.Unlock()
 
 	note := fmt.Sprintf("Session started at %s", time.Now().Format(time.RFC3339))
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		_, _ = rc.AddScopedNote(name, memory.TierMedium, "session_start", note)
-	} else if mgr, err := s.blockMem.get(); err == nil {
+	} else if mgr, err := s.getBlockManager(); err == nil {
 		_, _ = mgr.AddScopedNote(name, memory.TierMedium, "session_start", note)
 	}
 
@@ -158,9 +158,9 @@ func (s *Server) handleSessionEnd(_ context.Context, request mcp.CallToolRequest
 		content += "\n\nSummary: " + userSummary
 	}
 
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		_, _ = rc.AddScopedNote(name, memory.TierLong, "session_summary", content)
-	} else if mgr, err := s.blockMem.get(); err == nil {
+	} else if mgr, err := s.getBlockManager(); err == nil {
 		_, _ = mgr.AddScopedNote(name, memory.TierLong, "session_summary", content)
 		_ = mgr.EndSession()
 	}

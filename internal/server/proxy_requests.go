@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tevfik/gleann/internal/auth"
 )
 
 // Request ids in pass-through mode. A client may name a request with X-Request-Id (and a conversation with
@@ -225,6 +227,10 @@ func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(upstreamHeader, up.echo)
 	}
 	if id == "" {
+		if scope, ok := auth.ScopeFromContext(r.Context()); ok && scope != auth.ScopeAdmin {
+			writeError(w, http.StatusForbidden, "POST /stop without request id requires an admin token")
+			return
+		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxPassthroughBody+1))
 		if err != nil || len(body) > maxPassthroughBody {
 			writeError(w, http.StatusBadRequest, "request body unreadable or too large")

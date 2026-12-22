@@ -23,6 +23,7 @@ package packs
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -79,9 +80,10 @@ var (
 
 // Registry holds all packs loaded from disk.
 type Registry struct {
-	dir   string
-	mu    sync.RWMutex
-	packs map[string]*Pack
+	dir      string
+	reloadMu sync.Mutex
+	mu       sync.RWMutex
+	packs    map[string]*Pack
 }
 
 // New returns an empty registry rooted at dir. Call Reload to populate it.
@@ -95,6 +97,8 @@ func New(dir string) *Registry {
 // Failures on individual packs are recorded in the returned error joined via
 // errors.Join; valid packs are still loaded.
 func (r *Registry) Reload() error {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
 	if r.dir == "" {
 		return nil
 	}
@@ -114,6 +118,10 @@ func (r *Registry) Reload() error {
 		p, err := loadPack(filepath.Join(r.dir, e.Name()))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", e.Name(), err))
+			continue
+		}
+		if _, dup := loaded[p.Manifest.ID]; dup {
+			errs = append(errs, fmt.Errorf("%s: %w: duplicate pack id %q", e.Name(), ErrInvalid, p.Manifest.ID))
 			continue
 		}
 		loaded[p.Manifest.ID] = p
@@ -222,12 +230,42 @@ func matchItem(item map[string]any, fields []string, q string) bool {
 	return false
 }
 
+const maxPackFileBytes = 16 << 20
+
+func readPackFileContained(realDir, name string) ([]byte, error) {
+	full := filepath.Join(realDir, name)
+	realFile, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(realDir, realFile)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%w: file %q escapes pack directory", ErrInvalid, name)
+	}
+	f, err := os.Open(realFile)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxPackFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxPackFileBytes {
+		return nil, fmt.Errorf("%w: file %q exceeds %d bytes", ErrInvalid, name, maxPackFileBytes)
+	}
+	return data, nil
+}
+
 // loadPack reads pack.yaml and all content_files from a single pack dir.
 func loadPack(dir string) (*Pack, error) {
-	manifestPath := filepath.Join(dir, "pack.yaml")
-	mb, err := os.ReadFile(manifestPath)
+	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: missing pack.yaml", ErrInvalid)
+		return nil, fmt.Errorf("%w: pack directory: %v", ErrInvalid, err)
+	}
+	mb, err := readPackFileContained(realDir, "pack.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("%w: missing or invalid pack.yaml", ErrInvalid)
 	}
 	var mf Manifest
 	if err := yaml.Unmarshal(mb, &mf); err != nil {
@@ -235,6 +273,9 @@ func loadPack(dir string) (*Pack, error) {
 	}
 	if mf.ID == "" || mf.Version == "" {
 		return nil, fmt.Errorf("%w: id and version are required", ErrInvalid)
+	}
+	if strings.ContainsAny(mf.ID, `/\ 	`) || strings.Contains(mf.ID, "..") || strings.EqualFold(mf.ID, "reload") {
+		return nil, fmt.Errorf("%w: invalid pack id %q", ErrInvalid, mf.ID)
 	}
 	if len(mf.ContentFiles) == 0 {
 		return nil, fmt.Errorf("%w: content_files is empty", ErrInvalid)
@@ -247,7 +288,7 @@ func loadPack(dir string) (*Pack, error) {
 		if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
 			return nil, fmt.Errorf("%w: invalid content file %q", ErrInvalid, name)
 		}
-		cb, err := os.ReadFile(filepath.Join(dir, name))
+		cb, err := readPackFileContained(realDir, name)
 		if err != nil {
 			return nil, fmt.Errorf("%w: content file %s: %v", ErrInvalid, name, err)
 		}

@@ -2998,8 +2998,10 @@ func (s *Server) docsDirAllowed(docsDir string, meta *gleann.IndexMeta) bool {
 	if meta != nil && meta.SourceDir != "" {
 		roots = append(roots, meta.SourceDir)
 	}
-	if cwd := s.workspaceDir(); cwd != "" && filepath.Dir(cwd) != cwd {
-		roots = append(roots, cwd)
+	if s.runtime == nil {
+		if cwd := s.workspaceDir(); cwd != "" && filepath.Dir(cwd) != cwd {
+			roots = append(roots, cwd)
+		}
 	}
 	_, err := pathpolicy.Contain(docsDir, roots)
 	return err == nil

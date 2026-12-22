@@ -102,7 +102,7 @@ func runOnce(mgr *memory.Manager) {
 // startSleepTimeEngine launches the sleep-time compute engine that
 // asynchronously reflects on conversations and updates memory blocks.
 // Controlled by GLEANN_SLEEPTIME_ENABLED (default: disabled).
-func startSleepTimeEngine(mgr *memory.Manager, stopCh <-chan struct{}) {
+func startSleepTimeEngine(mgr *memory.Manager, stopCh <-chan struct{}, spawn ...func(func())) {
 	cfg := memory.DefaultSleepTimeConfig()
 	if !cfg.Enabled {
 		return
@@ -111,5 +111,9 @@ func startSleepTimeEngine(mgr *memory.Manager, stopCh <-chan struct{}) {
 	cfg.ConvStore = conversations.DefaultStore()
 
 	engine := memory.NewSleepTimeEngine(mgr, cfg)
+	if len(spawn) > 0 && spawn[0] != nil {
+		spawn[0](func() { engine.Run(stopCh) })
+		return
+	}
 	engine.Start(stopCh)
 }

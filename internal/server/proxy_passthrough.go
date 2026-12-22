@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -176,6 +177,9 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		var searchOpts []gleann.SearchOption
 		if v := r.Header.Get("X-Gleann-Top-K"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				if n > 100 {
+					n = 100
+				}
 				searchOpts = append(searchOpts, gleann.WithTopK(n))
 			}
 		} else if s.cfg().SearchConfig.TopK > 0 {
@@ -192,10 +196,17 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		if v := strings.TrimSpace(r.Header.Get("X-Gleann-Rerank")); v != "" && !strings.EqualFold(v, "false") && v != "0" {
 			model := ""
 			if !strings.EqualFold(v, "true") && v != "1" {
+				if !validRerankHeaderModel(v) {
+					writeError(w, http.StatusBadRequest, "invalid X-Gleann-Rerank model name")
+					return
+				}
 				model = v
 			}
 			searchOpts = append(searchOpts, gleann.WithCustomReranker(gleann.NewReranker(gleann.ResolveRerankerConfig(s.cfg(), model))))
 			if n, err := strconv.Atoi(r.Header.Get("X-Gleann-Rerank-Pool")); err == nil && n > 0 {
+				if n > 200 {
+					n = 200
+				}
 				searchOpts = append(searchOpts, gleann.WithRerankPool(n))
 			}
 		}
@@ -462,4 +473,18 @@ func injectContextUser(messages []map[string]any, text string) []map[string]any 
 		return out
 	}
 	return injectContext(messages, text)
+}
+
+// rerankHeaderModel accepts model ids as servers name them: "bge-reranker",
+// "BAAI/bge-reranker-v2-m3", "hf.co/org/model:Q4_K_M".
+var rerankHeaderModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]*(?:/[A-Za-z0-9][A-Za-z0-9._:@+-]*)*$`)
+
+// validRerankHeaderModel reports whether a client-supplied X-Gleann-Rerank
+// value is a model id and not a file path: the in-process engine looks the
+// name up on disk, so absolute paths, drive letters, ".." and globs are refused.
+func validRerankHeaderModel(v string) bool {
+	if strings.Contains(v, "..") || (len(v) > 1 && v[1] == ':') {
+		return false
+	}
+	return rerankHeaderModel.MatchString(v)
 }

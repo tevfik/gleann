@@ -324,7 +324,7 @@ Please investigate actively:
 1. Verify exact symbol definitions and callers with gleann_def, gleann_impact, and gleann_read (mode="lines").
 2. Identify the root cause and explain why the error occurs.
 3. Suggest a minimal, safe code fix (respecting affected callers above).
-4. Once verified, record non-obvious root causes via gleann_memory_failure_add so future sessions avoid them.`, indexName, errorDesc, extraSections, contextBuilder.String())
+4. Once verified, record non-obvious root causes via %s so future sessions avoid them.`, indexName, errorDesc, extraSections, contextBuilder.String(), s.toolDisplayName("memory_failure_add"))
 
 	return &mcp.GetPromptResult{
 		Description: "Bug Hunter Analysis",

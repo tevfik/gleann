@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/tevfik/gleann/internal/multimodal"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
+	"github.com/tevfik/gleann/pkg/memory"
 )
 
 // mountA2A sets up the A2A protocol server with skill handlers
@@ -87,15 +89,28 @@ func redactURL(raw string) string {
 	return raw
 }
 
+// a2aMetadataTarget extracts the requested index/target from A2A metadata.
+func a2aMetadataTarget(metadata map[string]interface{}) string {
+	if t, ok := metadata["target"].(string); ok && t != "" {
+		return t
+	}
+	if idx, ok := metadata["index"].(string); ok && idx != "" {
+		return idx
+	}
+	if p, ok := metadata["project"].(string); ok && p != "" {
+		return p
+	}
+	return ""
+}
+
 // a2aSearchHandler performs semantic search across targeted or accessible indexes.
 func (s *Server) a2aSearchHandler(ctx a2a.SkillContext) (string, error) {
-	target := ""
-	if t, ok := ctx.Metadata["target"].(string); ok && t != "" {
-		target = t
-	} else if idx, ok := ctx.Metadata["index"].(string); ok && idx != "" {
-		target = idx
-	} else if p, ok := ctx.Metadata["project"].(string); ok && p != "" {
-		target = p
+	target := a2aMetadataTarget(ctx.Metadata)
+	if ctx.ClientTarget != "" {
+		if target != "" && !strings.EqualFold(target, ctx.ClientTarget) {
+			return "", fmt.Errorf("access denied: client target is restricted to %q, cannot access index %q", ctx.ClientTarget, target)
+		}
+		target = ctx.ClientTarget
 	}
 
 	var targetIndexes []string
@@ -137,8 +152,8 @@ func (s *Server) a2aSearchHandler(ctx a2a.SkillContext) (string, error) {
 		}
 		for _, h := range hits {
 			snippet := h.Text
-			if len(snippet) > 300 {
-				snippet = snippet[:300] + "..."
+			if runes := []rune(snippet); len(runes) > 300 {
+				snippet = string(runes[:300]) + "..."
 			}
 			results = append(results, fmt.Sprintf("[%s] (score: %.3f) %s", idxName, h.Score, snippet))
 		}
@@ -155,13 +170,12 @@ func (s *Server) a2aSearchHandler(ctx a2a.SkillContext) (string, error) {
 
 // a2aAskHandler performs RAG question answering using the LLM.
 func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
-	targetIndex := ""
-	if t, ok := ctx.Metadata["target"].(string); ok && t != "" {
-		targetIndex = t
-	} else if idx, ok := ctx.Metadata["index"].(string); ok && idx != "" {
-		targetIndex = idx
-	} else if p, ok := ctx.Metadata["project"].(string); ok && p != "" {
-		targetIndex = p
+	targetIndex := a2aMetadataTarget(ctx.Metadata)
+	if ctx.ClientTarget != "" {
+		if targetIndex != "" && !strings.EqualFold(targetIndex, ctx.ClientTarget) {
+			return "", fmt.Errorf("access denied: client target is restricted to %q, cannot access index %q", ctx.ClientTarget, targetIndex)
+		}
+		targetIndex = ctx.ClientTarget
 	}
 
 	if targetIndex != "" {
@@ -232,6 +246,26 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 	return answer, nil
 }
 
+// trimLeadingFoldPrefix trims prefix from s case-insensitively without slicing
+// s by the byte length of strings.ToLower(prefix) (which differs for Unicode
+// characters like Turkish 'İ').
+func trimLeadingFoldPrefix(s, prefix string) (string, bool) {
+	sr := []rune(s)
+	pr := []rune(prefix)
+	if len(sr) < len(pr) {
+		return s, false
+	}
+	if !strings.EqualFold(string(sr[:len(pr)]), prefix) {
+		return s, false
+	}
+	return string(sr[len(pr):]), true
+}
+
+// a2aRememberIntent matches a request to store a fact and captures the fact:
+// "remember that X", "Remember: X", "please remember X", "hatırla: X",
+// "şunu hatırla: X", "store X", "save X".
+var a2aRememberIntent = regexp.MustCompile(`(?is)^(?:please\s+|lütfen\s+)?(?:(?:şunu|bunu)\s+)?(?:remember(?:\s+that)?|hatırla|store|save)(?:\s*[:,]\s*|\s+)(\S.*)$`)
+
 // a2aMemoryHandler manages memory blocks.
 func (s *Server) a2aMemoryHandler(ctx a2a.SkillContext) (string, error) {
 	mgr, err := s.blockManager()
@@ -239,27 +273,39 @@ func (s *Server) a2aMemoryHandler(ctx a2a.SkillContext) (string, error) {
 		return "", fmt.Errorf("memory engine unavailable: %v", err)
 	}
 
-	query := ctx.Query
+	query := strings.TrimSpace(ctx.Query)
+	memScope := ""
+	if ctx.ClientTarget != "" {
+		memScope = "project:" + ctx.ClientTarget
+	}
 
-	// Detect intent: remember vs recall.
-	lq := strings.ToLower(query)
-	if strings.Contains(lq, "remember") || strings.Contains(lq, "hatırla") || strings.Contains(lq, "store") {
+	// Detect write intent strictly from leading imperative verbs so read
+	// questions like "what do you remember about X?" stay read-only.
+	content := query
+	m := a2aRememberIntent.FindStringSubmatch(query)
+	isWrite := m != nil
+	if isWrite {
+		content = strings.TrimSpace(m[1])
+	}
+	if isWrite {
 		// Writing memory is an admin operation on every surface; a query
 		// token must not plant blocks that later get injected into agents.
 		if ctx.Scope != string(auth.ScopeAdmin) {
 			return "", fmt.Errorf("storing memory requires an admin token; scope %q may only read memory", ctx.Scope)
 		}
-		// Store as a memory block.
-		// Remove the "remember" prefix for cleaner storage.
-		content := query
-		for _, prefix := range []string{"remember that ", "remember ", "hatırla ", "store "} {
-			if strings.HasPrefix(lq, prefix) {
-				content = query[len(prefix):]
-				break
-			}
+		if memScope != "" {
+			_, err = mgr.RememberBlock(&memory.Block{
+				Tier:    memory.TierLong,
+				Label:   "user_memory",
+				Content: content,
+				Source:  "user",
+				Scope:   memScope,
+				Tags:    []string{"a2a"},
+			})
+		} else {
+			_, err = mgr.Remember(content, "a2a")
 		}
-
-		if _, err := mgr.Remember(content, "a2a"); err != nil {
+		if err != nil {
 			return "", fmt.Errorf("failed to store memory: %v", err)
 		}
 		return fmt.Sprintf("Stored in memory: %s", content), nil
@@ -267,14 +313,19 @@ func (s *Server) a2aMemoryHandler(ctx a2a.SkillContext) (string, error) {
 
 	// Default: search memory.
 	searchQuery := query
-	for _, prefix := range []string{"recall ", "what do you know about ", "memory search "} {
-		if strings.HasPrefix(lq, prefix) {
-			searchQuery = query[len(prefix):]
+	for _, prefix := range []string{"recall ", "what do you know about ", "what do you remember about ", "memory search "} {
+		if rest, ok := trimLeadingFoldPrefix(query, prefix); ok {
+			searchQuery = strings.TrimSpace(rest)
 			break
 		}
 	}
 
-	blocks, err := mgr.Search(searchQuery)
+	var blocks []memory.Block
+	if memScope != "" {
+		blocks, err = mgr.SearchScoped(memScope, searchQuery)
+	} else {
+		blocks, err = mgr.Search(searchQuery)
+	}
 	if err != nil {
 		return "", fmt.Errorf("memory search failed: %v", err)
 	}
@@ -297,13 +348,12 @@ func (s *Server) a2aCodeHandler(ctx a2a.SkillContext) (string, error) {
 		return "", fmt.Errorf("code graph not available")
 	}
 
-	targetIndex := ""
-	if t, ok := ctx.Metadata["target"].(string); ok && t != "" {
-		targetIndex = t
-	} else if idx, ok := ctx.Metadata["index"].(string); ok && idx != "" {
-		targetIndex = idx
-	} else if p, ok := ctx.Metadata["project"].(string); ok && p != "" {
-		targetIndex = p
+	targetIndex := a2aMetadataTarget(ctx.Metadata)
+	if ctx.ClientTarget != "" {
+		if targetIndex != "" && !strings.EqualFold(targetIndex, ctx.ClientTarget) {
+			return "", fmt.Errorf("access denied: client target is restricted to %q, cannot access index %q", ctx.ClientTarget, targetIndex)
+		}
+		targetIndex = ctx.ClientTarget
 	}
 
 	if targetIndex != "" {

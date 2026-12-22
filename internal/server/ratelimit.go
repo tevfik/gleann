@@ -157,12 +157,16 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 		}
 
 		ip := clientIP(r)
+		remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			remoteHost = r.RemoteAddr
+		}
 		// Local clients (MCP agents, the web UI, CLI scripts) are not limited:
 		// the limiter protects a server exposed to a network, and throttling
-		// the machine's own batch jobs only breaks them. clientIP resolves a
-		// local reverse proxy to the forwarded address, so traffic it relays
-		// from outside is still limited.
-		if isLoopbackIP(ip) {
+		// the machine's own batch jobs only breaks them. Require the direct
+		// peer to also be loopback so non-loopback LAN/Docker clients cannot
+		// bypass limiting with a spoofed X-Forwarded-For: 127.0.0.1 header.
+		if isLoopbackIP(remoteHost) && isLoopbackIP(ip) {
 			next.ServeHTTP(w, r)
 			return
 		}

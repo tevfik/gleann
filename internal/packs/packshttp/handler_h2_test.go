@@ -122,7 +122,7 @@ func TestRespondNotFoundOtherError(t *testing.T) {
 		t.Fatalf("status %d, want 500", rec.Code)
 	}
 	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["error"] != "boom" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["error"] != "internal error" {
 		t.Fatalf("body %s", rec.Body.String())
 	}
 }

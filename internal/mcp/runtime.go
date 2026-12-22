@@ -11,6 +11,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tevfik/gleann/internal/auth"
 	"github.com/tevfik/gleann/pkg/gleann"
+	"github.com/tevfik/gleann/pkg/memory"
 )
 
 // Runtime lets an embedding host (the REST server) supply the shared searcher
@@ -47,6 +48,13 @@ type IndexDeleter interface {
 // reuses the host server's cached data-usage measurement.
 type StorageReporter interface {
 	StorageReport() (gleann.StorageReport, error)
+}
+
+// BlockMemoryRuntime is optionally implemented by a Runtime so embedded MCP
+// memory/session tools share the host server's memory manager directly instead
+// of looping back over HTTP via memory.Remote().
+type BlockMemoryRuntime interface {
+	BlockManager() (*memory.Manager, error)
 }
 
 // limitTool enforces the Runtime's per-tool timeout when configured, mapping
@@ -90,6 +98,12 @@ func (s *Server) CancelInFlight() {
 }
 
 func toolRequiresAdmin(name string, req mcp.CallToolRequest) bool {
+	if name == "gleann_storage" {
+		return true
+	}
+	if name == "memory_context" {
+		return false
+	}
 	if name == "gleann_list" {
 		if args, ok := req.Params.Arguments.(map[string]any); ok {
 			if all, ok := args["all"].(bool); ok && all {

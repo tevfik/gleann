@@ -497,7 +497,7 @@ func (s *Server) Start() error {
 	s.stopCh = make(chan struct{})
 	if mgr, err := s.blockManager(); err == nil {
 		startMaintenanceScheduler(mgr, s.stopCh, s.goBackground)
-		startSleepTimeEngine(mgr, s.stopCh)
+		startSleepTimeEngine(mgr, s.stopCh, s.goBackground)
 	}
 
 	// Start auto-indexer for watched directories (env: GLEANN_AUTO_INDEX_DIRS).
@@ -2691,37 +2691,44 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	// The web UI round-trips redacted secrets: the sentinel means "keep the
 	// current value", an empty string means "clear".
 	newConfig.RestoreRedactedSecrets(prev)
-	// Never send a stored embedding_api_key to a different endpoint when the
-	// client moved embedding_base_url (or fallback openai_base_url) without
-	// explicitly supplying a new key.
-	if prev.EmbeddingAPIKey != "" && newConfig.EmbeddingAPIKey == prev.EmbeddingAPIKey {
-		var rawBody map[string]json.RawMessage
-		_ = json.Unmarshal(body, &rawBody)
-		sentEmbKey := false
-		if raw, ok := rawBody["embedding_api_key"]; ok {
+	// Never send stored redacted API keys to a different endpoint when the
+	// client moved a base URL/host without explicitly supplying a new key.
+	var rawBody map[string]json.RawMessage
+	_ = json.Unmarshal(body, &rawBody)
+	sentKey := func(field string) bool {
+		if raw, ok := rawBody[field]; ok {
 			var s string
-			if json.Unmarshal(raw, &s) == nil && s != "" && s != gleann.RedactedSecret {
-				sentEmbKey = true
-			}
+			return json.Unmarshal(raw, &s) == nil && s != "" && s != gleann.RedactedSecret
 		}
-		if !sentEmbKey {
-			eff := func(c gleann.Config) string {
-				if c.EmbeddingBaseURL != "" {
-					return c.EmbeddingBaseURL
-				}
-				return c.OpenAIBaseURL
+		return false
+	}
+	normURL := func(u string) string {
+		u = gleann.NormalizeOpenAIBaseURL(u)
+		if p, err := url.Parse(u); err == nil && p.Host != "" {
+			p.Scheme, p.Host = strings.ToLower(p.Scheme), strings.ToLower(p.Host)
+			return p.String()
+		}
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/"))
+	}
+	if prev.EmbeddingAPIKey != "" && newConfig.EmbeddingAPIKey == prev.EmbeddingAPIKey && !sentKey("embedding_api_key") {
+		eff := func(c gleann.Config) string {
+			if c.EmbeddingBaseURL != "" {
+				return c.EmbeddingBaseURL
 			}
-			norm := func(u string) string {
-				u = gleann.NormalizeOpenAIBaseURL(u)
-				if p, err := url.Parse(u); err == nil && p.Host != "" {
-					p.Scheme, p.Host = strings.ToLower(p.Scheme), strings.ToLower(p.Host)
-					return p.String()
-				}
-				return u
-			}
-			if norm(eff(prev)) != norm(eff(newConfig)) {
-				newConfig.EmbeddingAPIKey = ""
-			}
+			return c.OpenAIBaseURL
+		}
+		if normURL(eff(prev)) != normURL(eff(newConfig)) {
+			newConfig.EmbeddingAPIKey = ""
+		}
+	}
+	if prev.OpenAIAPIKey != "" && newConfig.OpenAIAPIKey == prev.OpenAIAPIKey && !sentKey("openai_api_key") {
+		if normURL(prev.OpenAIBaseURL) != normURL(newConfig.OpenAIBaseURL) {
+			newConfig.OpenAIAPIKey = ""
+		}
+	}
+	if prev.OllamaAPIKey != "" && newConfig.OllamaAPIKey == prev.OllamaAPIKey && !sentKey("ollama_api_key") {
+		if normURL(prev.OllamaHost) != normURL(newConfig.OllamaHost) {
+			newConfig.OllamaAPIKey = ""
 		}
 	}
 	if err := newConfig.ApplyStorageMode(); err != nil {
@@ -3200,6 +3207,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	uploadLimit := maxUploadBytes()
+	if uploadLimit > 0 && r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, uploadLimit+uploadFramingOverhead)
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		var maxErr *http.MaxBytesError
@@ -3250,6 +3261,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		Content:    file,
 		Config:     s.cfg(),
 		Tags:       uploadTags,
+		MaxBytes:   uploadLimit,
 		Hooks: indexadmin.UploadHooks{
 			BeforeBuild: func() {
 				if s.graphPool != nil {

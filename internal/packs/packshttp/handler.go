@@ -17,6 +17,7 @@ package packshttp
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -110,7 +111,9 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) reload(w http.ResponseWriter, _ *http.Request) {
 	if err := h.Registry.Reload(); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		// The details name server paths: log them, do not send them.
+		log.Printf("packs: reload: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to reload packs"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -138,14 +141,16 @@ func respondNotFound(w http.ResponseWriter, err error) bool {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return true
 	}
-	writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	log.Printf("packs: %v", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal error"})
 	return true
 }
 
 func setCacheHeaders(w http.ResponseWriter, r *http.Request, etag string) bool {
 	if etag != "" {
 		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Add("Vary", "Authorization")
 		if match := r.Header.Get("If-None-Match"); match == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return false

@@ -135,6 +135,14 @@ func (p *graphPool) borrow(name string) (analysisGraph, func(), error) {
 			p.mu.Unlock()
 			toClose.Close()
 			p.mu.Lock()
+			// Another goroutine may have reopened the index while unlocked.
+			if existing, ok := p.dbs[name]; ok {
+				if existing.modTime.Equal(mt) || (mt.IsZero() && existing.modTime.IsZero()) {
+					existing.refs++
+					p.mu.Unlock()
+					return existing.db, p.releaseFunc(existing), nil
+				}
+			}
 		}
 	}
 	if err := gleann.ValidateName(name); err != nil {

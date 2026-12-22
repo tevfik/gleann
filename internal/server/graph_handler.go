@@ -184,6 +184,15 @@ func (p *graphDBPool) borrow(name string) (graphDBHandle, func(), error) {
 			p.mu.Unlock()
 			toClose.Close()
 			p.mu.Lock()
+			// Another goroutine may have reopened the index while unlocked.
+			if existing, ok := p.dbs[name]; ok {
+				ee := p.entries[name]
+				if ee != nil && (ee.modTime.Equal(mt) || (mt.IsZero() && ee.modTime.IsZero())) {
+					ee.refs++
+					p.mu.Unlock()
+					return existing, p.releaseFunc(ee), nil
+				}
+			}
 		}
 	}
 
@@ -211,7 +220,10 @@ func (p *graphDBPool) borrow(name string) (graphDBHandle, func(), error) {
 }
 
 func (p *graphDBPool) get(name string) (graphDBHandle, error) {
-	h, _, err := p.borrow(name)
+	h, release, err := p.borrow(name)
+	if release != nil {
+		release()
+	}
 	return h, err
 }
 

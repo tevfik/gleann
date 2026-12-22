@@ -16,7 +16,11 @@ import (
 	"sync"
 )
 
-const defaultMaxBodyBytes = 16 << 20 // 16 MiB
+const (
+	defaultMaxBodyBytes         = 16 << 20 // 16 MiB
+	defaultMaxUploadBytes int64 = 2 << 30  // 2 GiB: recordings and scans are large, and uploads spill to disk
+	uploadFramingOverhead       = 1 << 20  // 1 MiB allowance for multipart headers/boundaries
+)
 
 var (
 	maxBodyOnce sync.Once
@@ -33,6 +37,15 @@ func maxBodyBytes() int64 {
 		}
 	})
 	return maxBodyVal
+}
+
+func maxUploadBytes() int64 {
+	if v := strings.TrimSpace(os.Getenv("GLEANN_MAX_UPLOAD_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return n
+		}
+	}
+	return defaultMaxUploadBytes
 }
 
 // bodyLimitMiddleware enforces a per-request body cap for methods that

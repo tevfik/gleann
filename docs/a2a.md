@@ -23,7 +23,8 @@ the `gleannBearer` scheme).
 - A **query** token can use the read-only skills: semantic search, RAG ask, code graph
   analysis, memory recall/search, and multimodal analysis of *attached* files.
 - An **admin** token is additionally required to **store memory blocks**
-  (`memory-management` messages containing `remember`, `hatırla` or `store`) and to
+  (`memory-management` messages that start with `remember`, `hatırla`, `store` or `save`,
+  such as `remember: <fact>` or `please remember that <fact>`) and to
   **analyze a server-local file path** with `multimodal-analyze` (the query is then a path
   on the server, held to `allowed_roots`).
 

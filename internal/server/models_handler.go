@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cavaliergopher/grab/v3"
@@ -125,35 +126,37 @@ var modelDownloadClient = &http.Client{
 	},
 }
 
+var modelPartSeq atomic.Uint64
+
 // handleDownloadModel initiates a background download of a GGUF model into
 // the gleann models dir (modelcatalog.Dir, GLEANN_CONFIG_DIR aware).
 func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
 	var req DownloadModelRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
 	if req.URL == "" || req.Filename == "" {
-		http.Error(w, "URL and filename are required", http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "URL and filename are required")
 		return
 	}
 	if err := validateModelFilename(req.Filename); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if _, err := validateModelURL(req.URL); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	if s.bgManager == nil {
-		http.Error(w, "Background task manager is not initialized", http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, "Background task manager is not initialized")
 		return
 	}
 
@@ -161,15 +164,15 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 	// use, so a downloaded model is always found by the list endpoint.
 	modelsDir := modelcatalog.Dir()
 	if err := os.MkdirAll(modelsDir, 0755); err != nil {
-		http.Error(w, "Failed to create models directory", http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, "Failed to create models directory")
 		return
 	}
 
 	destPath := filepath.Join(modelsDir, req.Filename)
-	// Download to a temp name and rename on success so a failed or
-	// interrupted transfer never leaves a truncated model under the real
-	// name (where it would be picked up as a usable model).
-	partPath := destPath + ".part"
+	// Unique nonexistent temp file per download so concurrent downloads of the
+	// same filename never corrupt each other or race on rename/remove, and
+	// grab never treats an empty pre-created file as a resume candidate.
+	partPath := fmt.Sprintf("%s.%d.%d.part", destPath, os.Getpid(), modelPartSeq.Add(1))
 	ctx := s.lifetime()
 
 	taskID := s.bgManager.Submit(background.TaskTypeCustom, func(progress func(pct float64, msg string)) error {
@@ -180,6 +183,7 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 		client.UserAgent = "gleann"
 		reqGrab, err := grab.NewRequest(partPath, req.URL)
 		if err != nil {
+			_ = os.Remove(partPath)
 			return fmt.Errorf("failed to create download request: %w", err)
 		}
 		reqGrab = reqGrab.WithContext(ctx)
@@ -232,7 +236,7 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 // models dir (modelcatalog.Dir, GLEANN_CONFIG_DIR aware).
 func (s *Server) handleListLocalModels(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
@@ -240,11 +244,11 @@ func (s *Server) handleListLocalModels(w http.ResponseWriter, r *http.Request) {
 	// GLEANN_CONFIG_DIR moves the listing along with the downloads.
 	modelsDir := modelcatalog.Dir()
 
-	var models []string
+	models := []string{}
 	entries, err := os.ReadDir(modelsDir)
 	if err == nil {
 		for _, entry := range entries {
-			if !entry.IsDir() && filepath.Ext(entry.Name()) == ".gguf" {
+			if !entry.IsDir() && allowedModelExts[strings.ToLower(filepath.Ext(entry.Name()))] {
 				models = append(models, entry.Name())
 			}
 		}

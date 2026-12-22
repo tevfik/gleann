@@ -138,7 +138,7 @@ func TestBugHunterPromptAutoResolvesIndexAndIncludesFailureMemory(t *testing.T) 
 	if !strings.Contains(txt, "Always guard client != nil") {
 		t.Errorf("expected failure memory fix in bug-hunter prompt:\n%s", txt)
 	}
-	if !strings.Contains(txt, "gleann_memory_failure_add") {
+	if !strings.Contains(txt, "memory_failure_add") {
 		t.Errorf("expected tool-guided instruction in bug-hunter prompt:\n%s", txt)
 	}
 }

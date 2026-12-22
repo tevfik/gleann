@@ -101,11 +101,12 @@ func (s *Server) authorizeIndexIfPresent(indexName string) error {
 // (refused when private, unknown or filtered out), or the resolved index
 // followed by every other index exposed to MCP.
 func (s *Server) docIndexes(explicit string) ([]gleann.IndexMeta, error) {
+	dir := s.currentConfig().IndexDir
 	if explicit != "" {
 		if err := gleann.ValidateName(explicit); err != nil {
 			return nil, err
 		}
-		meta, err := gleann.GetIndexMeta(s.config.IndexDir, explicit)
+		meta, err := gleann.GetIndexMeta(dir, explicit)
 		if err != nil {
 			return nil, fmt.Errorf("index %q not found (%s)", explicit, s.listIndexHint())
 		}
@@ -123,11 +124,11 @@ func (s *Server) docIndexes(explicit string) ([]gleann.IndexMeta, error) {
 		}
 	}
 	if name := s.resolveIndexName(); name != "" {
-		if m, err := gleann.GetIndexMeta(s.config.IndexDir, name); err == nil {
+		if m, err := gleann.GetIndexMeta(dir, name); err == nil {
 			add(m)
 		}
 	}
-	if all, err := gleann.ListIndexes(s.config.IndexDir); err == nil {
+	if all, err := gleann.ListIndexes(dir); err == nil {
 		for i := range all {
 			add(&all[i])
 		}

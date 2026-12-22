@@ -11,7 +11,10 @@ import (
 
 // a2aCommunitiesHandler runs Louvain community detection on the code graph.
 func (s *Server) a2aCommunitiesHandler(ctx a2a.SkillContext) (string, error) {
-	indexName := s.resolveAccessibleA2AIndex(ctx.Metadata)
+	indexName, err := s.resolveAccessibleA2AIndex(ctx)
+	if err != nil {
+		return "", err
+	}
 	if indexName == "" {
 		return "", fmt.Errorf("no accessible indexes available")
 	}
@@ -55,7 +58,10 @@ func (s *Server) a2aCommunitiesHandler(ctx a2a.SkillContext) (string, error) {
 
 // a2aRepoMapHandler generates a compact repository map.
 func (s *Server) a2aRepoMapHandler(ctx a2a.SkillContext) (string, error) {
-	indexName := s.resolveAccessibleA2AIndex(ctx.Metadata)
+	indexName, err := s.resolveAccessibleA2AIndex(ctx)
+	if err != nil {
+		return "", err
+	}
 	if indexName == "" {
 		return "", fmt.Errorf("no accessible indexes available")
 	}
@@ -88,7 +94,10 @@ func (s *Server) a2aRepoMapHandler(ctx a2a.SkillContext) (string, error) {
 
 // a2aRiskHandler computes change risk scores.
 func (s *Server) a2aRiskHandler(ctx a2a.SkillContext) (string, error) {
-	indexName := s.resolveAccessibleA2AIndex(ctx.Metadata)
+	indexName, err := s.resolveAccessibleA2AIndex(ctx)
+	if err != nil {
+		return "", err
+	}
 	if indexName == "" {
 		return "", fmt.Errorf("no accessible indexes available")
 	}
@@ -129,22 +138,29 @@ func (s *Server) a2aRiskHandler(ctx a2a.SkillContext) (string, error) {
 	return sb.String(), nil
 }
 
-// resolveAccessibleA2AIndex picks the index name from metadata or falls back
-// to the first accessible index.
-func (s *Server) resolveAccessibleA2AIndex(metadata map[string]interface{}) string {
-	if idx, ok := metadata["index"].(string); ok && idx != "" {
-		return idx
+// resolveAccessibleA2AIndex picks the index name from metadata (enforcing
+// ClientTarget when pinned) or falls back to the first accessible index.
+func (s *Server) resolveAccessibleA2AIndex(ctx a2a.SkillContext) (string, error) {
+	idx := a2aMetadataTarget(ctx.Metadata)
+	if ctx.ClientTarget != "" {
+		if idx != "" && !strings.EqualFold(idx, ctx.ClientTarget) {
+			return "", fmt.Errorf("access denied: client target is restricted to %q, cannot access index %q", ctx.ClientTarget, idx)
+		}
+		return ctx.ClientTarget, nil
+	}
+	if idx != "" {
+		return idx, nil
 	}
 	indexes, err := gleann.ListIndexes(s.cfg().IndexDir)
 	if err != nil || len(indexes) == 0 {
-		return ""
+		return "", nil
 	}
 	for i := range indexes {
 		if s.isIndexAccessibleMeta(&indexes[i]) {
-			return indexes[i].Name
+			return indexes[i].Name, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // a2aAnalysis returns the analysis view of an index's code graph (SQLite of a

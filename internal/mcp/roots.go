@@ -19,6 +19,11 @@ func (s *Server) registerRootsHandler() {
 }
 
 func (s *Server) handleRootsListChanged(ctx context.Context, notification mcp.JSONRPCNotification) {
+	// In HTTP/embedded mode (s.runtime != nil), ignore client-supplied roots so
+	// remote callers cannot mutate server-wide workspaceRoot or escape allowed roots.
+	if s.runtime != nil {
+		return
+	}
 	// The handler runs on the loop that reads the client's messages. Asking
 	// for the roots and waiting here blocks that loop: the client's answer is
 	// never read, and neither is anything after it. Antigravity sends
@@ -65,6 +70,9 @@ func (s *Server) workspaceDir() string {
 }
 
 func (s *Server) updateRoots(ctx context.Context) {
+	if s.runtime != nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req := mcp.ListRootsRequest{}

@@ -26,6 +26,7 @@ import (
 	"sync"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/auth"
 	"github.com/tevfik/gleann/pkg/memory"
 )
 
@@ -66,10 +67,21 @@ func (p *blockMemPool) close() {
 }
 
 // remoteMemoryClient probes for a running gleann REST server and returns
-// a client if reachable. This prevents bbolt lock contention when gleann serve
-// is running in the background.
-func remoteMemoryClient() *memory.RemoteClient {
+// a client if reachable. This prevents lock contention when gleann serve
+// is running in the background. When embedded inside gleann serve (s.runtime != nil),
+// return nil so tools share the host server directly instead of looping back over HTTP.
+func (s *Server) remoteMemoryClient() *memory.RemoteClient {
+	if s.runtime != nil {
+		return nil
+	}
 	return memory.Remote()
+}
+
+func (s *Server) getBlockManager() (*memory.Manager, error) {
+	if bmr, ok := s.runtime.(BlockMemoryRuntime); ok {
+		return bmr.BlockManager()
+	}
+	return s.blockMem.get()
 }
 
 func detectGitCommit() string {
@@ -258,7 +270,7 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 		prov += fmt.Sprintf(" [files: %s]", strings.Join(paths, ", "))
 	}
 
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		created, err := rc.AddBlock(block)
 		if err == nil {
 			dedupNotice := ""
@@ -272,7 +284,7 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 		// Remote call failed (e.g. server restarted or 404); fallback to local store below
 	}
 
-	mgr, err := s.blockMem.get()
+	mgr, err := s.getBlockManager()
 	if err != nil {
 		return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 	}
@@ -346,7 +358,7 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 
 	all, _ := args["all"].(bool)
 
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		n, err := rc.Forget(idOrQuery, all)
 		if err == nil {
 			return mcpsdk.NewToolResultText(fmt.Sprintf("Forgot %d block(s) matching %q.", n, idOrQuery)), nil
@@ -358,7 +370,7 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 		// Remote call failed; fallback to local store below
 	}
 
-	mgr, err := s.blockMem.get()
+	mgr, err := s.getBlockManager()
 	if err != nil {
 		return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 	}
@@ -424,7 +436,7 @@ func (s *Server) handleMemorySearch(ctx context.Context, req mcpsdk.CallToolRequ
 
 	var blocks []memory.Block
 	var remoteDone bool
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		var b []memory.Block
 		var err error
 		if scope != "" {
@@ -438,7 +450,7 @@ func (s *Server) handleMemorySearch(ctx context.Context, req mcpsdk.CallToolRequ
 		}
 	}
 	if !remoteDone {
-		mgr, err := s.blockMem.get()
+		mgr, err := s.getBlockManager()
 		if err != nil {
 			return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 		}
@@ -517,7 +529,7 @@ func (s *Server) handleMemoryList(ctx context.Context, req mcpsdk.CallToolReques
 
 	var blocks []memory.Block
 	var remoteDone bool
-	if rc := remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(); rc != nil {
 		var b []memory.Block
 		var err error
 		if scope != "" {
@@ -531,7 +543,7 @@ func (s *Server) handleMemoryList(ctx context.Context, req mcpsdk.CallToolReques
 		}
 	}
 	if !remoteDone {
-		mgr, err := s.blockMem.get()
+		mgr, err := s.getBlockManager()
 		if err != nil {
 			return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 		}
@@ -637,7 +649,7 @@ func (s *Server) handleMemoryContext(ctx context.Context, req mcpsdk.CallToolReq
 	// Failures are looked up locally (the running server cannot pass its
 	// manager), so a task-scoped context always builds against the local store.
 	if command == "" && len(paths) == 0 && len(symbols) == 0 {
-		if rc := remoteMemoryClient(); rc != nil {
+		if rc := s.remoteMemoryClient(); rc != nil {
 			r, err := rc.Context(scope)
 			if err == nil {
 				rendered = r
@@ -646,12 +658,16 @@ func (s *Server) handleMemoryContext(ctx context.Context, req mcpsdk.CallToolReq
 		}
 	}
 	if !remoteDone {
-		mgr, err := s.blockMem.get()
+		mgr, err := s.getBlockManager()
 		if err != nil {
 			return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 		}
 
-		s.checkStaleBlocks(mgr, scope)
+		// Only run stale-block write-back for local or admin callers so ScopeQuery
+		// HTTP /mcp calls stay strictly read-only.
+		if scopeTok, hasScope := auth.ScopeFromContext(ctx); !hasScope || scopeTok == auth.ScopeAdmin {
+			s.checkStaleBlocks(mgr, scope)
+		}
 		var cw *memory.ContextWindow
 		if command != "" || len(paths) > 0 || len(symbols) > 0 {
 			cw, err = mgr.BuildTaskContextFor(scope, command, paths, symbols)
@@ -769,7 +785,7 @@ func (s *Server) handleMemoryFailureAdd(ctx context.Context, req mcpsdk.CallTool
 		scope = memory.DetectRepoScope()
 	}
 
-	mgr, err := s.blockMem.get()
+	mgr, err := s.getBlockManager()
 	if err != nil {
 		return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 	}
@@ -823,7 +839,7 @@ func (s *Server) handleMemoryFailureList(ctx context.Context, req mcpsdk.CallToo
 		scope = ""
 	}
 
-	mgr, err := s.blockMem.get()
+	mgr, err := s.getBlockManager()
 	if err != nil {
 		return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 	}

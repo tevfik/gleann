@@ -278,18 +278,18 @@ func TestA2AGraphSkills_ErrorPaths(t *testing.T) {
 func TestResolveIndex(t *testing.T) {
 	dir := t.TempDir()
 	srv := NewServer(gleann.Config{IndexDir: dir}, "", "")
-	if got := srv.resolveAccessibleA2AIndex(map[string]interface{}{"index": "named"}); got != "named" {
-		t.Errorf("explicit index = %q", got)
+	if got, err := srv.resolveAccessibleA2AIndex(a2a.SkillContext{Metadata: map[string]interface{}{"index": "named"}}); err != nil || got != "named" {
+		t.Errorf("explicit index = %q, err=%v", got, err)
 	}
-	if got := srv.resolveAccessibleA2AIndex(nil); got != "" {
-		t.Errorf("empty dir = %q", got)
+	if got, err := srv.resolveAccessibleA2AIndex(a2a.SkillContext{}); err != nil || got != "" {
+		t.Errorf("empty dir = %q, err=%v", got, err)
 	}
 	createMockIndexMeta(t, dir, "private", false, nil)
-	if got := srv.resolveAccessibleA2AIndex(nil); got != "" {
-		t.Errorf("private index leaked: %q", got)
+	if got, err := srv.resolveAccessibleA2AIndex(a2a.SkillContext{}); err != nil || got != "" {
+		t.Errorf("private index leaked: %q, err=%v", got, err)
 	}
 	createMockIndexMeta(t, dir, "first", true, nil)
-	if got := srv.resolveAccessibleA2AIndex(map[string]interface{}{"index": ""}); got != "first" {
-		t.Errorf("fallback = %q, want first", got)
+	if got, err := srv.resolveAccessibleA2AIndex(a2a.SkillContext{Metadata: map[string]interface{}{"index": ""}}); err != nil || got != "first" {
+		t.Errorf("fallback = %q, err=%v, want first", got, err)
 	}
 }

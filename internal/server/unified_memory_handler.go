@@ -98,6 +98,16 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, fmt.Sprintf("access denied: client target is restricted to %q, cannot ingest to project %q", clientTarget, req.Project))
 			return
 		}
+		if req.Scope != "" && !scopeMatchesTarget(req.Scope, clientTarget) {
+			writeError(w, http.StatusForbidden, fmt.Sprintf("access denied: client target is restricted to %q, cannot ingest to scope %q", clientTarget, req.Scope))
+			return
+		}
+		for _, rel := range req.Relationships {
+			if rel.Index != "" && !strings.EqualFold(rel.Index, clientTarget) {
+				writeError(w, http.StatusForbidden, fmt.Sprintf("access denied: client target is restricted to %q, cannot ingest relationship into index %q", clientTarget, rel.Index))
+				return
+			}
+		}
 		if req.Project == "" {
 			req.Project = clientTarget
 		}
@@ -325,8 +335,13 @@ func (s *Server) handleUnifiedRecall(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, fmt.Sprintf("access denied: client target is restricted to %q, cannot recall from index %q", clientTarget, req.Index))
 			return
 		}
-		if req.Project == "" && req.Index == "" {
-			req.Project = clientTarget
+		if req.Scope != "" && !scopeMatchesTarget(req.Scope, clientTarget) {
+			writeError(w, http.StatusForbidden, fmt.Sprintf("access denied: client target is restricted to %q, cannot recall from scope %q", clientTarget, req.Scope))
+			return
+		}
+		req.Scope = "project:" + clientTarget
+		if req.Index == "" {
+			req.Index = clientTarget
 		}
 	}
 
@@ -389,6 +404,10 @@ func (s *Server) handleUnifiedRecall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func scopeMatchesTarget(scope, target string) bool {
+	return strings.EqualFold(scope, target) || strings.EqualFold(scope, "project:"+target)
 }
 
 // --- Helpers ---

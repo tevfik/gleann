@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
@@ -172,6 +173,10 @@ type SkillContext struct {
 	// taken from the request context by the HTTP front end. Empty means
 	// unknown; handlers must treat it as unprivileged.
 	Scope string
+	// ClientTarget is the caller's tenant/index pinning header
+	// (X-Gleann-Target or ?target=). When non-empty, handlers must confine
+	// index and memory access to this target.
+	ClientTarget string
 }
 
 // Server implements the A2A HTTP+JSON protocol binding.
@@ -262,13 +267,18 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	}
 
+	clientTarget := r.Header.Get("X-Gleann-Target")
+	if clientTarget == "" {
+		clientTarget = r.URL.Query().Get("target")
+	}
 	// Execute synchronously (blocking mode — default per spec).
 	result, err := handler(SkillContext{
-		Context:  r.Context(),
-		Query:    query,
-		Metadata: req.Metadata,
-		Files:    files,
-		Scope:    ScopeFromContext(r.Context()),
+		Context:      r.Context(),
+		Query:        query,
+		Metadata:     req.Metadata,
+		Files:        files,
+		Scope:        ScopeFromContext(r.Context()),
+		ClientTarget: clientTarget,
 	})
 
 	if err != nil {
@@ -372,7 +382,11 @@ func (s *Server) routeSkill(query string, metadata map[string]interface{}) strin
 		for _, kw := range sm.keywords {
 			// Partial match: any word in query starts with keyword prefix.
 			for _, word := range splitWords(query) {
-				if len(word) >= 3 && containsCI(word, kw[:min2(3, len(kw))]) {
+				kwRunes := []rune(kw)
+				if len(kwRunes) > 3 {
+					kwRunes = kwRunes[:3]
+				}
+				if len([]rune(word)) >= 3 && containsCI(word, string(kwRunes)) {
 					score++
 				}
 			}
@@ -463,24 +477,28 @@ func splitWords(s string) []string {
 	return words
 }
 
-func min2(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-// evictOldTasks removes the oldest tasks to keep the store bounded.
+// evictOldTasks removes the oldest completed/failed tasks first so a newly
+// created task is never evicted immediately due to random map order.
 // Must be called with s.mu held.
 func (s *Server) evictOldTasks() {
-	// Simple strategy: remove completed/failed tasks first.
+	type candidate struct {
+		id string
+		ts string
+	}
+	var done []candidate
 	for id, t := range s.tasks {
 		if t.Status.State == TaskStateCompleted || t.Status.State == TaskStateFailed {
-			delete(s.tasks, id)
+			done = append(done, candidate{id: id, ts: t.Status.Timestamp})
 		}
+	}
+	sort.Slice(done, func(i, j int) bool {
+		return done[i].ts < done[j].ts
+	})
+	for _, c := range done {
 		if len(s.tasks) <= 500 {
 			return
 		}
+		delete(s.tasks, c.id)
 	}
 }
 
