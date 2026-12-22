@@ -104,7 +104,7 @@ func ExtractFrames(videoPath string, cfg FrameExtractionConfig) ([]ExtractedFram
 			filter = fmt.Sprintf("%s,scale=%d:-1", filter, cfg.Width)
 		}
 		args = []string{
-			"-i", videoPath,
+			"-i", safeArgPath(videoPath),
 			"-vf", filter,
 			"-q:v", strconv.Itoa((100 - cfg.Quality) * 31 / 100),
 			"-frames:v", strconv.Itoa(cfg.MaxFrames),
@@ -112,7 +112,7 @@ func ExtractFrames(videoPath string, cfg FrameExtractionConfig) ([]ExtractedFram
 		}
 	} else {
 		args = []string{
-			"-i", videoPath,
+			"-i", safeArgPath(videoPath),
 			"-vf", fmt.Sprintf("fps=%.4f", fps),
 			"-q:v", strconv.Itoa((100 - cfg.Quality) * 31 / 100), // ffmpeg quality: 2=best, 31=worst
 			"-frames:v", strconv.Itoa(cfg.MaxFrames),
@@ -225,7 +225,7 @@ func getVideoDuration(videoPath string) (float64, error) {
 		"-v", "quiet",
 		"-show_entries", "format=duration",
 		"-of", "default=noprint_wrappers=1:nokey=1",
-		videoPath,
+		safeArgPath(videoPath),
 	)
 	out, err := cmd.Output()
 	if err != nil {

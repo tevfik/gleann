@@ -247,7 +247,17 @@ func renderPDFPages(pdfPath string, dpi, maxPages int) ([]string, error) {
 		os.RemoveAll(outDir)
 		return nil, rerr
 	}
+	if len(pages) == 0 {
+		os.RemoveAll(outDir)
+	}
 	return pages, nil
+}
+
+func safeArgPath(p string) string {
+	if strings.HasPrefix(p, "-") {
+		return "./" + p
+	}
+	return p
 }
 
 func renderWithPdftoppm(bin, pdfPath, outDir string, dpi, maxPages int) ([]string, error) {
@@ -257,7 +267,7 @@ func renderWithPdftoppm(bin, pdfPath, outDir string, dpi, maxPages int) ([]strin
 	if maxPages > 0 {
 		args = append(args, "-l", strconv.Itoa(maxPages))
 	}
-	args = append(args, pdfPath, filepath.Join(outDir, "page"))
+	args = append(args, "--", safeArgPath(pdfPath), filepath.Join(outDir, "page"))
 
 	cmd := exec.Command(bin, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -268,14 +278,15 @@ func renderWithPdftoppm(bin, pdfPath, outDir string, dpi, maxPages int) ([]strin
 }
 
 func renderWithMutool(bin, pdfPath, outDir string, dpi, maxPages int) ([]string, error) {
+	// mutool draw syntax: mutool draw [options] file [pages]
 	args := []string{
 		"draw", "-o", filepath.Join(outDir, "page-%06d.png"),
 		"-r", strconv.Itoa(dpi),
+		safeArgPath(pdfPath),
 	}
 	if maxPages > 0 {
 		args = append(args, fmt.Sprintf("1-%d", maxPages))
 	}
-	args = append(args, pdfPath)
 
 	cmd := exec.Command(bin, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -733,9 +744,9 @@ func RenderPDFPageToBase64(pdfPath string, pageNum int, dpi int) (string, error)
 
 	var cmd *exec.Cmd
 	if path, err := exec.LookPath("pdftoppm"); err == nil {
-		cmd = exec.Command(path, "-jpeg", "-r", strconv.Itoa(dpi), "-f", strconv.Itoa(pageNum), "-l", strconv.Itoa(pageNum), pdfPath, filepath.Join(outDir, "page"))
+		cmd = exec.Command(path, "-jpeg", "-r", strconv.Itoa(dpi), "-f", strconv.Itoa(pageNum), "-l", strconv.Itoa(pageNum), "--", safeArgPath(pdfPath), filepath.Join(outDir, "page"))
 	} else if path, err := exec.LookPath("mutool"); err == nil {
-		cmd = exec.Command(path, "draw", "-o", filepath.Join(outDir, "page-%d.png"), "-r", strconv.Itoa(dpi), fmt.Sprintf("%d", pageNum), pdfPath)
+		cmd = exec.Command(path, "draw", "-o", filepath.Join(outDir, "page-%d.png"), "-r", strconv.Itoa(dpi), safeArgPath(pdfPath), fmt.Sprintf("%d", pageNum))
 	} else {
 		return "", fmt.Errorf("no PDF renderer found: install poppler-utils (pdftoppm) or mupdf-tools (mutool)")
 	}

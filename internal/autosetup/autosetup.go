@@ -266,6 +266,7 @@ type ollamaPullResponse struct {
 	Digest    string `json:"digest,omitempty"`
 	Total     int64  `json:"total,omitempty"`
 	Completed int64  `json:"completed,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // PullModel downloads a model via Ollama's POST /api/pull endpoint.
@@ -299,6 +300,9 @@ func PullModel(host, model string, progressFn func(status string, completed, tot
 		var line ollamaPullResponse
 		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
 			continue
+		}
+		if line.Error != "" {
+			return fmt.Errorf("ollama pull failed for %s: %s", model, line.Error)
 		}
 
 		if progressFn != nil {
@@ -420,8 +424,8 @@ func DetectAll(ollamaHost string, quickStart ...bool) DetectedConfig {
 		}
 	}
 
-	home, _ := os.UserHomeDir()
-	indexDir := home + "/.gleann/indexes"
+	cfgDir, _ := configpath.GetConfigDir()
+	indexDir := filepath.Join(cfgDir, "indexes")
 
 	return DetectedConfig{
 		OllamaHost:     det.OllamaHost,

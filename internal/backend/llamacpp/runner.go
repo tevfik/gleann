@@ -103,9 +103,21 @@ func (r *Runner) Start(ctx context.Context) error {
 
 	r.cmd = exec.CommandContext(ctx, exePath, args...)
 
-	// Inject LD_LIBRARY_PATH so dynamic linker finds .so libraries in ~/.gleann/bin
+	// Prepend destDir to LD_LIBRARY_PATH so dynamic linker finds .so libraries
+	// in gleann's bin dir without clobbering any caller-provided library path.
 	destDir := filepath.Dir(exePath)
-	r.cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+destDir)
+	env := make([]string, 0, len(os.Environ())+1)
+	ldPath := destDir
+	for _, kv := range os.Environ() {
+		if len(kv) > len("LD_LIBRARY_PATH=") && kv[:len("LD_LIBRARY_PATH=")] == "LD_LIBRARY_PATH=" {
+			if existing := kv[len("LD_LIBRARY_PATH="):]; existing != "" {
+				ldPath = destDir + string(os.PathListSeparator) + existing
+			}
+			continue
+		}
+		env = append(env, kv)
+	}
+	r.cmd.Env = append(env, "LD_LIBRARY_PATH="+ldPath)
 
 	// stderr, not stdout: callers such as `gleann search --json` own stdout.
 	r.cmd.Stdout = os.Stderr
@@ -188,12 +200,12 @@ func (r *Runner) waitForReady(ctx context.Context) error {
 }
 
 func extractAllBinaries(mainBinName string) (string, error) {
-	// Destination extraction path (e.g. ~/.gleann/bin/)
-	home, err := os.UserHomeDir()
+	// Destination extraction path (e.g. ~/.gleann/bin/, honoring GLEANN_CONFIG_DIR).
+	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return extractFS(embeddedBinaries, embeddedDir, filepath.Join(home, ".gleann", "bin"), mainBinName)
+	return extractFS(embeddedBinaries, embeddedDir, filepath.Join(cfgDir, "bin"), mainBinName)
 }
 
 // extractFS writes every file under srcDir of fsys into destDir (created when

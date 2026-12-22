@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/tevfik/gleann/pkg/walker"
@@ -15,6 +16,7 @@ import (
 type Watcher struct {
 	tracker  *Tracker
 	watcher  *fsnotify.Watcher
+	mu       sync.Mutex
 	paths    map[string]bool
 	OnChange func(event fsnotify.Event) // Optional callback for external actions
 }
@@ -47,7 +49,9 @@ func (w *Watcher) AddDirectory(dir string) error {
 			if err := w.watcher.Add(path); err != nil {
 				return err
 			}
+			w.mu.Lock()
 			w.paths[path] = true
+			w.mu.Unlock()
 		}
 		return nil
 	})
@@ -81,7 +85,13 @@ func (w *Watcher) Start(ctx context.Context) {
 						}
 					} else if err == nil && info.IsDir() {
 						// Dynamically watch newly created directories
-						w.AddDirectory(event.Name)
+						_ = w.AddDirectory(event.Name)
+						changed = true
+					} else if os.IsNotExist(err) && event.Has(fsnotify.Rename) {
+						// Old path moved away or out of the watched root: notify
+						// incremental indexing while keeping the hash in tracker
+						// so a paired Create can restore rename identity.
+						changed = true
 					}
 				}
 

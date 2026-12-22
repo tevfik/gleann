@@ -74,7 +74,7 @@ func extractExifWithTool(path string) map[string]string {
 	out, err := exec.Command("exiftool", "-j", "-n", "-q",
 		"-Make", "-Model", "-DateTimeOriginal", "-CreateDate",
 		"-GPSLatitude", "-GPSLongitude", "-ImageWidth", "-ImageHeight",
-		path).Output()
+		safeArgPath(path)).Output()
 	if err != nil {
 		return nil
 	}

@@ -289,7 +289,9 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 		if err == nil {
 			result.Description = analysis.Summary
 			CleanupFrames(analysis.Frames)
-			storeCached(fp, cachedDescription{Description: result.Description, MediaType: int(result.MediaType), Model: p.Model, Lang: p.Lang})
+			if strings.TrimSpace(result.Description) != "" {
+				storeCached(fp, cachedDescription{Description: result.Description, MediaType: int(result.MediaType), Model: p.Model, Lang: p.Lang})
+			}
 			return result
 		}
 		// ffmpeg not available — return a clean error instead of sending raw
@@ -312,6 +314,13 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 		}
 	}
 
+	// Check size limit before reading the entire file into memory.
+	const maxMediaBytes = 50 << 20
+	if fi, serr := os.Stat(path); serr == nil && fi.Size() > maxMediaBytes {
+		result.Error = fmt.Errorf("file too large (%d bytes, max 50MB)", fi.Size())
+		return result
+	}
+
 	// Read file and base64 encode it.
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -320,7 +329,7 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 	}
 
 	// Size limit: 50MB.
-	if len(data) > 50<<20 {
+	if len(data) > maxMediaBytes {
 		result.Error = fmt.Errorf("file too large (%d bytes, max 50MB)", len(data))
 		return result
 	}
