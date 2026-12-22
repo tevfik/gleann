@@ -411,7 +411,7 @@ func TestUpdateSettingsWindowSizeCov(t *testing.T) {
 	m := newTestChatModel(t)
 	m.showSettings = true
 
-	result, _ := m.updateSettings(tea.WindowSizeMsg{Width: 200, Height: 60})
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
 	cm := result.(ChatModel)
 
 	if cm.width != 200 || cm.height != 60 {

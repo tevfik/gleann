@@ -155,7 +155,7 @@ func (m OnboardModel) View() tea.View {
 		prov := m.llmProviders[m.llmProviderIdx]
 		b.WriteString(m.renderInput("5", capitalize(prov)+" API Key",
 			"Enter your API key — models will be fetched automatically",
-			&m.llmKeyInput))
+			m.llmKeyField()))
 
 	case phaseLLMFetching:
 		b.WriteString(m.renderFetching("LLM"))
@@ -201,16 +201,14 @@ func (m OnboardModel) View() tea.View {
 		b.WriteString(m.renderSummary())
 
 	case phaseInstall:
+		var labels, descs []string
+		for _, o := range m.installOptions {
+			labels = append(labels, o.label)
+			descs = append(descs, o.desc)
+		}
 		b.WriteString(m.renderSelect("14", "Install / Uninstall",
 			"Install gleann to your PATH, or uninstall a previous installation.\n  CLI: gleann install --user | gleann install --system | gleann uninstall [--all]",
-			m.installOptions, m.installOptionIdx,
-			[]string{
-				"Don't install — run from current location",
-				"Copy binary + add completions (CLI: gleann install --user)",
-				"Copy binary + add completions (requires sudo) (CLI: gleann install --system)",
-				"Remove binary from PATH & shell completions (CLI: gleann uninstall)",
-				"Remove everything: binary, completions, config & indexes (CLI: gleann uninstall --all)",
-			}))
+			labels, m.installOptionIdx, descs))
 	}
 
 	b.WriteString("\n")
@@ -321,7 +319,7 @@ func (m OnboardModel) settingsMenuValues() []string {
 		llmHostOrKey = ""
 	}
 	if llmProv == "openai" || llmProv == "anthropic" {
-		k := m.llmKeyInput.Value()
+		k := m.llmKeyField().Value()
 		if len(k) > 8 {
 			llmHostOrKey = k[:4] + "..." + k[len(k)-4:]
 		} else if k != "" {

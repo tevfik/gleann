@@ -114,6 +114,9 @@ func RunChat(chat *gleann.LeannChat, indexName, modelName string) error {
 	}
 	cm := NewChatModel(chat, indexName, modelName)
 	finalModel, err := runProgram(cm)
+	if fm, ok := finalModel.(ChatModel); ok && fm.cancelScript != nil {
+		fm.cancelScript() // quit during /script
+	}
 
 	// End memory session (promote short-term → medium-term) on the model's own manager.
 	if fm, ok := finalModel.(ChatModel); ok && fm.memoryMgr != nil {

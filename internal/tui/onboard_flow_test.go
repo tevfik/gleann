@@ -28,6 +28,9 @@ func okey(name string) tea.KeyPressMsg {
 	case "tab":
 		return tea.KeyPressMsg{Code: tea.KeyTab}
 	}
+	if name == "backspace" {
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	}
 	return tea.KeyPressMsg{Code: []rune(name)[0], Text: name}
 }
 
@@ -177,6 +180,9 @@ func TestOnboardQuickSetupFinishesWithDefaults(t *testing.T) {
 	m, cmd := step(t, m, "enter")
 	if !m.done || !m.Result().Completed || cmd == nil {
 		t.Fatalf("quick setup must complete: %+v", m.Result())
+	}
+	if a2a := m.Result().A2AEnabled; a2a == nil || !*a2a {
+		t.Fatal("quick setup must keep the A2A default, which is on")
 	}
 }
 
@@ -477,15 +483,6 @@ func TestOnboardInstallStepKeys(t *testing.T) {
 	if !mm.done || cmd == nil {
 		t.Fatal("an install choice finishes the menu")
 	}
-	if p := (OnboardModel{installOptionIdx: 0}).installPath(); p != "" {
-		t.Fatalf("skip has no path, got %q", p)
-	}
-	if p := (OnboardModel{installOptionIdx: 1}).installPath(); !strings.HasSuffix(p, "local/bin") || strings.HasPrefix(p, "/usr") {
-		t.Fatalf("user path = %q", p)
-	}
-	if p := (OnboardModel{installOptionIdx: 2}).installPath(); !strings.HasPrefix(p, "/usr") {
-		t.Fatalf("system path = %q", p)
-	}
 }
 
 func TestOnboardModelSelectionKeys(t *testing.T) {
@@ -544,17 +541,19 @@ func TestOnboardModelSelectionKeys(t *testing.T) {
 				t.Fatalf("%s: the typed repo must replace the custom row, got %+v", tc.what, got)
 			}
 		}
-		// An empty repo is replaced by a visible placeholder instead of panicking.
+		// An empty repo is not a model: the input stays open.
 		m := NewOnboardModel()
 		m.phase, m.customHFForWhat = phaseCustomHFInput, "emb"
 		m.embModels = models("x")
+		m.customHFInput.SetValue("  ")
 		m, _ = step(t, m, "enter")
-		if m.embModels[0].Name != "none/none" {
-			t.Fatalf("got %+v", m.embModels[0])
+		if m.embModels[0].Name != "x" || m.phase != phaseCustomHFInput {
+			t.Fatalf("got %+v, phase %d", m.embModels[0], m.phase)
 		}
 		// ... and a menu-mode run returns to the menu.
 		m.phase, m.menuMode, m.customHFForWhat = phaseCustomHFInput, true, "llm"
 		m.llmModels = models("y")
+		m.customHFInput.SetValue("org/model-GGUF")
 		if m, _ = step(t, m, "enter"); m.phase != phaseMenu {
 			t.Fatal("menu mode returns")
 		}

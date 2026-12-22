@@ -54,11 +54,6 @@ func (m ChatModel) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		return m, nil
-
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c":
@@ -102,11 +97,6 @@ func (m ChatModel) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m ChatModel) updatePromptEdit(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		return m, nil
-
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c":
@@ -115,7 +105,10 @@ func (m ChatModel) updatePromptEdit(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "ctrl+s":
 			// Save prompt and go back to settings.
-			m.systemPrompt = m.promptInput.Value()
+			if prompt := m.promptInput.Value(); prompt != m.systemPrompt {
+				m.systemPrompt = prompt
+				m.roleIdx = 0 // an edited prompt wins over the previously selected role
+			}
 			m.editingPrompt = false
 			m.promptInput.Blur()
 			return m, nil
@@ -210,19 +203,48 @@ func (m *ChatModel) adjustSetting(dir int) {
 	}
 }
 
-func (m *ChatModel) applySettings() {
+// rolePrompt returns the system prompt of a role, "" when it has none. A role
+// in config.json wins over the built-in one of the same name, as with --role.
+func rolePrompt(name string) string {
+	if cfg := LoadSavedConfig(); cfg != nil {
+		if lines := cfg.Roles[name]; len(lines) > 0 {
+			return strings.Join(lines, "\n")
+		}
+	}
+	prompt, err := roles.DefaultRegistry().SystemPrompt(name)
+	if err != nil {
+		return ""
+	}
+	return prompt
+}
+
+// pushSettings hands the panel's values to the chat engine.
+func (m *ChatModel) pushSettings() {
+	m.settingsPending = false
 	m.chat.SetTemperature(m.temperature)
 	m.chat.SetRepeatPenalty(m.repeatPenalty)
 	m.chat.SetMaxTokens(m.maxTokens)
 	m.chat.SetSystemPrompt(m.systemPrompt)
-
-	// Apply LLM model change.
 	if m.llmModelIdx >= 0 && m.llmModelIdx < len(m.llmModels) {
 		m.chat.SetModel(m.llmModels[m.llmModelIdx])
+	}
+	m.applyReranker()
+}
+
+// requestEnded marks the running request as finished. The engine is not in use
+// any more, so settings changed meanwhile can reach it.
+func (m *ChatModel) requestEnded() {
+	m.waiting = false
+	if m.settingsPending {
+		m.pushSettings()
+	}
+}
+
+func (m *ChatModel) applySettings() {
+	// Apply LLM model change.
+	if m.llmModelIdx >= 0 && m.llmModelIdx < len(m.llmModels) {
 		m.modelName = m.llmModels[m.llmModelIdx]
 	}
-
-	m.applyReranker()
 
 	selectedRerankModel := ""
 	if len(m.rerankModels) > 0 && m.rerankModelIdx < len(m.rerankModels) {
@@ -232,12 +254,16 @@ func (m *ChatModel) applySettings() {
 	selectedRole := "(none)"
 	if len(m.roleNames) > 0 && m.roleIdx > 0 && m.roleIdx < len(m.roleNames) {
 		selectedRole = m.roleNames[m.roleIdx]
-		// Resolve role to system prompt via registry.
-		reg := roles.DefaultRegistry()
-		if prompts, err := reg.Get(selectedRole); err == nil && len(prompts) > 0 {
-			m.systemPrompt = prompts[0]
-			m.chat.SetSystemPrompt(m.systemPrompt)
+		if prompt := rolePrompt(selectedRole); prompt != "" {
+			m.systemPrompt = prompt
 		}
+	}
+
+	// The engine is not safe for changes while a request reads it.
+	if m.waiting {
+		m.settingsPending = true
+	} else {
+		m.pushSettings()
 	}
 
 	// Build notification.
@@ -601,7 +627,6 @@ func fetchRerankModelList(savedCfg *OnboardResult) ([]string, int) {
 	return names, 0
 }
 
-// handleIndexCommand handles /index subcommands.
 // applyReranker installs (or removes) the reranker on the chat's searcher(s)
 // according to the current settings.
 func (m *ChatModel) applyReranker() {

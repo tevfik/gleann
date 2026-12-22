@@ -55,6 +55,7 @@ func (m OnboardModel) handleMenuKeys(key string) (tea.Model, tea.Cmd) {
 			}
 		}
 		if target == phaseEmbModel {
+			m.returnPhase = phaseMenu // still set when a code or docs model fetch was left with esc
 			m.phase = phaseEmbFetching
 			return m, m.fetchEmbModels()
 		}
@@ -197,7 +198,7 @@ func (m OnboardModel) handleLLMProviderKeys(key string) (tea.Model, tea.Cmd) {
 			m.phase = phaseLLMFetching
 			return m, m.fetchLLMModels()
 		}
-		m.llmKeyInput.Focus()
+		m.llmKeyField().Focus()
 		m.phase = phaseLLMAPIKey
 		return m, textinput.Blink
 	}
@@ -531,14 +532,10 @@ func (m OnboardModel) handleInstallKeys(key string) (tea.Model, tea.Cmd) {
 			m.installOptionIdx++
 		}
 	case "enter":
-		if m.menuMode {
-			if m.installOptionIdx == 0 {
-				m.phase = phaseMenu
-				return m, nil
-			}
-			m.buildResult()
-			m.done = true
-			return m, tea.Quit
+		m.installChosen = m.installOptions[m.installOptionIdx]
+		if m.menuMode && m.installChosen.path == "" && !m.installChosen.uninstall {
+			m.phase = phaseMenu
+			return m, nil
 		}
 		m.buildResult()
 		m.done = true

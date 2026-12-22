@@ -55,6 +55,11 @@ type streamErrorMsg struct {
 	err error
 }
 
+// scriptDoneMsg carries the outcome of /script.
+type scriptDoneMsg struct {
+	result string
+}
+
 // ── ChatModel ──────────────────────────────────────────────────
 
 // ChatModel is the Bubble Tea model for interactive chat.
@@ -101,6 +106,12 @@ type ChatModel struct {
 	// Embedding info (read-only display).
 	embeddingModel    string
 	embeddingProvider string
+
+	// cancelScript stops the running /script request; nil when there is none.
+	cancelScript context.CancelFunc
+
+	// Settings changed during a request: the engine gets them when it ends.
+	settingsPending bool
 
 	// Settings edit mode for system prompt.
 	editingPrompt bool
@@ -193,17 +204,9 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 	if os.Getenv("GLEANN_TEST_MODE") == "true" {
 		err = fmt.Errorf("skipping model fetch in test mode")
 	} else if savedCfg != nil && savedCfg.LLMProvider != "" {
-		host := savedCfg.OllamaHost
-		key := savedCfg.OpenAIKey
-		if savedCfg.LLMProvider == "openai" {
-			host = savedCfg.OpenAIBaseURL
-		} else if savedCfg.LLMProvider == "anthropic" {
-			key = savedCfg.AnthropicKey
-		} else if savedCfg.LLMProvider == "ollama" {
-			key = savedCfg.OllamaAPIKey
-			host = gleann.ResolveOllamaHost("", savedCfg.OllamaHost)
-		}
-		allModels, err = fetchModels(savedCfg.LLMProvider, host, key)
+		c := *savedCfg
+		c.OllamaHost = gleann.ResolveOllamaHost("", savedCfg.OllamaHost)
+		allModels, err = listModels(&c, savedCfg.LLMProvider, false, "")
 	} else {
 		// Fallback to local ollama default.
 		allModels, err = fetchModels("ollama", gleann.ResolveOllamaHost("", ""), "")

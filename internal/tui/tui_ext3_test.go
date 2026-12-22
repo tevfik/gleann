@@ -289,15 +289,6 @@ func TestPrevPhaseFirst(t *testing.T) {
 	_ = p
 }
 
-// ── buildInstallOptions ────────────────────────
-
-func TestBuildInstallOptionsExt3(t *testing.T) {
-	opts := buildInstallOptions()
-	if len(opts) == 0 {
-		t.Fatal("should return options")
-	}
-}
-
 // ── NewOnboardModel ────────────────────────────
 
 func TestNewOnboardModelNotNil(t *testing.T) {

@@ -39,6 +39,31 @@ func fetchModels(provider, host, apiKey string) ([]ModelInfo, error) {
 	}
 }
 
+// listModels lists provider's models from the address c holds for it, with that
+// provider's key and no other. embedding selects the openai provider's
+// embedding server, which may be separate from the chat server and then never
+// gets the OpenAI key. modelDir is the directory a local provider scans; ""
+// means the default ones.
+func listModels(c *OnboardResult, provider string, embedding bool, modelDir string) ([]ModelInfo, error) {
+	switch provider {
+	case "ollama":
+		return fetchModels(provider, c.OllamaHost, c.OllamaAPIKey)
+	case "openai":
+		if !embedding {
+			return fetchModels(provider, c.OpenAIBaseURL, c.OpenAIKey)
+		}
+		cfg := gleann.Config{EmbeddingProvider: provider, OpenAIBaseURL: c.OpenAIBaseURL, OpenAIAPIKey: c.OpenAIKey,
+			EmbeddingBaseURL: c.EmbeddingBaseURL, EmbeddingAPIKey: c.EmbeddingAPIKey}
+		host, key := cfg.EmbeddingEndpoint()
+		if cfg.EmbeddingKeyIsOwn() {
+			return listOpenAIModels(host, key) // no fallback to OPENAI_API_KEY
+		}
+		return fetchModels(provider, host, key)
+	default:
+		return fetchModels(provider, modelDir, "")
+	}
+}
+
 // --- Ollama: GET /api/tags ---
 
 type ollamaTagsResponse struct {
@@ -128,7 +153,11 @@ func fetchOpenAIModels(host, apiKey string) ([]ModelInfo, error) {
 	if apiKey == "" {
 		apiKey = os.Getenv("OPENAI_API_KEY")
 	}
+	return listOpenAIModels(host, apiKey)
+}
 
+// listOpenAIModels asks host with exactly the given key ("" sends none).
+func listOpenAIModels(host, apiKey string) ([]ModelInfo, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequest("GET", host+"/v1/models", nil)
 	if err != nil {

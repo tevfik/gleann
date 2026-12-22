@@ -28,6 +28,8 @@ type agentChat struct {
 
 	retr *retrievalState // sidebar retrieval panel data
 
+	scriptPrompt string // prompt of a /script on its way to stream, which saves the answer
+
 	// Last rendered header/info values, served while mu is held elsewhere.
 	lastHeader string
 	lastWide   string
@@ -322,9 +324,14 @@ func (ac *agentChat) stream(ctx context.Context, prompt string, emit func(agentt
 	ac.mu.Lock()
 	cm := ac.cm
 	chat, topK, rerank := cm.chat, cm.topK, cm.rerankEnabled
-	images := cm.pendingImages
-	cm.pendingImages = nil
-	attached := append([]string(nil), cm.attachedFiles...)
+	script := ac.scriptPrompt != "" && prompt == ac.scriptPrompt
+	ac.scriptPrompt = ""
+	var images, attached []string
+	if !script { // queued media and attachments are for questions
+		images = cm.pendingImages
+		cm.pendingImages = nil
+		attached = append(attached, cm.attachedFiles...)
+	}
 	memMgr := cm.memoryMgr
 	cm.tokensSent += len(prompt) / 4
 	ac.mu.Unlock()
@@ -352,8 +359,12 @@ func (ac *agentChat) stream(ctx context.Context, prompt string, emit func(agentt
 	defer chat.SetResultsHandler(nil)
 
 	var answered int
+	var answer strings.Builder
 	cb := func(tok string) {
 		answered += len(tok)
+		if script {
+			answer.WriteString(tok)
+		}
 		emit(agenttui.Event{Kind: agenttui.EventText, Text: tok})
 	}
 	opts := []gleann.SearchOption{gleann.WithTopK(topK), gleann.WithReranker(rerank)}
@@ -363,6 +374,15 @@ func (ac *agentChat) stream(ctx context.Context, prompt string, emit func(agentt
 		_, err = chat.AskStreamWithImages(ctx, question, images, cb, opts...)
 	} else {
 		_, err = chat.AskStream(ctx, question, cb, opts...)
+	}
+	if script && err == nil && ctx.Err() == nil {
+		var note string
+		if path, _, serr := saveScript(answer.String()); serr != nil {
+			note = "⚠ Script not saved: " + serr.Error()
+		} else {
+			note = fmt.Sprintf("📝 Saved to `%s`. **Review the script**, then run:\n```\nbash %s\n```", path, path)
+		}
+		emit(agenttui.Event{Kind: agenttui.EventText, Text: "\n\n" + note})
 	}
 
 	ac.mu.Lock()
@@ -552,9 +572,22 @@ func (ac *agentChat) commands() []agenttui.SlashCommand {
 		},
 		local("budget", "Show token usage", "", func(cm *ChatModel, _ string) string { return cm.handleBudgetCommand() }),
 		local("video", "Analyze a video", "<path>", func(cm *ChatModel, arg string) string { return cm.handleVideoCommand(arg) }),
-		local("pdf", "Extract and index a PDF", "<path>", func(cm *ChatModel, arg string) string { return cm.handlePDFCommand(arg) }),
+		local("pdf", "Queue the first page of a PDF, as an image, for your next message", "<path>", func(cm *ChatModel, arg string) string { return cm.handlePDFCommand(arg) }),
 		local("graph", "Query the code graph for a symbol", "<symbol>", func(cm *ChatModel, arg string) string { return cm.handleGraphCommand(arg) }),
-		local("script", "Generate an analysis script for a task", "<task>", func(cm *ChatModel, arg string) string { return cm.handleScriptCommand(arg) }),
+		{
+			Name: "script", Description: "Generate an analysis script for a task", Usage: "<task>",
+			Handler: func(ctx context.Context, args []string, a *agenttui.App) (string, bool, error) {
+				task := strings.TrimSpace(strings.Join(args, " "))
+				if task == "" {
+					return scriptUsage, true, nil
+				}
+				// Not local: the app sends the prompt to stream, so the script
+				// is shown as it is written and Esc cancels it.
+				prompt := scriptPrompt(task)
+				ac.withState(func(*ChatModel) string { ac.scriptPrompt = prompt; return "" })
+				return prompt, false, nil
+			},
+		},
 		local("repeat", "Set repetition penalty (0.5–3.0)", "<value>", func(cm *ChatModel, arg string) string {
 			v, err := strconv.ParseFloat(arg, 64)
 			if err != nil || v < 0.5 || v > 3.0 {

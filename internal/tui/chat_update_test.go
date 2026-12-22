@@ -46,8 +46,9 @@ func TestUpdatePromptEditWindowSize(t *testing.T) {
 	m := ChatModel{
 		editingPrompt: true,
 		promptInput:   textarea.New(),
+		textarea:      textarea.New(),
 	}
-	result, _ := m.updatePromptEdit(tea.WindowSizeMsg{Width: 120, Height: 40})
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	cm := result.(ChatModel)
 	if cm.width != 120 || cm.height != 40 {
 		t.Error("should update dimensions")
@@ -130,7 +131,7 @@ func TestUpdateHistoryWindowSize(t *testing.T) {
 		showHistory: true,
 		textarea:    textarea.New(),
 	}
-	result, _ := m.updateHistory(tea.WindowSizeMsg{Width: 100, Height: 50})
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 50})
 	cm := result.(ChatModel)
 	if cm.width != 100 || cm.height != 50 {
 		t.Error("should update dimensions")
@@ -222,7 +223,7 @@ func TestUpdateSettingsWindowSize(t *testing.T) {
 		showSettings: true,
 		textarea:     textarea.New(),
 	}
-	result, _ := m.updateSettings(tea.WindowSizeMsg{Width: 120, Height: 40})
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	cm := result.(ChatModel)
 	if cm.width != 120 || cm.height != 40 {
 		t.Error("should update dimensions")

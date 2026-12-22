@@ -209,18 +209,6 @@ func TestOnboardOllamaKeyLLMStepPrefilledAndUsed(t *testing.T) {
 	}
 }
 
-func TestOnboardOllamaKeyNotSentToOpenAIProvider(t *testing.T) {
-	m := NewOnboardModel()
-	m.ollamaKeyInput.SetValue("ollama-secret")
-	m.embKeyInput.SetValue("sk-openai")
-	if got := m.providerKey("openai", m.embKeyInput.Value()); got != "sk-openai" {
-		t.Errorf("openai key = %q", got)
-	}
-	if got := m.providerKey("ollama", m.embKeyInput.Value()); got != "ollama-secret" {
-		t.Errorf("ollama key = %q", got)
-	}
-}
-
 func TestOnboardOllamaKeyMenuModeAndSummary(t *testing.T) {
 	cfg := &OnboardResult{
 		EmbeddingProvider: "ollama",

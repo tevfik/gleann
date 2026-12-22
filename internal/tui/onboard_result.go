@@ -102,26 +102,14 @@ func (m *OnboardModel) buildResult() {
 		}
 	}
 
-	if ollamaHost != "" {
-		if !strings.Contains(ollamaHost, "://") {
-			if !strings.Contains(ollamaHost, ":") {
-				ollamaHost = "http://localhost:" + ollamaHost
-			} else {
-				ollamaHost = "http://" + ollamaHost
-			}
-		}
-	}
+	ollamaHost = gleann.NormalizeOllamaHost(ollamaHost)
 
-	openAIKey := m.embKeyInput.Value()
-	if !embIsOpenAI && llmIsOpenAI {
-		openAIKey = m.llmKeyInput.Value()
-	}
 	m.result = OnboardResult{
 		EmbeddingProvider:  m.embProviders[m.embProviderIdx],
 		EmbeddingModel:     embModel,
 		OllamaHost:         ollamaHost,
 		OllamaAPIKey:       strings.TrimSpace(m.ollamaKeyInput.Value()),
-		OpenAIKey:          openAIKey,
+		OpenAIKey:          m.embKeyInput.Value(),
 		OpenAIBaseURL:      m.openAIBaseURL(),
 		AnthropicKey:       m.llmKeyInput.Value(),
 		LLMProvider:        m.llmProviders[m.llmProviderIdx],
@@ -130,14 +118,14 @@ func (m *OnboardModel) buildResult() {
 		RerankModel:        rerankModel,
 		IndexDir:           m.indexDirInput.Value(),
 		Backend:            m.selectedBackend(),
-		InstallPath:        m.installPath(),
-		InstallCompletions: m.installOptionIdx >= 1 && m.installOptionIdx <= 2,
+		InstallPath:        m.installChosen.path,
+		InstallCompletions: m.installChosen.path != "",
 		A2AEnabled:         &m.a2aEnabled,
 		MCPEnabled:         m.mcpEnabled,
 		ServerEnabled:      m.serverEnabled,
 		ServerAddr:         m.serverAddrInput.Value(),
-		Uninstall:          m.installOptionIdx == 3 || m.installOptionIdx == 4,
-		UninstallData:      m.installOptionIdx == 4,
+		Uninstall:          m.installChosen.uninstall,
+		UninstallData:      m.installChosen.uninstallData,
 		Completed:          true,
 		LlamaCPPConfig:     llamaCfg,
 	}
@@ -217,15 +205,4 @@ func (m OnboardModel) selectedBackend() string {
 		return names[m.backendOptionIdx]
 	}
 	return "hnsw"
-}
-
-func (m OnboardModel) installPath() string {
-	switch m.installOptionIdx {
-	case 1:
-		return "~/." + "local/bin"
-	case 2:
-		return "/usr/" + "local/bin"
-	default:
-		return ""
-	}
 }

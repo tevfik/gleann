@@ -249,14 +249,14 @@ func (m *ChatModel) handleVideoCommand(path string) string {
 		filepath.Base(absPath), ext[1:], info.Size()/(1024*1024))
 }
 
-// handlePDFCommand queues a PDF for vision-based analysis on the next message.
+// handlePDFCommand queues the first page of a PDF for vision-based analysis on the next message.
 func (m *ChatModel) handlePDFCommand(path string) string {
 	if path == "" {
 		return "**Usage:** `/pdf <filepath>`\n\n" +
-			"Queues a PDF document for your **next** message.\n" +
-			"Each page is rendered and sent to the multimodal LLM.\n\n" +
+			"Queues the **first page** of a PDF, rendered as an image, for your **next** message.\n" +
+			"To ask about a whole document, add it to an index.\n\n" +
 			"**Requires** a vision-capable model (e.g. Gemma4).\n\n" +
-			"**Example:**\n```\n/pdf docs/architecture.pdf\nSummarize this document\n```"
+			"**Example:**\n```\n/pdf docs/architecture.pdf\nSummarize this page\n```"
 	}
 
 	absPath := path

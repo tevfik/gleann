@@ -642,13 +642,3 @@ func TestH2cSlashMemoryErrorsAndLongEntries(t *testing.T) {
 		t.Errorf("forget on a closed store: %q", h2cLast(m))
 	}
 }
-
-func TestH2cSlashScriptRejectsAnswerWithoutScript(t *testing.T) {
-	m := newTestChatModel(t)
-	// The mock LLM echoes the prompt, which is not a script: nothing is saved.
-	m.chat = h2cMockChat()
-	m = h2cSlash(t, m, "/script count lines of code")
-	if got := h2cLast(m); !strings.Contains(got, "Could not extract a valid script") {
-		t.Errorf("/script: %q", got)
-	}
-}

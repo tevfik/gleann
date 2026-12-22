@@ -10,14 +10,22 @@ import (
 // ── Update ─────────────────────────────────────────────────────
 
 func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// ── Settings overlay routes ──
-	if m.showSettings {
-		return m.updateSettings(msg)
-	}
+	switch msg.(type) {
+	case tea.WindowSizeMsg:
+		// The chat behind an open overlay must fit the new size as well.
+	case streamStartMsg, streamTokenMsg, streamDoneMsg, streamErrorMsg, answerMsg, scriptDoneMsg, spinner.TickMsg:
+		// A running answer goes on behind an open overlay: each message asks
+		// for the next one, so a dropped one would end it for good.
+	default:
+		// ── Settings overlay routes ──
+		if m.showSettings {
+			return m.updateSettings(msg)
+		}
 
-	// ── History overlay routes ──
-	if m.showHistory {
-		return m.updateHistory(msg)
+		// ── History overlay routes ──
+		if m.showHistory {
+			return m.updateHistory(msg)
+		}
 	}
 
 	var (
@@ -58,6 +66,10 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 
 		case "esc":
+			if m.cancelScript != nil {
+				m.cancelScript() // scriptDoneMsg follows
+				return m, nil
+			}
 			// If textarea has content, clear it first.
 			// Only quit on ESC when input is already empty.
 			if m.textarea.Value() != "" {
@@ -174,7 +186,7 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case streamDoneMsg:
-		m.waiting = false
+		m.requestEnded()
 		m.streamChan = nil
 		// Track approximate received tokens.
 		m.tokensReceived += m.streamingAnswer.Len() / 4
@@ -186,11 +198,14 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, focusCmd
 
 	case streamErrorMsg:
-		m.waiting = false
+		m.requestEnded()
 		m.streamChan = nil
-		// Remove incomplete assistant message.
-		if len(m.messages) > 0 && m.messages[len(m.messages)-1].role == "assistant" {
-			m.messages = m.messages[:len(m.messages)-1]
+		// Remove the incomplete answer; a system line may have landed after it.
+		for i := len(m.messages) - 1; i >= 0 && m.messages[i].role != "user"; i-- {
+			if m.messages[i].role == "assistant" {
+				m.messages = append(m.messages[:i:i], m.messages[i+1:]...)
+				break
+			}
 		}
 		m.messages = append(m.messages, chatMsg{
 			role:    "system",
@@ -200,6 +215,14 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.viewport.GotoBottom()
 		focusCmd := m.textarea.Focus()
 		return m, focusCmd
+
+	case scriptDoneMsg:
+		m.requestEnded()
+		m.cancelScript = nil
+		m.messages = append(m.messages, chatMsg{role: "system", content: msg.result})
+		m.viewport.SetContent(m.renderMessages())
+		m.viewport.GotoBottom()
+		return m, m.textarea.Focus()
 
 	case answerMsg:
 		// Fallback for non-streaming mode (shouldn't happen anymore).

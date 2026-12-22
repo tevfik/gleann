@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -27,46 +26,20 @@ func TestCapitalize(t *testing.T) {
 	}
 }
 
-func TestBuildInstallOptions(t *testing.T) {
-	opts := buildInstallOptions()
-	if len(opts) == 0 {
-		t.Fatal("expected at least one option")
-	}
-	// First option should be Skip.
-	if !strings.Contains(opts[0], "Skip") {
-		t.Errorf("first option = %q, expected Skip", opts[0])
-	}
-	if runtime.GOOS == "windows" {
-		if len(opts) != 4 {
-			t.Errorf("windows should have 4 options, got %d", len(opts))
+func TestInstallOptionsPerPlatform(t *testing.T) {
+	for goos, want := range map[string]int{"linux": 5, "darwin": 5, "windows": 4} {
+		opts := installOptionsFor(goos)
+		if len(opts) != want {
+			t.Errorf("%s: %d options, want %d", goos, len(opts), want)
 		}
-	} else {
-		if len(opts) != 5 {
-			t.Errorf("unix should have 5 options, got %d", len(opts))
+		if !strings.Contains(opts[0].label, "Skip") {
+			t.Errorf("%s: first option = %q, expected Skip", goos, opts[0].label)
 		}
-	}
-}
-
-// ── InstallPath ────────────────────────────────────────────────
-
-func TestInstallPath(t *testing.T) {
-	m := NewOnboardModel()
-	m.installOptionIdx = 0
-	if p := m.installPath(); p != "" {
-		t.Errorf("idx 0: got %q, want empty", p)
-	}
-	m.installOptionIdx = 1
-	p := m.installPath()
-	if p == "" {
-		t.Error("idx 1: expected non-empty path")
-	}
-	m.installOptionIdx = 2
-	p2 := m.installPath()
-	if p2 == "" {
-		t.Error("idx 2: expected non-empty path")
-	}
-	if p == p2 {
-		t.Error("idx 1 and 2 should differ")
+		for _, o := range opts {
+			if o.desc == "" {
+				t.Errorf("%s: %q has no description", goos, o.label)
+			}
+		}
 	}
 }
 

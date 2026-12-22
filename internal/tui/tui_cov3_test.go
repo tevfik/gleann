@@ -320,19 +320,6 @@ func TestInstallDirsCov3(t *testing.T) {
 	}
 }
 
-// ── buildInstallOptions ──────────────────────────────────────────────────────
-
-func TestBuildInstallOptionsCov3(t *testing.T) {
-	opts := buildInstallOptions()
-	if len(opts) < 3 {
-		t.Fatalf("expected at least 3 options, got %d", len(opts))
-	}
-	// First option should contain "Skip".
-	if opts[0] == "" {
-		t.Fatal("expected non-empty first option")
-	}
-}
-
 // ── repoName ─────────────────────────────────────────────────────────────────
 
 // ── venvBinary ───────────────────────────────────────────────────────────────

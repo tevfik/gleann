@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,8 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/tevfik/agenttui"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -52,64 +56,203 @@ func lastSystemMessage(t *testing.T, m ChatModel) string {
 
 // ── /script ────────────────────────────────────────────────────
 
-func TestHandleScriptCommand_SavesExtractedScript(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("TMP", os.Getenv("TMPDIR"))
-	t.Setenv("TEMP", os.Getenv("TMPDIR"))
-	srv := ollamaChatServer(t, "Here you go:\n```bash\n#!/bin/bash\nset -euo pipefail\necho hello\n```\nbye")
-	m := newTestChatModel(t)
-	m.chat = gleann.NewChat(fakeSearcher{}, gleann.ChatConfig{Provider: gleann.LLMOllama, Model: "x", BaseURL: srv.URL})
-
-	out := m.handleScriptCommand("say hello")
-	if !strings.Contains(out, "Generated script") || !strings.Contains(out, "echo hello") {
-		t.Fatalf("unexpected output: %s", out)
+func scriptTempDir(t *testing.T, dir string) {
+	t.Helper()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, dir)
 	}
-	path := filepath.Join(os.TempDir(), "gleann-script-"+strconv.Itoa(os.Getpid())+".sh")
+}
+
+func ollamaChat(url string) *gleann.LeannChat {
+	return gleann.NewChat(fakeSearcher{}, gleann.ChatConfig{Provider: gleann.LLMOllama, Model: "x", BaseURL: url})
+}
+
+// runScript sends a /script command and runs its request to the end. It fails
+// when Update itself waited for the LLM.
+func runScript(t *testing.T, m ChatModel, input string, whileRunning ...string) ChatModel {
+	t.Helper()
+	m.textarea.SetValue(input)
+	res, cmd := m.Update(h2cKey("enter"))
+	m = res.(ChatModel)
+	if !m.waiting || cmd == nil {
+		t.Fatalf("%s must run in the background: %q", input, h2cLast(m))
+	}
+	done := make(chan tea.Msg, 2)
+	for _, c := range cmd().(tea.BatchMsg) {
+		go func() { done <- c() }()
+	}
+	m = chatKeys(t, m, whileRunning...)
+	for m.waiting {
+		select {
+		case msg := <-done:
+			if _, ok := msg.(scriptDoneMsg); ok {
+				res, _ = m.Update(msg)
+				m = res.(ChatModel)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the request did not end")
+		}
+	}
+	return m
+}
+
+func savedScripts(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "gleann-script-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func checkSavedScript(t *testing.T, path string) {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("script not saved: %v", err)
 	}
 	if !strings.HasPrefix(string(data), "#!/bin/bash") || strings.Contains(string(data), "```") {
-		t.Fatalf("saved script must be the bare fenced content, got %q", data)
+		t.Errorf("saved script must be the bare fenced content, got %q", data)
+	}
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Errorf("mode %v, err %v; only the user may read the script", info.Mode(), err)
+	}
+	if strings.Contains(path, "gleann-script-"+strconv.Itoa(os.Getpid())+".") {
+		t.Errorf("predictable name %q", path)
 	}
 }
 
-func TestHandleScriptCommand_NoScriptInAnswer(t *testing.T) {
-	m := mockChatModel(t) // the mock echoes the prompt, which holds no fenced script
-	out := m.handleScriptCommand("count lines")
-	if !strings.Contains(out, "Could not extract") {
-		t.Fatalf("got %q", out)
+const scriptAnswer = "Here you go:\n```bash\n#!/bin/bash\nset -euo pipefail\necho hello\n```\nbye"
+
+func TestScriptCommand_SavesExtractedScript(t *testing.T) {
+	dir := t.TempDir()
+	scriptTempDir(t, dir)
+	m := newTestChatModel(t)
+	m.chat = ollamaChat(ollamaChatServer(t, scriptAnswer).URL)
+	m = runScript(t, m, "/script say hello")
+	m = runScript(t, m, "/script say hello") // a second one gets a file of its own
+	files := savedScripts(t, dir)
+	if len(files) != 2 {
+		t.Fatalf("saved %v", files)
+	}
+	for _, f := range files {
+		checkSavedScript(t, f)
+	}
+	if out := h2cLast(m); !strings.Contains(out, "Generated script") || !strings.Contains(out, "echo hello") || !strings.Contains(out, dir) {
+		t.Errorf("unexpected output: %s", out)
 	}
 }
 
-func TestHandleScriptCommand_LLMFailureIsReported(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
+func TestScriptCommand_Failures(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusBadRequest)
 	}))
-	defer srv.Close()
+	defer broken.Close()
 	m := newTestChatModel(t)
-	m.chat = gleann.NewChat(fakeSearcher{}, gleann.ChatConfig{Provider: gleann.LLMOllama, Model: "x", BaseURL: srv.URL})
-	if out := m.handleScriptCommand("anything"); !strings.Contains(out, "Script generation failed") {
-		t.Fatalf("got %q", out)
+	m.chat = ollamaChat(broken.URL)
+	if out := h2cLast(runScript(t, m, "/script anything")); !strings.Contains(out, "Script generation failed") {
+		t.Errorf("LLM failure: %q", out)
+	}
+	// The mock echoes the prompt, which holds no script.
+	if out := h2cLast(runScript(t, mockChatModel(t), "/script count lines")); !strings.Contains(out, "no valid script") {
+		t.Errorf("no script: %q", out)
+	}
+	scriptTempDir(t, filepath.Join(t.TempDir(), "missing"))
+	m.chat = ollamaChat(ollamaChatServer(t, "#!/bin/bash\necho x").URL)
+	if out := h2cLast(runScript(t, m, "/script t")); !strings.Contains(out, "Script not saved") {
+		t.Errorf("unwritable temp dir: %q", out)
 	}
 }
 
-func TestHandleScriptCommand_UnwritableTempDir(t *testing.T) {
-	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
-	t.Setenv("TMP", os.Getenv("TMPDIR"))
-	t.Setenv("TEMP", os.Getenv("TMPDIR"))
-	srv := ollamaChatServer(t, "#!/bin/bash\necho x")
+// blockedLLM accepts chat requests and never answers them.
+func blockedLLM(t *testing.T) (url string, started chan struct{}) {
+	t.Helper()
+	started = make(chan struct{}, 8)
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		started <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(stop) })
+	return srv.URL, started
+}
+
+func TestScriptCommand_EscCancels(t *testing.T) {
+	dir := t.TempDir()
+	scriptTempDir(t, dir)
 	m := newTestChatModel(t)
-	m.chat = gleann.NewChat(fakeSearcher{}, gleann.ChatConfig{Provider: gleann.LLMOllama, Model: "x", BaseURL: srv.URL})
-	if out := m.handleScriptCommand("t"); !strings.Contains(out, "Failed to save script") {
-		t.Fatalf("got %q", out)
+	url, _ := blockedLLM(t)
+	m.chat = ollamaChat(url)
+	m = runScript(t, m, "/script never ends", "esc")
+	if out := h2cLast(m); !strings.Contains(out, "cancelled") || m.quitting || m.cancelScript != nil {
+		t.Errorf("%q quitting=%v", out, m.quitting)
+	}
+	if files := savedScripts(t, dir); len(files) != 0 {
+		t.Errorf("a cancelled request saved %v", files)
 	}
 }
 
-func TestHandleScriptCommand_Usage(t *testing.T) {
-	m := newTestChatModel(t)
-	if out := m.handleScriptCommand(""); !strings.Contains(out, "Script-first mode") {
-		t.Fatalf("got %q", out)
+func TestAgentChat_ScriptStreamsAndSaves(t *testing.T) {
+	dir := t.TempDir()
+	scriptTempDir(t, dir)
+	ac := newTestAgentChat(nil)
+	t.Cleanup(ac.close)
+	ac.cm.chat = ollamaChat(ollamaChatServer(t, scriptAnswer).URL)
+	ac.cm.pendingImages = []string{"queued"}
+
+	if out := runAgentCmd(t, ac, "script"); !strings.Contains(out, "Script-first mode") {
+		t.Fatalf("usage: %q", out)
+	}
+	prompt, local, err := agentCmd(t, ac, "script").Handler(context.Background(), []string{"say", "hello"}, ac.app)
+	if err != nil || local || !strings.Contains(prompt, "say hello") {
+		t.Fatalf("the prompt must go to the stream: %q local=%v err=%v", prompt, local, err)
+	}
+	var out strings.Builder
+	emit := func(e agenttui.Event) {
+		if e.Kind == agenttui.EventText {
+			out.WriteString(e.Text)
+		}
+	}
+	if _, err := ac.stream(context.Background(), prompt, emit); err != nil {
+		t.Fatal(err)
+	}
+	files := savedScripts(t, dir)
+	if len(files) != 1 || !strings.Contains(out.String(), files[0]) || !strings.Contains(out.String(), "echo hello") {
+		t.Fatalf("files %v, output %q", files, out.String())
+	}
+	checkSavedScript(t, files[0])
+	if len(ac.cm.pendingImages) != 1 {
+		t.Error("queued media belongs to the next question")
+	}
+	// An ordinary answer that holds a script is not saved.
+	if _, err := ac.stream(context.Background(), "show me a script", emit); err != nil || len(savedScripts(t, dir)) != 1 {
+		t.Errorf("err=%v files=%v", err, savedScripts(t, dir))
+	}
+}
+
+func TestAgentChat_ScriptIsCancellable(t *testing.T) {
+	dir := t.TempDir()
+	scriptTempDir(t, dir)
+	ac := newTestAgentChat(nil)
+	t.Cleanup(ac.close)
+	url, started := blockedLLM(t)
+	ac.cm.chat = ollamaChat(url)
+	prompt, _, err := agentCmd(t, ac, "script").Handler(context.Background(), []string{"x"}, ac.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	if _, err := ac.stream(ctx, prompt, func(agenttui.Event) {}); err == nil {
+		t.Error("a cancelled request must report it")
+	}
+	if files := savedScripts(t, dir); len(files) != 0 {
+		t.Errorf("a cancelled request saved %v", files)
 	}
 }
 
@@ -293,6 +436,7 @@ func TestHandlePDFCommand_Validation(t *testing.T) {
 
 	tests := []struct{ name, arg, want string }{
 		{"usage", "", "/pdf <filepath>"},
+		{"usage names what is sent", "", "**first page**"},
 		{"missing", filepath.Join(dir, "nope.pdf"), "PDF not found"},
 		{"directory", dir, "directory"},
 		{"wrong extension", txt, "Not a PDF"},

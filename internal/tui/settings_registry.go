@@ -988,19 +988,16 @@ func modelOptions(c *OnboardResult, provider, kind string) ([]settings.Option, e
 		}
 		return cached("local|"+kind+"|"+stamp, func() ([]settings.Option, error) { return localModelOptions(kind), nil })
 	case "ollama", "openai":
-		host, key := c.OllamaHost, c.OllamaAPIKey
-		if host == "" {
-			host = gleann.DefaultOllamaHost
-		}
+		embedding := kind == modelcatalog.Embedding
+		host := c.OllamaHost
 		if provider == "openai" {
-			host, key = c.OpenAIBaseURL, c.OpenAIKey
-			if kind == modelcatalog.Embedding && strings.TrimSpace(c.EmbeddingBaseURL) != "" {
-				// The embedding models live on the separate embedding server.
-				host, key = c.EmbeddingBaseURL, c.EmbeddingAPIKey
+			host = c.OpenAIBaseURL
+			if embedding && strings.TrimSpace(c.EmbeddingBaseURL) != "" {
+				host = c.EmbeddingBaseURL
 			}
 		}
 		return cached(provider+"|"+host+"|"+kind, func() ([]settings.Option, error) {
-			models, err := fetchModels(provider, host, key)
+			models, err := listModels(c, provider, embedding, "")
 			if err != nil {
 				return nil, fmt.Errorf("could not list %s models: %w", provider, err)
 			}

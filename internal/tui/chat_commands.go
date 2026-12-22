@@ -2,9 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -51,24 +51,19 @@ func (m *ChatModel) handleBudgetCommand() string {
 		len(m.pendingImages), len(m.attachedFiles), savings)
 }
 
-// handleScriptCommand implements script-first mode: ask the LLM to generate
-// an analysis script instead of answering directly. The script is saved to a
-// temp file for user review and optional execution.
-func (m *ChatModel) handleScriptCommand(task string) string {
-	if task == "" {
-		return "**Script-first mode** `/script <task>`\n\n" +
-			"Asks the LLM to generate a runnable script for your task.\n\n" +
-			"**Examples:**\n" +
-			"```\n" +
-			"/script analyze all Go files for unused exports\n" +
-			"/script find duplicate functions across packages\n" +
-			"/script count lines of code by language\n" +
-			"```\n\n" +
-			"The script is saved to a temp file. Review before running."
-	}
+const scriptUsage = "**Script-first mode** `/script <task>`\n\n" +
+	"Asks the LLM to generate a runnable script for your task.\n\n" +
+	"**Examples:**\n" +
+	"```\n" +
+	"/script analyze all Go files for unused exports\n" +
+	"/script find duplicate functions across packages\n" +
+	"/script count lines of code by language\n" +
+	"```\n\n" +
+	"The script is saved to a temp file. Review before running."
 
-	// Build a script-generation prompt.
-	prompt := fmt.Sprintf(
+// scriptPrompt asks the LLM for a script that performs task instead of an answer.
+func scriptPrompt(task string) string {
+	return fmt.Sprintf(
 		"Generate a self-contained bash script that performs this task:\n\n%s\n\n"+
 			"Requirements:\n"+
 			"- Use standard Unix tools (grep, awk, find, sort, etc.)\n"+
@@ -80,28 +75,48 @@ func (m *ChatModel) handleScriptCommand(task string) string {
 			"- Start with #!/bin/bash",
 		task,
 	)
+}
 
-	answer, err := m.chat.Ask(context.Background(), prompt)
+// saveScript writes the script in an LLM answer to a new temp file that only
+// the user can read, for review and optional execution.
+func saveScript(answer string) (path, script string, err error) {
+	// Extract the script from the response (strip markdown fences if present).
+	script = extractScript(answer)
+	if script == "" {
+		return "", "", errors.New("no valid script in the answer")
+	}
+	f, err := os.CreateTemp("", "gleann-script-*.sh") // mode 0600
+	if err != nil {
+		return "", "", err
+	}
+	_, err = f.WriteString(script)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", "", err
+	}
+	return f.Name(), script, nil
+}
+
+// generateScript asks the LLM for a script, saves it and returns the message
+// to show. It blocks until the LLM has answered or ctx is cancelled.
+func generateScript(ctx context.Context, chat *gleann.LeannChat, task string) string {
+	answer, err := chat.Ask(ctx, scriptPrompt(task))
+	if ctx.Err() != nil {
+		return "Script generation cancelled."
+	}
 	if err != nil {
 		return fmt.Sprintf("⚠ Script generation failed: %s", err)
 	}
-
-	// Extract the script from the response (strip markdown fences if present).
-	script := extractScript(answer)
-	if script == "" {
-		return "⚠ Could not extract a valid script from the response."
+	path, script, err := saveScript(answer)
+	if err != nil {
+		return "⚠ Script not saved: " + err.Error()
 	}
-
-	// Save to temp file.
-	tmpDir := os.TempDir()
-	scriptPath := filepath.Join(tmpDir, fmt.Sprintf("gleann-script-%d.sh", os.Getpid()))
-	if err := os.WriteFile(scriptPath, []byte(script), 0755); err != nil {
-		return fmt.Sprintf("⚠ Failed to save script: %s", err)
-	}
-
 	return fmt.Sprintf("📝 **Generated script** → `%s`\n\n```bash\n%s\n```\n\n"+
 		"**Review the script**, then run:\n```\nbash %s\n```",
-		scriptPath, script, scriptPath)
+		path, script, path)
 }
 
 // extractScript pulls a bash script from LLM output, stripping markdown fences.
@@ -480,16 +495,22 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 
 	case strings.HasPrefix(input, "/script "):
 		task := strings.TrimSpace(strings.TrimPrefix(input, "/script "))
-		result := m.handleScriptCommand(task)
-		m.messages = append(m.messages, chatMsg{role: "system", content: result})
+		ctx, cancel := context.WithCancel(context.Background())
+		m.cancelScript = cancel
+		m.waiting = true
+		m.messages = append(m.messages, chatMsg{role: "system", content: "Generating a script… (esc cancels)"})
 		m.textarea.Reset()
+		m.textarea.Blur()
 		m.viewport.SetContent(m.renderMessages())
 		m.viewport.GotoBottom()
-		return m, nil, true
+		chat := m.chat
+		return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+			defer cancel()
+			return scriptDoneMsg{result: generateScript(ctx, chat, task)}
+		}), true
 
 	case input == "/script":
-		result := m.handleScriptCommand("")
-		m.messages = append(m.messages, chatMsg{role: "system", content: result})
+		m.messages = append(m.messages, chatMsg{role: "system", content: scriptUsage})
 		m.textarea.Reset()
 		m.viewport.SetContent(m.renderMessages())
 		m.viewport.GotoBottom()

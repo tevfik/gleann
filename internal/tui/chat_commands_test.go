@@ -550,16 +550,6 @@ func TestExtractScript_Empty(t *testing.T) {
 	}
 }
 
-// ── handleScriptCommand ────────────────────────────────────────
-
-func TestHandleScriptCommand_Empty(t *testing.T) {
-	m := newTestChatModel(t)
-	result := m.handleScriptCommand("")
-	if !strings.Contains(result, "Script-first mode") {
-		t.Errorf("expected usage message, got: %s", result)
-	}
-}
-
 // ── handleVideoCommand ─────────────────────────────────────────
 
 func TestHandleVideoCommand_Empty(t *testing.T) {

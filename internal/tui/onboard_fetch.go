@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -18,58 +19,55 @@ func (m OnboardModel) openAIBaseURL() string {
 
 // ── Fetch commands ─────────────────────────────────────────────
 
-func (m OnboardModel) fetchEmbModels() tea.Cmd {
-	prov := m.embProviders[m.embProviderIdx]
-	host := m.embHostInput.Value()
-	if (prov == "eif" || prov == "llamacpp") && strings.HasPrefix(host, "http://") {
-		host = ""
+// modelList returns the request for prov's models. host is the input of the
+// step that asks: the Ollama address, or a local provider's model directory.
+// The OpenAI address has no input of its own, so host is never used for it.
+func (m OnboardModel) modelList(prov, host string, embedding bool) func() ([]ModelInfo, error) {
+	var c OnboardResult
+	if m.existingCfg != nil {
+		c = *m.existingCfg
 	}
-	key := m.providerKey(prov, m.embKeyInput.Value())
+	c.OllamaHost, c.OllamaAPIKey = host, m.ollamaKeyInput.Value()
+	c.OpenAIBaseURL, c.OpenAIKey = m.openAIBaseURL(), m.embKeyInput.Value()
+	if strings.HasPrefix(host, "http://") {
+		host = "" // an address, not a model directory
+	}
+	return func() ([]ModelInfo, error) { return listModels(&c, prov, embedding, host) }
+}
+
+func (m OnboardModel) fetchEmbModels() tea.Cmd {
+	list := m.modelList(m.embProviders[m.embProviderIdx], m.embHostInput.Value(), true)
 	return func() tea.Msg {
-		models, err := fetchModels(prov, host, key)
-		return modelsFetchedMsg{models: models, err: err, forLLM: false}
+		models, err := list()
+		return modelsFetchedMsg{models: models, err: err, forLLM: false, fetchID: m.fetchID}
 	}
 }
 
-// providerKey returns the API key to use for model listing against prov:
-// the shared Ollama key for "ollama", otherwise the given provider key.
-func (m OnboardModel) providerKey(prov, otherKey string) string {
-	if prov == "ollama" {
-		return m.ollamaKeyInput.Value()
+// llmKeyField is the input holding the API key of the selected LLM provider.
+func (m *OnboardModel) llmKeyField() *textinput.Model {
+	if m.llmProviders[m.llmProviderIdx] == "openai" {
+		return &m.embKeyInput
 	}
-	return otherKey
+	return &m.llmKeyInput
 }
 
 func (m OnboardModel) fetchLLMModels() tea.Cmd {
 	prov := m.llmProviders[m.llmProviderIdx]
-	embProv := m.embProviders[m.embProviderIdx]
-
-	var host, key string
-	if prov == embProv {
-		// Reuse embedding service connection.
-		host = m.embHostInput.Value()
-		key = m.embKeyInput.Value()
-	} else {
-		host = m.llmHostInput.Value()
-		key = m.llmKeyInput.Value()
+	host := m.llmHostInput.Value()
+	if prov == m.embProviders[m.embProviderIdx] {
+		host = m.embHostInput.Value() // the same service as for the embeddings
 	}
-	if (prov == "eif" || prov == "llamacpp") && strings.HasPrefix(host, "http://") {
-		host = ""
-	}
-	key = m.providerKey(prov, key)
-
+	list := m.modelList(prov, host, false)
 	return func() tea.Msg {
-		models, err := fetchModels(prov, host, key)
-		return modelsFetchedMsg{models: models, err: err, forLLM: true}
+		models, err := list()
+		return modelsFetchedMsg{models: models, err: err, forLLM: true, fetchID: m.fetchID}
 	}
 }
 
 func (m OnboardModel) fetchRerankModels() tea.Cmd {
-	prov := m.embProviders[m.embProviderIdx]
-	host := m.embHostInput.Value()
-	key := m.providerKey(prov, m.embKeyInput.Value())
+	list := m.modelList(m.embProviders[m.embProviderIdx], m.embHostInput.Value(), true)
 	return func() tea.Msg {
-		models, err := fetchModels(prov, host, key)
-		return modelsFetchedMsg{models: models, err: err, forReranker: true}
+		models, err := list()
+		return modelsFetchedMsg{models: models, err: err, forReranker: true, fetchID: m.fetchID}
 	}
 }

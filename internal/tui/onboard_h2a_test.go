@@ -179,7 +179,7 @@ func TestOnboardH2ARerankFetchLocal(t *testing.T) {
 	}
 }
 
-// Custom HF repository input: an empty value is a placeholder, and the next
+// Custom HF repository input: the typed repo replaces the custom row, and the next
 // step depends on what was being chosen and on the menu mode.
 func TestOnboardH2ACustomHFInput(t *testing.T) {
 	cases := []struct {
@@ -204,9 +204,7 @@ func TestOnboardH2ACustomHFInput(t *testing.T) {
 		m.customHFForWhat = c.what
 		m.phase = phaseCustomHFInput
 		m.customHFInput.Focus() // as the model step does when it opens this one
-		if c.what == "emb" {
-			m = typeText(t, m, "org/repo-GGUF")
-		}
+		m = typeText(t, m, "org/repo-GGUF")
 		m, _ = step(t, m, "enter")
 		if m.phase != c.wantPhase {
 			t.Errorf("%s menu=%v: phase %d, want %d", c.what, c.menu, m.phase, c.wantPhase)
@@ -215,16 +213,13 @@ func TestOnboardH2ACustomHFInput(t *testing.T) {
 		switch c.what {
 		case "emb":
 			got = m.embModels[1]
-			if got.Name != "org/repo-GGUF" || got.Tag != "org/repo-GGUF" {
-				t.Errorf("typed repo not stored: %+v", got)
-			}
 		case "llm":
 			got = m.llmModels[0]
 		case "reranker":
 			got = m.rerankModels[0]
 		}
-		if c.what != "emb" && got.Name != "none/none" {
-			t.Errorf("%s: empty repo stored as %+v", c.what, got)
+		if got.Name != "org/repo-GGUF" || got.Tag != "org/repo-GGUF" {
+			t.Errorf("%s: typed repo not stored: %+v", c.what, got)
 		}
 	}
 }
@@ -320,7 +315,7 @@ func TestOnboardH2ALLMProviderOllamaDefaultsHost(t *testing.T) {
 	}
 }
 
-// Regression: with an OpenAI embedder (whose host field holds the OpenAI URL)
+// Regression: with an OpenAI embedder
 // and an Ollama LLM on the default host, the saved Ollama host must not be
 // the OpenAI URL.
 func TestOnboardH2AOpenAIEmbedderDoesNotBecomeOllamaHost(t *testing.T) {
@@ -328,9 +323,9 @@ func TestOnboardH2AOpenAIEmbedderDoesNotBecomeOllamaHost(t *testing.T) {
 	m.existingCfg = &OnboardResult{OpenAIBaseURL: "http://llm.local:8080/v1"}
 	m.phase = phaseEmbAPIKey
 	m.embKeyInput.SetValue("sk-1234567890")
-	m, _ = step(t, m, "enter") // sets the preserved OpenAI base URL as the emb host
-	if m.embHostInput.Value() != "http://llm.local:8080/v1" {
-		t.Fatalf("emb host = %q", m.embHostInput.Value())
+	m, _ = step(t, m, "enter")
+	if m.embHostInput.Value() != gleann.DefaultOllamaHost {
+		t.Fatalf("the Ollama host field must not take the OpenAI URL: %q", m.embHostInput.Value())
 	}
 	m.llmHostInput.SetValue(gleann.DefaultOllamaHost)
 	m.buildResult()
@@ -481,7 +476,7 @@ func TestOnboardH2ASettingsMenuValues(t *testing.T) {
 	}
 
 	m = h2aMenu(t, OnboardResult{EmbeddingProvider: "ollama", LLMProvider: "openai"})
-	m.llmKeyInput.SetValue("abc")
+	m.embKeyInput.SetValue("abc") // the one OpenAI key field
 	if v := values(m); !strings.Contains(v, "****") {
 		t.Errorf("short OpenAI key not masked:\n%s", v)
 	}

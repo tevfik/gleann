@@ -24,6 +24,9 @@ func (m OnboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case modelsFetchedMsg:
+		if msg.fetchID != m.fetchID {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.fetchErr = msg.err.Error()
 			// Allow retry or manual entry, advance with fallback defaults.
@@ -78,7 +81,7 @@ func (m OnboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.embModels, m.embModelIdx = selectModel(m.embModels, m.currentEmbModel(), m.embIsLocal())
 				m.embAllModels = m.embModels
-				m.phase = phaseEmbModel
+				m.showEmbModels()
 			}
 			return m, nil
 		}
@@ -127,26 +130,62 @@ func (m OnboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.embModels = filterEmbeddingModels(msg.models)
 			}
 			m.embModels, m.embModelIdx = selectModel(m.embModels, m.currentEmbModel(), m.embIsLocal())
-			if m.returnPhase == phaseCodeEmbModel || m.returnPhase == phaseDocEmbModel {
-				m.phase = m.returnPhase
-				if m.phase == phaseCodeEmbModel {
-					m.syncCodeEmbModelIdx()
-				} else {
-					m.syncDocEmbModelIdx()
-				}
-				m.returnPhase = phaseMenu
-			} else {
-				m.phase = phaseEmbModel
-			}
+			m.showEmbModels()
 		}
 		return m, nil
 
 	case tea.KeyPressMsg:
-		return m.handleKey(msg)
+		next, cmd := m.handleKey(msg)
+		// The custom-model input belongs to the model list that opened it.
+		if nm, ok := next.(OnboardModel); ok && nm.menuMode && nm.phase != m.phase && nm.phase != phaseCustomHFInput {
+			nm.confirmed = nm.snapshot()
+			return nm, cmd
+		}
+		return next, cmd
 	}
 
 	// Pass through to active text input.
 	return m.updateActiveInput(msg)
+}
+
+// showEmbModels opens the step that asked for the embedding models: the code
+// or docs model when returnPhase names it, the embedding model otherwise.
+func (m *OnboardModel) showEmbModels() {
+	m.phase = phaseEmbModel
+	switch m.returnPhase {
+	case phaseCodeEmbModel:
+		m.phase = phaseCodeEmbModel
+		m.syncCodeEmbModelIdx()
+	case phaseDocEmbModel:
+		m.phase = phaseDocEmbModel
+		m.syncDocEmbModelIdx()
+	}
+	m.returnPhase = phaseMenu
+}
+
+// snapshot copies the model for discardStep. Text inputs edit their value in
+// place, so the copy gets values of its own.
+func (m OnboardModel) snapshot() *OnboardModel {
+	m.confirmed = nil
+	for _, in := range []*textinput.Model{
+		&m.embHostInput, &m.embKeyInput, &m.llmHostInput, &m.llmKeyInput, &m.ollamaKeyInput,
+		&m.indexDirInput, &m.serverAddrInput, &m.customHFInput, &m.modelInput,
+	} {
+		in.SetValue(in.Value())
+	}
+	return &m
+}
+
+// discardStep undoes what the open menu step changed without enter: the
+// cursors and inputs are what "Save & Exit" stores.
+func (m OnboardModel) discardStep() OnboardModel {
+	if m.confirmed == nil {
+		return m
+	}
+	back := *m.confirmed
+	back.width, back.height, back.spinner = m.width, m.height, m.spinner
+	back.fetchID = m.fetchID
+	return back
 }
 
 func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -158,8 +197,10 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if key == "esc" {
+		m.fetchID++
 		// In menu mode, esc from a sub-phase returns to menu.
 		if m.menuMode && m.phase != phaseMenu {
+			m = m.discardStep()
 			m.phase = phaseMenu
 			m.fetchErr = ""
 			m.focusActiveInput()
@@ -213,14 +254,8 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if key == "enter" {
 			val := m.embHostInput.Value()
 			if val != "" && m.embProviders[m.embProviderIdx] == "ollama" {
-				if !strings.Contains(val, "://") {
-					if !strings.Contains(val, ":") {
-						val = "http://localhost:" + val
-					} else {
-						val = "http://" + val
-					}
-					m.embHostInput.SetValue(val)
-				}
+				val = gleann.NormalizeOllamaHost(val)
+				m.embHostInput.SetValue(val)
 				if m.llmProviders[m.llmProviderIdx] == "ollama" {
 					m.llmHostInput.SetValue(val)
 				}
@@ -253,7 +288,6 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case phaseEmbAPIKey:
 		if key == "enter" {
-			m.embHostInput.SetValue(m.openAIBaseURL())
 			if m.menuMode {
 				m.phase = phaseMenu
 				return m, nil
@@ -265,14 +299,8 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if key == "enter" {
 			val := m.llmHostInput.Value()
 			if val != "" && m.llmProviders[m.llmProviderIdx] == "ollama" {
-				if !strings.Contains(val, "://") {
-					if !strings.Contains(val, ":") {
-						val = "http://localhost:" + val
-					} else {
-						val = "http://" + val
-					}
-					m.llmHostInput.SetValue(val)
-				}
+				val = gleann.NormalizeOllamaHost(val)
+				m.llmHostInput.SetValue(val)
 				if m.embProviders[m.embProviderIdx] == "ollama" {
 					m.embHostInput.SetValue(val)
 				}
@@ -357,9 +385,9 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case phaseCustomHFInput:
 		if key == "enter" {
-			repo := m.customHFInput.Value()
+			repo := strings.TrimSpace(m.customHFInput.Value())
 			if repo == "" {
-				repo = "none/none"
+				return m, nil // nothing to use yet
 			}
 			if m.customHFForWhat == "emb" {
 				m.embModels[m.embModelIdx] = ModelInfo{Name: repo, Tag: repo}
@@ -430,7 +458,8 @@ func (m *OnboardModel) updateActiveInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case phaseLLMHost:
 		m.llmHostInput, cmd = m.llmHostInput.Update(msg)
 	case phaseLLMAPIKey:
-		m.llmKeyInput, cmd = m.llmKeyInput.Update(msg)
+		in := m.llmKeyField()
+		*in, cmd = in.Update(msg)
 	case phaseEmbOllamaKey, phaseLLMOllamaKey:
 		m.ollamaKeyInput, cmd = m.ollamaKeyInput.Update(msg)
 	case phaseServer, phaseServerAddr:
@@ -462,7 +491,7 @@ func (m *OnboardModel) focusActiveInput() {
 	case phaseLLMHost:
 		m.llmHostInput.Focus()
 	case phaseLLMAPIKey:
-		m.llmKeyInput.Focus()
+		m.llmKeyField().Focus()
 	case phaseIndexDir:
 		m.indexDirInput.Focus()
 	case phaseServerAddr:

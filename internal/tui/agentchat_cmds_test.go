@@ -348,3 +348,10 @@ func TestConfirmWithoutRunningApp(t *testing.T) {
 		t.Error("an unanswerable question must default to No")
 	}
 }
+
+// The command list must describe what /pdf does: it indexes nothing.
+func TestAgentChat_PDFDescription(t *testing.T) {
+	if d := agentCmd(t, newTestAgentChat(nil), "pdf").Description; !strings.Contains(d, "first page") || strings.Contains(d, "index") {
+		t.Errorf("/pdf description: %q", d)
+	}
+}

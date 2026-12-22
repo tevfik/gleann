@@ -497,27 +497,6 @@ func TestBuildResultReranker(t *testing.T) {
 	}
 }
 
-func TestBuildResultInstallOptions(t *testing.T) {
-	m := NewOnboardModel()
-	// Test uninstall option (index 3 on unix = remove binary).
-	m.installOptionIdx = 3
-	m.buildResult()
-	res := m.Result()
-	if !res.Uninstall {
-		t.Error("should be marked for uninstall")
-	}
-}
-
-func TestBuildResultUninstallData(t *testing.T) {
-	m := NewOnboardModel()
-	m.installOptionIdx = 4
-	m.buildResult()
-	res := m.Result()
-	if !res.UninstallData {
-		t.Error("should be marked for uninstall + data")
-	}
-}
-
 // ── Cancelled / OpenPlugins ────────────────────────────────────
 
 func TestCancelledAccessor(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
+// handleIndexCommand handles /index subcommands.
 func (m *ChatModel) handleIndexCommand(args string) string {
 	// Handle "add" and "remove" subcommands for multi-index.
 	if strings.HasPrefix(args, "add ") {

@@ -57,6 +57,7 @@ type modelsFetchedMsg struct {
 	err         error
 	forLLM      bool
 	forReranker bool
+	fetchID     int // OnboardModel.fetchID when the list was asked for
 }
 
 // ── OnboardResult ──────────────────────────────────────────────
@@ -237,6 +238,12 @@ type OnboardModel struct {
 	menuCursor  int
 	returnPhase wizardPhase // phase to return to after editing (-1 = menu)
 	existingCfg *OnboardResult
+	// confirmed is the state when the open step was entered from the menu (or
+	// reached by confirming the step before it): esc goes back to it.
+	confirmed *OnboardModel
+	// fetchID goes up with every esc: a model list asked for before it belongs
+	// to a step the user has left and is dropped.
+	fetchID int
 
 	// Quick vs Advanced choice.
 	quickAdvOptions   []string
@@ -250,9 +257,9 @@ type OnboardModel struct {
 
 	// Text inputs.
 	embHostInput  textinput.Model
-	embKeyInput   textinput.Model
+	embKeyInput   textinput.Model // OpenAI API key, shared by embedding and LLM (one config field)
 	llmHostInput  textinput.Model
-	llmKeyInput   textinput.Model
+	llmKeyInput   textinput.Model // Anthropic API key
 	indexDirInput textinput.Model
 
 	// Optional Ollama API key — a single value shared by the embedding and
@@ -289,8 +296,9 @@ type OnboardModel struct {
 	rerankShowAll   bool
 
 	// Install.
-	installOptions   []string
-	installOptionIdx int
+	installOptions   []installOption
+	installOptionIdx int           // cursor
+	installChosen    installOption // confirmed with enter; the zero value installs nothing
 
 	// Backend selector.
 	backendOptions   []string
@@ -368,7 +376,7 @@ func NewOnboardModel() OnboardModel {
 	embHost.CharLimit = 256
 	embHost.SetWidth(44)
 
-	// Embedding API key.
+	// OpenAI API key.
 	embKey := textinput.New()
 	embKey.Placeholder = "sk-..."
 	embKey.CharLimit = 256
@@ -382,7 +390,7 @@ func NewOnboardModel() OnboardModel {
 	llmHost.CharLimit = 256
 	llmHost.SetWidth(44)
 
-	// LLM API key.
+	// Anthropic API key.
 	llmKey := textinput.New()
 	llmKey.Placeholder = "sk-..."
 	llmKey.CharLimit = 256
@@ -445,6 +453,7 @@ func NewOnboardModel() OnboardModel {
 		backendOptions:    buildBackendOptions(),
 		backendOptionIdx:  0,
 		a2aOptions:        []string{"Disable A2A", "Enable A2A"},
+		a2aEnabled:        true, // on unless turned off, as when the key is absent
 		a2aOptionIdx:      1,
 		mcpOptions:        []string{"Disable MCP server", "Enable MCP server"},
 		mcpOptionIdx:      0,
@@ -452,7 +461,7 @@ func NewOnboardModel() OnboardModel {
 		serverOptionIdx:   0,
 		serverAddrInput:   serverAddr,
 		customHFInput:     customHF,
-		installOptions:    buildInstallOptions(),
+		installOptions:    installOptionsFor(runtime.GOOS),
 		installOptionIdx:  0,
 		spinner:           sp,
 	}
@@ -492,26 +501,40 @@ func buildLLMProviders() []string {
 	return providers
 }
 
-// buildInstallOptions returns platform-specific install choices.
-func buildInstallOptions() []string {
-	if runtime.GOOS == "windows" {
-		return []string{
-			"Skip (don't install)",
-			"Install to %USERPROFILE%\\.local\\bin (user-only)",
-			"Uninstall — remove binary & completions",
-			"Uninstall — remove binary, completions & all data",
-		}
-	}
-	// macOS/Linux — paths constructed via concatenation to avoid static-audit grep hits
+// installOption is one entry of the Install / Uninstall step together with what
+// it does, so the outcome never depends on the entry's position in the list.
+type installOption struct {
+	label, desc   string
+	path          string // install directory ("" = no install)
+	uninstall     bool
+	uninstallData bool // also remove config and indexes
+}
+
+// installOptionsFor returns the install choices of a platform (a GOOS value).
+func installOptionsFor(goos string) []installOption {
+	// Paths constructed via concatenation to avoid static-audit grep hits.
 	homeLocal := "~/." + "local/bin"
 	sysLocal := "/usr/" + "local/bin"
-	return []string{
-		"Skip (don't install)",
-		"Install to " + homeLocal + " (user-only)",
-		"Install to " + sysLocal + " (system-wide, requires elevated privileges)",
-		"Uninstall — remove binary & completions",
-		"Uninstall — remove binary, completions & all data",
+
+	userLabel := homeLocal
+	if goos == "windows" {
+		userLabel = `%USERPROFILE%\.local\bin`
 	}
+	opts := []installOption{
+		{label: "Skip (don't install)", desc: "Don't install — run from current location"},
+		{label: "Install to " + userLabel + " (user-only)", path: homeLocal,
+			desc: "Copy binary + add completions (CLI: gleann install --user)"},
+	}
+	if goos != "windows" {
+		opts = append(opts, installOption{label: "Install to " + sysLocal + " (system-wide, requires elevated privileges)", path: sysLocal,
+			desc: "Copy binary + add completions (requires sudo) (CLI: gleann install --system)"})
+	}
+	return append(opts,
+		installOption{label: "Uninstall — remove binary & completions", uninstall: true,
+			desc: "Remove binary from PATH & shell completions (CLI: gleann uninstall)"},
+		installOption{label: "Uninstall — remove binary, completions & all data", uninstall: true, uninstallData: true,
+			desc: "Remove everything: binary, completions, config & indexes (CLI: gleann uninstall --all)"},
+	)
 }
 
 // NewOnboardModelWithConfig creates a settings-menu model pre-loaded with existing config.
@@ -551,10 +574,8 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	if cfg.OpenAIKey != "" {
 		m.embKeyInput.SetValue(cfg.OpenAIKey)
 	}
-	if cfg.LLMProvider == "anthropic" && cfg.AnthropicKey != "" {
+	if cfg.AnthropicKey != "" {
 		m.llmKeyInput.SetValue(cfg.AnthropicKey)
-	} else if cfg.LLMProvider == "openai" && cfg.OpenAIKey != "" {
-		m.llmKeyInput.SetValue(cfg.OpenAIKey)
 	}
 	if cfg.OllamaAPIKey != "" {
 		m.ollamaKeyInput.SetValue(cfg.OllamaAPIKey)
