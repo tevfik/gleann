@@ -51,7 +51,7 @@ func (s *Server) listIndexesForMCP(all bool) (raw, visible []gleann.IndexMeta, e
 func (s *Server) buildHealthTool() mcp.Tool {
 	return mcp.NewTool("gleann_health",
 		mcp.WithDescription("Report gleann health, version and capability features. Mirrors GET /health; returns structured health data with a JSON text fallback."),
-		mcp.WithOutputSchema[gleann.HealthInfo](),
+		withOutputSchema[gleann.HealthInfo](),
 	)
 }
 
@@ -62,7 +62,7 @@ func (s *Server) handleHealth(ctx context.Context, request mcp.CallToolRequest) 
 func (s *Server) buildStorageTool() mcp.Tool {
 	return mcp.NewTool("gleann_storage",
 		mcp.WithDescription("Report disk usage of the index directory and the gleann data folder. Mirrors GET /api/storage; returns structured storage data."),
-		mcp.WithOutputSchema[gleann.StorageReport](),
+		withOutputSchema[gleann.StorageReport](),
 	)
 }
 
@@ -104,7 +104,7 @@ func (s *Server) buildPassagesTool() mcp.Tool {
 		mcp.WithString("index", mcp.Required(), mcp.Description("Index name")),
 		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("Page size (1..%d, default %d)", gleann.MaxPassageListLimit, gleann.DefaultPassageListLimit))),
 		mcp.WithNumber("offset", mcp.Description("Number of passages to skip (default 0)")),
-		mcp.WithOutputSchema[passageListPayload](),
+		withOutputSchema[passageListPayload](),
 	)
 }
 
@@ -165,7 +165,7 @@ func (s *Server) buildSectionsTool() mcp.Tool {
 		mcp.WithString("index", mcp.Required(), mcp.Description("Index name")),
 		mcp.WithNumber("limit", mcp.Description(fmt.Sprintf("Page size (1..%d, default %d)", gleann.MaxPassageListLimit, gleann.DefaultPassageListLimit))),
 		mcp.WithNumber("offset", mcp.Description("Number of sections to skip (default 0)")),
-		mcp.WithOutputSchema[sectionListPayload](),
+		withOutputSchema[sectionListPayload](),
 	)
 }
 

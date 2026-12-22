@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tevfik/gleann/internal/auth"
@@ -83,10 +84,43 @@ func (s *Server) limitTool(name string, handler mcpserver.ToolHandlerFunc) mcpse
 }
 
 // HTTPHandler returns a Streamable HTTP transport handler for this MCP server.
-// It can be mounted on the REST server's mux behind the normal security
-// middleware.
+// It must be mounted behind the host's security middleware, which owns the two
+// checks mcp-go would otherwise repeat with rules of its own: the body limit
+// (GLEANN_MAX_BODY_BYTES; mcp-go's 4 MiB default would refuse uploads through
+// gleann_index_file) and the Host allow-list (GLEANN_ALLOWED_HOSTS; mcp-go
+// would refuse an allowed host name that a local proxy passes on).
 func (s *Server) HTTPHandler() http.Handler {
-	return mcpserver.NewStreamableHTTPServer(s.mcpServer, mcpserver.WithEndpointPath("/mcp"))
+	return mcpserver.NewStreamableHTTPServer(s.mcpServer,
+		mcpserver.WithEndpointPath("/mcp"),
+		mcpserver.WithMaxRequestBodyBytes(0),
+		mcpserver.WithDisableLocalhostProtection(true),
+		mcpserver.WithHTTPContextFunc(func(ctx context.Context, _ *http.Request) context.Context {
+			return s.isolateSessionlessRequest(ctx)
+		}),
+	)
+}
+
+// sessionlessRequest gives a request without a protocol-level session an ID of
+// its own. It keeps the subscription filter, which subscriptions/listen needs.
+type sessionlessRequest struct {
+	mcpserver.SessionWithSubscriptionFilter
+	id string
+}
+
+func (r sessionlessRequest) SessionID() string { return r.id }
+
+// isolateSessionlessRequest keeps the requests of different HTTP clients apart.
+// Protocol version 2026-07-28 has no sessions, and mcp-go finds the request a
+// notifications/cancelled names by session and request ID: with an empty
+// session ID, one client could cancel the call of another (also with a
+// query-scope token) by naming its small integer ID. Clients of that version
+// cancel an HTTP request by closing its response, which still works.
+func (s *Server) isolateSessionlessRequest(ctx context.Context) context.Context {
+	session, ok := mcpserver.ClientSessionFromContext(ctx).(mcpserver.SessionWithSubscriptionFilter)
+	if !ok || session.SessionID() != "" {
+		return ctx
+	}
+	return s.mcpServer.WithContext(ctx, sessionlessRequest{session, uuid.NewString()})
 }
 
 // CancelInFlight cancels lifetime-bound work (in-flight uploads, background

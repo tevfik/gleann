@@ -1377,7 +1377,7 @@ func (s *Server) buildListTool() mcp.Tool {
 	return mcp.NewTool("gleann_list",
 		mcp.WithDescription("List available gleann indexes with their metadata (name, backend, model, passage count, tags, description). Returns structured index metadata with a readable text fallback; set all=true to include private/non-exposed indexes."),
 		mcp.WithBoolean("all", mcp.Description("Include indexes not exposed to MCP. Operator GLEANN_TAGS filtering still applies. Default false.")),
-		mcp.WithOutputSchema[indexListPayload](),
+		withOutputSchema[indexListPayload](),
 	)
 }
 

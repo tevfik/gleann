@@ -36,7 +36,7 @@ func (s *Server) buildIndexDeleteTool() mcp.Tool {
 	return mcp.NewTool("gleann_index_delete",
 		mcp.WithDescription("Delete an index and its files (vector index, SQLite store, graph, sync state). Mirrors DELETE /api/indexes/{name}; returns {deleted, existed} or a structured busy/not_found error."),
 		mcp.WithString("index", mcp.Required(), mcp.Description("Name of the index to delete")),
-		mcp.WithOutputSchema[indexDeletePayload](),
+		withOutputSchema[indexDeletePayload](),
 	)
 }
 
@@ -98,7 +98,7 @@ func (s *Server) buildIndexFileTool() mcp.Tool {
 		mcp.WithString("source_name", mcp.Description("File name to store (required for content_base64; defaults to the path basename for path)")),
 		mcp.WithString("content_base64", mcp.Description("Base64-encoded file bytes")),
 		mcp.WithString("path", mcp.Description("Optional path inside the configured upload inbox")),
-		mcp.WithOutputSchema[indexadmin.UploadResult](),
+		withOutputSchema[indexadmin.UploadResult](),
 	)
 }
 

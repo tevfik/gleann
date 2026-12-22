@@ -192,6 +192,10 @@ invalidation path, and uses per-tool scopes over HTTP: read tools accept query-s
 tokens while upload/delete/sync/memory-write tools (and `gleann_list` with `all: true`)
 require an admin token. Stdio `gleann mcp` keeps its local-process trust model.
 
+The endpoint serves clients that use the `initialize` handshake and sessions (protocol
+versions up to `2025-11-25`) and clients of the sessionless `2026-07-28` version side by
+side; the version a request declares decides, and there is nothing to configure.
+
 `gleann_index_file` caps decoded uploads with `GLEANN_MCP_MAX_UPLOAD_BYTES` (default
 64 MiB) and only accepts the `path` form from `GLEANN_MCP_UPLOAD_INBOX` when that
 directory is configured; see `docs/env-vars.md`. Without an inbox, send

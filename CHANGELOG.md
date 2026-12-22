@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 - **Dependency updates:** excelize 2.11.1, goldmark 1.7.17, `golang.org/x/net` 0.64.0 and Go 1.27.5 clear 20 known vulnerabilities in code gleann calls. Most were in the Excel reader, where a damaged `.xlsx` could crash the process or exhaust its memory during indexing. The web UI packages are updated too.
 - **Damaged GGUF language models are refused** by the in-process engine; a truncated file could crash the process or load and answer with garbage. Encoder models with missing or undersized tensors are refused as well.
 
+### Changed
+- **MCP library updated to mcp-go 1.10.0.** The server also speaks the sessionless `2026-07-28` protocol version, over stdio and `/mcp`, and `notifications/cancelled` now stops the running tool call. Two things to know for scripts: closing stdin of `gleann mcp` cancels tool calls that are still running instead of finishing them, and `/mcp` answers `400` to a POST without a session ID (before: `404`) and to an unknown `Mcp-Protocol-Version` header.
+
 ### Fixed
 - **Qwen2.5-0.5B Q4_K_M and other models with `Q5_0` or `Q5_1` tensors work in `gleann-eif`.** Those tensors were skipped silently, so the model only produced `!`.
 - **`gleann service start` and `restart` wait until the server answers** (up to 15 seconds). They reported success even when the server died a moment later; now that is an error that points to the log, and a port that another program already uses is refused up front.

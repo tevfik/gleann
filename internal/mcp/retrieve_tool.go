@@ -47,7 +47,7 @@ func (s *Server) buildRetrieveTool() mcp.Tool {
 		mcp.WithNumber("max_tokens", mcp.Description("Optional token budget (minimum 32)")),
 		mcp.WithArray("filters", mcp.Description("Optional metadata filter conditions"), mcp.Items(map[string]any{"type": "object"})),
 		mcp.WithString("filter_logic", mcp.Description("Logic to combine filters: and or or (default: and)")),
-		mcp.WithOutputSchema[retrievePayload](),
+		withOutputSchema[retrievePayload](),
 	)
 }
 

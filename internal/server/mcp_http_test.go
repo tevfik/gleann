@@ -296,6 +296,45 @@ func TestMCPStreamableHTTP_AuthScopesAndLifecycle(t *testing.T) {
 	}
 }
 
+// newMCPHTTPClient speaks the newest protocol version, which has no sessions.
+// Clients of the versions with an initialize handshake get the same scopes.
+func TestMCPStreamableHTTP_SessionClientScopes(t *testing.T) {
+	_, _, ts, admin, queryTok := newMCPHTTPFixture(t, "full")
+	for _, tc := range []struct {
+		token   string
+		refused bool
+	}{{queryTok, true}, {admin, false}} {
+		tr, err := transport.NewStreamableHTTP(ts.URL+"/mcp", transport.WithHTTPHeaders(map[string]string{
+			"Authorization": "Bearer " + tc.token,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := mcpclient.NewClient(tr, mcpclient.WithProtocolVersion(mcp.LATEST_LEGACY_PROTOCOL_VERSION))
+		if err := c.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		init, err := c.Initialize(context.Background(), mcp.InitializeRequest{Params: mcp.InitializeParams{
+			ProtocolVersion: mcp.LATEST_LEGACY_PROTOCOL_VERSION,
+			ClientInfo:      mcp.Implementation{Name: "gleann-test", Version: "1.0"},
+		}})
+		if err != nil {
+			t.Fatalf("initialize: %v", err)
+		}
+		if init.ProtocolVersion != mcp.LATEST_LEGACY_PROTOCOL_VERSION || tr.GetSessionId() == "" {
+			t.Fatalf("negotiated %s, session %q", init.ProtocolVersion, tr.GetSessionId())
+		}
+		if res := callMCPTool(t, c, "gleann_search", map[string]any{"index": "idx", "query": "cherry", "top_k": 1}); res.IsError {
+			t.Errorf("search failed: %#v", res.Content)
+		}
+		res := callMCPTool(t, c, "gleann_storage", nil)
+		if res.IsError != tc.refused || (tc.refused && structuredErrorCode(t, res) != "unauthorized") {
+			t.Errorf("storage (refused = %v) = %#v", tc.refused, res.StructuredContent)
+		}
+	}
+}
+
 func TestMCPStreamableHTTP_ConcurrentSearchAndUpload(t *testing.T) {
 	_, _, ts, admin, _ := newMCPHTTPFixture(t, "full")
 	endpoint := ts.URL + "/mcp"

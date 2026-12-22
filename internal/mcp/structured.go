@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"reflect"
+	"slices"
+	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -80,6 +84,60 @@ func structuredError(err error, what string) *mcp.CallToolResult {
 // structuredJSONResult returns structured content with a JSON text fallback.
 func structuredJSONResult(v any) *mcp.CallToolResult {
 	return mcp.NewToolResultStructuredOnly(v)
+}
+
+// withOutputSchema advertises T as the tool's output schema. It replaces
+// mcp.WithOutputSchema, whose generated schema promises both less and more than
+// gleann does: it closes every object with additionalProperties:false (so a
+// client holding a cached schema would reject a result with a new field),
+// declares every slice and pointer nullable, and drops the date-time format.
+func withOutputSchema[T any]() mcp.ToolOption {
+	return func(t *mcp.Tool) {
+		schema, err := jsonschema.For[T](&jsonschema.ForOptions{
+			TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+				reflect.TypeFor[time.Time](): {Type: "string", Format: "date-time"},
+			},
+		})
+		if err != nil {
+			// T is fixed at compile time, so this is a programming error.
+			panic(fmt.Sprintf("output schema of tool %s: %v", t.Name, err))
+		}
+		relaxOutputSchema(schema, false)
+		raw, err := json.Marshal(schema)
+		if err != nil {
+			panic(fmt.Sprintf("output schema of tool %s: %v", t.Name, err))
+		}
+		var out mcp.ToolOutputSchema
+		if err := json.Unmarshal(raw, &out); err != nil {
+			panic(fmt.Sprintf("output schema of tool %s: %v", t.Name, err))
+		}
+		// Decoding records the struct field order; keep properties sorted.
+		out.PropertyOrder = nil
+		t.OutputSchema = out
+	}
+}
+
+// relaxOutputSchema aligns an inferred schema with the payloads gleann sends:
+// objects may gain fields, lists are never null, and an optional field is left
+// out rather than null. Only a required pointer (nullable) can be null.
+func relaxOutputSchema(s *jsonschema.Schema, nullable bool) {
+	if s == nil {
+		return
+	}
+	if len(s.Types) == 2 && s.Types[0] == "null" && (!nullable || s.Types[1] == "array") {
+		s.Type, s.Types = s.Types[1], nil
+	}
+	if ap := s.AdditionalProperties; ap != nil {
+		if ap.Type == "" && ap.Types == nil {
+			s.AdditionalProperties = nil // "nothing else" or "anything"
+		} else {
+			relaxOutputSchema(ap, false)
+		}
+	}
+	relaxOutputSchema(s.Items, false)
+	for name, prop := range s.Properties {
+		relaxOutputSchema(prop, slices.Contains(s.Required, name))
+	}
 }
 
 // jsonInt reads an integer JSON argument. JSON numbers decode as float64;
