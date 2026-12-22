@@ -30,6 +30,9 @@ func chunkWithCalls(chunker *chunking.ASTChunker, module, relPath, absPath, sour
 	if chunks == nil {
 		return nil, nil, nil, false
 	}
+	// Merge split pieces of oversized declarations before charging calls so
+	// edges use the logical symbol name rather than "<sym>_part1".
+	chunks = mergeSplitChunks(chunks)
 	nodes, edges = collectTSCallsPrecise(module, relPath, lang, tree, src, chunks)
 	return chunks, nodes, edges, true
 }

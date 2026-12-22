@@ -495,8 +495,19 @@ func cmdGraphQuery(pattern string, depth int, db gleann.GraphDB) {
 		target := results[0]
 		edges, err := db.Neighbors(target.FQN, depth)
 		if err == nil && len(edges) > 0 {
-			fmt.Printf("\n  Neighborhood of %s (depth=%d, %d edges):\n", target.FQN, depth, len(edges))
+			type edgeKey struct{ from, rel, to string }
+			seen := make(map[edgeKey]bool, len(edges))
+			unique := make([]gleann.GraphEdge, 0, len(edges))
 			for _, e := range edges {
+				k := edgeKey{e.From, e.Relation, e.To}
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				unique = append(unique, e)
+			}
+			fmt.Printf("\n  Neighborhood of %s (depth=%d, %d edges):\n", target.FQN, depth, len(unique))
+			for _, e := range unique {
 				fmt.Printf("    %s -[%s]-> %s\n", shortFQN(e.From), e.Relation, shortFQN(e.To))
 			}
 		}

@@ -52,6 +52,9 @@ func TestExactCgoFilesKeepTheirRepoPaths(t *testing.T) {
 	if _, err := exec.LookPath("gcc"); err != nil {
 		t.Skip("no C compiler for cgo")
 	}
+	if out, err := exec.Command("go", "env", "CGO_ENABLED").Output(); err != nil || strings.TrimSpace(string(out)) != "1" {
+		t.Skip("cgo is disabled")
+	}
 	const module = "example.com/cgotest"
 	root := writeTree(t, map[string]string{
 		"go.mod":          "module " + module + "\n\ngo 1.21\n",

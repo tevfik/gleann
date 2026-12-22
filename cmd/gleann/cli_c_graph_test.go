@@ -598,7 +598,7 @@ func TestCLICGraphNonGoNotice(t *testing.T) {
 	rDeps := e.graph("deps", "example.com/fixture/py.clean")
 	wantExit(t, rDeps, 0)
 
-	wantNotice := "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+	wantNotice := "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 	if chunking.TreeSitterAvailable() {
 		if strings.Contains(r.Out, "without tree-sitter") {
 			t.Errorf("treesitter build must not include notice in explain, got:\n%s", r.Out)

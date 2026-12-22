@@ -304,6 +304,10 @@ func anchorRecvName(expr ast.Expr) string {
 		return anchorRecvName(e.X)
 	case *ast.SelectorExpr:
 		return anchorRecvName(e.X) + "." + e.Sel.Name
+	case *ast.IndexExpr:
+		return anchorRecvName(e.X)
+	case *ast.IndexListExpr:
+		return anchorRecvName(e.X)
 	default:
 		return ""
 	}

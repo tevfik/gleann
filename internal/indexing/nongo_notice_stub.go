@@ -10,7 +10,7 @@ import (
 )
 
 // NonGoNoticeMessage is the message explaining that non-Go files lack tree-sitter edges.
-const NonGoNoticeMessage = "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+const NonGoNoticeMessage = "note: non-Go code was extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 
 // NonGoBuildNotice returns a warning when non-Go code files were extracted without tree-sitter.
 func NonGoBuildNotice(nonGoCount int) string {
@@ -18,9 +18,9 @@ func NonGoBuildNotice(nonGoCount int) string {
 		return ""
 	}
 	if nonGoCount == 1 {
-		return "note: 1 non-Go code file extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+		return "note: 1 non-Go code file extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 	}
-	return fmt.Sprintf("note: %d non-Go code files extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)", nonGoCount)
+	return fmt.Sprintf("note: %d non-Go code files extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)", nonGoCount)
 }
 
 // NonGoSymbolNotice returns a notice when symbol belongs to a non-Go file and the graph lacks tree-sitter edges.

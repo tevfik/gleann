@@ -113,6 +113,8 @@ func resolveCallFQN(fun ast.Expr, imports map[string]string, local map[string]st
 
 	case *ast.IndexExpr:
 		return resolveCallFQN(f.X, imports, local, pkgPrefix)
+	case *ast.IndexListExpr:
+		return resolveCallFQN(f.X, imports, local, pkgPrefix)
 	}
 	return ""
 }
@@ -125,6 +127,8 @@ func exprTypeName(expr ast.Expr) string {
 	case *ast.StarExpr:
 		return exprTypeName(t.X)
 	case *ast.IndexExpr:
+		return exprTypeName(t.X)
+	case *ast.IndexListExpr:
 		return exprTypeName(t.X)
 	}
 	return ""

@@ -137,10 +137,17 @@ WHERE e.kind = 'CALLS' AND (s.file LIKE '%.py' OR s.file LIKE '%.ts' OR s.file L
 
 	// Anchored declarations: same kind, file and start line (the script
 	// symbol exists only for top-level calls and is named differently).
+	// The legacy Kùzu golden captured the pre-fix export_statement wrapper bug
+	// that duplicated `Square` as `Square::Square` and nested its methods under
+	// `Square::Square::*`; map those back to the fixed unwrapped FQNs.
 	for fqn, g := range golden {
 		if g.File == "" || g.Kind == "script" {
 			continue
 		}
+		if fqn == "example.com/fixture/ts.Square::Square" {
+			continue
+		}
+		fqn = strings.Replace(fqn, ".Square::Square::", ".Square::", 1)
 		var kind, file string
 		var line int64
 		err := db.QueryRow(`SELECT kind, file, start_line FROM symbols WHERE fqn = ?`, fqn).Scan(&kind, &file, &line)

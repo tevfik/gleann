@@ -191,7 +191,7 @@ func TestReceiverAndTypeNameHelpers(t *testing.T) {
 		{"**T", "T", "T", "T"},
 		{"pkg.T", "pkg.T", "", "T"},
 		{"*pkg.T", "pkg.T", "", "T"},
-		{"Stack[int]", "", "Stack", ""},
+		{"Stack[int]", "Stack", "Stack", ""},
 		{"[]int", "", "", ""},
 	}
 	for _, tc := range cases {

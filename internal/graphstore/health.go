@@ -15,7 +15,11 @@ import (
 // graph written by an older gleann is recognisably stale (v1.22 T3). Nothing
 // migrates the rows automatically — the answer is `gleann graph build <name>`,
 // which every consumer of a stale record prints.
-const GraphExtractorVersion = "1"
+//
+// "2": methods of generic Go types carry the receiver name (Stack.Push), an
+// exported TypeScript class is one symbol (Square, not Square::Square), and
+// calls in split declarations are charged to the declaration.
+const GraphExtractorVersion = "2"
 
 // Resolver modes recorded in store.MetaGraphResolver.
 const (

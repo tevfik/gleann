@@ -401,7 +401,7 @@ func TestFullGraphSQLiteWarnsNonGoWithoutTreeSitter(t *testing.T) {
 			t.Errorf("treesitter build must not warn, got: %q", warn.String())
 		}
 	} else {
-		want := "note: 1 non-Go code file extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+		want := "note: 1 non-Go code file extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 		if !strings.Contains(warn.String(), want) {
 			t.Errorf("expected non-Go warning, got:\n%s", warn.String())
 		}
@@ -480,7 +480,7 @@ func TestIncrementalGraphSQLiteWarnsNonGoWithoutTreeSitter(t *testing.T) {
 			t.Errorf("treesitter build must not warn in sync, got: %q", warn.String())
 		}
 	} else {
-		want := "note: 1 non-Go code file extracted without tree-sitter (use a build with tree-sitter: the 'full' release artifact)"
+		want := "note: 1 non-Go code file extracted without tree-sitter (use a build with tree-sitter: the 'gleann-eif' release artifact or -tags treesitter)"
 		if !strings.Contains(warn.String(), want) {
 			t.Fatalf("BUG: incremental sync missing non-Go warning, got:\n%s", warn.String())
 		}

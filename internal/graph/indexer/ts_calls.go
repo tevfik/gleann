@@ -289,6 +289,9 @@ func innerCallerOf(callers []chunking.CodeChunk, line int) string {
 	if best < 0 {
 		return ""
 	}
+	if callers[best].LogicalName != "" {
+		return callers[best].LogicalName
+	}
 	return callers[best].Name
 }
 
