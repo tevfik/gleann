@@ -24,7 +24,9 @@ func catalogEmbeddingPath(model string) (string, bool) {
 	return "", false
 }
 
-func resolveEIFModelPath(model string) (string, error) {
+// ResolveEIFModelPath returns the file the in-process engine loads for the
+// configured embedding model.
+func ResolveEIFModelPath(model string) (string, error) {
 	modelsDir := configpath.ModelsDir()
 
 	if model != "" {

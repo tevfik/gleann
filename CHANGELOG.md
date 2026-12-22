@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 - **`OLLAMA_API_KEY` wins over the saved key everywhere;** some commands used the saved key first.
 
 ### Fixed
+- **Embedded LLM names work without the quantisation suffix.** `llm_model: llama-3.2-1b-instruct`, as written in the documentation, was not found although `Llama-3.2-1B-Instruct-Q4_K_M.gguf` was installed; `gleann doctor` now looks for local models the way the engine does.
 - **`gleann index build --docs <relative>` records the absolute path.** A later `index sync` from another directory failed, or replaced the index with the files of a directory of the same name there. Older indexes are corrected by the next sync that writes changes.
 - **Removing, syncing or migrating an index keeps other indexes.** Work on `app` also deleted separate indexes named `app_graph` or `app.sync-bak`.
 - **Leaving a step of the setup menu with Esc discards its changes.** Highlighting "Uninstall … all data", pressing Esc and then choosing Save & Exit removed gleann with its config and indexes. On Windows, the two uninstall entries were also mapped to the wrong action.

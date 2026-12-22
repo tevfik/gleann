@@ -54,25 +54,25 @@ func TestResolveEIFModelPathDoesNotShadowCatalogWithE5(t *testing.T) {
 	}
 
 	// Requesting Bilge by catalog ID must resolve to Bilge, never silently fall back to e5.
-	got, err := resolveEIFModelPath("bilge-embedding-1b-nanoquant")
+	got, err := ResolveEIFModelPath("bilge-embedding-1b-nanoquant")
 	if err != nil {
-		t.Fatalf("resolveEIFModelPath(bilge): %v", err)
+		t.Fatalf("ResolveEIFModelPath(bilge): %v", err)
 	}
 	if got != bilge.Path() {
-		t.Fatalf("resolveEIFModelPath(bilge) = %q, want %q", got, bilge.Path())
+		t.Fatalf("ResolveEIFModelPath(bilge) = %q, want %q", got, bilge.Path())
 	}
 
 	// Requesting an unknown model must return an error, never silently load e5.
-	if got, err := resolveEIFModelPath("nonexistent-model"); err == nil {
-		t.Fatalf("resolveEIFModelPath(nonexistent) succeeded with %q, want error", got)
+	if got, err := ResolveEIFModelPath("nonexistent-model"); err == nil {
+		t.Fatalf("ResolveEIFModelPath(nonexistent) succeeded with %q, want error", got)
 	}
 
 	// Empty model name still falls back to the default e5 file when present.
-	gotDefault, err := resolveEIFModelPath("")
+	gotDefault, err := ResolveEIFModelPath("")
 	if err != nil {
-		t.Fatalf("resolveEIFModelPath(\"\"): %v", err)
+		t.Fatalf("ResolveEIFModelPath(\"\"): %v", err)
 	}
 	if gotDefault != e5Path {
-		t.Fatalf("resolveEIFModelPath(\"\") = %q, want %q", gotDefault, e5Path)
+		t.Fatalf("ResolveEIFModelPath(\"\") = %q, want %q", gotDefault, e5Path)
 	}
 }

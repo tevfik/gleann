@@ -89,7 +89,7 @@ func GetOrLoadEIF(model string) (*EIFComputer, error) {
 		return nil, fmt.Errorf("in-process EIF engine requires AVX2+FMA instruction support on x86_64 hosts; current CPU does not support these instructions")
 	}
 
-	resolved, err := resolveEIFModelPath(model)
+	resolved, err := ResolveEIFModelPath(model)
 	if err != nil {
 		return nil, err
 	}

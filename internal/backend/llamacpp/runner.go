@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/pkg/configpath"
 )
 
@@ -37,7 +38,8 @@ func NewRunner(modelPath string) *Runner {
 }
 
 // ResolveModelPath returns p when it names an existing file, else the file of
-// that name in ~/.gleann/models when there is one, else p unchanged.
+// that name in ~/.gleann/models when there is one (also a catalogue id or a
+// name without its quantisation suffix), else p unchanged.
 func ResolveModelPath(p string) string {
 	if p == "" || filepath.IsAbs(p) {
 		return p
@@ -46,6 +48,9 @@ func ResolveModelPath(p string) string {
 		return p
 	}
 	if c := filepath.Join(configpath.ModelsDir(), p); fileExists(c) {
+		return c
+	}
+	if c, ok := modelcatalog.FindFile(p); ok {
 		return c
 	}
 	return p

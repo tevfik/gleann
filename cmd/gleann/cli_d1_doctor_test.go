@@ -237,6 +237,11 @@ func TestCLID1DoctorCheckModelsProviders(t *testing.T) {
 	mustContain(t, "eif llm", join(oks), "LLM model 'emb.gguf' available (local file)")
 	mustContain(t, "eif rerank", join(warns), "Reranker model file not found")
 
+	// The names the engine accepts, not only the exact file name.
+	d1WriteFile(t, filepath.Join(models, "Llama-3.2-1B-Instruct-Q4_K_M.gguf"), "gguf")
+	oks, _, _ = collect(map[string]any{"llm_provider": "eif", "llm_model": "llama-3.2-1b-instruct"})
+	mustContain(t, "eif short name", join(oks), "LLM model 'Llama-3.2-1B-Instruct-Q4_K_M.gguf' available (local file)")
+
 	oks, _, _ = collect(map[string]any{"llm_provider": "openai", "llm_model": "gpt", "openai_base_url": "http://x"})
 	mustContain(t, "openai", join(oks), "LLM model 'gpt' via OpenAI-compatible endpoint (http://x, no API key)")
 	// No endpoint: an error, not an implicit api.openai.com.

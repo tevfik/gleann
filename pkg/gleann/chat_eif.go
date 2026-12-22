@@ -58,14 +58,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/cgo"
 	"strings"
 	"sync"
 	"unsafe"
-
-	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 //export goEIFChatTokenCallback
@@ -106,52 +103,6 @@ var (
 	eifLLMMu        sync.Mutex
 	eifLLMInstances = make(map[string]*eifLLMInstance)
 )
-
-func resolveEIFLLMPath(model string) (string, error) {
-	explicit := model != ""
-	if !explicit {
-		model = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
-	}
-
-	// 1. Direct path check
-	if _, err := os.Stat(model); err == nil {
-		return model, nil
-	}
-
-	// 2. Check ~/.gleann/models/ (or $GLEANN_CONFIG_DIR/models)
-	modelsDir := configpath.ModelsDir()
-	base := filepath.Base(model)
-	candidates := []string{
-		filepath.Join(modelsDir, model),
-		filepath.Join(modelsDir, base),
-		filepath.Join(modelsDir, model+".gguf"),
-		filepath.Join(modelsDir, base+".gguf"),
-	}
-	if !explicit {
-		candidates = append(candidates, filepath.Join(modelsDir, "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"))
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c, nil
-		}
-	}
-
-	// Only fall back to arbitrary installed instruct/coder/qwen models when
-	// the caller did not name an explicit model.
-	if !explicit {
-		entries, _ := os.ReadDir(modelsDir)
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
-				name := strings.ToLower(e.Name())
-				if strings.Contains(name, "coder") || strings.Contains(name, "instruct") || strings.Contains(name, "qwen") {
-					return filepath.Join(modelsDir, e.Name()), nil
-				}
-			}
-		}
-	}
-
-	return "", fmt.Errorf("eif LLM model not found for %q; provide a valid .gguf path", model)
-}
 
 func getOrLoadEIFLLM(modelPath string) (*eifLLMInstance, error) {
 	if C.eif_llm_host_has_avx2() == 0 {
@@ -278,7 +229,7 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 			return err
 		}
 	}
-	resolvedPath, err := resolveEIFLLMPath(c.config.Model)
+	resolvedPath, err := ResolveEIFLLMPath(c.config.Model)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/backend/llamacpp"
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/tui"
@@ -241,11 +242,7 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		if (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm") && !gleann.IsEIFSupported() {
 			fail(fmt.Sprintf("Embedding provider %q requires the eif/bitllm build (gleann-eif or -tags eif)", cfg.EmbeddingProvider))
 		}
-		path := embModel
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(tui.DefaultModelsDir(), path)
-		}
-		if _, err := os.Stat(path); err == nil {
+		if path, found := localModelFile(cfg.EmbeddingProvider, embModel, embedding.ResolveEIFModelPath); found {
 			ok(fmt.Sprintf("Embedding model '%s' available (local file)", filepath.Base(path)))
 		} else {
 			fail(fmt.Sprintf("Embedding model file not found at %s", path))
@@ -269,11 +266,7 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		if (cfg.LLMProvider == "eif" || cfg.LLMProvider == "bitllm") && !gleann.IsEIFSupported() {
 			fail(fmt.Sprintf("LLM provider %q requires the eif/bitllm build (gleann-eif or -tags eif)", cfg.LLMProvider))
 		}
-		path := llmModel
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(tui.DefaultModelsDir(), path)
-		}
-		if _, err := os.Stat(path); err == nil {
+		if path, found := localModelFile(cfg.LLMProvider, llmModel, gleann.ResolveEIFLLMPath); found {
 			ok(fmt.Sprintf("LLM model '%s' available (local file)", filepath.Base(path)))
 		} else {
 			fail(fmt.Sprintf("LLM model file not found at %s", path))
@@ -330,6 +323,25 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 	if unusable != "" {
 		warn(unusable)
 	}
+}
+
+// localModelFile finds the file a local engine loads for model, the way that
+// engine does: a catalogue id or a name without its quantisation is as good as
+// the file name. When there is none it returns where the file is expected.
+func localModelFile(provider, model string, resolveEIF func(string) (string, error)) (path string, found bool) {
+	if provider == "eif" || provider == "bitllm" {
+		if p, err := resolveEIF(model); err == nil {
+			return p, true
+		}
+	} else if p := llamacpp.ResolveModelPath(model); p != "" {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p, true
+		}
+	}
+	if filepath.IsAbs(model) {
+		return model, false
+	}
+	return filepath.Join(tui.DefaultModelsDir(), model), false
 }
 
 // rerankerUnusable explains why a configured reranker cannot work, or returns
