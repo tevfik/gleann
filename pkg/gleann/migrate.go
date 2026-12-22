@@ -69,6 +69,7 @@ const (
 // when indexDir is.
 func MigrationLeftovers(indexDir, name string) []string {
 	base := filepath.Join(indexDir, name, name)
+	graphDir := filepath.Join(indexDir, name+"_graph")
 	var out []string
 	for _, p := range []string{
 		base + ".passages.db",
@@ -80,11 +81,14 @@ func MigrationLeftovers(indexDir, name string) []string {
 		base + ".lex.db-wal",
 		base + ".lex.db-shm",
 		filepath.Join(indexDir, name+".lex.lock"),
-		filepath.Join(indexDir, name+"_graph"),
+		graphDir,
 		filepath.Join(indexDir, name+"_graph.wal"),
 		filepath.Join(indexDir, name+"_graph.shadow"),
 		filepath.Join(indexDir, name+"_graph_file_hashes.db"),
 	} {
+		if p == graphDir && IsIndexDir(indexDir, name+"_graph") {
+			continue // another index, not a leftover of this one
+		}
 		if _, err := os.Lstat(p); err == nil {
 			out = append(out, p)
 		}
@@ -96,7 +100,7 @@ func MigrationLeftovers(indexDir, name string) []string {
 // (<IndexDir>/<name>_graph, a directory or a single-file database).
 func HadOldCodeGraph(indexDir, name string) bool {
 	_, err := os.Lstat(filepath.Join(indexDir, name+"_graph"))
-	return err == nil
+	return err == nil && !IsIndexDir(indexDir, name+"_graph")
 }
 
 // CleanupMigration deletes the old-format leftovers of a migrated (format-2)

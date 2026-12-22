@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -501,20 +502,27 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 		convStore := conversations.DefaultStore()
 		var convID string
 		var title string
+		var indexes []string
 		createdAt := time.Now()
 		if req.ConversationID != "" {
 			convID = req.ConversationID
 			if existing, lerr := convStore.Load(convID); lerr == nil {
+				// The reference may be an ID prefix or the title.
+				convID = existing.ID
 				title = existing.Title
+				indexes = existing.Indexes
 				if !existing.CreatedAt.IsZero() {
 					createdAt = existing.CreatedAt
 				}
 			}
 		} else {
 			title = req.Question
-			if len(title) > 50 {
-				title = title[:47] + "..."
+			if r := []rune(title); len(r) > 50 {
+				title = string(r[:47]) + "..."
 			}
+		}
+		if !slices.Contains(indexes, indexName) {
+			indexes = append(indexes, indexName)
 		}
 
 		chatHistory := chat.History()
@@ -529,7 +537,7 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 		conv := &conversations.Conversation{
 			ID:        convID,
 			Title:     title,
-			Indexes:   []string{indexName},
+			Indexes:   indexes,
 			Model:     chat.Config().Model,
 			Messages:  msgs,
 			CreatedAt: createdAt,

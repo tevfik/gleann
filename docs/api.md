@@ -97,12 +97,12 @@ a token, but they are deliberately outside the spec.
 | GET | `/api/storage` | Disk space of the index directory: `index_dir`, `indexes`, `passages`, `bytes` (every file under it) and the file system's `disk_total_bytes` / `disk_free_bytes` (0 where the platform does not report it); also the whole gleann data folder (`GLEANN_CONFIG_DIR`, default `~/.gleann`): `data_dir`, `data_bytes` and `data_folders` (bytes per top-level entry, e.g. `models`). The data-folder walk is cached for 60 s |
 | POST | `/api/indexes/{name}/storage` | Convert the index between `store` and `recompute` vector storage (body `{"mode":"store"\|"recompute"}`); `202 {"task_id"}` while it re-indexes in the background (see Background Tasks), `200 {"unchanged":true}` when it already uses that mode, `409` when the index cannot be switched, `501` when the server was started without the converter |
 | PATCH | `/api/indexes/{name}` | Update index governance (`tags`, `description`, `mcp_exposed`); only fields present in the body change. `400` invalid name/body, `403` access denied (client target or tag isolation, as on `GET`), `404` unknown index (unrestricted clients), `500` metadata update failure |
-| POST | `/api/indexes/{name}/build` | Build index from texts/items |
-| POST | `/api/indexes/{name}/update` | Remove the passages of some sources and/or add items |
-| POST | `/api/indexes/{name}/index-path` | Index a directory on the server (must be inside `allowed_roots`, default: home) |
-| POST | `/api/indexes/{name}/watch` | Watch and auto-sync the index on changes; body `{"enable": true|false, "dir": "..."}` (`enable` is required, 400 without it) |
+| POST | `/api/indexes/{name}/build` | Build index from texts/items. An existing index keeps its embedding model, by the same rule as `/update` |
+| POST | `/api/indexes/{name}/update` | Remove the passages of some sources and/or add items. An index built with the configured `code_embedding_model` or `doc_embedding_model` is written with that model; any other model than the server's `embedding_model` answers `400` and leaves the index as it was |
+| POST | `/api/indexes/{name}/index-path` | Index a directory on the server (must be inside `allowed_roots`, default: home). With both `code_model` and `doc_model` it builds `<name>-code` and `<name>-docs`. `"auto_watch": true` keeps every index it built in sync with the directory, each with its own kind of files |
+| POST | `/api/indexes/{name}/watch` | Watch and auto-sync the index on changes; body `{"enable": true|false, "dir": "..."}` (`enable` is required, 400 without it). The resolved absolute path of `dir` is watched and recorded. Without `dir` the recorded source directory is used; a relative one must still resolve inside `allowed_roots` (403 otherwise) |
 | POST | `/api/indexes/{name}/upload` | Upload a document into a new index. The build runs without the vault tracker and with a memory-only embedding cache, so the document lives only in its index (deleting the index removes it); at start the server removes vault records that older versions left for upload temp folders. The file is read strictly: a failed document reader plugin fails the request (see [Upload a document](#upload-a-document)) and no index is left behind |
-| DELETE | `/api/indexes/{name}` | Delete an index. `403` access denied (client target or tag isolation), `404` unknown index (unrestricted clients) |
+| DELETE | `/api/indexes/{name}` | Delete an index. `403` access denied (client target or tag isolation), `404` unknown index (unrestricted clients), `409` busy, `500` when the index directory cannot be read or the removal fails |
 
 
 ### Search & RAG
@@ -606,7 +606,7 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `llm_provider` | string | — | LLM provider (`ollama`, `openai`, `anthropic`, `eif`; `eif` requires a `-tags eif` build) |
 | `system_prompt` | string | — | Custom system prompt for the LLM |
 | `role` | string | — | Named role (e.g. `code`, `shell`). Resolves to a system prompt from the role registry. |
-| `conversation_id` | string | — | Continue an existing conversation by ID. Restores message history. |
+| `conversation_id` | string | — | Continue an existing conversation by ID (full or prefix) or title. Restores message history. A streamed answer is saved to that conversation, and the index asked is added to its list. |
 | `stream` | boolean | false | Enable SSE streaming |
 | `tree_search` | boolean | false | Opt-in two-stage hybrid + LLM TOC tree navigation for long structured documents |
 
@@ -1159,7 +1159,7 @@ Common HTTP status codes:
 | 200 | Success |
 | 400 | Bad request (missing required fields) |
 | 403 | Scope too low, or a client-supplied path (`index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`) is outside `allowed_roots` (see below) |
-| 404 | Index or graph not found. `GLEANN_TAGS` restricts every index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory, multi-index search, the OpenAI proxy); a missing (or unreadable) index looks like a forbidden one to a restricted client: the same `403`, so index names cannot be probed. Exception: with `GLEANN_TAGS` set, `build` creates a new index when its `tags` include an allowed tag (stored with the index); `upload` cannot carry tags and so cannot create one. Under `GLEANN_TAGS`, `build`, `PATCH` and `index-path` accept only tags inside the allowed set (`build` and `PATCH` also at least one of them; `403` otherwise); `index-path` cannot create an index under `GLEANN_TAGS` |
+| 404 | Index or graph not found. `GLEANN_TAGS` restricts every index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory, multi-index search, the OpenAI proxy); a missing (or unreadable) index looks like a forbidden one to a restricted client: the same `403`, so index names cannot be probed. Exception: with `GLEANN_TAGS` set, `build` creates a new index when its `tags` include an allowed tag (stored with the index); `upload` cannot carry tags and so cannot create one. Under `GLEANN_TAGS`, `build`, `PATCH` and `index-path` accept only tags inside the allowed set (`build` and `PATCH` also at least one of them; `403` otherwise); `index-path` creates one under the same rule as `build`. `index-path` with both `code_model` and `doc_model` writes `<name>-code` and `<name>-docs`: the client must be allowed to write each of them (also under `X-Gleann-Target`), and the check is repeated when the background build starts. Memory writes (`inject`, node delete, `ingest`) also answer `403` when the mirror index `<name>_memory_vectors` carries other tags |
 | 409 | `upload` into an index that already has passages (uploading would replace them) |
 | 422 | `upload`: the document reader plugin answered with an error for the file (see [Upload a document](#upload-a-document)) |
 | 429 | Rate limit exceeded (per-IP token bucket; see `GLEANN_RATE_LIMIT`) — includes `Retry-After: 1` header |

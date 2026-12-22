@@ -158,8 +158,12 @@ func TestCLID1UpdateReplacesLauncher(t *testing.T) {
 
 func TestCLID1UpdateTarget(t *testing.T) {
 	t.Setenv("GLEANN_LAUNCHER", "")
+	want := "gleann"
+	if gleann.IsEIFSupported() { // built with the eif tag
+		want = "gleann-eif"
+	}
 	dest, variant, err := updateTarget()
-	if err != nil || variant != "gleann" || dest == "" {
+	if err != nil || variant != want || dest == "" {
 		t.Fatalf("updateTarget() = %q %q %v", dest, variant, err)
 	}
 	t.Setenv("GLEANN_LAUNCHER", "/opt/gleann/gleann")

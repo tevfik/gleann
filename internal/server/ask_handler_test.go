@@ -379,3 +379,66 @@ func TestHandleAskStream_WithImagesReportsCount(t *testing.T) {
 		t.Errorf("image not forwarded on stream path: %v", imgs)
 	}
 }
+
+// A conversation can be continued by an ID prefix (the short_id of the list) or
+// its title: the turn belongs to that conversation, not to a new one that is
+// named after the reference.
+func TestHandleAskStream_ContinuesByPrefixOrTitleWithoutForking(t *testing.T) {
+	for _, ref := range []string{"0123abcd", "My notes"} {
+		t.Run(ref, func(t *testing.T) {
+			_, h, _ := newAskServer(t)
+			store := conversations.DefaultStore()
+			const id = "0123abcd4567ef"
+			if err := store.Save(&conversations.Conversation{ID: id, Title: "My notes", Indexes: []string{"idx"}}); err != nil {
+				t.Fatal(err)
+			}
+			w := postObj(h, "/api/indexes/idx/ask", map[string]any{"question": "more", "stream": true, "conversation_id": ref})
+			if !strings.Contains(w.Body.String(), `"conversation_id":"`+id+`"`) {
+				t.Errorf("the answer does not name the full id: %s", w.Body.String())
+			}
+			convs, err := store.List()
+			if err != nil || len(convs) != 1 {
+				t.Fatalf("conversations = %+v, %v, want the original alone", convs, err)
+			}
+			if convs[0].ID != id || len(convs[0].Messages) < 2 {
+				t.Errorf("the turn is missing from the original: %+v", convs[0])
+			}
+		})
+	}
+}
+
+// Continuing a conversation on another index adds that index to its list.
+func TestHandleAskStream_ContinuingKeepsEarlierIndexes(t *testing.T) {
+	_, h, _ := newAskServer(t)
+	store := conversations.DefaultStore()
+	if err := store.Save(&conversations.Conversation{ID: "multi", Title: "t", Indexes: []string{"docs", "code"}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second turn must not add it again
+		postObj(h, "/api/indexes/idx/ask", map[string]any{"question": "more", "stream": true, "conversation_id": "multi"})
+	}
+	conv, err := store.Load("multi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := conv.IndexLabel(); got != "docs,code,idx" {
+		t.Errorf("indexes = %q, want docs,code,idx", got)
+	}
+}
+
+// The title is cut between characters, not inside one.
+func TestHandleAskStream_TitleCutKeepsWholeCharacters(t *testing.T) {
+	_, h, _ := newAskServer(t)
+	postObj(h, "/api/indexes/idx/ask", map[string]any{"question": strings.Repeat("ş", 80), "stream": true})
+	postObj(h, "/api/indexes/idx/ask", map[string]any{"question": strings.Repeat("ğ", 50), "stream": true})
+	convs, err := conversations.DefaultStore().List()
+	if err != nil || len(convs) != 2 {
+		t.Fatalf("List = %v, %v", convs, err)
+	}
+	titles := map[string]bool{convs[0].Title: true, convs[1].Title: true}
+	for _, want := range []string{strings.Repeat("ş", 47) + "...", strings.Repeat("ğ", 50)} {
+		if !titles[want] {
+			t.Errorf("titles = %v, want %q among them", titles, want)
+		}
+	}
+}

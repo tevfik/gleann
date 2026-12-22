@@ -151,6 +151,7 @@ func (b *LeannBuilder) BuildPassages(name string, items []Item) ([]int64, error)
 	}
 	if prevMeta != nil {
 		MergeUserMeta(&meta, prevMeta, prevMeta, prevMeta)
+		meta.Mode = prevMeta.Mode
 		if !prevMeta.CreatedAt.IsZero() {
 			meta.CreatedAt = prevMeta.CreatedAt
 		}

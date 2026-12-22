@@ -15,6 +15,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/background"
 	"github.com/tevfik/gleann/internal/indexing"
+	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -58,10 +59,14 @@ func (s *Server) startAutoIndexer() {
 	if err == nil {
 		for _, idx := range indexes {
 			if idx.AutoWatch && idx.SourceDir != "" {
-				if err := ai.Watch(idx.Name, idx.SourceDir); err != nil {
+				dir, err := s.recordedDir(idx.SourceDir)
+				if err == nil {
+					err = ai.Watch(idx.Name, dir)
+				}
+				if err != nil {
 					log.Printf("auto-indexer: persistent watch %q→%q failed: %v", idx.Name, idx.SourceDir, err)
 				} else {
-					log.Printf("auto-indexer: watching persistent %q → %s", idx.Name, idx.SourceDir)
+					log.Printf("auto-indexer: watching persistent %q → %s", idx.Name, dir)
 				}
 			}
 		}
@@ -76,6 +81,22 @@ func (s *Server) startAutoIndexer() {
 	s.aiMu.Lock()
 	s.autoIndexer = ai
 	s.aiMu.Unlock()
+}
+
+// recordedDir is the directory to watch for a recorded source directory. An
+// absolute one is used as it is. A relative one (recorded by a command line
+// build, or by a watch of an older version) means a directory under the
+// server's working directory, whatever that is now, so it is resolved and held
+// to allowed_roots.
+func (s *Server) recordedDir(dir string) (string, error) {
+	if filepath.IsAbs(dir) {
+		return dir, nil
+	}
+	resolved, err := pathpolicy.Contain(dir, s.allowedRoots())
+	if err != nil {
+		return "", fmt.Errorf("the recorded directory is relative and does not resolve inside allowed_roots: %w", err)
+	}
+	return resolved, nil
 }
 
 // newAutoIndexer creates the server's auto-indexer with the real sync
@@ -249,11 +270,16 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A client-supplied directory is indexed on every change, so it is
-		// held to allowed_roots. The index's own recorded SourceDir is not.
-		if req.Dir != "" {
-			if _, ok := s.containClientPath(w, req.Dir); !ok {
+		// held to allowed_roots, and what is watched and recorded is the path
+		// that was checked: the raw one could be relative, or a symlink that
+		// is pointed elsewhere later. The index's own recorded SourceDir is
+		// only checked when it is relative.
+		if req.Dir != "" || !filepath.IsAbs(dirToWatch) {
+			resolved, ok := s.containClientPath(w, dirToWatch)
+			if !ok {
 				return
 			}
+			dirToWatch = resolved
 		}
 
 		s.aiMu.Lock()

@@ -40,7 +40,8 @@ type Options struct {
 	// embedding provider/model, chunking, ...). Required.
 	Config gleann.Config
 
-	// Mode filters which files are considered (default ModeAll).
+	// Mode filters which files are considered (default ModeAll; for a sync,
+	// the mode recorded in the index).
 	Mode Mode
 	// NoPlugins disables external document-extraction plugins. ModeCode
 	// always disables plugins.

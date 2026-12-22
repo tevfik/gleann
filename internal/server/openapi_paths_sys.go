@@ -88,7 +88,7 @@ func openAPIPathsSystem() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"indexes"},
 				"summary":     "Update (sync) an index with new or changed sources",
-				"description": "Re-embeds changed or added sources into an existing index; unchanged sources are dropped from the store. `sources` are read from disk under `docs_root` when `items` is empty. A never-built index answers 404; an embedding-model mismatch answers 400.",
+				"description": "Re-embeds changed or added sources into an existing index; unchanged sources are dropped from the store. `sources` are read from disk under `docs_root` when `items` is empty. A never-built index answers 404; An index built with the configured `code_embedding_model` or `doc_embedding_model` is written with that model; any other model than the server's embedding_model answers 400.",
 				"operationId": "updateIndex",
 				"parameters":  []map[string]any{nameParam},
 				"requestBody": map[string]any{
@@ -172,7 +172,8 @@ func openAPIPathsSystem() map[string]any {
 									"description": map[string]any{"type": "string", "description": "Description stored with the index"},
 									"mcp_exposed": map[string]any{"type": "boolean", "description": "Expose the index through the MCP endpoint"},
 									"code_model":  map[string]any{"type": "string", "description": "Embedding model for code files"},
-									"doc_model":   map[string]any{"type": "string", "description": "Embedding model for document files"},
+									"doc_model":   map[string]any{"type": "string", "description": "Embedding model for document files; with code_model also set, the build makes <name>-code and <name>-docs instead of <name>"},
+									"auto_watch":  map[string]any{"type": "boolean", "description": "Watch the directory and keep every index the build made in sync with it"},
 								},
 							},
 						},
@@ -195,7 +196,7 @@ func openAPIPathsSystem() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid name/body or no path"},
-					"403": map[string]any{"description": "Path resolves outside the allowed roots"},
+					"403": map[string]any{"description": "Path resolves outside the allowed roots, or access is denied to an index the build writes (with both code_model and doc_model: <name>-code and <name>-docs)"},
 				},
 			},
 		},

@@ -265,10 +265,8 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	existed, err := s.deleteIndex(r.Context(), name)
-	if !existed {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found", name))
-		return
-	}
+	// An error comes first: when the index directory cannot be read, existed is
+	// false without the index being known to be missing.
 	if err != nil {
 		if errors.Is(err, indexadmin.ErrBusy) {
 			writeError(w, http.StatusConflict, err.Error())
@@ -279,6 +277,10 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 			what = "delete failed: the directory is not a gleann index (it holds files gleann did not write); remove it by hand"
 		}
 		writeInternalError(w, http.StatusInternalServerError, what, err)
+		return
+	}
+	if !existed {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found", name))
 		return
 	}
 

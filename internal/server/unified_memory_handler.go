@@ -204,6 +204,10 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 				resp.Errors = append(resp.Errors, fmt.Sprintf("access denied: index %q is not accessible", indexName))
 				continue
 			}
+			if err := s.checkMemoryVectorsAccess(indexName); err != nil {
+				resp.Errors = append(resp.Errors, err.Error())
+				continue
+			}
 
 			if err := s.injectGraphRelationship(r, indexName, rel); err != nil {
 				resp.Errors = append(resp.Errors, err.Error())

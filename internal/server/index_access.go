@@ -179,6 +179,13 @@ func (s *Server) checkIndexCreateAccess(r *http.Request, indexName string, reqTa
 	if err := s.checkClientTarget(r, indexName); err != nil {
 		return err
 	}
+	return s.checkIndexCreateTags(indexName, reqTags)
+}
+
+// checkIndexCreateTags is the GLEANN_TAGS half of checkIndexCreateAccess. It
+// does not need the request, so a build that runs after the response can
+// repeat it.
+func (s *Server) checkIndexCreateTags(indexName string, reqTags []string) error {
 	allowed := allowedTags()
 	if len(allowed) == 0 {
 		return nil
@@ -191,6 +198,29 @@ func (s *Server) checkIndexCreateAccess(r *http.Request, indexName string, reqTa
 		return errIndexForbidden(indexName)
 	}
 	return s.checkIndexTags(indexName)
+}
+
+// checkMemoryVectorsAccess guards the index that mirrors the memory entities
+// of indexName (memoryVectorsIndex). The server creates it without tags, so an
+// untagged one is its own; one that carries tags was built by a client, and
+// under GLEANN_TAGS a write must not reach it unless the tags match.
+func (s *Server) checkMemoryVectorsAccess(indexName string) error {
+	allowed := allowedTags()
+	if len(allowed) == 0 {
+		return nil
+	}
+	mirror := memoryVectorsIndex(indexName)
+	meta, err := gleann.GetIndexMeta(s.cfg().IndexDir, mirror)
+	switch {
+	case indexMissing(err):
+		return nil
+	case err != nil:
+		log.Printf("access check for index %q: %v", mirror, err)
+		return errIndexForbidden(mirror)
+	case len(meta.Tags) > 0 && !meta.HasAnyTag(allowed):
+		return errIndexForbidden(mirror)
+	}
+	return nil
 }
 
 // denyIndexAccess answers 403 and reports true when the request may not use

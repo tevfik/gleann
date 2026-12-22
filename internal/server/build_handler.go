@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/background"
+	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/eventbus"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/pathpolicy"
@@ -112,14 +113,15 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	if req.Backend != "" {
 		cfg.Backend = req.Backend
 	}
+	var indexEmb gleann.EmbeddingComputer = emb
 	if meta, err := gleann.GetIndexMeta(cfg.IndexDir, name); err == nil {
-		if meta.EmbeddingModel != "" && meta.EmbeddingModel != emb.ModelName() {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("model mismatch: index uses '%s', current is '%s'. please delete index first", meta.EmbeddingModel, emb.ModelName()))
+		if indexEmb, err = embedderForIndex(r.Context(), &cfg, emb, meta); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
 
-	builder, err := gleann.NewBuilder(cfg, emb)
+	builder, err := gleann.NewBuilder(cfg, indexEmb)
 	if err != nil {
 		writeInternalError(w, http.StatusInternalServerError, "create builder failed", err)
 		return
@@ -225,6 +227,34 @@ func sameTags(a, b []string) bool {
 	return true
 }
 
+// embedderForIndex returns the embedder that may write into the index of meta:
+// emb, the general one, when the index was built with its model, else the
+// embedder of the recorded model. The latter only for a model that is
+// configured for a role (code_embedding_model, doc_embedding_model) and an
+// engine of the family that built the index: for any other model nothing shows
+// that the endpoint still serves it, and vectors of two models in one index
+// make its results wrong. cfg is set to the model returned.
+func embedderForIndex(ctx context.Context, cfg *gleann.Config, emb *embedding.Computer, meta *gleann.IndexMeta) (gleann.EmbeddingComputer, error) {
+	model := meta.EmbeddingModel
+	if model == "" || model == emb.ModelName() {
+		return emb, nil
+	}
+	mismatch := fmt.Errorf("%w: index uses '%s', current is '%s'. please delete index first", ErrModelMismatch, model, emb.ModelName())
+	if cfg.EmbedderResolver == nil || (model != cfg.CodeEmbeddingModel && model != cfg.DocEmbeddingModel) {
+		return nil, mismatch
+	}
+	e, err := cfg.EmbedderResolver.ResolveEmbedder(ctx, model, meta.Dimensions)
+	if err != nil || e == nil || e.ModelName() != model {
+		return nil, mismatch
+	}
+	built, now := gleann.EngineFamily(meta.EmbeddingEngine), gleann.EngineFamily(gleann.EmbedderEngine(e))
+	if built != "" && now != "" && built != now {
+		return nil, fmt.Errorf("%w: index uses '%s' computed by %s, current engine is %s. please delete index first", ErrModelMismatch, model, meta.EmbeddingEngine, gleann.EmbedderEngine(e))
+	}
+	cfg.EmbeddingModel = model
+	return e, nil
+}
+
 type updateIndexRequest struct {
 	Sources  []string      `json:"sources"`
 	DocsRoot string        `json:"docs_root,omitempty"`
@@ -288,9 +318,11 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 
 	cfg, emb := s.cfgAndEmbedder()
 	meta, metaErr := gleann.GetIndexMeta(cfg.IndexDir, name)
+	var indexEmb gleann.EmbeddingComputer = emb
 	if metaErr == nil {
-		if meta.EmbeddingModel != "" && meta.EmbeddingModel != emb.ModelName() {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("model mismatch: index uses '%s', current is '%s'. please delete index first", meta.EmbeddingModel, emb.ModelName()))
+		var err error
+		if indexEmb, err = embedderForIndex(r.Context(), &cfg, emb, meta); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	} else if errors.Is(metaErr, fs.ErrNotExist) {
@@ -312,7 +344,7 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 		s.graphPool.close(name)
 	}
 
-	builder, err := gleann.NewBuilder(cfg, emb)
+	builder, err := gleann.NewBuilder(cfg, indexEmb)
 	if err != nil {
 		writeInternalError(w, http.StatusInternalServerError, "create builder failed", err)
 		return
@@ -321,6 +353,11 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	stats, err := builder.UpdateIndexWithStats(r.Context(), name, items, req.Sources)
 	serverMetrics.RecordUpdate(stats, err != nil)
+	if errors.Is(err, gleann.ErrDimensionMismatch) {
+		// Found before anything was written; the message names models only.
+		writeError(w, http.StatusBadRequest, "model mismatch: "+err.Error())
+		return
+	}
 	if err != nil {
 		writeInternalError(w, http.StatusInternalServerError, "update index failed", err)
 		return
@@ -387,10 +424,22 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.checkIndexCreateAccess(r, name, req.Tags); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
-		return
+	opts := s.buildOptions(name, "")
+	opts.Tags = req.Tags
+	opts.Description = req.Description
+	opts.MCPExposed = req.MCPExposed
+	opts.CodeModel = req.CodeModel
+	opts.DocModel = req.DocModel
+	// Every index the build writes must be the client's: with both role models
+	// that is "<name>-code" and "<name>-docs", not only the name in the path.
+	for _, n := range append([]string{name}, opts.IndexNames()...) {
+		if err := s.checkIndexCreateAccess(r, n, req.Tags); err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 	}
+	// The build runs after this response: repeat the check under the index lock.
+	opts.Authorize = func(n string) error { return s.checkIndexCreateTags(n, req.Tags) }
 
 	// A client may only have the server index what is inside allowed_roots.
 	docsDir, ok := s.containClientPath(w, req.Path)
@@ -398,12 +447,7 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	opts := s.buildOptions(name, docsDir)
-	opts.Tags = req.Tags
-	opts.Description = req.Description
-	opts.MCPExposed = req.MCPExposed
-	opts.CodeModel = req.CodeModel
-	opts.DocModel = req.DocModel
+	opts.DocsDir = docsDir
 
 	startWatch := func() {
 		if !req.AutoWatch {
@@ -423,15 +467,19 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 			ai.Start(s.lifetime())
 		}
 		s.aiMu.Unlock()
-		if err := ai.Watch(name, docsDir); err != nil {
-			log.Printf("index-path %q: failed to watch %q: %v", name, docsDir, err)
-			return
-		}
-		if err := gleann.UpdateIndexMeta(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) {
-			meta.AutoWatch = true
-			meta.SourceDir = docsDir
-		}); err != nil {
-			log.Printf("index-path %q: failed to persist auto_watch metadata: %v", name, err)
+		// The indexes the build wrote, which with both role models are not
+		// called name.
+		for _, n := range opts.IndexNames() {
+			if err := ai.Watch(n, docsDir); err != nil {
+				log.Printf("index-path %q: failed to watch %q: %v", n, docsDir, err)
+				continue
+			}
+			if err := gleann.UpdateIndexMeta(s.cfg().IndexDir, n, func(meta *gleann.IndexMeta) {
+				meta.AutoWatch = true
+				meta.SourceDir = docsDir
+			}); err != nil {
+				log.Printf("index-path %q: failed to persist auto_watch metadata: %v", n, err)
+			}
 		}
 	}
 

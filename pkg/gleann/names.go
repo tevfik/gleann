@@ -3,6 +3,8 @@ package gleann
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -49,6 +51,21 @@ func ValidateName(name string) error {
 		return fmt.Errorf("%w: %q (allowed: letters, digits, '.', '_', '-'; must start with a letter or digit)", ErrInvalidName, name)
 	}
 	return nil
+}
+
+// IsIndexDir reports whether <indexDir>/<name> holds the files of an index
+// called name. Names such as "app_graph" and "app.sync-bak" are valid index
+// names, and also those of the old graph directory and of the rollback copy of
+// an index "app": code that removes or reads such a companion checks here
+// first that it is not another index.
+func IsIndexDir(indexDir, name string) bool {
+	base := filepath.Join(indexDir, name, name)
+	for _, ext := range []string{".meta.json", ".db"} {
+		if _, err := os.Lstat(base + ext); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // checkPathName is the defensive check used inside pkg/gleann wherever a

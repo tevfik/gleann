@@ -147,7 +147,8 @@ func DetectStoreFormat(basePath string) StoreFormat {
 		}
 	}
 	name := filepath.Base(basePath)
-	if fi, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(basePath)), name+"_graph")); err == nil && fi.IsDir() {
+	indexDir := filepath.Dir(filepath.Dir(basePath))
+	if fi, err := os.Stat(filepath.Join(indexDir, name+"_graph")); err == nil && fi.IsDir() && !IsIndexDir(indexDir, name+"_graph") {
 		return StoreOld
 	}
 	return StoreNone

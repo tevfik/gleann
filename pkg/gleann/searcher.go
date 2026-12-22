@@ -1683,13 +1683,15 @@ func removeIndex(indexDir, name string, removeLock bool) error {
 	}
 
 	// 2. Remove the old Kùzu graph directory of a v1.9 index, if any: index
-	// remove deletes everything of an index, including leftovers.
-	graphPath := filepath.Join(indexDir, name+"_graph")
-	if err := os.RemoveAll(graphPath); err != nil {
-		if dirErr != nil {
-			return dirErr
+	// remove deletes everything of an index, including leftovers. An index that
+	// is itself called <name>_graph is not a leftover of this one.
+	if !IsIndexDir(indexDir, name+"_graph") {
+		if err := os.RemoveAll(filepath.Join(indexDir, name+"_graph")); err != nil {
+			if dirErr != nil {
+				return dirErr
+			}
+			return fmt.Errorf("remove graph database: %w", err)
 		}
-		return fmt.Errorf("remove graph database: %w", err)
 	}
 
 	// Its companions: the Kùzu write-ahead log and shadow file and the v1.9
@@ -1705,11 +1707,15 @@ func removeIndex(indexDir, name string, removeLock bool) error {
 
 	// A rollback copy left by an interrupted sync and the cross-process rewrite
 	// lock would otherwise make a later index of this name look half-synced.
-	if err := os.RemoveAll(indexPath + ".sync-bak"); err != nil {
-		if dirErr != nil {
-			return dirErr
+	// The copy keeps the file names of this index; an index that is itself
+	// called <name>.sync-bak does not, and stays.
+	if !IsIndexDir(indexDir, name+".sync-bak") {
+		if err := os.RemoveAll(indexPath + ".sync-bak"); err != nil {
+			if dirErr != nil {
+				return dirErr
+			}
+			return fmt.Errorf("remove rollback copy: %w", err)
 		}
-		return fmt.Errorf("remove rollback copy: %w", err)
 	}
 	if err := os.Remove(filepath.Join(indexDir, name+".rewrite.lock")); err != nil && !os.IsNotExist(err) {
 		if dirErr != nil {

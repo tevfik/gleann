@@ -8,11 +8,13 @@ All notable changes to this project will be documented in this file.
 - **Dependency updates:** excelize 2.11.1, goldmark 1.7.17, `golang.org/x/net` 0.64.0 and Go 1.27.5 clear 20 known vulnerabilities in code gleann calls. Most were in the Excel reader, where a damaged `.xlsx` could crash the process or exhaust its memory during indexing. The web UI packages are updated too.
 - **Damaged GGUF language models are refused** by the in-process engine; a truncated file could crash the process or load and answer with garbage. Encoder models with missing or undersized tensors are refused as well.
 - **API keys go only to their own provider.** With different providers for embeddings and the LLM, setup and the settings screens could send the OpenAI key to the Ollama host, or the other way round. `openai_base_url` is honoured there, and a separate embedding server without its own key no longer receives `OPENAI_API_KEY`.
+- **Tenant isolation:** on servers that separate tenants with `GLEANN_TAGS` or pin clients with `X-Gleann-Target`, a dual-model `index-path` build and memory writes could write to another tenant's `<name>-code`, `<name>-docs` or `<name>_memory_vectors` index. Access is now checked for every index a request writes, so a client pinned to `x` gets 403 for a dual-model build of `x`.
 
 ### Changed
 - **MCP library updated to mcp-go 1.10.0.** The server also speaks the sessionless `2026-07-28` protocol version, over stdio and `/mcp`, and `notifications/cancelled` now stops the running tool call. Two things to know for scripts: closing stdin of `gleann mcp` cancels tool calls that are still running instead of finishing them, and `/mcp` answers `400` to a POST without a session ID (before: `404`) and to an unknown `Mcp-Protocol-Version` header.
 
 ### Fixed
+- **Removing, syncing or migrating an index keeps other indexes.** Work on `app` also deleted separate indexes named `app_graph` or `app.sync-bak`.
 - **Leaving a step of the setup menu with Esc discards its changes.** Highlighting "Uninstall … all data", pressing Esc and then choosing Save & Exit removed gleann with its config and indexes. On Windows, the two uninstall entries were also mapped to the wrong action.
 - **Qwen2.5-0.5B Q4_K_M and other models with `Q5_0` or `Q5_1` tensors work in `gleann-eif`.** Those tensors were skipped silently, so the model only produced `!`.
 - **`gleann service start` and `restart` wait until the server answers** (up to 15 seconds). They reported success even when the server died a moment later; now that is an error that points to the log, and a port that another program already uses is refused up front.
@@ -26,6 +28,8 @@ All notable changes to this project will be documented in this file.
 - **Setup menu:** an Ollama host name without a port works (`gpu-box` means `http://gpu-box:11434`), Quick Setup no longer turns A2A off, and an empty custom model field is not saved as `none/none`.
 - **Chat:** roles defined in `config.json` take effect when chosen in the settings, and the built-in `shell` role uses both parts of its prompt. `/script` runs in the background, can be cancelled with Esc and saves to a new file only you can read; the `/pdf` help says that only the first page is sent. In the classic chat, opening the settings during an answer no longer hangs it, and an edited system prompt is kept.
 - **Setup and classic chat screens:** a model list that arrives after Esc no longer reopens its step, a failed fetch shows the list you asked for, a failed answer leaves no empty bubble, and resizing the window behind an open panel resizes the chat too.
+- **Conversations over REST:** continuing one through `ask` with a short id or title extends the same record and keeps its earlier indexes in the list, and long titles are no longer cut inside a non-ASCII letter.
+- **Index updates over REST:** `/build` and `/update` accept an index built with the configured code or doc embedding model. `auto_watch` on a dual-model `index-path` build watches the two indexes it creates (rebuild existing ones to benefit), a watch stores the resolved directory that passed the `allowed_roots` check, and a delete that cannot read the index directory answers 500 instead of 404.
 
 ## [v1.29.2] — 2026-12-22
 

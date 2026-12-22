@@ -34,10 +34,11 @@ func SyncBackupPath(indexDir, name string) string {
 
 // HasSyncBackup reports whether a rollback copy of the index is on disk: a
 // sync is running right now, or one was interrupted and the index may need
-// recovering (the next `gleann index sync <name>` does that).
+// recovering (the next `gleann index sync <name>` does that). An index that is
+// itself called "<name>.sync-bak" is not a rollback copy.
 func HasSyncBackup(indexDir, name string) bool {
 	_, err := os.Stat(SyncBackupPath(indexDir, name))
-	return err == nil
+	return err == nil && !gleann.IsIndexDir(indexDir, name+syncBackupSuffix)
 }
 
 // acquireRewriteGuard takes a cross-process exclusive lock for rewriting index
@@ -99,7 +100,7 @@ func RecoverSyncBackup(ctx context.Context, indexDir, name string) (string, erro
 func recoverSyncBackupLocked(indexDir, name string) (string, error) {
 	dir := filepath.Join(indexDir, name)
 	bak := SyncBackupPath(indexDir, name)
-	if _, err := os.Stat(bak); err != nil {
+	if !HasSyncBackup(indexDir, name) {
 		return "", nil
 	}
 	prev := readBackupMeta(bak, name)
@@ -143,7 +144,7 @@ func PendingSyncBackups(indexDir string) []string {
 	}
 	var names []string
 	for _, e := range entries {
-		if n := e.Name(); e.IsDir() && strings.HasSuffix(n, syncBackupSuffix) {
+		if n := e.Name(); e.IsDir() && strings.HasSuffix(n, syncBackupSuffix) && !gleann.IsIndexDir(indexDir, n) {
 			names = append(names, strings.TrimSuffix(n, syncBackupSuffix))
 		}
 	}

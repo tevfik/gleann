@@ -119,6 +119,7 @@ type IndexMeta struct {
 	NumPassages    int               `json:"num_passages"`
 	SourceDir      string            `json:"source_dir,omitempty"`
 	AutoWatch      bool              `json:"auto_watch,omitempty"`
+	Mode           string            `json:"mode,omitempty"` // file kinds of a build with a mode: "code" or "docs" (empty: all)
 	Tags           []string          `json:"tags,omitempty"`
 	Description    string            `json:"description,omitempty"`
 	MCPExposed     *bool             `json:"mcp_exposed,omitempty"`

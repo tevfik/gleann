@@ -163,7 +163,7 @@ func newWatchServer(t *testing.T) (*Server, http.Handler, string) {
 
 func TestWatch_EnableAndDisablePersistsInMeta(t *testing.T) {
 	s, h, dir := newWatchServer(t)
-	src := t.TempDir()
+	src := resolvedTempDir(t)
 	t.Setenv("GLEANN_ALLOWED_ROOTS", src)
 	writeMeta(t, dir, gleann.IndexMeta{Name: "docs"}, 0)
 

@@ -93,9 +93,33 @@ type BuildOptions struct {
 	// heard of.
 	BeforeCommit func() error
 
+	// Authorize, when set, is called with the name of each index the build is
+	// about to write (see IndexNames), under that index's lock and before
+	// anything is written to it. An error fails the build with the index
+	// untouched. For a server whose build runs later than the request it
+	// checked: the index may have changed hands in between.
+	Authorize func(name string) error
+
 	// Estimate is an optional pre-computed job estimate (used to scale
 	// byte-based progress). It is computed when nil.
 	Estimate *gleann.JobEstimate
+}
+
+// dual reports whether Build makes two role indexes instead of Name.
+func (o *BuildOptions) dual() bool {
+	return o.mode() == ModeAll &&
+		((o.CodeModel != "" && o.DocModel != "") ||
+			(o.CodeProvider != "" && o.DocProvider != "" && o.CodeProvider != o.DocProvider))
+}
+
+// IndexNames lists the indexes Build writes for these options: Name, or
+// "<Name>-code" and "<Name>-docs" for a dual-model build, which does not write
+// Name itself.
+func (o *BuildOptions) IndexNames() []string {
+	if o.dual() {
+		return []string{o.Name + "-code", o.Name + "-docs"}
+	}
+	return []string{o.Name}
 }
 
 // BuildResult describes a completed build.
@@ -140,8 +164,7 @@ func Build(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 
 	switch opts.mode() {
 	case ModeAll:
-		if (opts.CodeModel != "" && opts.DocModel != "") ||
-			(opts.CodeProvider != "" && opts.DocProvider != "" && opts.CodeProvider != opts.DocProvider) {
+		if opts.dual() {
 			return buildDual(ctx, opts)
 		}
 	case ModeCode:
@@ -202,9 +225,10 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 
 	start := time.Now()
 	res := &BuildResult{Name: opts.Name, DocsDir: opts.DocsDir}
+	names := opts.IndexNames()
 
 	code := opts
-	code.Name = opts.Name + "-code"
+	code.Name = names[0]
 	code.Mode = ModeCode
 	code.Config.EmbeddingModel = codeModel
 	if codeProv != opts.Config.EmbeddingProvider {
@@ -220,7 +244,7 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	}
 
 	docs := opts
-	docs.Name = opts.Name + "-docs"
+	docs.Name = names[1]
 	docs.Mode = ModeDocs
 	docs.Config.EmbeddingModel = docModel
 	if docProv != opts.Config.EmbeddingProvider {
@@ -265,6 +289,12 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	// the lock file then goes too.
 	removeLockFile := false
 	defer func() { unlock(removeLockFile) }()
+
+	if opts.Authorize != nil {
+		if err := opts.Authorize(name); err != nil {
+			return nil, err
+		}
+	}
 
 	if opts.NewIndexOnly {
 		// Decided under the index lock, so that no one else creates the
@@ -463,6 +493,12 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 
 	updateMetaLogged(cfg.IndexDir, name, func(meta *gleann.IndexMeta) {
 		meta.SourceDir = docsDir
+		// Remembered for syncs that nobody passes a mode to (the server's
+		// watcher): without it a code index would take in documents.
+		meta.Mode = ""
+		if mode != ModeAll {
+			meta.Mode = string(mode)
+		}
 		meta.GleannVersion = gleann.GetGleannVersion()
 		meta.PluginVersions = gleann.GetInstalledPluginVersions()
 		for _, t := range opts.Tags {

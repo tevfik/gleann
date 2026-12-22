@@ -102,6 +102,12 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("index %q not found in %s: %w", name, cfg.IndexDir, err)
 	}
+	if opts.Mode == "" && meta.Mode != "" {
+		// No mode was asked for (the server's watcher has none to give): keep
+		// to the kinds of files the index was built from.
+		opts.Mode = Mode(meta.Mode)
+		mode = opts.Mode
+	}
 	if err := gleann.CheckStoreFormat(cfg.IndexDir, name); err != nil {
 		return nil, err
 	}
