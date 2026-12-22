@@ -28,7 +28,7 @@ gleann graph stats --index my-code
 
 # Table of contents of the indexed documents, or of one document
 gleann graph toc --index my-code
-gleann graph toc docs/architecture.md --index my-code
+gleann graph toc docs/architecture.md --index my-code --output toc.txt
 
 # Export for Gephi/yEd or Neo4j, per-community wiki pages, git post-commit sync hook
 gleann graph export --index my-code --format graphml --output graph.graphml

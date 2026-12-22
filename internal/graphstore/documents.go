@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/tevfik/gleann/internal/pathpolicy"
 )
 
 // ErrDocumentNotFound is wrapped by the document lookups (DocumentContext,
@@ -430,15 +432,17 @@ chunks(id) AS (
 // FullDocument returns the complete text of a document (the port of
 // kuzu.FullDocument): the physical file when it is an indexed text file still
 // on disk, otherwise the stored chunks in start_char order joined by blank
-// lines. It never reads unindexed paths from disk.
+// lines. It never reads unindexed paths from disk, and reads a file only inside
+// the source directory of the index (SetSourceDir): a relative rpath belongs
+// there, not to the working directory of the process.
 func (g *SQLite) FullDocument(path string) (string, error) {
 	path = slashPath(path)
 	doc, docErr := g.findDocument(path)
 	if docErr != nil {
 		return "", fmt.Errorf("full document %q: %w", path, docErr)
 	}
-	if doc.RPath != "" && !isLikelyBinaryPath(doc.RPath) {
-		if data, err := os.ReadFile(doc.RPath); err == nil && len(data) > 0 && !containsNUL(data) {
+	if file, ok := g.sourceFile(doc.RPath); ok && !isLikelyBinaryPath(file) {
+		if data, err := os.ReadFile(file); err == nil && len(data) > 0 && !containsNUL(data) {
 			return string(data), nil
 		}
 	}
@@ -467,6 +471,21 @@ ORDER BY start_char, id`, doc.ID, maxDocTreeDepth, doc.ID)
 		return "", fmt.Errorf("full document %q: no content found", path)
 	}
 	return strings.Join(parts, "\n\n"), nil
+}
+
+// sourceFile returns the file of rpath on disk, symlinks resolved. It reports
+// false when the source directory is not known as an absolute path or the file
+// is outside it.
+func (g *SQLite) sourceFile(rpath string) (string, bool) {
+	if rpath == "" || !filepath.IsAbs(g.sourceDir) {
+		return "", false
+	}
+	file := filepath.FromSlash(rpath)
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(g.sourceDir, file)
+	}
+	file, err := pathpolicy.Contain(file, []string{g.sourceDir})
+	return file, err == nil
 }
 
 // isLikelyBinaryPath reports whether ext denotes a binary/non-text document

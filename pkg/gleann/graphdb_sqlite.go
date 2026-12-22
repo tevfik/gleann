@@ -373,17 +373,51 @@ func (d *sqliteGraphDB) Neighbors(fqn string, maxDepth int) ([]GraphEdge, error)
 	return out, nil
 }
 
-// ShortestPath returns a shortest path between two symbols.
+// maxPathSeeds bounds how many symbols an ambiguous short name stands for in
+// ShortestPath: every pair of candidates costs one path search.
+const maxPathSeeds = 5
+
+// ShortestPath returns a shortest path between two symbols. A name that is not
+// an exact FQN is resolved like the argument of Callees and Callers; when it
+// is ambiguous, the shortest path between any two candidates wins.
 func (d *sqliteGraphDB) ShortestPath(fromFQN, toFQN string) ([]PathStep, error) {
 	steps, err := d.g.Path(fromFQN, toFQN)
 	if err != nil {
-		return nil, err
+		if steps = d.resolvedPath(fromFQN, toFQN); steps == nil {
+			return nil, err
+		}
 	}
 	out := make([]PathStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, PathStep{From: s.From, To: s.To, Relation: s.Relation})
 	}
 	return out, nil
+}
+
+// resolvedPath is the path search of ShortestPath for short names; nil when no
+// candidates are connected.
+func (d *sqliteGraphDB) resolvedPath(from, to string) []graphstore.Step {
+	fromSeeds, err := d.resolvedSeeds(from, DirectionBoth)
+	if err != nil {
+		return nil
+	}
+	toSeeds, err := d.resolvedSeeds(to, DirectionBoth)
+	if err != nil {
+		return nil
+	}
+	var best []graphstore.Step
+	for _, f := range fromSeeds[:min(len(fromSeeds), maxPathSeeds)] {
+		for _, t := range toSeeds[:min(len(toSeeds), maxPathSeeds)] {
+			if f == from && t == to {
+				continue // the exact pair, already searched
+			}
+			steps, err := d.g.Path(f, t)
+			if err == nil && len(steps) > 0 && (best == nil || len(steps) < len(best)) {
+				best = steps
+			}
+		}
+	}
+	return best
 }
 
 // SymbolSearch finds symbols whose FQN or name contains pattern

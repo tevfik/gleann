@@ -51,6 +51,9 @@ func OpenGraphDB(indexDir, name string) (GraphDB, error) {
 		return nil, fmt.Errorf("opening index store for graph queries: %w", err)
 	}
 	gs := graphstore.New(st)
+	if meta, err := GetIndexMeta(indexDir, name); err == nil {
+		gs.SetSourceDir(meta.SourceDir)
+	}
 	has, err := gs.HasData()
 	if err != nil {
 		st.Close()
@@ -175,6 +178,9 @@ func openGraphStoreMode(indexDir, name string, readOnly bool) (*GraphStore, erro
 		return nil, fmt.Errorf("opening index store for graph analysis: %w", err)
 	}
 	gs := graphstore.New(st)
+	if meta, err := GetIndexMeta(indexDir, name); err == nil {
+		gs.SetSourceDir(meta.SourceDir)
+	}
 	has, err := gs.HasData()
 	if err != nil {
 		st.Close()

@@ -122,7 +122,7 @@ func main() {
 		cmdConfig(args)
 	case "completion":
 		cmdCompletion(args)
-	case "version":
+	case "version", "--version", "-v":
 		rejectUnknownFlags("version", args, flagSet{})
 		fmt.Printf("gleann %s\n", version)
 	case "update", "upgrade", "self-update":

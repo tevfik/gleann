@@ -961,11 +961,23 @@ type MemoryGraphEdge struct {
 	// (e.g. "DEPENDS_ON", "IMPLEMENTS", "RELATED_TO").
 	RelationType string `json:"relation_type"`
 
-	// Weight is an optional numeric strength for the edge (default 1.0).
-	Weight float64 `json:"weight,omitempty"`
+	// Weight is the numeric strength of the edge. Decoding JSON without a
+	// weight gives 1.0; an explicit 0 stays 0.
+	Weight float64 `json:"weight"`
 
 	// Attributes holds arbitrary edge metadata, persisted as JSON.
 	Attributes map[string]any `json:"attributes,omitempty"`
+}
+
+// UnmarshalJSON decodes an edge, with weight 1.0 when the field is missing.
+func (e *MemoryGraphEdge) UnmarshalJSON(data []byte) error {
+	type plain MemoryGraphEdge
+	p := plain{Weight: 1}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*e = MemoryGraphEdge(p)
+	return nil
 }
 
 // GraphInjectionPayload is a bulk write request that carries nodes and edges

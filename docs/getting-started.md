@@ -181,7 +181,7 @@ gleann memory remember "This codebase uses hexagonal architecture"
 gleann memory add medium "Sprint 14: focus on latency improvements"
 
 # Session-only note (short-tier): lives in the memory of the running
-# `gleann serve`; without a server it is gone when the command exits
+# `gleann serve`; without a server it is stored as medium-tier
 gleann memory add short "Current task: refactoring auth module"
 
 # Recall everything

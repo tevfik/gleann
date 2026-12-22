@@ -187,7 +187,7 @@ func TestCLIBMemoryStatsClearPruneCompactMaintain(t *testing.T) {
 	r := e.run("memory", "stats")
 	wantExit(t, r, 0)
 	mustContain(t, "stats", r.Out, "Memory Statistics:", "Medium-term: 2 blocks", "Long-term:   1 blocks",
-		"Total:       3 blocks", "Summaries:   0", "Store path:  "+filepath.Join(e.Home, ".gleann", "memory", "memory.db"))
+		"Total:       3 blocks", "Summaries:   0", "Store path:  "+filepath.Join(e.Home, ".gleann", "memory", "memory.sqlite"))
 
 	// Nothing is old enough to prune.
 	r = e.run("memory", "prune")

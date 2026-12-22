@@ -122,8 +122,9 @@ Do NOT add any other text.`, strings.Join(toolDescs, "\n"))
 	return "I was unable to determine an answer within the maximum number of steps.", steps, nil
 }
 
-// NewSearchTool creates a ReActTool that searches a LEANN index.
-func NewSearchTool(searcher *LeannSearcher) ReActTool {
+// NewSearchTool creates a ReActTool that searches with searcher: one index or
+// several (MultiSearcher).
+func NewSearchTool(searcher Searcher) ReActTool {
 	return ReActTool{
 		Name:        "leann_search",
 		Description: "Search the indexed documents for relevant information. Input: search query string.",

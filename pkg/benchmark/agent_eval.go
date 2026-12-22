@@ -129,7 +129,7 @@ func DefaultAgentBenchmarkTasks() []AgentTask {
 			Description:    "Agent starts in a fresh session and must recall the single-writer daemon socket design decided in T03.",
 			Query:          "T03 single writer concurrency daemon unix domain socket architecture",
 			TargetFile:     "pkg/memory/remote.go",
-			MemoryFact:     "T03 uses Unix domain socket daemon with auto-spawn for BBolt single-writer concurrency",
+			MemoryFact:     "T03 uses Unix domain socket daemon with auto-spawn for SQLite single-writer concurrency",
 			FullFileLines:  380,
 			FullFileTokens: 3600,
 			CompFileTokens: 180,
@@ -303,7 +303,7 @@ func evaluateAgentTask(task AgentTask) AgentTaskComparison {
 			Latency:       3100 * time.Millisecond,
 			Notes:         "No cross-session state; failed to recall architectural decision",
 		}
-		// Gleann: memory_context / memory_search loads tiered BBolt memory block with scope
+		// Gleann: memory_context / memory_search loads tiered SQLite memory block with scope
 		comp.Gleann = AgentRunMetrics{
 			Completed:     true,
 			ToolCalls:     1,
@@ -341,7 +341,7 @@ func (s *AgentEvalSummary) FormatMarkdown() string {
 	sb.WriteString("# Gleann vs Baseline: Agent-Level Task Evaluation (T25)\n\n")
 	sb.WriteString("**" + SimulationNotice + "**\n\n")
 	sb.WriteString("Simulated scenario comparing an AI coding agent with native tools (file reading, grep, zero cross-session state) ")
-	sb.WriteString("against an agent empowered by **Gleann** (hybrid dense+BM25 search, mode-aware file read, AST code graph blast radius, and tiered persistent BBolt memory).\n\n")
+	sb.WriteString("against an agent empowered by **Gleann** (hybrid dense+BM25 search, mode-aware file read, AST code graph blast radius, and tiered persistent SQLite memory).\n\n")
 
 	sb.WriteString("## Executive Summary\n\n")
 	sb.WriteString("| Metric | Baseline (Without Gleann) | Gleann-Augmented | Gain / Improvement |\n")
@@ -376,7 +376,7 @@ func (s *AgentEvalSummary) FormatMarkdown() string {
 
 	sb.WriteString("4. **Cross-Session Memory Recall (`CrossSessionRecall`):**\n")
 	sb.WriteString("   - *Without Gleann:* Zero memory survives across sessions. The agent repeats mistakes or re-queries previously answered architectural questions.\n")
-	sb.WriteString("   - *With Gleann:* Tiered BBolt memory (`memory_context`, `memory_remember`) automatically persists decisions across sessions with Git repo scope isolation, deduplication, and code-change staleness invalidation.\n")
+	sb.WriteString("   - *With Gleann:* Tiered SQLite memory (`memory_context`, `memory_remember`) automatically persists decisions across sessions with Git repo scope isolation, deduplication, and code-change staleness invalidation.\n")
 
 	return sb.String()
 }

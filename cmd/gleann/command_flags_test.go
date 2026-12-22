@@ -156,7 +156,7 @@ var exemptCommands = map[string]string{
 var flatCommands = [][]string{
 	{"search", "idx", "q"}, {"ask", "idx", "q"}, {"def", "Sym"}, {"chat"},
 	{"serve"}, {"tasks"}, {"benchmark"}, {"bench"}, {"tokens", "."},
-	{"models"}, {"completion", "bash"}, {"doctor"}, {"tui"}, {"version"},
+	{"models"}, {"completion", "bash"}, {"doctor"}, {"tui"}, {"version"}, {"--version"}, {"-v"},
 	{"agents"}, {"install"}, {"uninstall"}, {"setup"}, {"update"},
 	{"upgrade"}, {"self-update"}, {"mcp"}, {"mcp", "install"},
 	{"multimodal", "analyze", "x.png"},
@@ -265,7 +265,6 @@ var unlistedFlags = map[string]bool{
 	"index build --no-agents":  true, // no effect, kept for old scripts
 	"index migrate --rollback": true, // removed, answered with a message
 	"index migrate --language": true, // removed, answered with a message
-	"graph --config":           true, // graph toc: accepted, not read
 }
 
 // Overviews that refer to the help of another command for their flags.

@@ -321,6 +321,7 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 	if s.storeFormat == 2 {
 		if sp, ok := s.passages.(*storePassages); ok && sp.st != nil {
 			gs := graphstore.New(sp.st)
+			gs.SetSourceDir(s.meta.SourceDir)
 			has, err := gs.HasData()
 			if err != nil {
 				log.Printf("⚠  WARNING: Checking graph data for index %q failed: %v", name, err)

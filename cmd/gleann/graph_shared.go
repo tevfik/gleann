@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -543,6 +544,23 @@ func truncStr(s string, max int) string {
 
 // cmdGraphTOC inspects hierarchical Table of Contents (TOC) or lists indexed documents.
 func cmdGraphTOC(args []string, config gleann.Config) {
+	output := getFlag(args, "--output")
+	if output == "" {
+		writeGraphTOC(os.Stdout, args, config)
+		return
+	}
+	var buf bytes.Buffer
+	writeGraphTOC(&buf, args, config)
+	if err := os.WriteFile(output, buf.Bytes(), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+		return
+	}
+	fmt.Printf("✅ Table of contents saved to %s\n", output)
+}
+
+// writeGraphTOC writes the document list, or the outline of one document.
+func writeGraphTOC(out io.Writer, args []string, config gleann.Config) {
 	indexName := getFlag(args, "--index")
 	if indexName == "" {
 		fmt.Fprintln(os.Stderr, "error: --index flag required for graph toc")
@@ -557,7 +575,7 @@ func cmdGraphTOC(args []string, config gleann.Config) {
 		arg := args[i]
 		if strings.HasPrefix(arg, "-") {
 			// Skip the value of every value flag (--index, --index-dir,
-			// --host, ...), not only --index/--config/--output: the
+			// --host, ...), not only --index/--output: the
 			// value of --index-dir was taken for the document path.
 			if graphFlagSets["toc"][arg] {
 				i++
@@ -584,27 +602,27 @@ func cmdGraphTOC(args []string, config gleann.Config) {
 
 		if jsonOutput {
 			data, _ := json.MarshalIndent(toc, "", "  ")
-			fmt.Println(string(data))
+			fmt.Fprintln(out, string(data))
 			return
 		}
 
-		fmt.Println()
-		fmt.Printf("📄 Document: %s\n", toc.Title)
-		fmt.Printf("📍 Path:     %s\n", toc.VPath)
+		fmt.Fprintln(out)
+		fmt.Fprintf(out, "📄 Document: %s\n", toc.Title)
+		fmt.Fprintf(out, "📍 Path:     %s\n", toc.VPath)
 		if toc.Folder != "" {
-			fmt.Printf("📁 Folder:   %s\n", toc.Folder)
+			fmt.Fprintf(out, "📁 Folder:   %s\n", toc.Folder)
 		}
 		if toc.Summary != "" {
-			fmt.Printf("📝 Summary:  %s\n", toc.Summary)
+			fmt.Fprintf(out, "📝 Summary:  %s\n", toc.Summary)
 		}
-		fmt.Printf("🔢 Headings: %d\n\n", toc.TotalNodes)
-		fmt.Println("Hierarchical Outline:")
+		fmt.Fprintf(out, "🔢 Headings: %d\n\n", toc.TotalNodes)
+		fmt.Fprintln(out, "Hierarchical Outline:")
 		if len(toc.Headings) == 0 {
-			fmt.Println("  (No headings indexed for this document)")
+			fmt.Fprintln(out, "  (No headings indexed for this document)")
 		} else {
-			printHeadingTree(toc.Headings, "")
+			printHeadingTree(out, toc.Headings, "")
 		}
-		fmt.Println()
+		fmt.Fprintln(out)
 		return
 	}
 
@@ -617,15 +635,15 @@ func cmdGraphTOC(args []string, config gleann.Config) {
 
 	if jsonOutput {
 		data, _ := json.MarshalIndent(docs, "", "  ")
-		fmt.Println(string(data))
+		fmt.Fprintln(out, string(data))
 		return
 	}
 
-	fmt.Println()
-	fmt.Printf("📚 Indexed Documents in %q (%d total):\n\n", indexName, len(docs))
+	fmt.Fprintln(out)
+	fmt.Fprintf(out, "📚 Indexed Documents in %q (%d total):\n\n", indexName, len(docs))
 	if len(docs) == 0 {
-		fmt.Println("  (No documents found in graph index)")
-		fmt.Println()
+		fmt.Fprintln(out, "  (No documents found in graph index)")
+		fmt.Fprintln(out)
 		return
 	}
 
@@ -641,15 +659,15 @@ func cmdGraphTOC(args []string, config gleann.Config) {
 		if d.Folder != "" {
 			folder = fmt.Sprintf(" [%s]", d.Folder)
 		}
-		fmt.Printf("%s📄 %s (%d headings)%s\n", connector, d.VPath, d.TotalNodes, folder)
+		fmt.Fprintf(out, "%s📄 %s (%d headings)%s\n", connector, d.VPath, d.TotalNodes, folder)
 		if d.Summary != "" {
-			fmt.Printf("%s📝 %s\n", subPrefix, truncStr(d.Summary, 90))
+			fmt.Fprintf(out, "%s📝 %s\n", subPrefix, truncStr(d.Summary, 90))
 		}
 	}
-	fmt.Println()
+	fmt.Fprintln(out)
 }
 
-func printHeadingTree(headings []gleann.DocumentHeadingItem, prefix string) {
+func printHeadingTree(out io.Writer, headings []gleann.DocumentHeadingItem, prefix string) {
 	for i, h := range headings {
 		isLast := i == len(headings)-1
 		connector := "├── "
@@ -664,9 +682,9 @@ func printHeadingTree(headings []gleann.DocumentHeadingItem, prefix string) {
 		} else if h.Level >= 3 {
 			icon = "▫️"
 		}
-		fmt.Printf("%s%s%s %s (H%d)\n", prefix, connector, icon, h.Title, h.Level)
+		fmt.Fprintf(out, "%s%s%s %s (H%d)\n", prefix, connector, icon, h.Title, h.Level)
 		if len(h.Children) > 0 {
-			printHeadingTree(h.Children, childPrefix)
+			printHeadingTree(out, h.Children, childPrefix)
 		}
 	}
 }
@@ -707,7 +725,7 @@ Usage:
   gleann graph query   <pattern> --index <name> [--depth N]
       Neighborhood traversal (BFS) around a symbol
 
-  gleann graph toc     [doc_path] --index <name> [--json]
+  gleann graph toc     [doc_path] --index <name> [--json] [--output <file>]
       Inspect hierarchical Table of Contents (TOC) & heading tree for documents
 
   gleann graph build   <name> [--docs <dir>] [--include-submodules] [--quiet]

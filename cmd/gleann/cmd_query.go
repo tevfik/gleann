@@ -481,7 +481,7 @@ func cmdAsk(args []string) {
 	} else if agentMode {
 		// Agent mode: wire up the ReAct agent with read_full_document tool.
 		var tools []gleann.ReActTool
-		tools = append(tools, gleann.NewSearchTool(nil)) // search is baked into the chat
+		tools = append(tools, gleann.NewSearchTool(searcher))
 		if ls, ok := searcher.(*gleann.LeannSearcher); ok {
 			tools = append(tools, gleann.NewReadDocumentTool(ls))
 		}

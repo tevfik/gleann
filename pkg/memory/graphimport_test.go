@@ -55,6 +55,18 @@ func goldenTraverse(t *testing.T, name string) (nodes []gleann.MemoryGraphNode, 
 	if err := json.Unmarshal(sc.Bytes(), &body); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
+	// v1.9.0 left a weight of 0 out of its answer; decoding defaults to 1.
+	var raw struct {
+		Edges []struct {
+			Weight float64 `json:"weight"`
+		} `json:"edges"`
+	}
+	if err := json.Unmarshal(sc.Bytes(), &raw); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	for i := range body.Edges {
+		body.Edges[i].Weight = raw.Edges[i].Weight
+	}
 	return body.Nodes, body.Edges
 }
 

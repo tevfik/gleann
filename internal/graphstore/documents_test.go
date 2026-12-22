@@ -142,10 +142,18 @@ func TestFullDocument(t *testing.T) {
 		t.Fatalf("FullDocument = %q, want chunk reconstruction", got)
 	}
 
-	// The physical file wins when it exists (kuzu.FullDocument's fast path).
+	// The physical file wins when it exists inside the source directory
+	// (kuzu.FullDocument's fast path); without a known one it is not read.
 	if err := os.WriteFile(rpath, []byte("on disk"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	for _, src := range []string{"", t.TempDir()} {
+		g.SetSourceDir(src)
+		if got, err = g.FullDocument(rpath); err != nil || got != "part one\n\npart two" {
+			t.Fatalf("source dir %q: FullDocument = %q, %v; want the chunks", src, got, err)
+		}
+	}
+	g.SetSourceDir(dir)
 	got, err = g.FullDocument(rpath)
 	if err != nil || got != "on disk" {
 		t.Fatalf("FullDocument = %q, %v; want the disk content", got, err)
@@ -153,6 +161,50 @@ func TestFullDocument(t *testing.T) {
 
 	if _, err := g.FullDocument("missing.md"); err == nil {
 		t.Fatal("FullDocument(missing) succeeded, want error")
+	}
+}
+
+// A relative rpath belongs to the source directory of the index, not to the
+// working directory of the process, and never leads out of it.
+func TestFullDocumentRelativePath(t *testing.T) {
+	const chunks = "part one\n\npart two"
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cwd, src := t.TempDir(), t.TempDir()
+	write(filepath.Join(cwd, "docs", "guide.md"), "another project")
+	t.Chdir(cwd)
+
+	g, _ := openTestGraph(t)
+	seedDocs(t, g, "docs/guide.md")
+	for _, dir := range []string{"", src, "relative/dir"} {
+		g.SetSourceDir(dir)
+		if got, err := g.FullDocument("docs/guide.md"); err != nil || got != chunks {
+			t.Errorf("source dir %q: FullDocument = %q, %v; want the chunks", dir, got, err)
+		}
+	}
+	write(filepath.Join(src, "docs", "guide.md"), "own source")
+	g.SetSourceDir(src)
+	if got, err := g.FullDocument("docs/guide.md"); err != nil || got != "own source" {
+		t.Errorf("FullDocument = %q, %v; want the file of the source directory", got, err)
+	}
+
+	// A symlink out of the source directory is not followed.
+	inside := filepath.Join(src, "docs", "guide.md")
+	if err := os.Remove(inside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(cwd, "docs", "guide.md"), inside); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	if got, err := g.FullDocument("docs/guide.md"); err != nil || got != chunks {
+		t.Errorf("symlink: FullDocument = %q, %v; want the chunks", got, err)
 	}
 }
 

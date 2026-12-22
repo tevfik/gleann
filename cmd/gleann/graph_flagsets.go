@@ -18,7 +18,7 @@ var graphFlagSets = map[string]flagSet{
 	"hook":        flagSet{},
 	"map":         configFlags.union(flagSet{"--index": true, "--top": true}),
 	"risk":        configFlags.union(flagSet{"--index": true, "--top": true, "--by-file": false}),
-	"toc":         configFlags.union(flagSet{"--index": true, "--json": false, "--output": true, "--config": true}),
+	"toc":         configFlags.union(flagSet{"--index": true, "--json": false, "--output": true}),
 	"build":       configFlags.union(flagSet{"--index": true, "--docs": true, "--include-submodules": false}),
 	"stats":       configFlags.union(flagSet{"--index": true, "--json": false}),
 }

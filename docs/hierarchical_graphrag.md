@@ -116,7 +116,7 @@ A plain `gleann ask` sends the context blocks once and has no tools. `gleann ask
 1. **System Prompt:** The prompt lists the tools, among them `read_full_document(vpath)`, and the `Action:` / `Action Input:` format.
 2. **The LLM Decides:** The LLM reads a search result and realizes it lacks, say, the script's arguments.
 3. **Tool Execution:** The LLM answers with `Action: read_full_document` and the document's `vpath`.
-4. **Gleann Backend Resolution:** Gleann queries the document graph with the `vpath` to retrieve the `rpath` on disk, falls back to assembling the text from the graph's `chunk` nodes if the disk file is unreachable, and feeds it back to the LLM as an observation.
+4. **Gleann Backend Resolution:** Gleann queries the document graph with the `vpath` to retrieve the `rpath` on disk, reads the file only inside the source directory of the index, falls back to assembling the text from the graph's `chunk` nodes if it is unreachable, and feeds it back to the LLM as an observation.
 5. **Limit:** The loop ends with the LLM's final answer, after 6 steps at the latest.
 
 #### The MCP (Model Context Protocol) Angle

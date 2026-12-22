@@ -15,9 +15,6 @@ const (
 	// DefaultLLMProvider is the default LLM provider.
 	DefaultLLMProvider = "ollama"
 
-	// DefaultServeAddr is the default REST API address.
-	DefaultServeAddr = ":8080"
-
 	// DefaultTopK is the default number of search results.
 	DefaultTopK = 10
 

@@ -188,7 +188,13 @@ type SQLite struct {
 	writer *sql.DB
 	reader *sql.DB
 	stmts  *stmtCache
+	// sourceDir is the documents directory of the index ("" = unknown).
+	sourceDir string
 }
+
+// SetSourceDir tells the store which directory the index was built from, so
+// FullDocument may read a document's file there.
+func (g *SQLite) SetSourceDir(dir string) { g.sourceDir = dir }
 
 var _ GraphStore = (*SQLite)(nil)
 

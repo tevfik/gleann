@@ -330,6 +330,7 @@ Flags:
   --docs <dir>         Directory to index (with --auto; default: current directory)
   --name <name>        Index name (with --auto; default: the directory name)
   --graph              Also build the code graph (with --auto)
+  --include-submodules Also index Git submodule directories (with --auto)
   --host <url>         Ollama server URL
   --ollama-api-key <k> Optional Ollama API key
   --model, --provider, --code-model, --doc-model, --index-dir ...

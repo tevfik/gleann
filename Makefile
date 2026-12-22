@@ -8,8 +8,7 @@ export PYTHONUSERBASE ?= $(ORIGINAL_HOME)/.local
 #   make install       — install gleann to /usr/local/bin
 #   make install-user  — install gleann to ~/.local/bin
 #   make test          — run all tests
-#   make test-faiss    — run FAISS backend tests
-#   make release       — build all release artifacts into dist/
+#   make lint          — staticcheck and govulncheck
 #   make clean         — remove built binaries
 
 # ── Variables ──────────────────────────────────────────────────────────────

@@ -96,7 +96,7 @@ Usage:
   gleann memory forget   [--all] <query-or-id>   Remove memory by ID, or by content match (several matches need --all)
   gleann memory list     [--tier <tier>] [--scope <s>|all]  List memories (default: global + detected repo scope)
   gleann memory search   <query>                 Full-text search across all tiers
-  gleann memory add      <tier> <text>            Add note to specific tier (short needs a running gleann serve)
+  gleann memory add      <tier> <text>            Add note to specific tier (without a running gleann serve, short is stored as medium)
   gleann memory clear    [<tier>|--tier <tier>]  Delete memories of one tier (no tier = every tier)
   gleann memory stats                             Storage statistics
   gleann memory summarize --last                 Summarize last conversation → memory
@@ -652,6 +652,14 @@ func cmdMemoryAdd(args []string) {
 	mgr := openMemoryManager()
 	defer mgr.Close()
 
+	// Short-term notes live in the memory of the process that took them, and
+	// this one is about to exit. Store the note where a session's notes go
+	// when the session ends.
+	if tier == memory.TierShort {
+		fmt.Fprintln(os.Stderr, "note: short-term notes live in a running gleann serve; none answered, so this one is stored as medium-term.")
+		tier = memory.TierMedium
+	}
+
 	block, err := mgr.AddNote(tier, label, content, tags...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -698,7 +706,7 @@ func cmdMemoryStats() {
 		fmt.Printf("  Summaries:   %d\n", len(summaries))
 	}
 
-	fmt.Printf("  Store path:  %s\n", mgr.Store().Path())
+	fmt.Printf("  Store path:  %s\n", mgr.Store().DatabasePath())
 }
 
 func cmdMemorySummarize(args []string) {

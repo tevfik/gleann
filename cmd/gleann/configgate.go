@@ -10,7 +10,7 @@ import (
 // configExemptCommands run even when config.json is malformed: they either
 // repair the config, report on it, or never read it.
 var configExemptCommands = map[string]bool{
-	"version": true, "help": true, "--help": true, "-h": true,
+	"version": true, "--version": true, "-v": true, "help": true, "--help": true, "-h": true,
 	"config": true, // show/set are gated inside cmdConfig; path/edit/validate stay open
 	"setup":  true, "doctor": true, "completion": true,
 	"update": true, "upgrade": true, "self-update": true,

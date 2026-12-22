@@ -142,9 +142,15 @@ func (s *Store) Close() error {
 	return errors.Join(errs...)
 }
 
-// Path returns the database file path.
+// Path returns the path the store was opened with (memory.db, the name older
+// releases used). The data is in DatabasePath.
 func (s *Store) Path() string {
 	return s.path
+}
+
+// DatabasePath returns the path of the SQLite database that holds the data.
+func (s *Store) DatabasePath() string {
+	return sqlitePathFor(s.path)
 }
 
 // ── Block Operations ──────────────────────────────────────────────

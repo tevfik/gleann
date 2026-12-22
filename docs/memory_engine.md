@@ -346,7 +346,7 @@ tools live in the same database:
 
 | Tier | Storage | Lifetime |
 |------|---------|----------|
-| `short` | process memory of the chat, server or MCP session | promoted to `medium` when the session ends |
+| `short` | process memory of the chat, server or MCP session | promoted to `medium` when the session ends (`gleann memory add short` without a running server stores `medium` directly) |
 | `medium` | `memory.sqlite` | moved to `long` after 30 days by the maintenance cycle |
 | `long` | `memory.sqlite` | permanent, no expiry by age |
 
