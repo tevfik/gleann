@@ -1,0 +1,249 @@
+package gleann
+
+import (
+	"slices"
+	"strings"
+	"sync"
+)
+
+// SearchOption modifies search parameters.
+type SearchOption func(*SearchConfig)
+
+// WithTopK sets the number of results to return.
+func WithTopK(k int) SearchOption {
+	return func(c *SearchConfig) {
+		c.TopK = k
+	}
+}
+
+// WithHybridAlpha sets the vector vs BM25 weight.
+func WithHybridAlpha(alpha float32) SearchOption {
+	return func(c *SearchConfig) {
+		c.HybridAlpha = alpha
+	}
+}
+
+// WithFusion selects the hybrid fusion method: "rrf" (default) or "convex" ("cc").
+func WithFusion(mode string) SearchOption {
+	return func(c *SearchConfig) {
+		c.Fusion = mode
+	}
+}
+
+// WithAdaptiveAlpha enables or disables query-adaptive lowering of HybridAlpha
+// for identifier and structured numeric queries.
+func WithAdaptiveAlpha(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.AdaptiveAlpha = enabled
+	}
+}
+
+// WithDocPrior enables or disables opt-in document-level prior fusion and
+// title/source/year boosting.
+func WithDocPrior(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.DocPrior = enabled
+	}
+}
+
+// WithDocPriorWeight sets the blend weight for document-level prior fusion
+// (clamped to [0, 0.5]; 0 selects the default 0.15).
+func WithDocPriorWeight(weight float32) SearchOption {
+	return func(c *SearchConfig) {
+		c.DocPriorWeight = weight
+	}
+}
+
+// WithDocTitleBoost sets the maximum additive boost for document title, source,
+// and year matches when DocPrior is enabled (0 = default 0.15, < 0 disables).
+func WithDocTitleBoost(boost float32) SearchOption {
+	return func(c *SearchConfig) {
+		c.DocTitleBoost = boost
+	}
+}
+
+// WithMinScore sets the minimum score threshold.
+func WithMinScore(score float32) SearchOption {
+	return func(c *SearchConfig) {
+		c.MinScore = score
+	}
+}
+
+// WithReranker enables reranking for this search query.
+func WithReranker(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.UseReranker = enabled
+	}
+}
+
+// WithCustomReranker sets a custom reranker instance for this search without modifying the searcher.
+func WithCustomReranker(r Reranker) SearchOption {
+	return func(c *SearchConfig) {
+		c.UseReranker = true
+		c.CustomReranker = r
+	}
+}
+
+// WithGraphContext enables graph-augmented search.
+// Each result is enriched with symbols from the same source file
+// and their caller/callee relationships from the code graph.
+func WithGraphContext(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.UseGraphContext = enabled
+	}
+}
+
+// WithMetadataFilters sets metadata filter conditions for the search.
+func WithMetadataFilters(filters []MetadataFilter, logic ...string) SearchOption {
+	return func(c *SearchConfig) {
+		c.MetadataFilters = filters
+		if len(logic) > 0 {
+			c.FilterLogic = logic[0]
+		}
+	}
+}
+
+// WithRerankSkipIdentifiers keeps identifier-like queries in first-stage order.
+func WithRerankSkipIdentifiers(skip bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.RerankSkipIdentifiers = skip
+	}
+}
+
+// WithRerankWarnings calls fn with a message when the reranker of this search
+// failed or could not score every candidate, so the caller can tell its user
+// (the REST server adds them to the response's warnings). fn may run more
+// than once per search (one call per index of a multi-index search).
+func WithRerankWarnings(fn func(string)) SearchOption {
+	return func(c *SearchConfig) {
+		c.OnRerankWarning = fn
+	}
+}
+
+// WithRerankPool sets how many stage-1 candidates the reranker scores. The
+// default is the reranker's preferred pool (20 for the built-in engine), else
+// everything the first stage retrieved (max(4*top-k, 50)).
+func WithRerankPool(n int) SearchOption {
+	return func(c *SearchConfig) {
+		c.RerankPool = n
+	}
+}
+
+// WithStrictRerank makes a reranker failure return an error instead of
+// silently falling back to first-stage order.
+func WithStrictRerank(strict bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.StrictRerank = strict
+	}
+}
+
+// SearchStatus reports how a search was answered (see WithSearchStatus). It is
+// safe for concurrent use, so one value can be passed to a search over several
+// indexes (MultiSearch): it then reports lexical when any index fell back.
+type SearchStatus struct {
+	mu      sync.Mutex
+	reasons []string
+}
+
+// markLexical records that a search fell back to lexical retrieval.
+func (st *SearchStatus) markLexical(reason string) {
+	st.mu.Lock()
+	st.reasons = append(st.reasons, reason)
+	st.mu.Unlock()
+}
+
+// IsLexical is true when a search could not use the query embedder and
+// answered from the lexical (BM25) index alone.
+func (st *SearchStatus) IsLexical() bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.reasons) > 0
+}
+
+// Reason says why (the embedder error, or that it is in its cool-down); with
+// several indexes, the reasons of those that fell back.
+func (st *SearchStatus) Reason() string {
+	if st == nil {
+		return ""
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return strings.Join(slices.Compact(slices.Clone(st.reasons)), "; ")
+}
+
+// Reset clears the status, for a search that is run again.
+func (st *SearchStatus) Reset() {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.reasons = nil
+	st.mu.Unlock()
+}
+
+// LexicalWarning is the warning a response carries when the search was
+// answered from the lexical index alone: "" when it was not.
+func (st *SearchStatus) LexicalWarning() string {
+	if !st.IsLexical() {
+		return ""
+	}
+	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason()
+}
+
+// The embedder circuit breaker lives in a loaded searcher, so it does not apply
+// to MultiSearch and the multi-search REST route, which build fresh searchers
+// per request: there each request pays the embedding deadline itself.
+//
+// WithSearchStatus makes Search record in st whether it fell back to lexical
+// retrieval because the query embedder was down. It describes this call only,
+// not the searcher's shared state, so concurrent searches do not mix up.
+func WithSearchStatus(st *SearchStatus) SearchOption {
+	return func(c *SearchConfig) {
+		c.Status = st
+	}
+}
+
+// WithOnePerFile keeps only the best chunk of each file in the results.
+func WithOnePerFile(enabled bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.OnePerFile = enabled
+	}
+}
+
+// onePerFile keeps the first (best-ranked) result of every file, preserving
+// order. Results without file metadata are kept as they are.
+func onePerFile(results []SearchResult) []SearchResult {
+	seen := make(map[string]bool, len(results))
+	out := results[:0:0]
+	for _, r := range results {
+		f, _ := r.Metadata["file"].(string)
+		if f == "" {
+			f, _ = r.Metadata["source"].(string)
+		}
+		if f != "" {
+			if seen[f] {
+				continue
+			}
+			seen[f] = true
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// WithIncludeTests enables or disables test inclusion without score demotion.
+func WithIncludeTests(include bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.IncludeTests = include
+	}
+}
+
+// WithKind sets the artifact kind filter ("code", "docs", or "all").
+func WithKind(kind string) SearchOption {
+	return func(c *SearchConfig) {
+		c.Kind = kind
+	}
+}
