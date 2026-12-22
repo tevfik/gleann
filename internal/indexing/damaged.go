@@ -1,0 +1,88 @@
+package indexing
+
+import (
+	"errors"
+	"io/fs"
+	"net/http"
+	"path/filepath"
+	"strings"
+
+	"github.com/tevfik/gleann/pkg/gleann"
+)
+
+// SkippedFile is a source file a sync left out because its content cannot be
+// converted. What the index held for it before is kept, and the next sync
+// tries the file again.
+type SkippedFile struct {
+	// Path is the absolute path of the file.
+	Path string
+	// Err says why it could not be converted.
+	Err error
+}
+
+// pluginRejectsFile reports whether a plugin refused the file itself (too
+// large, unsupported or unprocessable content). The answer is the same however
+// often the file is sent, unlike a plugin that is down, busy or failing (5xx).
+func pluginRejectsFile(err error) bool {
+	var se *gleann.PluginStatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.StatusCode {
+	case http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
+}
+
+// nativeRejectsFile reports whether the native reader failed on the content of
+// a file, as opposed to failing to open or read it.
+func nativeRejectsFile(err error) bool {
+	var pe *fs.PathError
+	return err != nil && !errors.As(err, &pe)
+}
+
+// shortReason is the part of err worth a warning line: a plugin's own message
+// without the JSON around it.
+func shortReason(err error) string {
+	var se *gleann.PluginStatusError
+	if errors.As(err, &se) && se.Message != "" {
+		return se.Message
+	}
+	return err.Error()
+}
+
+// reportSkipped prints the files a sync left out.
+func reportSkipped(p *printer, dir string, skipped []SkippedFile) {
+	if len(skipped) == 0 {
+		return
+	}
+	names := make([]string, 0, 5)
+	for i, s := range skipped {
+		if i == 5 {
+			names = append(names, "...")
+			break
+		}
+		names = append(names, sourceRel(dir, s.Path))
+	}
+	p.Printf("⚠️  %d file(s) skipped because their content cannot be converted: %s (earlier indexed content is kept; the next sync tries them again)\n",
+		len(skipped), strings.Join(names, ", "))
+}
+
+// withoutSkipped returns files without the skipped ones.
+func withoutSkipped(files []string, skipped []SkippedFile) []string {
+	if len(skipped) == 0 {
+		return files
+	}
+	skip := make(map[string]bool, len(skipped))
+	for _, s := range skipped {
+		skip[filepath.Clean(s.Path)] = true
+	}
+	kept := make([]string, 0, len(files))
+	for _, f := range files {
+		if !skip[filepath.Clean(f)] {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}

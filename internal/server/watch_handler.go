@@ -197,6 +197,9 @@ func (s *Server) autoSyncIndex(ctx context.Context, indexName string, files []st
 	if !res.UpToDate {
 		log.Printf("auto-index: synced %q (%d changed, %d deleted)", indexName, len(res.Changed), len(res.Deleted))
 	}
+	for _, sk := range res.Skipped {
+		log.Printf("auto-index: %q: skipped %s: %v", indexName, sk.Path, sk.Err)
+	}
 	return nil
 }
 

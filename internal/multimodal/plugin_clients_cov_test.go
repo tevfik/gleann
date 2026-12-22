@@ -1,12 +1,16 @@
 package multimodal
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // writeTempFile creates a small file for upload tests.
@@ -89,13 +93,16 @@ func TestTranscribeViaPlugin_Errors(t *testing.T) {
 		{"path is a directory", "http://127.0.0.1:1", t.TempDir(), "copy audio"},
 		{"invalid url", "http://127.0.0.1:1\x7f", audio, ""},
 		{"server down", closedServerURL(t), audio, "plugin call"},
-		{"non-200 status", status500.URL, audio, "plugin returned 500"},
+		{"non-200 status", status500.URL, audio, "plugin returned status 500"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := transcribeViaPlugin(tc.url, tc.path, "")
 			if err == nil {
 				t.Fatalf("expected error, got %q", got)
+			}
+			if tc.name == "server down" && !errors.Is(err, gleann.ErrPluginUnavailable) {
+				t.Errorf("error %v is not ErrPluginUnavailable", err)
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("error %q does not contain %q", err, tc.wantErr)
@@ -203,5 +210,24 @@ func TestFileFingerprint_Errors(t *testing.T) {
 	}
 	if _, err := fileFingerprint(t.TempDir(), "m", "en"); err == nil {
 		t.Error("directory: expected read error")
+	}
+}
+
+// A long recording may take what the plugin allows for it, not a fixed time.
+func TestTranscriptionTimeout(t *testing.T) {
+	for body, want := range map[string]time.Duration{
+		`{"status":"ok","timeout":3600}`: time.Hour + 30*time.Second,
+		`{"status":"ok","timeout":60}`:   minTranscriptionTimeout,
+		`{"status":"ok"}`:                minTranscriptionTimeout,
+		`ok`:                             minTranscriptionTimeout,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+		if got := transcriptionTimeout(srv.URL + "/"); got != want {
+			t.Errorf("%s: timeout = %v, want %v", body, got, want)
+		}
+		srv.Close()
+	}
+	if got := transcriptionTimeout(closedServerURL(t)); got != minTranscriptionTimeout {
+		t.Errorf("plugin down: timeout = %v", got)
 	}
 }

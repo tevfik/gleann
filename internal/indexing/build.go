@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -635,6 +636,13 @@ type pipelineEnv struct {
 	// lastUpdate is what the most recent vector update did and cost.
 	lastUpdate gleann.UpdateStats
 
+	// skipDamaged lets incremental leave out files whose content cannot be
+	// converted; skipped lists the ones it left out.
+	skipDamaged bool
+	skipped     []SkippedFile
+	// empty lists the changed sources incremental found without text.
+	empty []string
+
 	// dbRecreated is set by rebuild when the index database had to be created
 	// anew (damaged, or from an incompatible build): the code graph that lived
 	// in it is gone and the caller must rebuild it from the sources.
@@ -834,9 +842,22 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 	// A changed file that exists but cannot be read (or whose extractor fails)
 	// must fail the sync here, before removeSources is applied: skipping it
 	// would delete its passages and add nothing.
-	items, pluginDocs, records, err := readDocumentsForFilesStrict(ctx, docsDir, existingFiles, e.readOptions(), e.p)
+	// A file whose content cannot be converted is left out with its passages
+	// kept (skipDamaged): one damaged document must not stop every other
+	// change from reaching the index.
+	var stats ReadStats
+	ro := e.readOptions()
+	ro.Stats, ro.SkipDamaged = &stats, e.skipDamaged
+	items, pluginDocs, records, err := readDocumentsForFilesStrict(ctx, docsDir, existingFiles, ro, e.p)
 	if err != nil {
 		return nil, fmt.Errorf("incremental: reading changed files: %w", err)
+	}
+	e.skipped, e.empty = stats.Skipped, stats.Empty
+	for _, s := range stats.Skipped {
+		native, _ := filepath.Rel(docsDir, s.Path)
+		removeSources = slices.DeleteFunc(removeSources, func(src string) bool {
+			return src == sourceRel(docsDir, s.Path) || src == native
+		})
 	}
 
 	if len(items) == 0 && len(removeSources) == 0 {

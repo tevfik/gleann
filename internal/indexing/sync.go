@@ -34,6 +34,10 @@ type SyncOptions struct {
 	// absolute). Missing files are treated as deletions. When empty the
 	// whole workspace is diffed against the saved manifest / tracker.
 	Files []string
+	// DamagedFatal makes a file whose content cannot be converted fail the
+	// sync. Set by a caller that named the files and wants the reason; by
+	// default such a file is skipped and listed in SyncResult.Skipped.
+	DamagedFatal bool
 	// Graph forces a graph update; it is implied when a graph already
 	// exists for the index.
 	Graph bool
@@ -50,6 +54,9 @@ type SyncResult struct {
 	UpToDate bool
 	Changed  []string
 	Deleted  []string
+	// Skipped lists changed files that were left out because their content
+	// cannot be converted (a damaged document or recording).
+	Skipped []SkippedFile
 	// FullRebuild is true when the incremental update was not possible
 	// and the index was rebuilt from scratch.
 	FullRebuild bool
@@ -351,6 +358,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		IncludeSubmodules: opts.IncludeSubmodules,
 	}
 
+	var emptySources []string
 	var graphErr error // set when the vector index was updated but the graph was not
 	if meta.LexicalOnly || opts.InstantOnly {
 		builder, err := gleann.NewBuilder(cfg, nil)
@@ -397,6 +405,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 			// in place, so go straight to the (rollback-protected) rebuild.
 			incErr = fmt.Errorf("the record store of index %q is missing: %w", name, gleann.ErrRebuildRequired)
 		} else {
+			env.skipDamaged = !opts.DamagedFatal
 			pDocs, incErr = env.incremental(ctx, name, absDocsDir, allChanged)
 		}
 		if incErr != nil {
@@ -447,6 +456,9 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		} else {
 			up := env.lastUpdate
 			res.Update = &up
+			res.Skipped, emptySources = env.skipped, env.empty
+			allChanged = withoutSkipped(allChanged, env.skipped)
+			graphOpts.ChangedFiles = allChanged
 			p.Printf("⚡ Vector index updated in %s\n", time.Since(start).Round(time.Millisecond))
 			if tracker != nil && len(deletedFiles) > 0 {
 				for _, f := range deletedFiles {
@@ -472,6 +484,12 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		return finish(), fmt.Errorf("%w: %v", ErrGraphUpdate, graphErr)
 	}
 
+	// A file without text (an empty __init__.py) has no passages to carry its
+	// manifest row; without one every later sync would call it changed.
+	if err := gleann.RecordEmptySources(ctx, cfg.IndexDir, name, absDocsDir, emptySources); err != nil {
+		p.Warnf("warning: %v\n", err)
+	}
+	reportSkipped(p, absDocsDir, res.Skipped)
 	p.Printf("✅ Sync complete for %q in %s (%d files processed)\n", name, time.Since(start).Round(time.Millisecond), len(allChanged))
 	return finish(), nil
 }

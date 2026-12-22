@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // FileRow is the manifest row of one indexed source file (the files table,
@@ -86,4 +87,37 @@ func (s *Store) Files(ctx context.Context) (map[string]FileRow, error) {
 		return nil, fmt.Errorf("listing files: %w", err)
 	}
 	return out, nil
+}
+
+// RecordEmptyFiles writes the manifest rows of files that were read and hold
+// no text, so they have no passages to be written with. A file that has
+// passages is left alone.
+func (s *Store) RecordEmptyFiles(ctx context.Context, files []FileRow) error {
+	if len(files) == 0 {
+		return nil
+	}
+	tx, err := s.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("recording files without text: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, f := range files {
+		var has bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM passages WHERE source = ?)`, f.Path).Scan(&has); err != nil {
+			return fmt.Errorf("recording files without text: %w", err)
+		}
+		if has {
+			continue
+		}
+		if f.IndexedAt == 0 {
+			f.IndexedAt = time.Now().UnixNano()
+		}
+		if err := upsertFile(ctx, tx, f); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("recording files without text: %w", err)
+	}
+	return nil
 }

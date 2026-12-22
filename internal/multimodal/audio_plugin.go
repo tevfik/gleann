@@ -21,12 +21,36 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
+// minTranscriptionTimeout is how long one recording may take at least;
+// transcription is CPU-bound and takes minutes for a long one.
+const minTranscriptionTimeout = 10 * time.Minute
+
+// transcriptionTimeout returns how long to wait for one transcript: what the
+// plugin declares in /health (plus a margin, so that the plugin's own error
+// arrives instead of a dropped call) when that is more than the minimum.
+func transcriptionTimeout(pluginURL string) time.Duration {
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(strings.TrimRight(pluginURL, "/") + "/health")
+	if err != nil {
+		return minTranscriptionTimeout
+	}
+	defer resp.Body.Close()
+	var h struct {
+		Timeout int `json:"timeout"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h) != nil || h.Timeout <= 0 || h.Timeout > 24*3600 {
+		return minTranscriptionTimeout
+	}
+	return max(minTranscriptionTimeout, time.Duration(h.Timeout)*time.Second+30*time.Second)
+}
+
 // transcribeViaPlugin uploads an audio file to a plugin's /convert
-// endpoint and returns the transcript. Timeout is generous because
-// transcription is CPU-bound and may take several minutes for long
-// recordings.
+// endpoint and returns the transcript. A failure of the plugin is a
+// *gleann.PluginStatusError, so a caller can tell a refused file from a plugin
+// that does not work.
 func transcribeViaPlugin(pluginURL, path, language string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -63,21 +87,29 @@ func transcribeViaPlugin(pluginURL, path, language string) (string, error) {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Minute}
+	client := &http.Client{Timeout: transcriptionTimeout(pluginURL)}
 	resp, err := client.Do(req)
 	if err != nil {
+		if gleann.IsTransportError(err) {
+			// The plugin is down, died or took too long: a caller can retry.
+			return "", fmt.Errorf("plugin call: %w", gleann.NewPluginUnavailableError("audio", "did not answer: "+gleann.TransportReason(err), err))
+		}
 		return "", fmt.Errorf("plugin call: %w", err)
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		// Not a transcript: a plugin that died while answering.
+		return "", fmt.Errorf("read plugin response: %w", gleann.NewPluginUnavailableError("audio", "dropped the connection: "+gleann.TransportReason(err), err))
+	}
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusBadRequest && language != "" {
 			// A plugin that does not know a language answers 400: name the
 			// setting that was sent, the plugin's own message says which code.
 			return "", fmt.Errorf("plugin rejected audio_language %q (400): %s", language, strings.TrimSpace(string(respBody)))
 		}
-		return "", fmt.Errorf("plugin returned %d: %s", resp.StatusCode, string(respBody))
+		return "", gleann.NewPluginStatusError("audio", resp.StatusCode, string(respBody))
 	}
 
 	var parsed struct {

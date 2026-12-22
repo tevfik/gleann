@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"github.com/tevfik/gleann/internal/store"
 )
 
 // LoadIndexManifest returns the file inventory of an index for change
@@ -52,4 +54,26 @@ func LoadIndexManifest(indexDir, name string) (*Manifest, error) {
 		RootHash:  ComputeRootHash(entries),
 		Entries:   entries,
 	}, nil
+}
+
+// RecordEmptySources writes the manifest rows of sources (paths relative to
+// sourceDir) that were read and hold no text. The rows of other files come
+// with their passages; these have none, and without a row change detection
+// would report them at every sync. A source that has passages is left alone.
+func RecordEmptySources(ctx context.Context, indexDir, name, sourceDir string, sources []string) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	st, err := openFormat2Store(filepath.Join(indexDir, name, name))
+	if err != nil {
+		return fmt.Errorf("recording files without text: %w", err)
+	}
+	defer st.Close()
+	rows := make([]store.FileRow, 0, len(sources))
+	for _, src := range sources {
+		if f := fileRowFor(src, sourceDir); f.Hash != "" {
+			rows = append(rows, f)
+		}
+	}
+	return st.RecordEmptyFiles(ctx, rows)
 }

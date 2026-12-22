@@ -246,6 +246,13 @@ After a failed start gleann waits 60 seconds before it starts the plugin again. 
 that needs longer than 30 seconds to become ready needs a higher `plugin_start_timeout`
 (see [configuration](configuration.md)).
 
+### "file(s) skipped because their content cannot be converted"
+
+`gleann index sync` leaves out a document or recording that no reader can convert: a
+damaged file, or a recording without speech. The warning above that line gives the reason
+for each file. Everything else is indexed, what the index already held for the file stays,
+and every sync tries it again. Repair or remove the file, or add it to `.gleannignore`.
+
 ## Configuration Issues
 
 ### "Config changes not taking effect"

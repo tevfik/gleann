@@ -108,6 +108,12 @@ type PluginStatusError struct {
 	cause error  // what made the answer unusable, if any
 }
 
+// NewPluginStatusError returns the error for a plugin that answered with an
+// HTTP status other than 200, for a caller outside this package.
+func NewPluginStatusError(plugin string, status int, body string) error {
+	return &PluginStatusError{Plugin: plugin, StatusCode: status, Message: pluginMessage(body), body: body}
+}
+
 // Unwrap exposes the cause of an unusable answer.
 func (e *PluginStatusError) Unwrap() error { return e.cause }
 

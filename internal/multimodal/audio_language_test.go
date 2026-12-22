@@ -14,6 +14,9 @@ import (
 func TestTranscribeViaPluginSendsLanguageField(t *testing.T) {
 	var got atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/convert" {
+			return
+		}
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			t.Error(err)
 		}
@@ -49,6 +52,9 @@ func TestAudioLanguageIsPartOfTheCacheKey(t *testing.T) {
 	t.Setenv("GLEANN_MULTIMODAL_CACHE_DIR", t.TempDir())
 	var langs []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/convert" {
+			return
+		}
 		_ = r.ParseMultipartForm(1 << 20)
 		l := "<none>"
 		if v, ok := r.MultipartForm.Value["language"]; ok {

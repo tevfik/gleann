@@ -20,6 +20,12 @@ All notable changes to this project will be documented in this file.
 - **`OLLAMA_API_KEY` wins over the saved key everywhere;** some commands used the saved key first.
 
 ### Fixed
+- **One damaged file no longer blocks `index sync`.** A document or recording that a plugin or the built-in reader cannot convert (broken file, no speech) made every sync fail, so no other change reached the index, although the same folder could be built. Such a file is now skipped with a warning and listed at the end; what the index held for it stays, and the next sync tries it again. A plugin that is down or failing still stops the sync, and `gleann_sync` with `files` still returns the reason.
+- **Images are read again when the sound plugin is installed.** With an audio plugin registered and no vision model, `index build` kept `.png`, `.jpg` and other image files (and videos) from the document plugins, so no text was recognised in them.
+- **Long recordings can be found by everything said in them.** A transcript was stored as one passage, of which an embedding model reads only the beginning; it is now split like other documents, and the untimed copy of the text that the sound plugin appends is left out. Rebuild an index with long recordings to benefit.
+- **Transcription waits as long as the plugin allows** (30 minutes for `gleann-plugin-sound`), not a fixed 10 minutes.
+- **Uploading a recording reports what went wrong:** `422` with the plugin's reason when it cannot be read, `503` when the plugin is down or stopped answering; both were a `500` without details.
+- **`index sync` settles on empty files.** An empty `__init__.py` or text file was reported as changed by every sync, which also loaded the embedding model for nothing.
 - **Embedded LLM names work without the quantisation suffix.** `llm_model: llama-3.2-1b-instruct`, as written in the documentation, was not found although `Llama-3.2-1B-Instruct-Q4_K_M.gguf` was installed; `gleann doctor` now looks for local models the way the engine does.
 - **An unknown `kind` filter is an error.** `--kind audio` (also in the REST and MCP search) ignored the filter and returned everything.
 - **`gleann index build --docs <relative>` records the absolute path.** A later `index sync` from another directory failed, or replaced the index with the files of a directory of the same name there. Older indexes are corrected by the next sync that writes changes.

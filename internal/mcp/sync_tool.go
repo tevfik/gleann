@@ -594,6 +594,8 @@ func (s *Server) defaultSyncRunner(ctx context.Context, opts SyncOptions) (strin
 			DocsDir: opts.DocsDir,
 			Files:   opts.Files,
 			Graph:   true,
+			// The caller asked for these files: say why one failed.
+			DamagedFatal: len(opts.Files) > 0,
 		})
 	}
 	if err != nil {

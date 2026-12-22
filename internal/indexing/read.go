@@ -53,6 +53,10 @@ type ReadOptions struct {
 	// native reader's possibly thinner text. Set for a REST upload; the
 	// repair rebuild keeps the native fallback.
 	PluginErrorsFatal bool
+	// SkipDamaged makes a strict read of named files leave out a file whose
+	// content cannot be converted (see SkippedFile) and list it in
+	// Stats.Skipped, instead of failing the read of all of them.
+	SkipDamaged bool
 	// Stats, when non-nil, receives what the read did (see ReadStats).
 	Stats *ReadStats
 	// Workers is the number of parallel read/chunk workers (0 = one per CPU,
@@ -67,6 +71,11 @@ type ReadStats struct {
 	// on the first plugin failure). The native reader may get less text, for
 	// example only the title of a scanned PDF.
 	NativeFallbacks int
+	// Skipped lists the files left out by ReadOptions.SkipDamaged.
+	Skipped []SkippedFile
+	// Empty lists the sources (relative paths) of text files without any
+	// text, from a read of named files.
+	Empty []string
 }
 
 // reportFallbacks prints how many files fell back to the native reader (the
@@ -387,15 +396,23 @@ func readFileBatch(
 				var readErr error
 				// recordErr is strict mode's policy (the repair rebuild): a
 				// source that exists but cannot be read must fail the rebuild
-				// instead of being dropped from the repaired index.
+				// instead of being dropped from the repaired index. A file whose
+				// content cannot be converted is left out like in any build
+				// (it would fail every repair), unless it was asked for (an
+				// upload: PluginErrorsFatal).
 				recordErr := func(err error) {
+					if pluginRejectsFile(err) && !ro.PluginErrorsFatal {
+						return
+					}
 					if strict && err != nil && !errors.Is(err, fs.ErrNotExist) {
 						readErr = err
 					}
 				}
 				// If a plugin handles this extension, use structured extraction.
 				pluginSucceeded := false
-				if pluginManager != nil && !(((ext == ".pdf" && visionPDFEnabled(mmProcessor)) || multimodal.IsMultimodal(fe.Path)) && mmProcessor != nil) {
+				// The processor keeps only what it can process: one that has just
+				// an audio plugin must not keep images from the document plugin.
+				if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) && !(mmProcessor != nil && mmProcessor.CanProcess(fe.Path)) {
 					if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
 						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
 						if perr != nil {
@@ -487,7 +504,9 @@ func readFileBatch(
 					md, nerr := nativeExtractor.Extract(fe.Path)
 					if nerr != nil {
 						p.Warnf("Warning: native extraction failed for %s: %v\n", filepath.Base(fe.Path), nerr)
-						recordErr(fmt.Errorf("extracting %s: %w", fe.Path, nerr))
+						if !nativeRejectsFile(nerr) || ro.PluginErrorsFatal {
+							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, nerr))
+						}
 						out[job.idx] = result{err: readErr}
 						continue
 					}
@@ -559,14 +578,7 @@ func readFileBatch(
 					}
 					if desc := strings.TrimSpace(mr.Description); desc != "" {
 						relPath := sourceRel(dir, fe.Path)
-						items := []gleann.Item{{
-							Text: desc,
-							Metadata: map[string]any{
-								"source":     relPath,
-								"extractor":  "multimodal",
-								"media_type": mediaTypeName(mr.MediaType),
-							},
-						}}
+						items := mediaItems(desc, relPath, mr.MediaType, splitter)
 						p.Printf("🎨 Multimodal: %s → %d chars\n", filepath.Base(fe.Path), len(desc))
 						out[job.idx] = result{items: items, record: makeFileRecord(fe.Path, fe.Info, data)}
 					} else {
@@ -841,6 +853,22 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			readErrs = append(readErrs, fmt.Errorf("%s %s: %w", action, path, err))
 		}
 	}
+	// skipDamaged leaves a file out whose content cannot be converted. False
+	// means the caller treats err as any other failure.
+	skipDamaged := func(path string, err error) bool {
+		if !strict || !ro.SkipDamaged || ro.Stats == nil {
+			return false
+		}
+		p.Warnf("Warning: skipping %s: %s\n", filepath.Base(path), shortReason(err))
+		ro.Stats.Skipped = append(ro.Stats.Skipped, SkippedFile{Path: path, Err: err})
+		return true
+	}
+
+	markEmpty := func(relPath string) {
+		if ro.Stats != nil {
+			ro.Stats.Empty = append(ro.Stats.Empty, relPath)
+		}
+	}
 
 	for _, filePath := range filePaths {
 		if err := ctx.Err(); err != nil {
@@ -885,8 +913,14 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			}
 		}
 
-		// Plugin extraction.
-		if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) {
+		if info.Size() == 0 {
+			addRecord(filePath, info, nil)
+			markEmpty(relPath)
+			continue
+		}
+
+		// Plugin extraction, for the same files as in a build.
+		if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) && !(mmProcessor != nil && mmProcessor.CanProcess(filePath)) {
 			if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
 				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
 				if perr == nil {
@@ -906,11 +940,17 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					addRecord(filePath, info, nil)
 					continue
 				}
-				if strict && perr != nil {
+				if pluginRejectsFile(perr) && strict && ro.SkipDamaged {
+					// Like a build: what the plugin refuses may still be
+					// readable natively.
+					if !nativeExtractor.CanHandle(ext) && skipDamaged(filePath, perr) {
+						continue
+					}
+				} else if strict {
 					readErrs = append(readErrs, fmt.Errorf("extracting %s: %w", filePath, perr))
 					continue
 				}
-				if !strict {
+				if !strict || ro.SkipDamaged {
 					nativeFallbacks++
 					p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(filePath), perr)
 				}
@@ -939,6 +979,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		// Native extraction (PDF, DOCX, etc.).
 		if nativeExtractor.CanHandle(ext) {
 			md, nerr := nativeExtractor.Extract(filePath)
+			if nativeRejectsFile(nerr) && skipDamaged(filePath, nerr) {
+				continue
+			}
 			if nerr == nil {
 				md = strings.TrimSpace(md)
 				if md != "" {
@@ -978,6 +1021,10 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					if pResult != nil && (len(pResult.Nodes) > 0 || pResult.Markdown != "") {
 						pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
 					}
+				} else if ext == ".md" || ext == ".txt" {
+					// Other formats may hold a scan that a plugin or model
+					// installed later can read: they stay "changed".
+					markEmpty(relPath)
 				}
 			}
 			recordReadErr(filePath, "extracting", nerr)
@@ -989,15 +1036,15 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		if mmProcessor != nil && mmProcessor.CanProcess(filePath) {
 			ensureAudioPlugin(pluginManager, filePath, p)
 			mr := mmProcessor.ProcessFile(filePath)
+			if pluginRejectsFile(mr.Error) && skipDamaged(filePath, mr.Error) {
+				continue
+			}
 			// A failing vision model or audio plugin has no fallback here: the
 			// file would lose its passages, so strict mode reports it.
 			recordReadErr(filePath, "processing", mr.Error)
 			if mr.Error == nil {
 				if desc := strings.TrimSpace(mr.Description); desc != "" {
-					allItems = append(allItems, gleann.Item{
-						Text:     desc,
-						Metadata: map[string]any{"source": relPath, "extractor": "multimodal", "media_type": mediaTypeName(mr.MediaType)},
-					})
+					allItems = append(allItems, mediaItems(desc, relPath, mr.MediaType, splitter)...)
 				}
 			}
 			addRecord(filePath, info, nil)
@@ -1018,6 +1065,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		text := string(data)
 		if len(strings.TrimSpace(text)) == 0 {
 			addRecord(filePath, info, data)
+			markEmpty(relPath)
 			continue
 		}
 
