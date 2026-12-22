@@ -3,11 +3,15 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
 func TestAcquireLockWait_ReopensAfterUnlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an open lock file cannot be removed on Windows")
+	}
 	lockPath := filepath.Join(t.TempDir(), "test.lock")
 	l1, err := AcquireLockWait(lockPath, time.Second)
 	if err != nil {
