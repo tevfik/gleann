@@ -430,3 +430,31 @@ func TestExtractText(t *testing.T) {
 		t.Errorf("expected 'hello world', got %q", got)
 	}
 }
+
+func TestRouteSkill_WholeWordsAndUnicodeCase(t *testing.T) {
+	s := testServer()
+	for query, want := range map[string]string{
+		// A keyword inside a longer word does not count.
+		"paragraph about sorting":            "ask-rag", // graph
+		"show the parameters of the api":     "ask-rag", // ara
+		"tell me about blockchain":           "ask-rag", // block
+		"locate the paragraph on blockchain": "semantic-search",
+		"what is multitasking":               "ask-rag",
+		"grep the symbolic links":            "semantic-search", // symbol
+		"why is the undependency check slow": "ask-rag",
+		// Whole words, simple plurals and phrases do.
+		"what symbols use Config":  "code-analysis",
+		"the graph's nodes":        "code-analysis",
+		"WHO  CALLS handlePayment": "code-analysis",
+		"list memory blocks":       "memory-management",
+		// Capitals outside ASCII, with the Turkish dotted and dotless i.
+		"BAĞIMLILIK listesi":  "code-analysis",
+		"HATIRLA: sunucu adı": "memory-management",
+		"ÖZETLE":              "ask-rag",
+		"BUL dosyayı":         "semantic-search",
+	} {
+		if got := s.routeSkill(query, nil); got != want {
+			t.Errorf("routeSkill(%q) = %s, want %s", query, got, want)
+		}
+	}
+}

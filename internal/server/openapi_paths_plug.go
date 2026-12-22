@@ -80,6 +80,7 @@ func openAPIPathsPlugins() map[string]any {
 				"responses": map[string]any{
 					"200": map[string]any{"description": "Uninstalled", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{"ok": map[string]any{"type": "boolean"}, "result": map[string]any{"type": "string"}}}}}},
 					"400": map[string]any{"description": "Invalid plugin name"},
+					"404": map[string]any{"description": "The plugin is not installed"},
 					"500": map[string]any{"description": "Uninstall failed"},
 				},
 			},

@@ -18,7 +18,7 @@ gleann mcp install --target vscode        # Merges into .vscode/mcp.json
 gleann mcp install --target opencode      # Merges into ~/.config/opencode/opencode.json, writes AGENTS.md there
 ```
 
-The installer parses existing JSON configuration files, cleanly merges `gleann` under `mcpServers` (OpenCode: `mcp.servers`), preserves all other configured tools and settings, and automatically backs up corrupt files to `.bak`. Depending on the target it also updates Claude Desktop, a workspace `.cursor/`, the Antigravity IDE and Roo Code when their directories exist. `--bin <path>` sets the binary to register and `--name <name>` the server name.
+The installer parses existing JSON configuration files, cleanly merges `gleann` under `mcpServers` (OpenCode: `mcp.servers`, VS Code: `servers`), preserves all other configured tools and settings, and automatically backs up corrupt files to `.bak`. A `.vscode/mcp.json` or `opencode.json` that is not plain JSON is reported and left unchanged. Depending on the target it also updates Claude Desktop, a workspace `.cursor/`, the Antigravity IDE and Roo Code when their directories exist. `--bin <path>` sets the binary to register and `--name <name>` the server name.
 
 ## One-command Platform Setup (`gleann install`)
 
@@ -212,7 +212,7 @@ side; the version a request declares decides, and there is nothing to configure.
 directory is configured; see `docs/env-vars.md`. Without an inbox, send
 `content_base64`. Uploading refuses a non-empty index and uses the same strict-read,
 new-index-only build as `POST /api/indexes/{name}/upload`.
-Over HTTP the whole request is also held to `GLEANN_MAX_BODY_BYTES` (default 16 MiB), so raise that for larger files.
+Over HTTP the body limit of `/mcp` follows this limit (plus the base64 overhead), not `GLEANN_MAX_BODY_BYTES`.
 
 ## Server Instructions & Routing (gleann vs grep)
 

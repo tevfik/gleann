@@ -172,3 +172,29 @@ func TestUninstallPlugin_RemovesDirAndRegistryEntry(t *testing.T) {
 		t.Errorf("invalid name: status %d", w.Code)
 	}
 }
+
+func TestUninstallPlugin_UnknownIs404(t *testing.T) {
+	_, h, home := pluginCatalogServer(t)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/plugins/no-such-plugin", nil))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not installed") {
+		t.Errorf("unknown plugin: %d %s, want 404", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gleann", "plugins.json")); !os.IsNotExist(err) {
+		t.Errorf("refusing an unknown plugin wrote plugins.json (%v)", err)
+	}
+
+	// A plugin that is only registered (no directory) can still be removed.
+	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := `{"plugins":[{"name":"only-registered","url":"http://127.0.0.1:1"}]}`
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), []byte(reg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/plugins/only-registered", nil))
+	if w.Code != http.StatusOK {
+		t.Errorf("registered plugin: %d %s", w.Code, w.Body.String())
+	}
+}

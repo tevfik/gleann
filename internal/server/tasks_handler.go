@@ -37,7 +37,7 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	task := s.bgManager.Get(id)
 	if task == nil {
-		http.Error(w, `{"error":"task not found"}`, http.StatusNotFound)
+		writeError(w, http.StatusNotFound, "task not found")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

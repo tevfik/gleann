@@ -12,9 +12,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/qmuntal/stateless"
@@ -360,10 +363,12 @@ func (s *Server) routeSkill(query string, metadata map[string]interface{}) strin
 		{"ask-rag", []string{"ask", "explain", "how", "why", "what", "describe", "sor", "anlat", "nasıl", "neden", "tell me", "summarize", "özetle"}},
 	}
 
-	// Phase 1: exact keyword match (fast path).
+	words := splitWords(query)
+
+	// Phase 1: a keyword as whole words.
 	for _, sm := range priorities {
 		for _, kw := range sm.keywords {
-			if containsCI(query, kw) {
+			if containsWords(words, splitWords(kw)) {
 				if _, ok := s.handlers[sm.id]; ok {
 					return sm.id
 				}
@@ -381,12 +386,12 @@ func (s *Server) routeSkill(query string, metadata map[string]interface{}) strin
 		score := 0
 		for _, kw := range sm.keywords {
 			// Partial match: any word in query starts with keyword prefix.
-			for _, word := range splitWords(query) {
-				kwRunes := []rune(kw)
-				if len(kwRunes) > 3 {
-					kwRunes = kwRunes[:3]
-				}
-				if len([]rune(word)) >= 3 && containsCI(word, string(kwRunes)) {
+			prefix := []rune(foldCase(kw))
+			if len(prefix) > 3 {
+				prefix = prefix[:3]
+			}
+			for _, word := range words {
+				if len([]rune(word)) >= 3 && strings.HasPrefix(word, string(prefix)) {
 					score++
 				}
 			}
@@ -412,32 +417,27 @@ func (s *Server) routeSkill(query string, metadata map[string]interface{}) strin
 	return ""
 }
 
-// containsCI checks if s contains substr (case-insensitive).
-func containsCI(s, substr string) bool {
-	sLower := toLower(s)
-	subLower := toLower(substr)
-	return len(subLower) > 0 && len(sLower) >= len(subLower) && contains(sLower, subLower)
-}
-
-func toLower(s string) string {
-	b := make([]byte, len(s))
-	for i := range s {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b[i] = c
+// containsWords reports whether the words of a keyword appear next to each
+// other in words. The last one may carry a plural "s" ("symbol", "symbols").
+func containsWords(words, keyword []string) bool {
+	n := len(keyword)
+	if n == 0 {
+		return false
 	}
-	return string(b)
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i <= len(s)-len(sub); i++ {
-		if s[i:i+len(sub)] == sub {
+	for i := 0; i+n <= len(words); i++ {
+		last := words[i+n-1]
+		if slices.Equal(words[i:i+n-1], keyword[:n-1]) &&
+			(last == keyword[n-1] || last == keyword[n-1]+"s") {
 			return true
 		}
 	}
 	return false
+}
+
+// foldCase lower-cases s for matching. The dotless ı becomes i, because the
+// lower case of a capital I depends on the language ("HATIRLA", "hatırla").
+func foldCase(s string) string {
+	return strings.ReplaceAll(strings.ToLower(s), "ı", "i")
 }
 
 // extractText concatenates all text parts from a message.
@@ -454,27 +454,11 @@ func extractText(parts []Part) string {
 	return text
 }
 
-// splitWords splits a query into lowercase words for scoring.
+// splitWords splits a query into case-folded words of letters, digits and "_".
 func splitWords(s string) []string {
-	lower := toLower(s)
-	var words []string
-	start := -1
-	for i, c := range lower {
-		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c >= 0x80 {
-			if start < 0 {
-				start = i
-			}
-		} else {
-			if start >= 0 {
-				words = append(words, lower[start:i])
-				start = -1
-			}
-		}
-	}
-	if start >= 0 {
-		words = append(words, lower[start:])
-	}
-	return words
+	return strings.FieldsFunc(foldCase(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && r != '_'
+	})
 }
 
 // evictOldTasks removes the oldest completed/failed tasks first so a newly

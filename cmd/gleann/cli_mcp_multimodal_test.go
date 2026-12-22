@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,9 @@ func TestCLIMCPInstallWritesEveryTarget(t *testing.T) {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if filepath.Dir(p) == ".vscode" { // VS Code names the map "servers"
+			b = []byte(strings.Replace(string(b), `"servers"`, `"mcpServers"`, 1))
 		}
 		var cfg struct {
 			MCPServers map[string]struct {

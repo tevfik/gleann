@@ -9,6 +9,7 @@
 package server
 
 import (
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -20,6 +21,7 @@ const (
 	defaultMaxBodyBytes         = 16 << 20 // 16 MiB
 	defaultMaxUploadBytes int64 = 2 << 30  // 2 GiB: recordings and scans are large, and uploads spill to disk
 	uploadFramingOverhead       = 1 << 20  // 1 MiB allowance for multipart headers/boundaries
+	defaultMCPUploadBytes int64 = 64 << 20 // decoded gleann_index_file limit; keep equal to internal/mcp
 )
 
 var (
@@ -48,6 +50,22 @@ func maxUploadBytes() int64 {
 	return defaultMaxUploadBytes
 }
 
+// mcpBodyBytes is the body cap of POST /mcp: room for one gleann_index_file
+// call at its limit (GLEANN_MCP_MAX_UPLOAD_BYTES decoded, sent as base64 inside
+// JSON), or the general cap when that is larger.
+func mcpBodyBytes(general int64) int64 {
+	upload := defaultMCPUploadBytes
+	if v := strings.TrimSpace(os.Getenv("GLEANN_MCP_MAX_UPLOAD_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			upload = n
+		}
+	}
+	if upload > math.MaxInt64/2 {
+		return math.MaxInt64
+	}
+	return max(general, (upload+2)/3*4+uploadFramingOverhead)
+}
+
 // bodyLimitMiddleware enforces a per-request body cap for methods that
 // typically carry payloads (POST, PUT, PATCH). Routes that enforce their own
 // higher limits (/upload and pass-through /v1/chat/completions) are exempted
@@ -61,6 +79,9 @@ func bodyLimitMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		limit := maxBodyBytes()
+		if limit > 0 && (p == "/mcp" || strings.HasPrefix(p, "/mcp/")) {
+			limit = mcpBodyBytes(limit)
+		}
 		if limit > 0 && r.Body != nil {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch:

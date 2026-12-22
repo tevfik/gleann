@@ -304,6 +304,31 @@ func prepareSoundModels(binary string, progress chan<- string) {
 	progress <- "✓ Speech recognition models ready"
 }
 
+// PluginInstalled reports whether a plugin has a directory under
+// ~/.gleann/plugins or an entry in plugins.json.
+func PluginInstalled(name string) (bool, error) {
+	if err := ValidateName(name); err != nil {
+		return false, err
+	}
+	cfgDir, err := gleannConfigDir()
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(filepath.Join(cfgDir, "plugins", name)); err == nil {
+		return true, nil
+	}
+	reg, err := LoadPlugins()
+	if err != nil {
+		return false, err
+	}
+	for _, p := range reg.Plugins {
+		if p.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func UninstallPlugin(name string) (string, error) {
 	// name is joined into ~/.gleann/plugins/<name> and removed recursively;
 	// reject anything that is not a single safe path component.

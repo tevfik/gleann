@@ -45,7 +45,7 @@ The Agent Card at `/.well-known/agent-card.json` advertises eight built-in skill
 | `code-communities` | `metadata.skill` | Communities of the code graph |
 | `repo-map` | `metadata.skill` | Compact map of the most important symbols |
 | `risk-analysis` | `metadata.skill` | Change risk of symbols |
-| `multimodal-analyze` | `metadata.skill` | Analysis of images, audio and other media files |
+| `multimodal-analyze` | `metadata.skill` | Description of attached images, PDFs, audio and video (at most 8 files; message text next to them is not used) |
 
 ## Sending Messages
 
@@ -97,14 +97,14 @@ The answer is `{"task": {...}}`; the text of the result is in `task.artifacts[0]
 ## Skill Routing
 
 Messages are automatically routed to a skill by priority-ordered keyword matching. The first skill with a keyword
-anywhere in the text (upper or lower case, also inside a longer word) wins:
+in the text wins. A keyword matches as a whole word (or with a plural `s`), in upper or lower case:
 
 1. **code-analysis** — callers, callees, impact, dependency, graph, bağımlılık, who calls, call graph, depends on, references, symbol
 2. **memory-management** — remember, forget, recall, hatırla, unut, bellek, store this, note this, save this, block
 3. **semantic-search** — search, find, ara, bul, look for, grep, locate, where is, similar to
 4. **ask-rag** — ask, explain, how, why, what, describe, sor, anlat, nasıl, neden, tell me, summarize, özetle
 
-Without any keyword, similar word beginnings decide, and `ask-rag` is the fallback. A `forget` message only searches
+Without any keyword, words that begin like one decide, and `ask-rag` is the fallback. A `forget` message only searches
 the memory: nothing is deleted over A2A.
 
 You can bypass auto-routing by setting `metadata.skill` in the request (not inside `message`).

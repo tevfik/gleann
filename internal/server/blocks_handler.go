@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -659,7 +660,8 @@ func (s *Server) handleCompactBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	minVal := 0.2
+	const defaultMinValidity = 0.2
+	minVal := defaultMinValidity
 	if q := r.URL.Query().Get("min_validity"); q != "" {
 		if v, err := strconv.ParseFloat(q, 64); err == nil {
 			minVal = v
@@ -671,6 +673,11 @@ func (s *Server) handleCompactBlocks(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.MinValidity != nil {
 			minVal = *body.MinValidity
 		}
+	}
+
+	// Not a positive number (NaN included): use, and report, the default.
+	if !(minVal > 0) || math.IsInf(minVal, 0) {
+		minVal = defaultMinValidity
 	}
 
 	pruned, err := mgr.Compact(minVal)

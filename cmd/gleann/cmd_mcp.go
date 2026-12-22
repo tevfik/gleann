@@ -189,14 +189,16 @@ func cmdMCPInstall(args []string) {
 	t := strings.ToLower(strings.TrimSpace(*target))
 	configured := 0
 
-	installTarget := func(desc, path string) {
-		if err := MergeMCPServerConfig(path, *serverName, gleannBin, []string{"mcp"}); err != nil {
+	installWith := func(merge func(path, name, bin string, args []string) error, desc, path string) {
+		if err := merge(path, *serverName, gleannBin, []string{"mcp"}); err != nil {
 			fmt.Printf("  ✗ %s (%s): %v\n", desc, path, err)
 		} else {
 			fmt.Printf("  ✓ %s: %s\n", desc, path)
 			configured++
 		}
 	}
+
+	installTarget := func(desc, path string) { installWith(MergeMCPServerConfig, desc, path) }
 
 	fmt.Printf("Configuring gleann MCP server (binary: %s)...\n", gleannBin)
 
@@ -228,7 +230,7 @@ func cmdMCPInstall(args []string) {
 
 	// VS Code / Cline / Roo Code
 	if t == "all" || t == "vscode" || t == "cline" || t == "roo" {
-		installTarget("VS Code (Workspace)", filepath.Join(".vscode", "mcp.json"))
+		installWith(mergeVSCodeMCPConfig, "VS Code (Workspace)", filepath.Join(".vscode", "mcp.json"))
 		rooStorageDir := filepath.Join(home, ".config", "Code", "User", "globalStorage", "rooveterinaryinc.roo-cline", "settings")
 		if info, err := os.Stat(rooStorageDir); err == nil && info.IsDir() {
 			installTarget("Roo Code", filepath.Join(rooStorageDir, "cline_mcp_settings.json"))
@@ -286,7 +288,63 @@ func MergeMCPServerConfig(filePath, serverName, binPath string, args []string) e
 		"args":    args,
 	}
 	mcpServers[serverName] = serverEntry
+	return writeMCPConfig(filePath, root)
+}
 
+// mergeVSCodeMCPConfig writes the gleann entry of a .vscode/mcp.json. VS Code
+// reads the servers from "servers", each with a "type"; an entry that older
+// versions of gleann left under "mcpServers" is moved there. Everything else in
+// the file stays. A file that is not plain JSON (VS Code users may have comments
+// in it) is refused and left unchanged.
+func mergeVSCodeMCPConfig(filePath, serverName, binPath string, args []string) error {
+	root := map[string]any{}
+	data, err := os.ReadFile(filePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(strings.TrimSpace(string(data))) > 0 {
+		if err := json.Unmarshal(data, &root); err != nil {
+			return fmt.Errorf("not plain JSON, left unchanged; add the server by hand: %w", err)
+		}
+		if root == nil { // the file holds only null
+			root = map[string]any{}
+		}
+	}
+	servers, ok := root["servers"].(map[string]any)
+	if !ok {
+		if root["servers"] != nil {
+			return fmt.Errorf("\"servers\" is not an object, left unchanged")
+		}
+		servers = map[string]any{}
+		root["servers"] = servers
+	}
+	entry, _ := servers[serverName].(map[string]any)
+	if old, ok := root["mcpServers"].(map[string]any); ok {
+		if oldEntry, ok := old[serverName].(map[string]any); ok && entry == nil {
+			entry = oldEntry
+		}
+		delete(old, serverName)
+		if len(old) == 0 {
+			delete(root, "mcpServers")
+		}
+	}
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	delete(entry, "url") // of a remote server entry
+	delete(entry, "headers")
+	entry["type"], entry["command"], entry["args"] = "stdio", binPath, args
+	servers[serverName] = entry
+
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		return fmt.Errorf("creating directory %s: %w", filepath.Dir(filePath), err)
+	}
+	return writeMCPConfig(filePath, root)
+}
+
+// writeMCPConfig replaces filePath with root as JSON, keeping its mode.
+func writeMCPConfig(filePath string, root map[string]any) error {
+	dir := filepath.Dir(filePath)
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling JSON: %w", err)

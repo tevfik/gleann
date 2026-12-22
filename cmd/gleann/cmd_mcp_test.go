@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -160,5 +161,60 @@ func TestMergeMCPServerConfig_CorruptedFileBackup(t *testing.T) {
 	}
 	if root["mcpServers"] == nil {
 		t.Errorf("expected mcpServers to be initialized")
+	}
+}
+
+// VS Code reads "servers" with a "type" in .vscode/mcp.json; older versions of
+// gleann wrote "mcpServers" there.
+func TestMCPInstallVSCode_MigratesOldEntryAndKeepsUserKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".vscode", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	install := func(in string) (map[string]any, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := mergeVSCodeMCPConfig(path, "gleann", "/bin/gleann", []string{"mcp"})
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if err != nil && string(b) != in {
+			t.Errorf("a refused file was changed: %s", b)
+		}
+		root := map[string]any{}
+		_ = json.Unmarshal(b, &root)
+		return root, err
+	}
+	want := func(in, out string) {
+		t.Helper()
+		got, err := install(in)
+		if err != nil {
+			t.Errorf("install into %s: %v", in, err)
+			return
+		}
+		var exp map[string]any
+		if err := json.Unmarshal([]byte(out), &exp); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, exp) {
+			t.Errorf("install into %s\n got %v\nwant %v", in, got, exp)
+		}
+	}
+	entry := `"gleann":{"type":"stdio","command":"/bin/gleann","args":["mcp"]}`
+	want(``, `{"servers":{`+entry+`}}`)
+	want(`{"mcpServers":{"gleann":{"command":"/old","args":["mcp"],"env":{"GLEANN_TAGS":"work"}}}}`,
+		`{"servers":{"gleann":{"type":"stdio","command":"/bin/gleann","args":["mcp"],"env":{"GLEANN_TAGS":"work"}}}}`)
+	want(`{"inputs":[{"id":"k"}],"servers":{"x":{"type":"http","url":"https://x.example"}},"mcpServers":{"mine":{"command":"m"},"gleann":{"command":"/old"}}}`,
+		`{"inputs":[{"id":"k"}],"servers":{"x":{"type":"http","url":"https://x.example"},`+entry+`},"mcpServers":{"mine":{"command":"m"}}}`)
+	want(`{"servers":{"gleann":{"type":"http","url":"http://127.0.0.1:8081/mcp","headers":{"a":"b"}}}}`, `{"servers":{`+entry+`}}`)
+
+	// Comments and other shapes cannot be kept, so the file is left alone.
+	for _, in := range []string{"{\n// mine\n\"servers\":{}}", `{"servers":[]}`, `[]`} {
+		if _, err := install(in); err == nil {
+			t.Errorf("install into %q succeeded", in)
+		}
 	}
 }

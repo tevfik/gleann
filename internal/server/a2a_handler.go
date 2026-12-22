@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -493,13 +496,15 @@ func (s *Server) a2aMultimodalHandler(ctx a2a.SkillContext) (string, error) {
 		model = "gemma4"
 	}
 
+	proc := multimodal.NewProcessor(ollamaHost, model)
+	if k := s.cfg().APIKeyForProvider("ollama"); k != "" {
+		proc.APIKey = k
+	}
+	proc.AudioLanguage = gleann.ResolveAudioLanguage(s.cfg().AudioLanguage, nil)
+
 	// If files are attached, process them directly.
 	if len(ctx.Files) > 0 {
-		var results []string
-		for _, f := range ctx.Files {
-			results = append(results, fmt.Sprintf("[%s] Content provided via attachment", f.Name))
-		}
-		return strings.Join(results, "\n"), nil
+		return analyzeA2AAttachments(ctx.Context, proc, ctx.Files)
 	}
 
 	// Otherwise, treat query as a file path.
@@ -520,21 +525,98 @@ func (s *Server) a2aMultimodalHandler(ctx a2a.SkillContext) (string, error) {
 	}
 	filePath = resolved
 
-	// Use multimodal processor.
-	proc := multimodal.NewProcessor(ollamaHost, model)
-	if k := s.cfg().APIKeyForProvider("ollama"); k != "" {
-		proc.APIKey = k
-	}
-	proc.AudioLanguage = gleann.ResolveAudioLanguage(s.cfg().AudioLanguage, nil)
+	return analyzeMediaFile(ctx.Context, proc, filePath, filePath)
+}
 
+// maxA2AAttachments bounds the model calls one message can cause.
+const maxA2AAttachments = 8
+
+// a2aMimeExts names the extension of attachments that come without one.
+var a2aMimeExts = map[string]string{
+	"application/pdf": ".pdf",
+	"image/png":       ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+	"audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg", "audio/flac": ".flac",
+	"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+}
+
+// analyzeA2AAttachments runs every attached file through proc. A file that
+// cannot be analysed is named with the reason; it is an error when none could.
+func analyzeA2AAttachments(ctx context.Context, proc *multimodal.Processor, files []a2a.FilePart) (string, error) {
+	if len(files) > maxA2AAttachments {
+		return "", fmt.Errorf("%d files attached, at most %d are allowed", len(files), maxA2AAttachments)
+	}
+	dir, err := os.MkdirTemp("", "gleann-a2a-*")
+	if err != nil {
+		return "", fmt.Errorf("temporary directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+
+	var results []string
+	analysed := 0
+	for i, f := range files {
+		if ctx != nil && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		label := path.Base(strings.ReplaceAll(f.Name, "\\", "/"))
+		if f.Name == "" {
+			label = fmt.Sprintf("attachment %d", i+1)
+		}
+		text, err := analyzeA2AAttachment(ctx, proc, dir, i, label, f)
+		if err != nil {
+			text = fmt.Sprintf("%s: not analysed: %v", label, err)
+		} else {
+			analysed++
+		}
+		results = append(results, text)
+	}
+	out := strings.Join(results, "\n\n")
+	if analysed == 0 {
+		return "", errors.New(out)
+	}
+	return out, nil
+}
+
+func analyzeA2AAttachment(ctx context.Context, proc *multimodal.Processor, dir string, i int, label string, f a2a.FilePart) (string, error) {
+	ext := strings.ToLower(path.Ext(label))
+	if f.Name == "" || ext == "" {
+		mimeType, _, _ := strings.Cut(f.MimeType, ";")
+		ext = a2aMimeExts[strings.ToLower(strings.TrimSpace(mimeType))]
+	}
+	if ext != ".pdf" && !multimodal.IsMultimodal("x"+ext) {
+		return "", fmt.Errorf("unsupported file type %q", ext)
+	}
+	data, err := base64.StdEncoding.DecodeString(f.Bytes)
+	if err != nil {
+		return "", fmt.Errorf("bytes is not base64: %w", err)
+	}
+	if len(data) == 0 {
+		return "", errors.New("the file is empty")
+	}
+	// The name on disk is ours: the client's never becomes a path.
+	file := filepath.Join(dir, fmt.Sprintf("attachment-%d%s", i+1, ext))
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		return "", errors.New("the file could not be stored for analysis")
+	}
+	text, err := analyzeMediaFile(ctx, proc, file, label)
+	if err != nil {
+		return "", errors.New(strings.ReplaceAll(err.Error(), file, label))
+	}
+	return text, nil
+}
+
+// analyzeMediaFile describes one PDF, image, audio or video file; label is
+// what the answer calls it.
+func analyzeMediaFile(ctx context.Context, proc *multimodal.Processor, filePath, label string) (string, error) {
 	if strings.ToLower(filepath.Ext(filePath)) == ".pdf" {
-		analysis, err := proc.AnalyzePDF(filePath, multimodal.DefaultPDFConfig())
+		pdfCfg := multimodal.DefaultPDFConfig()
+		pdfCfg.Context = ctx
+		analysis, err := proc.AnalyzePDF(filePath, pdfCfg)
 		if err != nil {
 			return "", fmt.Errorf("PDF analysis failed: %v", err)
 		}
 
 		var b strings.Builder
-		fmt.Fprintf(&b, "Analysis of PDF %s (%d pages):\n\n", filePath, analysis.TotalPages)
+		fmt.Fprintf(&b, "Analysis of PDF %s (%d pages):\n\n", label, analysis.TotalPages)
 		for _, page := range analysis.Pages {
 			fmt.Fprintf(&b, "--- Page %d ---\n", page.PageNum)
 			if page.HasTable {
@@ -560,5 +642,5 @@ func (s *Server) a2aMultimodalHandler(ctx a2a.SkillContext) (string, error) {
 	}
 
 	return fmt.Sprintf("Analysis of %s (%v):\n\n%s",
-		filePath, result.MediaType, result.Description), nil
+		label, result.MediaType, result.Description), nil
 }

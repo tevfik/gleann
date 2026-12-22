@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -94,4 +96,47 @@ func (r *chunkedJSONReader) Read(p []byte) (int, error) {
 		return 0, bytes.ErrTooLarge // never reached once MaxBytesReader stops reading
 	}
 	return written, nil
+}
+
+// The body cap of POST /mcp must leave room for a gleann_index_file upload at
+// its documented limit (64 MiB decoded, sent as base64), and still be a cap.
+func TestMCPBodyLimitFitsIndexFileUpload(t *testing.T) {
+	read := func(path string, n int64) error {
+		var err error
+		h := bodyLimitMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, err = io.Copy(io.Discard, r.Body)
+		}))
+		body := io.LimitReader(&chunkedJSONReader{fill: 'a', fillBytes: n + 1}, n)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, path, body))
+		return err
+	}
+	encoded := int64(base64.StdEncoding.EncodedLen(64 << 20))
+	if err := read("/mcp", encoded+1024); err != nil {
+		t.Errorf("a 64 MiB file does not fit: %v", err)
+	}
+	if err := read("/mcp", encoded+4<<20); err == nil {
+		t.Error("POST /mcp has no body limit")
+	}
+	if err := read("/api/search", encoded); err == nil {
+		t.Error("the limit of the other routes was raised too")
+	}
+
+	t.Setenv("GLEANN_MCP_MAX_UPLOAD_BYTES", "100663296") // 96 MiB
+	if err := read("/mcp", int64(base64.StdEncoding.EncodedLen(96<<20))); err != nil {
+		t.Errorf("GLEANN_MCP_MAX_UPLOAD_BYTES is not honoured: %v", err)
+	}
+}
+
+// An upload over the general 16 MiB cap reaches the tool.
+func TestMCPHTTPIndexFileOverGeneralBodyLimit(t *testing.T) {
+	_, _, ts, admin, _ := newMCPHTTPFixture(t, "full")
+	c := newMCPHTTPClient(t, ts.URL+"/mcp", admin)
+	res := callMCPTool(t, c, "gleann_index_file", map[string]any{
+		"index":          "idx", // not empty: the tool refuses it without building
+		"source_name":    "big.txt",
+		"content_base64": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("word "), 18<<20/5)),
+	})
+	if !res.IsError || structuredErrorCode(t, res) == "" {
+		t.Errorf("want the tool's own refusal of a non-empty index, got %+v", res)
+	}
 }

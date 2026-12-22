@@ -492,7 +492,7 @@ new version into the packs directory and call `POST /api/packs/reload`.
 | GET | `/api/openapi.json` | OpenAPI 3.0 specification |
 | GET | `/api/plugins` | Plugin catalog with each plugin's status (`not_installed` or `installed`) |
 | POST | `/api/plugins/{name}/install` | Install a catalog plugin in the background; `202 {"task_id"}` |
-| DELETE | `/api/plugins/{name}` | Uninstall a plugin |
+| DELETE | `/api/plugins/{name}` | Uninstall a plugin (`404` when it is not installed) |
 | GET | `/api/plugins/{name}/settings` | The installed plugin's own settings form (proxied; the plugin is started if needed; `501` when it has none) |
 | PUT | `/api/plugins/{name}/settings` | Save the plugin's settings (proxied, `{"values":{...}}`) |
 | GET | `/api/plugins/{name}/models` | The plugin's model catalog and download state (proxied; `501` when it has none) |
@@ -1242,7 +1242,8 @@ cannot leave a root. Anything else gets `403`:
 
 Bodies of `POST`, `PUT` and `PATCH` are capped at `GLEANN_MAX_BODY_BYTES` (default 16 MiB, `0` disables the cap).
 `POST /api/indexes/{name}/upload` has its own limit, `GLEANN_MAX_UPLOAD_BYTES` (default 2 GiB, `0` disables it), and
-`/v1/chat/completions` a fixed one of 64 MiB.
+`/v1/chat/completions` a fixed one of 64 MiB. `/mcp` allows one `gleann_index_file` upload of
+`GLEANN_MCP_MAX_UPLOAD_BYTES` (default 64 MiB, about 86 MiB as base64).
 
 ## Rate Limiting
 

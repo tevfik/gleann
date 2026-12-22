@@ -33,6 +33,10 @@ All notable changes to this project will be documented in this file.
 - **Conversations over REST:** continuing one through `ask` with a short id or title extends the same record and keeps its earlier indexes in the list, and long titles are no longer cut inside a non-ASCII letter.
 - **Index updates over REST:** `/build` and `/update` accept an index built with the configured code or doc embedding model. `auto_watch` on a dual-model `index-path` build watches the two indexes it creates (rebuild existing ones to benefit), a watch stores the resolved directory that passed the `allowed_roots` check, and a delete that cannot read the index directory answers 500 instead of 404.
 - **Smaller index fixes:** a first `index-path` build that fails under `GLEANN_TAGS` stays visible to its owner, `gleann_index_delete` reports an unreadable index directory as an error instead of `not_found`, and labels of ingested facts are not cut inside a non-ASCII letter.
+- **MCP uploads over HTTP reach the documented size.** `POST /mcp` accepts a `gleann_index_file` upload up to `GLEANN_MCP_MAX_UPLOAD_BYTES` (default 64 MiB); it stopped at 16 MiB.
+- **A2A:** `multimodal-analyze` really analyses attached images, PDFs, audio and video (it only echoed their names), and routing matches whole words, so "paragraph" no longer selects the code graph.
+- **`gleann mcp install --target vscode`** writes the `servers` key VS Code reads and moves an older `mcpServers` entry there.
+- **Smaller REST fixes:** uninstalling an unknown plugin answers 404, block compaction reports the threshold it applied, and the 404 of an unknown task is sent as JSON.
 
 ## [v1.29.2] — 2026-12-22
 

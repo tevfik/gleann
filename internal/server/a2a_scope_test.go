@@ -228,8 +228,8 @@ func TestA2AScope_MultimodalHandlerScopes(t *testing.T) {
 		t.Errorf("refused path reads caused %d model calls", n)
 	}
 	// Attachments stay query-allowed (they carry their own bytes).
-	out, err := s.a2aMultimodalHandler(a2a.SkillContext{Files: []a2a.FilePart{{Name: "a.png"}}, Scope: "query"})
-	if err != nil || !strings.Contains(out, "[a.png]") {
+	out, err := s.a2aMultimodalHandler(a2a.SkillContext{Files: []a2a.FilePart{{Name: "a.png", Bytes: "QUJD"}}, Scope: "query"})
+	if err != nil || !strings.Contains(out, "Analysis of a.png") {
 		t.Errorf("query attachment: out=%q err=%v", out, err)
 	}
 }

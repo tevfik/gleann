@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -125,12 +126,51 @@ func TestA2AMultimodal_Validation(t *testing.T) {
 	if _, err := s.a2aMultimodalHandler(a2a.SkillContext{}); err == nil {
 		t.Error("empty request must be refused")
 	}
-	out, err := s.a2aMultimodalHandler(a2a.SkillContext{Files: []a2a.FilePart{{Name: "a.png"}, {Name: "b.wav"}}})
+}
+
+// Attached files are sent to the vision model; what cannot be analysed is
+// reported, not passed off as analysed.
+func TestA2AMultimodal_AnalysesAttachments(t *testing.T) {
+	s, _, rec := newAskServer(t)
+	s.config.MultimodalModel = "vision-x"
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	run := func(files ...a2a.FilePart) (string, error) {
+		return s.a2aMultimodalHandler(a2a.SkillContext{Scope: "query", Files: files})
+	}
+	png := base64.StdEncoding.EncodeToString([]byte("attachment " + t.Name()))
+
+	out, err := run(a2a.FilePart{Name: "../../etc/pic.png", Bytes: png}, a2a.FilePart{Name: "notes.xyz", Bytes: png})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Split(out, "\n"); len(got) != 2 || !strings.HasPrefix(got[1], "[b.wav]") {
-		t.Errorf("attachment summary = %q", out)
+	if n := rec.calls(); n != 1 {
+		t.Fatalf("model calls = %d, want 1", n)
+	}
+	msgs := rec.last(t)["messages"].([]any)
+	if imgs, _ := msgs[0].(map[string]any)["images"].([]any); len(imgs) != 1 || imgs[0] != png {
+		t.Errorf("the attachment did not reach the model: %v", imgs)
+	}
+	if !strings.Contains(out, "Analysis of pic.png") || !strings.Contains(out, "notes.xyz: not analysed: unsupported file type") {
+		t.Errorf("out = %q", out)
+	}
+
+	// The type may come from mimeType instead of the name.
+	if out, err := run(a2a.FilePart{MimeType: "image/png", Bytes: png}); err != nil || !strings.Contains(out, "Analysis of attachment 1") {
+		t.Errorf("mimeType: %q, %v", out, err)
+	}
+
+	// Nothing analysed is a failure.
+	for _, f := range []a2a.FilePart{{Name: "a.png", Bytes: "%%%"}, {Name: "a.txt", Bytes: png}, {Name: "a.png"}} {
+		if out, err := run(f); err == nil || !strings.Contains(err.Error(), "not analysed") {
+			t.Errorf("%+v: %q, %v", f, out, err)
+		}
+	}
+	if _, err := run(make([]a2a.FilePart, maxA2AAttachments+1)...); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("too many attachments: %v", err)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
 	}
 }
 

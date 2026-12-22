@@ -100,6 +100,18 @@ func TestBlocks_Compact(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"min_validity":0.2`) {
 		t.Errorf("compact default: %d %s", w.Code, w.Body.String())
 	}
+	// So does one that is not a positive number; the answer names the
+	// threshold that was applied.
+	for _, v := range []string{"-1", "0", "NaN", "Inf"} {
+		if w := memReq(mux, "POST", "/api/blocks/compact?min_validity="+v, "", nil); w.Code != 200 ||
+			!strings.Contains(w.Body.String(), `"min_validity":0.2`) {
+			t.Errorf("compact min_validity=%s: %d %s", v, w.Code, w.Body.String())
+		}
+	}
+	if w := memReq(mux, "POST", "/api/blocks/compact", `{"min_validity":-3}`, nil); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"min_validity":0.2`) {
+		t.Errorf("compact body: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func allBlockCalls() []blockCall {
