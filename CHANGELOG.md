@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Dependency updates:** excelize 2.11.1, goldmark 1.7.17, `golang.org/x/net` 0.64.0 and Go 1.27.5 clear 20 known vulnerabilities in code gleann calls. Most were in the Excel reader, where a damaged `.xlsx` could crash the process or exhaust its memory during indexing. The web UI packages are updated too.
+- **Damaged GGUF language models are refused** by the in-process engine; a truncated file could crash the process or load and answer with garbage. Encoder models with missing or undersized tensors are refused as well.
+
+### Fixed
+- **Qwen2.5-0.5B Q4_K_M and other models with `Q5_0` or `Q5_1` tensors work in `gleann-eif`.** Those tensors were skipped silently, so the model only produced `!`.
+
 ## [v1.29.2] — 2026-12-22
 
 ### Security
