@@ -64,7 +64,7 @@ func initLlamaCPPQuiet(ctx context.Context, config *gleann.Config, quiet bool) e
 	runner := newLlamaRunner(modelPath)
 	runner.SetEmbedding(true)
 
-	if err := runner.Start(ctx); err != nil {
+	if err := runner.Start(guardedLlamaContext()); err != nil {
 		return fmt.Errorf("failed to start embedded llama-server: %w", err)
 	}
 	globalLlamaRunner = runner
@@ -130,7 +130,7 @@ func startLlamaChat(ctx context.Context, chatConfig *gleann.ChatConfig, config g
 		fmt.Fprintf(os.Stderr, "🚀 Starting embedded llama.cpp server for chat model %s\n", modelPath)
 	}
 	runner := newLlamaRunner(modelPath)
-	if err := runner.Start(ctx); err != nil {
+	if err := runner.Start(guardedLlamaContext()); err != nil {
 		return fmt.Errorf("failed to start embedded llama-server for chat: %w", err)
 	}
 	llamaChatRunner = runner

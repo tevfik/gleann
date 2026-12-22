@@ -766,6 +766,7 @@ Options:
 		}
 	}
 
+	releaseLlamaSignals()
 	if err := tui.RunChat(chat, displayName, chatCfg.Model); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		exitFunc(1)

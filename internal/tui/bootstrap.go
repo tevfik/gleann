@@ -111,10 +111,7 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 	ollamaHost, ollamaAPIKey := opts.OllamaHost, opts.OllamaAPIKey
 	ollamaHost = gleann.ResolveOllamaHost(ollamaHost, "")
 
-	indexDir := DefaultIndexDir()
-	if envDir := os.Getenv("GLEANN_INDEX_DIR"); envDir != "" {
-		indexDir = envDir
-	}
+	indexDir := EffectiveIndexDir(nil)
 	result := &OnboardResult{
 		EmbeddingProvider: "ollama",
 		EmbeddingModel:    "bge-m3",

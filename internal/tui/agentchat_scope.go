@@ -52,10 +52,7 @@ var searchIndexDir string
 func listIndexInfo() []indexInfo {
 	dir := searchIndexDir
 	if dir == "" {
-		dir = DefaultIndexDir()
-		if cfg := LoadSavedConfig(); cfg != nil && cfg.IndexDir != "" {
-			dir = cfg.IndexDir
-		}
+		dir = EffectiveIndexDir(LoadSavedConfig())
 	}
 	metas, err := gleann.ListIndexes(dir)
 	if err != nil {

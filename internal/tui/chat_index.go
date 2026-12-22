@@ -24,35 +24,25 @@ func (m *ChatModel) handleIndexCommand(args string) string {
 
 		if args == "info" {
 			// Try to get more details from the index metadata.
-			idxDir := ""
-			if cfg := LoadSavedConfig(); cfg != nil {
-				idxDir = cfg.IndexDir
-			}
-			if idxDir != "" {
-				indexes, err := gleann.ListIndexes(idxDir)
-				if err == nil {
-					for _, idx := range indexes {
-						if idx.Name == m.indexName {
-							info += fmt.Sprintf("\n📦 **Vectors:** %d\n📐 **Dimensions:** %d\n🏗 **Backend:** %s\n📅 **Created:** %s",
-								idx.NumPassages, idx.Dimensions, idx.Backend, idx.CreatedAt.Format("2006-01-02"))
-							break
-						}
+			if indexes, err := gleann.ListIndexes(EffectiveIndexDir(LoadSavedConfig())); err == nil {
+				for _, idx := range indexes {
+					if idx.Name == m.indexName {
+						info += fmt.Sprintf("\n📦 **Vectors:** %d\n📐 **Dimensions:** %d\n🏗 **Backend:** %s\n📅 **Created:** %s",
+							idx.NumPassages, idx.Dimensions, idx.Backend, idx.CreatedAt.Format("2006-01-02"))
+						break
 					}
 				}
 			}
 		} else {
 			// List available indexes.
-			if cfg := LoadSavedConfig(); cfg != nil && cfg.IndexDir != "" {
-				indexes, err := gleann.ListIndexes(cfg.IndexDir)
-				if err == nil && len(indexes) > 0 {
-					info += "\n\n**Available indexes:**"
-					for _, idx := range indexes {
-						marker := "  "
-						if idx.Name == m.indexName {
-							marker = "▸ "
-						}
-						info += fmt.Sprintf("\n%s%s (%d vectors)", marker, idx.Name, idx.NumPassages)
+			if indexes, err := gleann.ListIndexes(EffectiveIndexDir(LoadSavedConfig())); err == nil && len(indexes) > 0 {
+				info += "\n\n**Available indexes:**"
+				for _, idx := range indexes {
+					marker := "  "
+					if idx.Name == m.indexName {
+						marker = "▸ "
 					}
+					info += fmt.Sprintf("\n%s%s (%d vectors)", marker, idx.Name, idx.NumPassages)
 				}
 			}
 			info += "\n\n**Switch:** `/index <name>` • **Details:** `/index info`"
@@ -66,11 +56,7 @@ func (m *ChatModel) handleIndexCommand(args string) string {
 
 	// Switch to a different index.
 	newIndex := args
-	cfg := LoadSavedConfig()
-	if cfg == nil || cfg.IndexDir == "" {
-		return "⚠ No index directory configured."
-	}
-	indexes, err := gleann.ListIndexes(cfg.IndexDir)
+	indexes, err := gleann.ListIndexes(EffectiveIndexDir(LoadSavedConfig()))
 	if err != nil {
 		return fmt.Sprintf("⚠ Error listing indexes: %s", err)
 	}
@@ -132,11 +118,7 @@ func (m *ChatModel) handleIndexAdd(name string) string {
 			return fmt.Sprintf("⚠ %q is already active.", name)
 		}
 	}
-	cfg := LoadSavedConfig()
-	if cfg == nil || cfg.IndexDir == "" {
-		return "⚠ No index directory configured."
-	}
-	indexes, err := gleann.ListIndexes(cfg.IndexDir)
+	indexes, err := gleann.ListIndexes(EffectiveIndexDir(LoadSavedConfig()))
 	if err != nil {
 		return fmt.Sprintf("⚠ Error listing indexes: %s", err)
 	}

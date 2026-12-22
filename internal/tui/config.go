@@ -41,6 +41,18 @@ func DefaultIndexDir() string {
 	return filepath.Join(dir, "indexes")
 }
 
+// EffectiveIndexDir returns the index directory in use: GLEANN_INDEX_DIR, then
+// the saved index_dir (saved may be nil), then the default.
+func EffectiveIndexDir(saved *OnboardResult) string {
+	if dir := os.Getenv("GLEANN_INDEX_DIR"); dir != "" {
+		return ExpandPath(dir)
+	}
+	if saved != nil && saved.IndexDir != "" {
+		return saved.IndexDir // already expanded by LoadSavedConfig
+	}
+	return DefaultIndexDir()
+}
+
 // DefaultModelsDir returns the platform-appropriate default models directory.
 //   - Linux/Mac: /home/user/.gleann/models
 //   - Windows:   C:\Users\user\.gleann\models

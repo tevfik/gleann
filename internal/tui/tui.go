@@ -325,7 +325,6 @@ func runChatFlow() error {
 // loadConfig returns a gleann.Config from saved config, env overrides, or defaults.
 func loadConfig() gleann.Config {
 	cfg := gleann.DefaultConfig()
-	cfg.IndexDir = DefaultIndexDir()
 
 	saved := LoadSavedConfig()
 	if saved != nil {
@@ -365,9 +364,6 @@ func loadConfig() gleann.Config {
 		}
 		saved.ApplyRerankerTo(&cfg)
 		saved.ApplyEmbeddingTo(&cfg)
-		if saved.IndexDir != "" {
-			cfg.IndexDir = saved.IndexDir // already expanded by LoadSavedConfig
-		}
 	}
 	// Host and key are overridden together: a key from the environment must not
 	// go to a saved host while OLLAMA_HOST names another one.
@@ -377,9 +373,7 @@ func loadConfig() gleann.Config {
 	}
 	cfg.OllamaHost = gleann.ResolveOllamaHost("", savedHost)
 	cfg.OllamaAPIKey = gleann.ResolveOllamaAPIKeyFrom("", savedKey)
-	if envDir := os.Getenv("GLEANN_INDEX_DIR"); envDir != "" && (saved == nil || saved.IndexDir == "") {
-		cfg.IndexDir = envDir
-	}
+	cfg.IndexDir = EffectiveIndexDir(saved)
 	return cfg
 }
 

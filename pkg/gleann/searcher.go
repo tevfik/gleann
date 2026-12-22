@@ -1795,6 +1795,9 @@ func cosineSimilarity(a, b []float32) float32 {
 // It directly retrieves the top-K matching passages without requiring vector embeddings.
 func (s *LeannSearcher) SearchBM25(ctx context.Context, query string, topK int) ([]SearchResult, error) {
 	if s.scorer == nil {
+		if s.meta.LexicalOnly {
+			return nil, fmt.Errorf("BM25 scorer is not configured, and index %q is lexical-only: without vectors it cannot be searched another way (drop --no-hybrid)", s.meta.Name)
+		}
 		return nil, fmt.Errorf("BM25 scorer is not configured")
 	}
 

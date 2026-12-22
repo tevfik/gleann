@@ -49,6 +49,10 @@ All notable changes to this project will be documented in this file.
 - **REST answers:** `POST /api/memory/ingest` answers 400 for an unknown `tier` or an invalid `expires_in` instead of ignoring it, and `indexes` and `updated_sources` are `[]` instead of `null` when empty. MCP previews are not cut inside a non-ASCII letter.
 - **`llm_provider: llamacpp` works in `gleann ask` and `gleann chat`;** where it cannot run, the error says so.
 - **`GLEANN_A2A_ENABLED`** also accepts `0`, `off` and `no`.
+- **`GLEANN_INDEX_DIR` wins over a saved `index_dir`** in the terminal screens too, as in the command line.
+- **A signal sent to gleann alone stops its llama-server.** `ask`, `chat`, `search` and builds left it running with the model in memory.
+- **The server answers 404 for files that do not exist** and for unknown `/.well-known/` documents instead of the web UI page, and serves the UI's own icon.
+- **`gleann search --no-hybrid` on a lexical-only index** says that the index has no vectors.
 
 ## [v1.29.2] — 2026-12-22
 

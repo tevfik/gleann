@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -366,6 +367,22 @@ func (s *Server) buildMux() *http.ServeMux {
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/") ||
 			strings.HasPrefix(r.URL.Path, "/a2a/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
 			http.NotFound(w, r)
+			return
+		}
+		// A file the web UI ships (/favicon.svg). One that does not exist, or an
+		// unknown well-known document, is a 404: a client must not take the page
+		// below for it.
+		if strings.HasPrefix(r.URL.Path, "/.well-known/") {
+			http.NotFound(w, r)
+			return
+		}
+		if path.Ext(r.URL.Path) != "" && r.URL.Path != "/index.html" {
+			name := "dist" + path.Clean(r.URL.Path)
+			if fi, err := fs.Stat(webFS, name); err != nil || fi.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeFileFS(w, r, webFS, name)
 			return
 		}
 

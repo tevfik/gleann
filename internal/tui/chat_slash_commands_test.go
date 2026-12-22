@@ -638,7 +638,7 @@ func TestHandleSlashCommand_Dispatch(t *testing.T) {
 		{"/attach", "attached"},
 		{"/detach " + img, "Not found in attached files"},
 		{"/index", "Index"},
-		{"/index add", "No index directory"}, // "add" without a name is a switch to an index called add
+		{"/index add", "not found"}, // "add" without a name is a switch to an index called add
 		{"/budget", "Token Budget"},
 		{"/script", "Script-first mode"},
 		{"/pdf", "/pdf <filepath>"},

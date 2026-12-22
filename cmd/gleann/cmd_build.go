@@ -700,6 +700,7 @@ Options:
 	// Graceful shutdown.
 	stop := make(chan os.Signal, 1)
 	watchNotify(stop)
+	releaseLlamaSignals()
 
 	// Initialize Vault Tracker & Watcher
 	tracker, err := vault.NewTracker(vault.DefaultDBPath())
