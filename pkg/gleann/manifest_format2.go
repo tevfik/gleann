@@ -2,6 +2,7 @@ package gleann
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -76,4 +77,53 @@ func RecordEmptySources(ctx context.Context, indexDir, name, sourceDir string, s
 		}
 	}
 	return st.RecordEmptyFiles(ctx, rows)
+}
+
+// metaSkippedSources is the store's meta key that holds the SkippedSource
+// records as JSON.
+const metaSkippedSources = "skipped_sources"
+
+// SkippedSource remembers a source file a sync left out because its content
+// cannot be converted, so that later syncs do not convert it again for the
+// same result.
+type SkippedSource struct {
+	Size    int64     `json:"size"`
+	ModTime int64     `json:"mtime_ns"`
+	Readers string    `json:"readers"` // what tried to read it: gleann, plugins, models
+	At      time.Time `json:"at"`
+	Reason  string    `json:"reason,omitempty"`
+}
+
+// LoadSkippedSources returns the skipped files of an index, keyed by source
+// path. The record only saves work: an unreadable one is an empty one.
+func LoadSkippedSources(ctx context.Context, indexDir, name string) map[string]SkippedSource {
+	out := map[string]SkippedSource{}
+	st, err := openFormat2Store(filepath.Join(indexDir, name, name))
+	if err != nil {
+		return out
+	}
+	defer st.Close()
+	if v, err := st.Meta(ctx, metaSkippedSources); err == nil && v != "" {
+		if json.Unmarshal([]byte(v), &out) != nil || out == nil {
+			return map[string]SkippedSource{}
+		}
+	}
+	return out
+}
+
+// SaveSkippedSources replaces the record LoadSkippedSources returns.
+func SaveSkippedSources(ctx context.Context, indexDir, name string, skipped map[string]SkippedSource) error {
+	v, err := json.Marshal(skipped)
+	if err != nil {
+		return fmt.Errorf("recording skipped files: %w", err)
+	}
+	st, err := openFormat2Store(filepath.Join(indexDir, name, name))
+	if err != nil {
+		return fmt.Errorf("recording skipped files: %w", err)
+	}
+	defer st.Close()
+	if err := st.SetMeta(ctx, metaSkippedSources, string(v)); err != nil {
+		return fmt.Errorf("recording skipped files: %w", err)
+	}
+	return nil
 }

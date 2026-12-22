@@ -222,7 +222,7 @@ func readDocumentsStrict(ctx context.Context, dir string, ro ReadOptions, p *pri
 func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *printer, strict bool) ([]gleann.Item, []*PluginDoc, error) {
 	var allItems []gleann.Item
 	var allDocs []*PluginDoc
-	err := readDocumentsBatched(ctx, dir, ro, p, strict, 0, 0, func(items []gleann.Item, docs []*PluginDoc) error {
+	err := readDocumentsBatched(ctx, dir, ro, p, strict, 0, 0, func(items []gleann.Item, docs []*PluginDoc, _ batchPosition) error {
 		allItems = append(allItems, items...)
 		allDocs = append(allDocs, docs...)
 		return nil
@@ -265,6 +265,22 @@ func partitionFileBatches(files []FileEntry, maxFiles int, maxBytes int64) [][]F
 	return batches
 }
 
+// batchPosition says where a batch of readDocumentsBatched lies in the whole
+// read.
+type batchPosition struct {
+	DoneFiles, Files, TotalFiles int
+	DoneBytes, Bytes, TotalBytes int64
+}
+
+func entriesSize(files []FileEntry) (n int64) {
+	for _, f := range files {
+		if f.Info != nil {
+			n += f.Info.Size()
+		}
+	}
+	return n
+}
+
 // readDocumentsBatched walks dir once, keeps the plugin manager alive across
 // all batches, and streams bounded slices of files to onBatch so large corpora
 // never hold every file's extracted text and chunks in memory at once.
@@ -276,7 +292,7 @@ func readDocumentsBatched(
 	strict bool,
 	maxBatchFiles int,
 	maxBatchBytes int64,
-	onBatch func(items []gleann.Item, pluginDocs []*PluginDoc) error,
+	onBatch func(items []gleann.Item, pluginDocs []*PluginDoc, pos batchPosition) error,
 ) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -313,7 +329,9 @@ func readDocumentsBatched(
 	}
 
 	batches := partitionFileBatches(files, maxBatchFiles, maxBatchBytes)
+	pos := batchPosition{TotalFiles: len(files), TotalBytes: entriesSize(files)}
 	for _, batch := range batches {
+		pos.Files, pos.Bytes = len(batch), entriesSize(batch)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -321,9 +339,11 @@ func readDocumentsBatched(
 		if err != nil {
 			return err
 		}
-		if err := onBatch(items, docs); err != nil {
+		if err := onBatch(items, docs, pos); err != nil {
 			return err
 		}
+		pos.DoneFiles += pos.Files
+		pos.DoneBytes += pos.Bytes
 	}
 
 	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
@@ -1029,7 +1049,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					}
 				} else if ext == ".md" || ext == ".txt" {
 					// Other formats may hold a scan that a plugin or model
-					// installed later can read: they stay "changed".
+					// installed later can read: see skipMemory.
 					markEmpty(relPath)
 				}
 			}

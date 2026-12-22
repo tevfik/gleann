@@ -11,8 +11,8 @@ import (
 )
 
 // SkippedFile is a source file a sync left out because its content cannot be
-// converted. What the index held for it before is kept, and the next sync
-// tries the file again.
+// converted. What the index held for it before is kept; see skipMemory for when
+// the file is tried again.
 type SkippedFile struct {
 	// Path is the absolute path of the file.
 	Path string
@@ -65,7 +65,7 @@ func reportSkipped(p *printer, dir string, skipped []SkippedFile) {
 		}
 		names = append(names, sourceRel(dir, s.Path))
 	}
-	p.Printf("⚠️  %d file(s) skipped because their content cannot be converted: %s (earlier indexed content is kept; the next sync tries them again)\n",
+	p.Printf("⚠️  %d file(s) skipped because their content cannot be converted: %s (earlier indexed content is kept; they are tried again when they change, when gleann or a plugin is updated, or after a day)\n",
 		len(skipped), strings.Join(names, ", "))
 }
 

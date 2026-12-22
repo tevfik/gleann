@@ -121,3 +121,38 @@ func TestBuild_StreamingBatchedMatchesAllFiles(t *testing.T) {
 		}
 	}
 }
+
+// The progress of a streamed build covers the whole build, not each batch.
+func TestBatchedBuildProgress(t *testing.T) {
+	for _, batch := range []string{"2", "0"} {
+		t.Run("batch "+batch, func(t *testing.T) {
+			t.Setenv("GLEANN_BUILD_BATCH_FILES", batch)
+			docs := t.TempDir()
+			for i := range 5 {
+				writeFile(t, filepath.Join(docs, fmt.Sprintf("f%d.txt", i)), fmt.Sprintf("text number %d", i))
+			}
+			env := newEnv(t)
+			opts := env.options(nil)
+			var seen []Progress
+			opts.Progress = func(p Progress) {
+				if p.Phase == "vector_index" {
+					seen = append(seen, p)
+				}
+			}
+			if _, err := Build(context.Background(), BuildOptions{Options: opts, Name: "p", DocsDir: docs}); err != nil {
+				t.Fatal(err)
+			}
+			if len(seen) < 2 {
+				t.Fatalf("progress = %+v", seen)
+			}
+			for i, p := range seen {
+				if p.TotalItems != 5 || i > 0 && p.Pct < seen[i-1].Pct || p.ItemsDone < 5 && p.Pct >= 100 {
+					t.Errorf("step %d: %+v", i, p)
+				}
+			}
+			if last := seen[len(seen)-1]; last.ItemsDone != 5 || last.Pct != 100 {
+				t.Errorf("last = %+v", last)
+			}
+		})
+	}
+}

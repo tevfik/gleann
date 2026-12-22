@@ -415,7 +415,16 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	// does not leave an index that a tag-restricted client cannot see or delete.
 	builder.SetMetaHook(opts.setGovernance)
 	builder.SetSourceDir(absSourceDir(docsDir))
+	var stream batchPosition // of the batch being built, in a streamed build
 	builder.SetProgressCallback(func(phase string, done, total int) {
+		if stream.TotalFiles > 0 {
+			// A streamed build embeds batch by batch, and how many passages
+			// will follow is not known: count files, over the whole build.
+			files := stream.DoneFiles + stream.Files*done/max(total, 1)
+			bytes := stream.DoneBytes + stream.Bytes*int64(done)/int64(max(total, 1))
+			prog.emit(phase, files, stream.TotalFiles, bytes, stream.TotalBytes, done == total)
+			return
+		}
 		approxBytes := int64(done) * est.TotalBytes / int64(max(total, 1))
 		prog.emit(phase, done, total, approxBytes, est.TotalBytes, done == total)
 	})
@@ -443,7 +452,8 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	if useBatched {
 		batchNum := 0
 		builtFirst := false
-		err := readDocumentsBatched(ctx, docsDir, ro, p, opts.StrictReads, maxBatchFiles, maxBatchBytes, func(batchItems []gleann.Item, batchDocs []*PluginDoc) error {
+		err := readDocumentsBatched(ctx, docsDir, ro, p, opts.StrictReads, maxBatchFiles, maxBatchBytes, func(batchItems []gleann.Item, batchDocs []*PluginDoc, pos batchPosition) error {
+			stream = pos
 			if len(batchItems) == 0 {
 				return nil
 			}
@@ -518,7 +528,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 				return nil, err
 			}
 			p.Printf("🧠 Phase 2: Computing vector embeddings with model %s...\n", cfg.EmbeddingModel)
-			prog.emit("vector_index", 0, len(items), est.TotalBytes, est.TotalBytes, true)
+			prog.emit("vector_index", 0, len(items), 0, est.TotalBytes, true)
 			if err := builder.BuildVectors(ctx, name, items, ids); err != nil {
 				return nil, fmt.Errorf("building vector index: %w", err)
 			}
@@ -643,6 +653,9 @@ type pipelineEnv struct {
 	skipped     []SkippedFile
 	// empty lists the changed sources incremental found without text.
 	empty []string
+	// noText lists the other changed files that were read and gave nothing to
+	// index, such as a photo or, without a plugin that can read it, a scan.
+	noText []SkippedFile
 
 	// dbRecreated is set by rebuild when the index database had to be created
 	// anew (damaged, or from an incompatible build): the code graph that lived
@@ -859,6 +872,7 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 		return nil, fmt.Errorf("incremental: reading changed files: %w", err)
 	}
 	e.skipped, e.empty = stats.Skipped, stats.Empty
+	e.noText = filesWithoutItems(docsDir, existingFiles, items, stats)
 	for _, s := range stats.Skipped {
 		native, _ := filepath.Rel(docsDir, s.Path)
 		removeSources = slices.DeleteFunc(removeSources, func(src string) bool {

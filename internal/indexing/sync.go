@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -323,6 +324,12 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		}
 		deletedFiles = realDeleted
 	}
+	skips := loadSkipMemory(ctx, name, absDocsDir, &opts.Options)
+	if len(opts.Files) == 0 && !storeMissing {
+		var known []string
+		changedFiles, known = skips.filter(changedFiles)
+		defer func() { skips.report(p, known) }()
+	}
 	res.Changed, res.Deleted = changedFiles, deletedFiles
 
 	allChanged := make([]string, 0, len(changedFiles)+len(deletedFiles))
@@ -360,6 +367,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	}
 
 	var emptySources []string
+	var noText []SkippedFile
 	var graphErr error // set when the vector index was updated but the graph was not
 	if meta.LexicalOnly || opts.InstantOnly {
 		builder, err := gleann.NewBuilder(cfg, nil)
@@ -457,7 +465,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		} else {
 			up := env.lastUpdate
 			res.Update = &up
-			res.Skipped, emptySources = env.skipped, env.empty
+			res.Skipped, emptySources, noText = env.skipped, env.empty, env.noText
 			allChanged = withoutSkipped(allChanged, env.skipped)
 			graphOpts.ChangedFiles = allChanged
 			p.Printf("⚡ Vector index updated in %s\n", time.Since(start).Round(time.Millisecond))
@@ -488,6 +496,9 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	// A file without text (an empty __init__.py) has no passages to carry its
 	// manifest row; without one every later sync would call it changed.
 	if err := gleann.RecordEmptySources(ctx, cfg.IndexDir, name, absDocsDir, emptySources); err != nil {
+		p.Warnf("warning: %v\n", err)
+	}
+	if err := skips.update(ctx, cfg.IndexDir, name, slices.Concat(changedFiles, deletedFiles), slices.Concat(res.Skipped, noText)); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
 	reportSkipped(p, absDocsDir, res.Skipped)
