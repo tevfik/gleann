@@ -9,10 +9,12 @@ func openAPIPathsPlugins() map[string]any {
 		return map[string]any{
 			"200": map[string]any{"description": "Passthrough of the plugin's JSON response"},
 			"400": map[string]any{"description": "Invalid plugin name"},
+			"403": map[string]any{"description": "GET caused by a web page of another site"},
 			"404": map[string]any{"description": "Plugin not installed"},
 			"500": map[string]any{"description": "Registry or manager lookup failed"},
 			"501": map[string]any{"description": "The plugin exposes no such web endpoint"},
-			"502": map[string]any{"description": "The plugin is not running, or the request to it failed"},
+			"502": map[string]any{"description": "The plugin could not be started, or the request to it failed"},
+			"504": map[string]any{"description": "The plugin is still starting; try again shortly"},
 		}
 	}
 	return map[string]any{
@@ -86,7 +88,7 @@ func openAPIPathsPlugins() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"plugins"},
 				"summary":     "Get a plugin's settings",
-				"description": "Proxies GET /settings to the plugin's sidecar. Answers 501 when the plugin has settings but they are not web-editable, and 502 when the sidecar is not running or the call fails.",
+				"description": "Proxies GET /settings to the plugin's sidecar. Answers 501 when the plugin has settings but they are not web-editable, 504 when it is still starting, and 502 when it cannot be started or the call fails.",
 				"operationId": "getPluginSettings",
 				"parameters":  []map[string]any{nameParam},
 				"responses":   pluginProxyResponses(),

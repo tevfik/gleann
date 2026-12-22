@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -258,11 +259,46 @@ func unionAll(tables map[string]flagSet) flagSet {
 	return out
 }
 
+// Flags that are accepted but deliberately left out of the help.
+var unlistedFlags = map[string]bool{
+	"index build --no-report":  true, // no effect, kept for old scripts
+	"index build --no-agents":  true, // no effect, kept for old scripts
+	"index migrate --rollback": true, // removed, answered with a message
+	"index migrate --language": true, // removed, answered with a message
+	"graph --config":           true, // graph toc: accepted, not read
+}
+
+// Overviews that refer to the help of another command for their flags.
+var overviewHelp = map[string]bool{"index": true, "index rebuild": true}
+
+// The shared flags are documented once, in configFlagsHelp.
+func TestConfigFlagsHelpIsComplete(t *testing.T) {
+	// Aliases of the flag that is listed.
+	aliases := map[string]bool{
+		"--code-embedding-model": true, "--docs-model": true, "--doc-embedding-model": true,
+		"--code-embedding-provider": true, "--docs-provider": true, "--doc-embedding-provider": true,
+		"--help": true,
+	}
+	listed := helpFlags(configFlagsHelp)
+	for f := range configFlags {
+		if !aliases[f] && !slices.Contains(listed, f) {
+			t.Errorf("configFlagsHelp does not mention %s", f)
+		}
+	}
+	for _, f := range listed {
+		if _, ok := configFlags[f]; !ok {
+			t.Errorf("configFlagsHelp mentions %s, which configFlags does not accept", f)
+		}
+	}
+}
+
 // Every flag a command's help text mentions must be accepted by its flag
-// table, so the help and the parser cannot drift apart.
+// table and the other way round, so the help and the parser cannot drift apart.
 func TestHelpFlagsAreAccepted(t *testing.T) {
 	// Flags of other programs that help texts mention (git, llama-server).
 	foreign := map[string]bool{"--show-toplevel": true, "--reranking": true}
+	// Flags of another gleann command that the help of a command names.
+	other := map[string]bool{"doc --files": true, "graph --graph": true}
 	run := func(fn func(args []string), args ...string) func() {
 		return func() { fn(args) }
 	}
@@ -303,6 +339,10 @@ func TestHelpFlagsAreAccepted(t *testing.T) {
 		{"service", unionAll(serviceFlagSets), printServiceUsage},
 		{"token", unionAll(tokenFlagSets), run(cmdToken, "--help")},
 		{"plugin", pluginFlagSets["update"], pluginUsage},
+		{"chat", chatFlags, run(cmdChat, "--help")},
+		{"setup", setupFlags, printSetupUsage},
+		{"doc", unionAll(docFlagSets), printDocUsage},
+		{"graph", unionAll(graphFlagSets), printGraphUsage},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -312,11 +352,26 @@ func TestHelpFlagsAreAccepted(t *testing.T) {
 				t.Fatalf("no flags found in the help text %q", out)
 			}
 			for _, f := range flags {
-				if foreign[f] || f == "--help" {
+				if foreign[f] || other[tc.name+" "+f] || f == "--help" {
 					continue
 				}
 				if _, ok := tc.known[f]; !ok {
 					t.Errorf("help mentions %s but the flag table of %q does not accept it", f, tc.name)
+				}
+			}
+			// The reverse: a flag the command accepts is in its help.
+			if overviewHelp[tc.name] {
+				return
+			}
+			for f := range tc.known {
+				if _, chat := chatFlags[f]; chat && tc.name == "memory" {
+					continue
+				}
+				if _, shared := configFlags[f]; shared || unlistedFlags[tc.name+" "+f] {
+					continue
+				}
+				if !slices.Contains(flags, f) {
+					t.Errorf("%q accepts %s but its help does not mention it", tc.name, f)
 				}
 			}
 		})

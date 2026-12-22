@@ -224,7 +224,9 @@ func TestPluginSettingsPollingDoesNotRespawnABrokenPlugin(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	counter := filepath.Join(home, "starts")
 	t.Setenv(gleann.PluginStartTimeoutEnv, "5s")
-	registerUploadPlugin(t, freeURL(t), []string{"sh", "-c", "printf x >> " + counter + "; exit 1"})
+	// Nothing ever listens on port 1. A port that was only free a moment ago can
+	// be taken by a server of another test process, which would then answer.
+	registerUploadPlugin(t, "http://127.0.0.1:1", []string{"sh", "-c", "printf x >> " + counter + "; exit 1"})
 
 	s := &Server{} // the default retry interval (5s)
 	t.Cleanup(s.closePluginManager)

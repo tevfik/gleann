@@ -42,7 +42,7 @@ Two independent checks:
 ## What it costs
 
 - **Old graphs are not read.** A v1.9 `<name>_graph` directory is ignored, and every command except `gleann index migrate` refuses an index of the old store format with `index X uses the old store format; run: gleann index migrate X`. `gleann index migrate <name>` converts the index and rebuilds its graph from the index's source directory; `--cleanup` and `index remove` delete the old directory.
-- **No raw Cypher.** `POST /api/graph/{name}/query` with `type: "cypher"` answers 400 and the UI "Raw Cypher" option is gone; the typed queries (callers, callees, symbols in file, impact, toc) remain, and `gleann graph export --format cypher` still writes Neo4j statements for use elsewhere.
+- **No raw Cypher.** `POST /api/graph/{name}/query` with `"query": "cypher"` answers 400 and the UI "Raw Cypher" option is gone; the typed queries (callers, callees, symbols in file, impact, toc) remain, and `gleann graph export --format cypher` still writes Neo4j statements for use elsewhere.
 - **Bulk load and disk.** A full graph load takes about 1.6 times as long as Kùzu's and the graph is about 1.45 times as large (after E, 1M edges).
 - **Memory entities in Kùzu.** Entities that v1.9 stored in `<name>_memory` are carried over once with `kuzu-memory-export` (a separate module with the Kùzu binding, released as prebuilt binaries for linux/amd64, linux/arm64 and darwin/arm64) and `gleann memory import-graph` (see [memory_engine.md](../memory_engine.md#upgrading-entities-from-v19)).
 

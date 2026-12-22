@@ -107,6 +107,7 @@ Options:
                             code - fast source code & AST graph only
                             docs - documents only (pdf, docx, etc.)
                             all  - index everything (default)
+                          --code-only (--code) and --docs-only are shorthands
   --dry-run               Estimate workload & Graham makespan bounds without indexing
   --max-minutes <n>       Maximum acceptable minutes before halting for decision gate (Exit 4)
   --approve <action>      Decision approval: proceed, fast, or cancel
@@ -115,8 +116,11 @@ Options:
   --quiet                 Suppress status lines and progress (errors stay on stderr).
                           An explicit --progress <surface> still reports progress;
                           --dry-run estimates and decision-gate JSON are kept.
+  --json                  Print the --dry-run estimate as JSON
+  --report                Write GRAPH_REPORT.md after a --graph build (alias: --graph-report)
+  --agents                Write AGENTS.md into the source directory (alias: --write-agents)
   --include-submodules    Include Git submodule directories (default: excluded)
-  --tag <tag>             Assign governance tag(s) (comma-separated or multiple)
+  --tag <tag>             Assign governance tag(s) (comma-separated or multiple; alias: --tags)
   --desc <description>    Human-readable description for semantic MCP routing
   --mcp                   Expose index to MCP tools (default: true)
   --no-plugins            Disable external document extraction plugins
@@ -130,7 +134,9 @@ Examples:
   gleann index build core --docs ./src --graph --mode code
   gleann index build docs --docs ./documentation --tag docs,work
   gleann index build repo --docs ./src --code-model granite-30m --doc-model bge-small
-  gleann index build repo --docs ./src --max-minutes 5 --approve fast`)
+  gleann index build repo --docs ./src --max-minutes 5 --approve fast
+
+` + configFlagsHelp)
 }
 
 func cmdBuild(args []string) {
@@ -468,6 +474,7 @@ Options:
   --docs <dir>            Source directory (default: the one the index records)
   --graph                 Build the code graph (SQLite, in the index database)
   --mode <code|docs|all>  Index mode (code, docs, all)
+  (all others: gleann index build --help)
   -h, --help              Show this help message`)
 			return
 		}
@@ -623,7 +630,10 @@ Options:
   --graph                 Also update AST call graph
   --storage <store|recompute>  Keep vectors in the index (default, fast search) or recompute them per search (small index, slow search; HNSW only)
   --mode <code|docs|all>  Index mode: code, docs, all (default: all)
-  --interval <seconds>    Polling interval (default: 5)
+  --code-only, --docs-only  Shorthands for --mode code (alias: --code) and --mode docs
+  --interval <seconds>    Wait this long after a change before indexing (default: 5)
+  --include-submodules    Include Git submodule directories (default: excluded)
+  --no-plugins            Disable external document extraction plugins
   --quiet                 Suppress status lines and the embedded llama-server start
                           (errors and warnings stay on stderr).
   -h, --help              Show this help message`)
@@ -860,10 +870,29 @@ var watchReady = func() {}
 //	gleann index sync <name> [--docs <dir>] [--files <file1,file2>] [--graph]
 func cmdSync(args []string) {
 	if len(args) < 1 || wantsHelpIn(args, indexFlagSets["sync"]) {
-		fmt.Fprintln(os.Stderr, "usage: gleann index sync <name> [--docs <dir>] [--files <file1,file2>] [--graph] [--mode code|docs|all] [--no-plugins] [--progress plain|json|none]")
 		if wantsHelpIn(args, indexFlagSets["sync"]) {
+			fmt.Println(`Usage: gleann index sync <name> [--docs <dir>] [options]
+
+Update an index in place: only files that changed since the last build or sync
+are read and embedded again; deleted files leave the index.
+
+Options:
+  --docs <dir>            Source directory (default: the one the index records)
+  --files <f1,f2>         Sync only these files (comma-separated)
+  --graph                 Also update the code graph
+  --instant               Lexical BM25 index only, no embeddings (alias: --lexical-only)
+  --mode <code|docs|all>  Index mode (default: all); --code-only (--code) and
+                          --docs-only are shorthands
+  --include-submodules    Include Git submodule directories (default: excluded)
+  --no-plugins            Disable external document extraction plugins
+  --multimodal-model <m>  Model for media files (images, audio, video)
+  --progress <surface>    Progress reporting: plain (default), json, none
+  -h, --help              Show this help message
+
+` + configFlagsHelp)
 			return
 		}
+		fmt.Fprintln(os.Stderr, "usage: gleann index sync <name> [--docs <dir>] [--files <file1,file2>] [--graph] [--mode code|docs|all] [--no-plugins] [--progress plain|json|none]")
 		exitFunc(1)
 		return
 	}

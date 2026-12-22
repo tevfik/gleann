@@ -6,8 +6,8 @@ Step-by-step instructions for installing gleann plugins.
 
 | Plugin | Formats | What It Does |
 |--------|---------|-------------|
-| **[gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs)** | PDF, DOCX, XLSX, PPTX | Extracts text and structure from office documents |
-| **[gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound)** | MP3, WAV, MP4, OGG | Transcribes audio/video files using whisper.cpp |
+| **[gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs)** | PDF, DOCX, DOC, XLSX, XLS, PPTX, PPT, CSV, TXT, MD, PNG, JPG | Extracts text, tables and structure from documents, scans and images |
+| **[gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound)** | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, WEBM, MP4, MKV, AVI | Transcribes audio/video files using whisper.cpp |
 
 ## Method 1: Via TUI (Recommended)
 
@@ -29,101 +29,59 @@ gleann setup
 # Select plugins to install
 ```
 
-## Method 3: Manual Installation
-
-### gleann-plugin-docs
-
-**Prerequisites:** None (standalone Go binary with embedded VLM runtime)
+## Method 3: Via CLI
 
 ```bash
-# Download the latest release
-# Linux (amd64)
-curl -sSL https://github.com/tevfik/gleann-plugin-docs/releases/latest/download/gleann-plugin-docs-linux-amd64 \
-  -o ~/.gleann/plugins/gleann-plugin-docs
-chmod +x ~/.gleann/plugins/gleann-plugin-docs
+gleann plugin install gleann-plugin-docs
+gleann plugin install gleann-plugin-sound
 
-# macOS (arm64 / Apple Silicon)
-curl -sSL https://github.com/tevfik/gleann-plugin-docs/releases/latest/download/gleann-plugin-docs-darwin-arm64 \
-  -o ~/.gleann/plugins/gleann-plugin-docs
-chmod +x ~/.gleann/plugins/gleann-plugin-docs
-
-# Windows (amd64)
-# Download gleann-plugin-docs-windows-amd64.exe from GitHub Releases
-# Place in %USERPROFILE%\.gleann\plugins\
+gleann plugin list                      # registered plugins and their live status
+gleann plugin models gleann-plugin-docs # local models of a plugin
+gleann plugin update                    # update from the latest release
 ```
 
-**Register the plugin:**
+This is what the TUI does, too: it puts the plugin into `~/.gleann/plugins/<name>/`, downloads the release binary for your platform and lets the plugin register itself in `~/.gleann/plugins.json`. `gleann-plugin-docs` has release binaries for Linux (amd64, arm64) and macOS (arm64), `gleann-plugin-sound` also for Windows (amd64); on other platforms gleann builds the plugin from source, which needs Go and a C compiler. `gleann-plugin-sound` needs `ffmpeg` to decode files.
+
+## Method 4: Manual Installation
+
+Put the binary wherever you like and register it yourself. Do not place it at `~/.gleann/plugins/<name>`: that path is the plugin's directory for the other methods.
+
 ```bash
-# Add to plugins.json (create if missing)
-cat > ~/.gleann/plugins.json << 'EOF'
+# Linux (amd64); other platforms: see the release page
+mkdir -p ~/.local/bin
+curl -sSfL https://github.com/tevfik/gleann-plugin-docs/releases/latest/download/gleann-plugin-docs-linux-amd64 \
+  -o ~/.local/bin/gleann-plugin-docs
+chmod +x ~/.local/bin/gleann-plugin-docs
+```
+
+The assets of `gleann-plugin-sound` are archives with the version in their name; take the one for your platform from its [release page](https://github.com/tevfik/gleann-plugin-sound/releases/latest) and unpack it to the same place.
+
+**Register the plugins** in `~/.gleann/plugins.json` (create it if missing):
+```json
 {
   "plugins": [
     {
       "name": "gleann-plugin-docs",
-      "command": ["/home/user/.gleann/plugins/gleann-plugin-docs"],
+      "url": "http://127.0.0.1:8765",
+      "command": ["/home/user/.local/bin/gleann-plugin-docs", "--serve", "--port", "8765"],
       "capabilities": ["document-extraction"],
-      "extensions": [".pdf", ".docx", ".xlsx", ".pptx"]
+      "extensions": [".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg"]
     }
   ]
 }
-EOF
 ```
 
-**Verify installation:**
+`url` is required: gleann runs `command` as it is written and then talks to `url`, so both must name the same port. For `gleann-plugin-sound`, `gleann-plugin-sound install` writes the entry (capability `audio-transcription`). All fields are described in the [Plugin API documentation](plugins.md#creating-a-plugin).
+
+**Verify the installation:**
 ```bash
-# Start the plugin manually to test
-~/.gleann/plugins/gleann-plugin-docs --port 9100 &
+gleann plugin list
 
-# Check health
-curl http://localhost:9100/health
-# Expected: 200 OK
-
-# Check info
-curl http://localhost:9100/info
-# Expected: {"name":"gleann-plugin-docs","version":"...","extensions":[".pdf",".docx",...]}
-
-# Stop the test
+# Or start the plugin yourself
+~/.local/bin/gleann-plugin-docs --serve --port 8765 &
+curl http://localhost:8765/health
+curl http://localhost:8765/info
 kill %1
-```
-
-### gleann-plugin-sound
-
-**Prerequisites:** None (whisper.cpp is bundled)
-
-```bash
-# Download the latest release
-# Linux (amd64)
-curl -sSL https://github.com/tevfik/gleann-plugin-sound/releases/latest/download/gleann-plugin-sound-linux-amd64 \
-  -o ~/.gleann/plugins/gleann-plugin-sound
-chmod +x ~/.gleann/plugins/gleann-plugin-sound
-
-# macOS (arm64 / Apple Silicon)
-curl -sSL https://github.com/tevfik/gleann-plugin-sound/releases/latest/download/gleann-plugin-sound-darwin-arm64 \
-  -o ~/.gleann/plugins/gleann-plugin-sound
-chmod +x ~/.gleann/plugins/gleann-plugin-sound
-```
-
-**Register the plugin:**
-```bash
-# Add to plugins.json
-cat > ~/.gleann/plugins.json << 'EOF'
-{
-  "plugins": [
-    {
-      "name": "gleann-plugin-docs",
-      "command": ["/home/user/.gleann/plugins/gleann-plugin-docs"],
-      "capabilities": ["document-extraction"],
-      "extensions": [".pdf", ".docx", ".xlsx", ".pptx"]
-    },
-    {
-      "name": "gleann-plugin-sound",
-      "command": ["/home/user/.gleann/plugins/gleann-plugin-sound"],
-      "capabilities": ["audio-transcription", "document-extraction"],
-      "extensions": [".mp3", ".wav", ".mp4", ".ogg", ".flac", ".m4a"]
-    }
-  ]
-}
-EOF
 ```
 
 ## Using Plugins
@@ -133,19 +91,17 @@ Once installed, plugins are automatically started when gleann encounters matchin
 ```bash
 # Index a folder containing PDFs
 gleann index build reports --docs ./reports/
-# Output: 📦 Plugin "gleann-plugin-docs" handling 12 PDF files...
 
 # Index audio recordings
 gleann index build meetings --docs ./recordings/
-# Output: 📦 Plugin "gleann-plugin-sound" transcribing 5 audio files...
 ```
 
 ## Plugin Lifecycle
 
 1. **Discovery**: Gleann reads `~/.gleann/plugins.json` on startup
-2. **Auto-start**: When a matching file extension is found, gleann starts the plugin on a random port
+2. **Auto-start**: When a matching file extension is found, gleann runs the plugin's registered `command` and waits until its `url` answers `/health` (30 seconds, `plugin_start_timeout`)
 3. **Extraction**: Files are sent to the plugin's `/convert` endpoint
-4. **Shutdown**: Plugins are stopped when gleann finishes the operation
+4. **Shutdown**: The plugins gleann started are stopped when it finishes the operation
 
 You don't need to manually start or stop plugins — gleann handles everything automatically.
 
@@ -154,32 +110,29 @@ You don't need to manually start or stop plugins — gleann handles everything a
 ### "Plugin not found"
 
 ```bash
-# Check plugin registration
-cat ~/.gleann/plugins.json
+# Registered plugins and their live status
+gleann plugin list
 
-# Verify the binary exists and is executable
-ls -la ~/.gleann/plugins/gleann-plugin-docs
+# Verify that the binary in "command" exists and is executable
+cat ~/.gleann/plugins.json
 ```
 
 ### "Plugin fails to extract"
 
 ```bash
-# Test the plugin directly
-~/.gleann/plugins/gleann-plugin-docs --port 9100 &
-curl -X POST http://localhost:9100/convert \
+# What the plugin printed when gleann ran it
+cat ~/.gleann/logs/gleann-plugin-docs.log
+
+# Test the plugin directly (with the "command" from plugins.json)
+<path>/gleann-plugin-docs --serve --port 8765 &
+curl -X POST http://localhost:8765/convert \
   -F "file=@/absolute/path/to/test.pdf"
 kill %1
 ```
 
-### "Unsupported file format warning"
+### "A file is missing from the index"
 
-If you see warnings about unsupported files during index build, install the appropriate plugin:
-
-```
-⚠ Skipped 3 files (unsupported: .pdf, .docx)
-  Install gleann-plugin-docs for PDF/DOCX support:
-    gleann tui → Plugins → Install
-```
+Without a plugin gleann reads the text of PDF, DOCX, XLSX, PPTX, CSV and HTML files, but not scanned pages, images, old Office formats or audio. Install `gleann-plugin-docs` or `gleann-plugin-sound` for those and rebuild the index.
 
 ## Creating Custom Plugins
 

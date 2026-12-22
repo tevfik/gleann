@@ -198,7 +198,8 @@ Usage:
   gleann tasks                     List all background tasks
   gleann tasks --status running    Filter by status (queued|running|completed|failed)
   gleann tasks --json              Output as JSON
-  gleann tasks --addr <url>        Server address (default: http://localhost:8080)
+  gleann tasks --addr <url>        Server address (default: GLEANN_REMOTE_ADDR, the saved
+                                   server address, or http://127.0.0.1:8081)
 
 Background tasks include:
   SleepTimeCompute     Extract memories from conversations

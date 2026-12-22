@@ -1,6 +1,6 @@
 # Environment Variables
 
-Gleann can be configured via environment variables. These override values in `~/.gleann/config.json` but are overridden by CLI flags.
+Gleann can be configured via environment variables. These override values in `~/.gleann/config.json` but are overridden by CLI flags; the exceptions are named in the tables.
 
 Useful for Docker, CI/CD, and environments where editing config files is impractical.
 
@@ -11,15 +11,16 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 | `GLEANN_INDEX_DIR` | `index_dir` | `~/.gleann/indexes` | Root directory for all index data |
 | `GLEANN_FOLLOW_EXTERNAL_SYMLINKS` | — | off | `1` or `true` also indexes files that are symbolic links to a target outside the indexed directory. By default they are skipped and the build or sync prints how many, because a link in a checked-out repository could otherwise pull in any file you can read. Links to directories are never followed. Set it for `gleann serve` too when the server builds or syncs the index |
 | `GLEANN_CONFIG_DIR` | — | `~/.gleann` | Directory that holds `config.json` and the other gleann state files (read by `configpath.GetConfigDir`); downloaded models live in `<config dir>/models` |
-| `GLEANN_MEMORY_DIR` | — | `~/.gleann/memory` | Directory of the long-term memory database (`memory.db`) |
+| `GLEANN_MEMORY_DIR` | — | `~/.gleann/memory` | Directory of the long-term memory database (`memory.sqlite`) |
 | `GLEANN_CONVERSATIONS_DIR` | — | `~/.gleann/conversations` | Directory of saved conversations |
 | `GLEANN_PACKS_DIR` | — | `<index_dir>/packs` | Directory the server loads knowledge packs from at start-up |
 | `GLEANN_THEME` | — | agenttui default | Colour theme of the agent chat TUI, by name (for example `opencode`, `dracula`, `nord`, `gruvbox`, `catppuccin`, `tokyo-night`) |
 | `GLEANN_CHAT_UI` | — | agent chat | Set to `classic` to use the original chat interface (same as `--classic`) |
-| `OLLAMA_HOST` | `ollama_host` | `http://localhost:11434` | Ollama server URL |
-| `OLLAMA_API_KEY` | `ollama_api_key` | — | Optional Ollama API key, sent as `Authorization: Bearer <key>` (Ollama behind an auth proxy / hosted Ollama). Used only when `ollama_api_key` is not set |
+| `OLLAMA_HOST` | `ollama_host` | `http://localhost:11434` | Ollama server URL; beats a saved `ollama_host` |
+| `OLLAMA_API_KEY` | `ollama_api_key` | — | Optional Ollama API key, sent as `Authorization: Bearer <key>` (Ollama behind an auth proxy / hosted Ollama). Beats a saved `ollama_api_key` in the CLI and `gleann serve`; the MCP server, `gleann doctor` and `gleann config validate` use the saved key first |
 | `GLEANN_MMAP` | `use_mmap` | unset | `1`/`true`: memory-map the vector index for every backend; `0`/`false`: load it into RAM. Unset: the per-backend keys decide (both default to memory-mapped) |
 | `GLEANN_HNSW_DTYPE` | `hnsw_config.vector_dtype` | `f32` | Stored vector encoding for HNSW indexes: `f32` (32-bit float, default) or `f16` (16-bit half-precision float). Halves index file size and resident memory with distance evaluated on the fly |
+| — (config key) | `storage_mode` | `store` | `store` keeps vectors in the index (fast search); `recompute` keeps none and re-embeds on every search (slow). Manage with `gleann index storage` or the Index Manager TUI |
 
 ## Authentication & Network
 
@@ -30,7 +31,6 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 | `GLEANN_ALLOWED_HOSTS` | — | — | Extra `Host` names accepted on a loopback bind (comma separated) |
 | `GLEANN_ALLOWED_ROOTS` | `allowed_roots` | home directory | Directories the REST server (and the MCP `gleann_sync` `docs_dir`) may index on a client's request (path-list separated: `:` on Unix, `;` on Windows) |
 | `GLEANN_CORS_ORIGINS` | `cors_origins` | — | Browser origins allowed cross-origin (comma separated); none by default |
-| — (config key) | `storage_mode` | `store` | `store` keeps vectors in the index (fast search); `recompute` keeps none and re-embeds on every search (slow). Manage with `gleann index storage` or the Index Manager TUI |
 
 ## LLM Settings
 
@@ -47,15 +47,15 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 | `GLEANN_RERANK_PROVIDER` | — | config | Reranker provider for the MCP server, overriding the config (read only by MCP server) |
 | `GLEANN_EMBEDDING_BASE_URL` | `embedding_base_url` | — | Separate OpenAI-compatible server for embeddings (`openai` embedding provider only). Takes precedence over `embedding_base_url` and `openai_base_url`; chat keeps using `openai_base_url` |
 | `GLEANN_EMBEDDING_API_KEY` | `embedding_api_key` | — | API key for that embedding server; takes precedence over `embedding_api_key`. With a separate embedding URL, `openai_api_key` is never sent there |
-| `OPENAI_API_KEY` | `openai_api_key` | — | OpenAI API key |
+| `OPENAI_API_KEY` | `openai_api_key` | — | OpenAI API key, used when `openai_api_key` is not set |
 | `OPENAI_BASE_URL` | `openai_base_url` | — | OpenAI-compatible API base URL, used when `openai_base_url` is not set. No default: with neither set the `openai` provider fails instead of using api.openai.com |
 
 ## API Keys (Rerankers & Providers)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ANTHROPIC_API_KEY` | — | Anthropic API key (LLM provider) |
-| `GEMINI_API_KEY` | — | Google Gemini API key (embedding/LLM provider) |
+| `ANTHROPIC_API_KEY` | — | Anthropic API key (LLM provider), used when `anthropic_api_key` is not set |
+| `GEMINI_API_KEY` | — | Google Gemini API key (embedding provider) |
 | `GOOGLE_API_KEY` | — | Alias for `GEMINI_API_KEY` |
 | `JINA_API_KEY` | — | Jina AI reranker API key |
 | `COHERE_API_KEY` | — | Cohere reranker API key |
@@ -68,16 +68,15 @@ These variables configure the REST API server (`gleann serve`).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GLEANN_RATE_LIMIT` | `60` | Sustained request rate per IP (tokens/second) |
-| `GLEANN_RATE_BURST` | `120` | Maximum burst capacity per IP |
-| `GLEANN_TIMEOUT_ASK_S` | `300` | Timeout in seconds for `/ask` and `/v1/chat/completions` endpoints |
+| `GLEANN_RATE_LIMIT` | `60` | Sustained request rate per IP (requests/second); beats the `rate_limit` config key. Clients on the same machine (loopback) are not limited |
+| `GLEANN_RATE_BURST` | `120` | Maximum burst capacity per IP; beats the `rate_burst` config key |
+| `GLEANN_TIMEOUT_ASK_S` | `300` | Timeout in seconds for `/ask`, `/v1/chat/completions` and `/a2a/v1/message:send` |
 | `GLEANN_TIMEOUT_SEARCH_S` | `30` | Timeout in seconds for `/search` endpoints |
-| `GLEANN_TIMEOUT_BUILD_S` | `600` | Timeout in seconds for `/build` endpoints; the HTTP write timeout follows it (`max(30 min, value + 5 min)`) |
+| `GLEANN_TIMEOUT_BUILD_S` | `600` | Timeout in seconds for `/build`, `/upload`, `/index-path`, `/update` and `/mcp`; the HTTP write timeout follows it (`max(30 min, value + 3 x plugin start timeout + 5 min)`) |
 | `GLEANN_TIMEOUT_DEFAULT_S` | `60` | Default timeout in seconds for all other endpoints |
-| `GLEANN_MAX_BODY_BYTES` | `16777216` | Maximum POST/PUT/PATCH body size in bytes (16 MiB default; `0` disables the cap) |
+| `GLEANN_MAX_BODY_BYTES` | `16777216` | Maximum POST/PUT/PATCH body size in bytes (16 MiB default; `0` disables the cap). Not for uploads (next row) and `/v1/chat/completions` (64 MiB) |
 | `GLEANN_MAX_UPLOAD_BYTES` | `2147483648` | Maximum uploaded file size in bytes for `POST /api/indexes/{name}/upload` (2 GiB default; `0` disables the cap) |
 | `GLEANN_WEBHOOK_ALLOW_PRIVATE` | _(unset)_ | Set to `1` to allow webhook URLs whose hostname resolves to loopback / link-local / private addresses (off by default to block SSRF) |
-
 | `GLEANN_PROXY_CONTEXT_INTRO` | config `proxy_context_intro` | Replaces the sentence that opens the retrieved context in pass-through proxy mode; gleann always appends the instruction to answer in the language of the user's question (Turkish and English questions get their own text; see the API reference) |
 | `GLEANN_PROXY_UPSTREAMS` | config `proxy_upstreams` | Comma-separated base URLs of other LLM servers (for example `http://10.0.0.20:8080,http://10.0.0.21:8080`) that a pass-through request may choose with the `X-Gleann-Upstream` header; replaces the config list when it names any. Invalid entries are skipped with a warning. Requests to these servers carry no API key |
 | `GLEANN_PROXY_RESPONSE_HEADERS` | config `proxy_response_headers` | Comma-separated extra upstream response headers that pass-through proxy mode copies to the client; refused names (hop-by-hop, `Set-Cookie`, `Content-Length`, `Access-Control-*`, `X-Gleann-*`, `WWW-Authenticate`, `Location`, `Content-Location`, `Refresh`) are skipped with a warning |
@@ -123,7 +122,7 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GLEANN_TOOLS` | `core` | MCP tool profile (read only by MCP): `core` (essential tools; the graph tools only when a format-2 code graph can exist), `full` (all tools), or comma-separated list of tool names/aliases |
-
+| `GLEANN_GRAPH_INDEX` | — | Index the git hook of `gleann graph hook install` refreshes after a commit; the hook does nothing while it is unset |
 | `GLEANN_INDEX` | — | Index used when none is named: by the MCP tools, `gleann agents` and `gleann install` (before they fall back to the directory name) |
 | `GLEANN_TAGS` | — | Comma-separated tags; indexes without one of them are hidden from the MCP server, the multi-index search, the OpenAI proxy (`/v1/models`, `/v1/chat/completions`, `@tag` models) and the server's `GET /api/indexes`. The HTTP server applies it to **every** index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory). To a restricted client a missing or unreadable index looks exactly like a forbidden one (same `403`), so index names cannot be probed; a client query parameter cannot bypass it. With `GLEANN_TAGS` set, `POST /api/indexes/{name}/build` may create a NEW index only when the request's `tags` include an allowed tag (they are stored with the index in the same write that creates it, so it stays visible); otherwise it answers the same `403` as for an index with other tags. A restricted client may only set tags inside the allowed set, on `build`, `PATCH` and `index-path` (which appends them): any other tag, or a change that leaves none of the allowed tags, answers `403` (an index cannot be moved into another tenant). The rule covers every index a request writes: `index-path` with both `code_model` and `doc_model` needs access to `<name>-code` and `<name>-docs`, and memory writes to the mirror index `<name>_memory_vectors`. `upload` cannot carry tags, so it cannot create an index under `GLEANN_TAGS` (it still works on an existing allowed index); build the index first |
 | `GLEANN_MCP_DOC_INGEST` | on | Set to `off` to make the MCP server refuse `gleann_sync` calls that convert documents: document files (PDF, office, audio, ...) in `files`, and the modes `docs` and `all`; a code-mode sync (which converts nothing) and reading indexed documents and code syncs are unaffected |
@@ -143,8 +142,7 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GLEANN_MULTIMODAL_MODEL` | auto-detected | Ollama model for multimodal processing during indexing and chat (e.g. `gemma4:e4b`, `llava`). Auto-detects from available Ollama models if not set. CLI flag: `--multimodal-model` |
-
+| `GLEANN_MULTIMODAL_MODEL` | — | Ollama model for media files during indexing (e.g. `gemma4:e4b`, `llava`), used when neither `--multimodal-model` nor the `multimodal_model` config key names one. `none`, `off` or `disable` (also as flag or key) switches media processing off. Without a model, only audio is indexed, through a registered transcription plugin |
 | `GLEANN_MULTIMODAL_LANG` | `en` | Language of the multimodal prompts and descriptions: `tr` for Turkish, anything else is English |
 | `GLEANN_MULTIMODAL_WORKERS` | `4` | Files processed in parallel when indexing a directory (1–64; other values keep the default) |
 | `GLEANN_MULTIMODAL_CACHE` | on | `0`, `off` or `false` disables the on-disk cache of generated descriptions |
@@ -175,17 +173,24 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_LAUNCHER` | — | Set by the self-extracting launcher of the full build to its own path; `gleann update` replaces that file and `gleann install` installs it. Do not set it by hand |
 | `GLEANN_PLUGIN_TOKEN` | generated per plugin | Set by gleann in the environment of every plugin process it launches: the plugin's bearer token (the `token` configured in plugins.json, else the per-plugin token stored in `<gleann home>/auth/plugins/<name>.token`, created on first launch and shared by all gleann processes). The plugin must require `Authorization: Bearer <token>` on every route except `/health`. Do not set it by hand |
 
+### Embedded runtime threads
+
+`OMP_NUM_THREADS` sets the worker threads of the embedded `eif` runtime. Unset, gleann uses the
+cores that are idle at the moment (at least 4).
+
 ### Vulkan encoder (`BITLLM_BERT_GPU`) - experimental, unsupported
 
 `BITLLM_BERT_GPU=1` asks the embedded `eif` runtime to run the BERT encoder on
-a Vulkan GPU. It only has an effect in an `eif` build whose bitllm.c was built
-with Vulkan (`-DBITLLM_ENABLE_VULKAN=ON`; bitllm.c defaults to ON on Linux,
-Windows, macOS and Android). The release assets and the Makefile and Taskfile
-builds pass `-DBITLLM_ENABLE_VULKAN=OFF`, so the variable does nothing there.
+a Vulkan GPU, `BITLLM_BILGE_GPU=1` the bilge-embedding model; `BITLLM_GPU=1` is the
+switch for all of them, and `BITLLM_GPU=0` turns them off. They only
+have an effect in an `eif` build whose bitllm.c was built with Vulkan (`-DBITLLM_ENABLE_VULKAN=ON`; bitllm.c defaults to ON on Linux,
+Windows, macOS and Android). The release assets, `make full` and the
+Taskfile builds pass `-DBITLLM_ENABLE_VULKAN=OFF`, so the variables bring no GPU there;
+`make build-eif` builds with Vulkan (`BITLLM_EIF_VULKAN=0` leaves it out).
 
 The GPU path keeps one process-wide GPU context and is not thread-safe, while
 gleann runs several model instances in parallel threads, so it crashed with
-SIGSEGV. When the variable is set, gleann now logs a warning and lets only one
+SIGSEGV. When one of the variables is set, gleann now logs a warning and lets only one
 call into bitllm.c run at a time (embedding, reranking, and loading or freeing
 a model share one lock) with a single embedding worker. That keeps the process
 alive but gives no speed-up, and it is not tested on real GPUs. gleann cannot
@@ -193,6 +198,23 @@ tell whether the linked bitllm.c has Vulkan code, so the one-at-a-time mode
 applies to every `eif` build while the variable is set, also to those that
 ignore it otherwise: unset it to get the parallel CPU workers back. Treat the
 GPU encoder as unsupported.
+
+## Installer (`scripts/install.sh`)
+
+Read by the install script only, not by `gleann`.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GLEANN_VARIANT` | `lite` | Build to install: `lite` (pure Go) or `bitllm` (alias `eif`: in-process embeddings and reranking; linux-amd64, linux-arm64 and darwin-arm64) |
+| `GLEANN_BITLLM` / `GLEANN_EIF` | — | `1` is the same as `GLEANN_VARIANT=bitllm` |
+| `GLEANN_VERSION` | latest release | Version to install, for example `v1.29.2` |
+| `GLEANN_INSTALL_DIR` | `~/.local/bin` | Directory for the binary |
+| `GLEANN_SKIP_CHECKSUM` | — | `1` installs without verifying the SHA-256 checksum |
+| `GLEANN_REPO` / `GLEANN_RELEASES_URL` | `tevfik/gleann` / its GitHub releases | Another repository or a release mirror; `GLEANN_GITHUB_API` applies too |
+
+## Standard Variables
+
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to outgoing HTTP requests, except those to `proxy_upstreams` servers. `EDITOR`, then `VISUAL`, is the editor of `gleann config edit`.
 
 ## Benchmarks
 
@@ -215,7 +237,7 @@ The memory store (`memory.sqlite`) can be opened by several processes at once, s
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GLEANN_REMOTE_ADDR` | `http://localhost:8081` | Base URL of a running `gleann serve` instance. Set to `off` (or empty) to disable REST auto-routing and always open the local `memory.sqlite` |
+| `GLEANN_REMOTE_ADDR` | `server_addr` from the config, then the running server's address, then `http://localhost:8081` | Base URL of a running `gleann serve` instance. Set to `off` to disable REST auto-routing and always open the local `memory.sqlite` |
 
 When the auto-probe succeeds, affected commands print a `(via running server)` tag so it is obvious which path serviced the request.
 
@@ -231,13 +253,13 @@ Every index is format 2: one SQLite database `<index_dir>/<name>/<name>.db` with
 | `GLEANN_NATIVE_PDF_WORKERS` | `min(GOMAXPROCS/2, 2)` | Maximum concurrent pure-Go fallback PDF extractions (`ledongthuc/pdf`) during indexing (clamped to `1..8`) to prevent parallel PDF memory spikes |
 | `GLEANN_SEMANTIC_HEADINGS` | `1` (on) | Set to `0` to disable semantic heading promotion during indexing; projected from `rag.ingestion.semantic_headings` by CLI build/rebuild/sync commands |
 | `GLEANN_DISABLE_SEMANTIC_HEADINGS` | _(unset)_ | Set to `1` to disable semantic heading promotion during indexing (alias for `GLEANN_SEMANTIC_HEADINGS=0`) |
+| `GLEANN_GRAPH_EXACT` | on | `0`/`false`/`off`/`no` turns off exact `go/types` call resolution in format-2 graph builds and incremental syncs (syntactic `go/ast` only) |
 
 ## LLM Context Window
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GLEANN_OLLAMA_NUM_CTX` | `32768` (only when `--no-limit` / `max_tokens=0`) | Force the `num_ctx` value sent to Ollama. When the user requests unbounded generation (`--no-limit`), Gleann widens the context window to avoid silent truncation of large RAG payloads. Set to a smaller value to cap VRAM usage; setting it in budgeted mode (`max_tokens>0`) also overrides the model default |
-| `GLEANN_GRAPH_EXACT` | — | on | `0`/`false`/`off`/`no` turns off exact `go/types` call resolution in format-2 graph builds and incremental syncs (syntactic `go/ast` only) |
 
 ## Docker Example
 
@@ -288,6 +310,6 @@ export GLEANN_INDEX_DIR=/data/gleann/indexes
 Settings are resolved in this order (highest priority first):
 
 1. **CLI flags** — `gleann ask --model gpt-4 ...`
-2. **Environment variables** — `OLLAMA_HOST=http://... gleann ask ...`
+2. **Environment variables** — `OLLAMA_HOST=http://... gleann ask ...` (except the ones the tables above call a fallback)
 3. **Config file** — `~/.gleann/config.json`
 4. **Built-in defaults** — Defined in source code

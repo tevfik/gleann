@@ -721,7 +721,7 @@ Usage:
   gleann graph viz         --index <name> [--output <file.html>]
       Generate interactive HTML graph visualization (vis.js)
 
-  gleann graph report      --index <name> [--output <file.md>] [--force]
+  gleann graph report      --index <name> [--output <file.md>] [--docs <dir>] [--force]
       Generate Markdown graph report with communities, god nodes.
       Default output is ./GRAPH_REPORT.md; the report of another index
       is not overwritten unless --force is given.

@@ -71,7 +71,13 @@ func openAPIPathsIndexes() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"indexes"},
 				"summary":     "List all indexes",
+				"description": "Lists the indexes the server allows (GLEANN_TAGS always applies). All filters are optional.",
 				"operationId": "listIndexes",
+				"parameters": []map[string]any{
+					{"name": "tag", "in": "query", "required": false, "description": "Only indexes with this tag", "schema": map[string]any{"type": "string"}},
+					{"name": "exposed_only", "in": "query", "required": false, "description": "true: only indexes exposed to MCP", "schema": map[string]any{"type": "boolean"}},
+					{"name": "target", "in": "query", "required": false, "description": "Only this index (alias: index; also the X-Gleann-Target or X-Gleann-Index header)", "schema": map[string]any{"type": "string"}},
+				},
 				"responses": map[string]any{
 					"200": map[string]any{
 						"description": "List of available indexes",
@@ -81,15 +87,33 @@ func openAPIPathsIndexes() map[string]any {
 									"type": "object",
 									"properties": map[string]any{
 										"indexes": map[string]any{
-											"type":  "array",
-											"items": map[string]any{"type": "string"},
+											"type":     "array",
+											"nullable": true,
+											"items":    refSchema("IndexInfo"),
 										},
-										"count": map[string]any{"type": "integer"},
+										"storage": map[string]any{
+											"type":        "object",
+											"description": "Vector storage per index name",
+											"additionalProperties": map[string]any{
+												"type": "object",
+												"properties": map[string]any{
+													"mode":        map[string]any{"type": "string", "description": "store or recompute"},
+													"index_bytes": map[string]any{"type": "integer", "format": "int64"},
+													"full_bytes":  map[string]any{"type": "integer", "format": "int64"},
+													"convertible": map[string]any{"type": "boolean"},
+													"note":        map[string]any{"type": "string"},
+												},
+											},
+										},
+										"count":                    map[string]any{"type": "integer"},
+										"current_embedding_model":  map[string]any{"type": "string"},
+										"current_embedding_models": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 									},
 								},
 							},
 						},
 					},
+					"400": map[string]any{"description": "Invalid client target"},
 				},
 			},
 		},
@@ -100,7 +124,7 @@ func openAPIPathsIndexes() map[string]any {
 				"operationId": "getIndex",
 				"parameters":  []map[string]any{paramName()},
 				"responses": map[string]any{
-					"200": map[string]any{"description": "Index metadata"},
+					"200": map[string]any{"description": "Index metadata", "content": map[string]any{"application/json": map[string]any{"schema": refSchema("IndexInfo")}}},
 					"400": map[string]any{"description": "Invalid index name"},
 					"403": map[string]any{"description": "Access denied (client target or tag isolation). With GLEANN_TAGS set, an index that does not exist answers 403 as well, so a restricted client cannot probe index names"},
 					"404": map[string]any{"description": "Index not found (unrestricted clients)"},
@@ -116,8 +140,10 @@ func openAPIPathsIndexes() map[string]any {
 				"parameters":  []map[string]any{paramName()},
 				"responses": map[string]any{
 					"200": map[string]any{"description": "Index deleted"},
+					"400": map[string]any{"description": "Invalid index name"},
 					"404": map[string]any{"description": "Index not found"},
 					"409": map[string]any{"description": "A build or sync (including the auto-sync watch) holds the index lock or did not stop in time; retry shortly"},
+					"500": map[string]any{"description": "The index could not be removed"},
 				},
 			},
 			"patch": map[string]any{
@@ -228,7 +254,10 @@ func openAPIPathsIndexes() map[string]any {
 							},
 						},
 					},
-					"400": map[string]any{"description": "Invalid request"},
+					"400": map[string]any{"description": "Invalid request, unknown backend, or the index uses another embedding model"},
+					"409": map[string]any{"description": "Another gleann process is building or syncing this index"},
+					"500": map[string]any{"description": "Build failed"},
+					"503": map[string]any{"description": "The request ended while waiting for a concurrent build of this index"},
 				},
 			},
 		},
@@ -301,13 +330,14 @@ func openAPIPathsSearch() map[string]any {
 							"application/json": map[string]any{
 								"schema": refSchema("AskResponse"),
 							},
+							"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}},
 						},
 					},
 					"400": map[string]any{"description": "Invalid request"},
 					"403": map[string]any{"description": "Access denied (client target or tag isolation; also an index that does not exist when GLEANN_TAGS is set)"},
 					"404": map[string]any{"description": "Index not found (unrestricted clients)"},
 					"409": map[string]any{"description": "Index is in the old store format; run `gleann index migrate`, or was built with another embedding model than the server uses (model mismatch)"},
-					"500": map[string]any{"description": "Index could not be loaded (corrupt or unreadable)"},
+					"500": map[string]any{"description": "Index could not be loaded (corrupt or unreadable), or the LLM call failed"},
 					"503": map[string]any{"description": "Index kept changing while loading; retry (Retry-After)"},
 				},
 			},
@@ -315,7 +345,8 @@ func openAPIPathsSearch() map[string]any {
 		"/api/search": map[string]any{
 			"post": map[string]any{
 				"tags":        []string{"search"},
-				"description": "Search across multiple indexes simultaneously. Results are merged by score, each tagged with the source index. Omit 'indexes' to search all available indexes.",
+				"summary":     "Search several indexes",
+				"description": "Search across multiple indexes simultaneously. Results are merged by score, each tagged with the source index. Without a target (indexes, targets, target, index, project) every index that is exposed to MCP and allowed by GLEANN_TAGS is searched.",
 				"operationId": "multiIndexSearch",
 				"requestBody": map[string]any{
 					"required": true,
@@ -335,6 +366,7 @@ func openAPIPathsSearch() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid request"},
+					"500": map[string]any{"description": "The search failed, or a named index could not be read"},
 				},
 			},
 		},
@@ -359,6 +391,8 @@ func openAPIPathsGraph() map[string]any {
 							},
 						},
 					},
+					"400": map[string]any{"description": "Invalid index name"},
+					"404": map[string]any{"description": "The index does not exist or has no code graph"},
 				},
 			},
 		},
@@ -373,14 +407,21 @@ func openAPIPathsGraph() map[string]any {
 					{
 						"name":        "path",
 						"in":          "query",
-						"description": "Document virtual or relative path (e.g. docs/guide.md)",
+						"description": "Document virtual or relative path (e.g. docs/guide.md); alias: vpath",
 						"required":    false,
 						"schema":      map[string]any{"type": "string"},
 					},
 				},
 				"responses": map[string]any{
-					"200": map[string]any{"description": "Document TOC or document list"},
-					"404": map[string]any{"description": "Document not found"},
+					"200": map[string]any{
+						"description": "Document TOC, or the document list ({documents, count}) without path",
+						"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"oneOf": []map[string]any{refSchema("DocumentTOC"), map[string]any{
+							"type":       "object",
+							"properties": map[string]any{"documents": map[string]any{"type": "array", "items": refSchema("DocumentTOC")}, "count": map[string]any{"type": "integer"}},
+						}}}}},
+					},
+					"400": map[string]any{"description": "Invalid index name"},
+					"404": map[string]any{"description": "Document not found, or the index has no code graph"},
 				},
 			},
 		},
@@ -392,7 +433,12 @@ func openAPIPathsGraph() map[string]any {
 				"operationId": "graphListDocuments",
 				"parameters":  []map[string]any{paramName()},
 				"responses": map[string]any{
-					"200": map[string]any{"description": "List of indexed documents"},
+					"200": map[string]any{"description": "List of indexed documents", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+						"type":       "object",
+						"properties": map[string]any{"documents": map[string]any{"type": "array", "items": refSchema("DocumentTOC")}, "count": map[string]any{"type": "integer"}},
+					}}}},
+					"400": map[string]any{"description": "Invalid index name"},
+					"404": map[string]any{"description": "The index does not exist or has no code graph"},
 				},
 			},
 		},
@@ -413,15 +459,19 @@ func openAPIPathsGraph() map[string]any {
 				},
 				"responses": map[string]any{
 					"200": map[string]any{
-						"description": "Query results",
+						"description": "Query results: GraphQueryResponse for callers, callees and symbols_in_file, ImpactResponse for impact, {toc, query_ms} for toc",
 						"content": map[string]any{
 							"application/json": map[string]any{
-								"schema": refSchema("GraphQueryResponse"),
+								"schema": map[string]any{"oneOf": []map[string]any{refSchema("GraphQueryResponse"), refSchema("ImpactResponse"), {
+									"type":       "object",
+									"properties": map[string]any{"toc": refSchema("DocumentTOC"), "query_ms": map[string]any{"type": "integer", "format": "int64"}},
+								}}},
 							},
 						},
 					},
 					"400": map[string]any{"description": "Invalid request"},
-					"404": map[string]any{"description": "Graph index not found"},
+					"404": map[string]any{"description": "The index has no code graph, or no such document (toc)"},
+					"500": map[string]any{"description": "The query failed"},
 				},
 			},
 		},
@@ -458,8 +508,8 @@ func openAPIPathsGraph() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid request"},
-					"409": map[string]any{"description": "The index uses the old store format, which has no code graph; migrate it first"},
-					"503": map[string]any{"description": "Graph database not available"},
+					"409": map[string]any{"description": "The index does not exist yet, or uses the old store format (migrate it first)"},
+					"500": map[string]any{"description": "Indexing failed"},
 				},
 			},
 		},
@@ -473,7 +523,7 @@ func openAPIPathsMemory() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"memory"},
 				"summary":     "Inject nodes and edges (bulk upsert)",
-				"description": "Atomically upserts a batch of Entity nodes and RELATES_TO edges into the knowledge graph. The operation is idempotent — re-submitting the same payload is safe. Nodes with non-empty content are also indexed in the HNSW vector store.",
+				"description": "Atomically upserts a batch of Entity nodes and RELATES_TO edges into the knowledge graph. Re-submitting the same payload creates no duplicates, but archives the previous node versions and embeds the content again. Nodes with non-empty content are also indexed in the HNSW vector store.",
 				"operationId": "memoryInject",
 				"parameters":  []map[string]any{paramName()},
 				"requestBody": map[string]any{
@@ -659,6 +709,7 @@ func openAPIPathsBlocks() map[string]any {
 							},
 						},
 					},
+					"400": map[string]any{"description": "Invalid tier value"},
 					"403": map[string]any{"description": "Target scope mismatch between header and query, or an 'all'/'*' sentinel against a restricted target"},
 				},
 			},
@@ -926,6 +977,7 @@ func openAPIPathsBlocks() map[string]any {
 									"properties": map[string]any{
 										"context":  refSchema("ContextWindow"),
 										"rendered": map[string]any{"type": "string", "description": "LLM-injectable <memory_context> XML string"},
+										"budget":   map[string]any{"type": "object", "additionalProperties": true, "description": "What was injected and what the token cap dropped (max_tokens, used_tokens, injected, dropped, ...)"},
 									},
 								},
 							},
@@ -940,7 +992,7 @@ func openAPIPathsBlocks() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"blocks"},
 				"summary":     "Memory storage statistics",
-				"description": "Returns block counts per tier and total disk usage of the BBolt memory store.",
+				"description": "Returns block counts per tier and total disk usage of the SQLite memory store.",
 				"operationId": "blockStats",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -966,6 +1018,13 @@ func openAPIPathsBlocks() map[string]any {
 						"in":          "query",
 						"required":    false,
 						"description": "Target scope (alias: target). Must match the body scope and X-Gleann-Target if present, after normalization. 'all'/'*' means global when unrestricted; against a restricted target it is rejected (403).",
+						"schema":      map[string]any{"type": "string"},
+					},
+					{
+						"name":        "target",
+						"in":          "query",
+						"required":    false,
+						"description": "Alias of scope (used when scope is absent).",
 						"schema":      map[string]any{"type": "string"},
 					},
 					{
@@ -1115,7 +1174,7 @@ func openAPIPathsWebhooks() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"webhooks"},
 				"summary":     "Register a webhook",
-				"description": "Register a URL to receive POST notifications for specified events (build_complete, index_deleted). If a secret is provided, payloads include an X-Gleann-Signature HMAC-SHA256 header.",
+				"description": "Register a URL to receive POST notifications for specified events (build_complete, index_deleted). If a secret is provided, payloads include an X-Gleann-Signature HMAC-SHA256 header. Webhooks are kept in memory and are gone after a restart. URLs that resolve to private, loopback, link-local or CGNAT addresses are refused unless GLEANN_WEBHOOK_ALLOW_PRIVATE=1.",
 				"operationId": "registerWebhook",
 				"requestBody": map[string]any{
 					"required": true,
@@ -1127,7 +1186,7 @@ func openAPIPathsWebhooks() map[string]any {
 				},
 				"responses": map[string]any{
 					"201": map[string]any{"description": "Webhook registered"},
-					"400": map[string]any{"description": "Invalid request"},
+					"400": map[string]any{"description": "Invalid request, or a refused URL"},
 				},
 			},
 			"delete": map[string]any{
@@ -1150,6 +1209,7 @@ func openAPIPathsWebhooks() map[string]any {
 				},
 				"responses": map[string]any{
 					"200": map[string]any{"description": "Webhook deleted"},
+					"400": map[string]any{"description": "Invalid body or no url"},
 					"404": map[string]any{"description": "Webhook not found"},
 				},
 			},
@@ -1297,7 +1357,7 @@ func openAPIPathsProxy() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"proxy"},
 				"summary":     "List available models (indexes)",
-				"description": "Returns gleann indexes as OpenAI-compatible model objects. Use gleann/<index> as the model in chat completions.",
+				"description": "Returns the accessible gleann indexes as OpenAI-compatible model objects, plus gleann/ (no retrieval) and one gleann/@tag entry per tag. Use the id as the model in chat completions.",
 				"operationId": "listModels",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -1315,7 +1375,7 @@ func openAPIPathsProxy() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"proxy"},
 				"summary":     "OpenAI-compatible RAG chat completions",
-				"description": "Drop-in for OpenAI chat completions. Set model to gleann/<index> to enable RAG. Multi-index: gleann/a,b. Pure LLM: gleann/.\n\nOptional override headers:\n- X-Gleann-Top-K: number of RAG results (default: config top_k)\n- X-Gleann-Min-Score: minimum similarity score\n- X-Gleann-Hybrid-Alpha: vector vs lexical weight, 0 to 1 (0 = lexical only; invalid values are ignored)\n- X-Gleann-Cover: true (pass-through mode, several indexes) keeps the best passage of every index whose best passage is close to the overall best; X-Gleann-Cover-Margin / -Share / -Floor set what close means\n\nIn pass-through mode:\n- X-Request-Id: names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters, else 400); it goes to the upstream, whose X-Request-Id response header comes back. A second request with an id still in flight answers 409. POST /stop?id=<id> stops it\n- X-Conversation-Id: forwarded to the upstream\n- X-Gleann-Upstream: <base URL> sends the request to another LLM server (for example when several machines each serve a model). The configured server is always allowed; any other must be listed in proxy_upstreams (GLEANN_PROXY_UPSTREAMS), compared in canonical scheme://host[:port] form by exact match. Malformed or repeated: 400; not allowed: 403 (nothing is sent). Other servers get no API key and no Authorization header; redirects are not followed. The reply carries X-Gleann-Upstream with the canonical URL. In default (non-pass-through) mode the header is 400\n- Upstream response headers listed in proxy_response_headers (GLEANN_PROXY_RESPONSE_HEADERS) are copied to the client; a request stopped before it reached the upstream answers 499",
+				"description": "Drop-in for OpenAI chat completions. Set model to gleann/<index> to enable RAG. Multi-index: gleann/a,b or gleann/@tag. Pure LLM: gleann/.\n\nOptional override headers:\n- X-Gleann-Top-K: number of RAG results (default: config top_k)\n- X-Gleann-Min-Score: minimum similarity score\n- X-Gleann-Hybrid-Alpha: vector vs lexical weight, 0 to 1 (0 = lexical only; invalid values are ignored)\n- X-Gleann-Cover: true (pass-through mode, several indexes) keeps the best passage of every index whose best passage is close to the overall best; X-Gleann-Cover-Margin / -Share / -Floor set what close means\n\nIn pass-through mode:\n- X-Request-Id: names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters, else 400); it goes to the upstream, whose X-Request-Id response header comes back. A second request with an id still in flight answers 409. POST /stop?id=<id> stops it\n- X-Conversation-Id: forwarded to the upstream\n- X-Gleann-Upstream: <base URL> sends the request to another LLM server (for example when several machines each serve a model). The configured server is always allowed; any other must be listed in proxy_upstreams (GLEANN_PROXY_UPSTREAMS), compared in canonical scheme://host[:port] form by exact match. Malformed or repeated: 400; not allowed: 403 (nothing is sent). Other servers get no API key and no Authorization header; redirects are not followed. The reply carries X-Gleann-Upstream with the canonical URL. In default (non-pass-through) mode the header is 400\n- Upstream response headers listed in proxy_response_headers (GLEANN_PROXY_RESPONSE_HEADERS) are copied to the client; a request stopped before it reached the upstream answers 499",
 				"operationId": "chatCompletions",
 				"requestBody": map[string]any{
 					"required": true,
@@ -1335,9 +1395,12 @@ func openAPIPathsProxy() map[string]any {
 					},
 					"400": map[string]any{"description": "Invalid request (pass-through mode: or a malformed X-Request-Id or X-Gleann-Upstream; default mode: X-Gleann-Upstream is not supported)"},
 					"403": map[string]any{"description": "Pass-through mode: X-Gleann-Upstream names a server that is not allowed (proxy_upstreams); or the index is outside the client's target or tag governance"},
+					"413": map[string]any{"description": "Default mode: the body is larger than 64 MiB (400 in pass-through mode)"},
 					"409": map[string]any{"description": "Pass-through mode: a request with this X-Request-Id is already in flight"},
 					"499": map[string]any{"description": "Pass-through mode: the request was stopped (POST /stop) before it reached the upstream"},
 					"500": map[string]any{"description": "LLM or RAG error"},
+					"502": map[string]any{"description": "Pass-through mode: the LLM server could not be reached"},
+					"503": map[string]any{"description": "Pass-through mode: no LLM server is configured"},
 				},
 			},
 		},
@@ -1371,7 +1434,7 @@ func openAPIPathsA2A() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"a2a"},
 				"summary":     "Send a message to an A2A skill",
-				"description": "Routes the message to the best matching skill (semantic-search, ask-rag, code-analysis, memory-management) based on content keywords. Set metadata.skill to target a specific skill.",
+				"description": "Routes the message to semantic-search, ask-rag, code-analysis or memory-management based on content keywords. Set metadata.skill (next to message, not inside it) to choose a skill; code-communities, repo-map, risk-analysis and multimodal-analyze are reachable only this way. A skill that fails answers 200 with a TASK_STATE_FAILED task.",
 				"operationId": "a2aSendMessage",
 				"requestBody": map[string]any{
 					"required": true,
@@ -1386,11 +1449,11 @@ func openAPIPathsA2A() map[string]any {
 						"description": "Task result",
 						"content": map[string]any{
 							"application/json": map[string]any{
-								"schema": refSchema("A2ATask"),
+								"schema": map[string]any{"type": "object", "properties": map[string]any{"task": refSchema("A2ATask")}},
 							},
 						},
 					},
-					"400": map[string]any{"description": "Invalid request"},
+					"400": map[string]any{"description": "Invalid request or unknown skill", "content": map[string]any{"application/json": map[string]any{"schema": refSchema("A2AError")}}},
 				},
 			},
 		},
@@ -1411,7 +1474,7 @@ func openAPIPathsA2A() map[string]any {
 							},
 						},
 					},
-					"404": map[string]any{"description": "Task not found"},
+					"404": map[string]any{"description": "Task not found (tasks live in memory only)", "content": map[string]any{"application/json": map[string]any{"schema": refSchema("A2AError")}}},
 				},
 			},
 		},
@@ -1445,6 +1508,7 @@ func openAPIPathsUnifiedMemory() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid request"},
+					"403": map[string]any{"description": "The target header or query names another project, scope or index than the body"},
 					"422": map[string]any{"description": "Nothing was stored (all facts/relationships failed)"},
 				},
 			},
@@ -1473,6 +1537,7 @@ func openAPIPathsUnifiedMemory() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid request (empty query)"},
+					"403": map[string]any{"description": "The target header or query names another project, scope or index than the body"},
 				},
 			},
 		},
@@ -1655,7 +1720,6 @@ func openAPIPathsPacks() map[string]any {
 							},
 						},
 					},
-					"304": map[string]any{"description": "Not modified (ETag matched)"},
 					"404": map[string]any{"description": "Pack or item not found"},
 				},
 			},
@@ -1669,7 +1733,7 @@ func openAPIPathsPacks() map[string]any {
 				"parameters": []map[string]any{
 					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Pack ID"},
 					{"name": "q", "in": "query", "required": true, "schema": map[string]any{"type": "string"}, "description": "Search query"},
-					{"name": "n", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "default": 20}, "description": "Max results"},
+					{"name": "n", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "default": 50, "minimum": 1, "maximum": 500}, "description": "Max results (a value out of range means the default)"},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{

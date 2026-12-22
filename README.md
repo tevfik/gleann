@@ -27,15 +27,16 @@ go install github.com/tevfik/gleann/cmd/gleann@latest
 # Or One-Liner (Linux & macOS) — installs the lite build
 curl -sSfL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | sh
 
-# With bitllm.c local embeddings, FAISS and the tree-sitter parsers
-curl -sSfL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | GLEANN_VARIANT=full sh
+# With bitllm.c local embeddings and the tree-sitter parsers
+curl -sSfL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | GLEANN_VARIANT=bitllm sh
 ```
 
 | `GLEANN_VARIANT` | Includes | Best For | Platforms |
 |---|---|---|---|
 | `lite` (default) | Pure Go (`CGO_ENABLED=0`), SQLite + FTS5 + HNSW/DiskANN, Go AST call graph & declarations for other languages | Fast zero-dependency installs alongside Ollama / llama.cpp / OpenAI-compatible servers | Linux, macOS, Windows (amd64 & arm64) |
-| `eif` | + `bitllm.c` in-process GGUF/EIF embedding & cross-encoder reranking | Air-gapped or zero-daemon laptops & workstations | `linux-amd64`, `linux-arm64`, `darwin-arm64` |
-| `full` | + `bitllm.c`, FAISS, and CGo Tree-sitter parsers (exact multi-language call graphs) | Polyglot monorepos & large-scale code intelligence | `linux-amd64`, `linux-arm64`, `darwin-arm64` |
+| `bitllm` (alias `eif`) | + `bitllm.c` in-process GGUF/EIF embedding & cross-encoder reranking, and the CGo Tree-sitter parsers (multi-language call graphs) | Air-gapped or zero-daemon laptops & workstations, polyglot monorepos | `linux-amd64`, `linux-arm64`, `darwin-arm64` |
+
+The FAISS build (`gleann-full`) is not published as a binary; build it from source with `make full`.
 
 Later, update gleann and its plugins from the latest GitHub release:
 
@@ -57,7 +58,7 @@ gleann setup
 # Download in-process bitllm.c models directly from the built-in catalog
 gleann models list
 gleann models download granite-embedding-30m-english
-gleann models download bilge-embedding-1b-nanoquant   # 279 MB 1-bit Turkish/EN encoder
+gleann models download bilge-embedding-1b-nanoquant   # 278 MB 1-bit Turkish/EN encoder
 ```
 
 ### 3. Index Your Codebase or Documents
@@ -69,7 +70,7 @@ gleann index build my-code --docs ./src --graph
 # Index documents, PDFs, or Markdown notes
 gleann index build my-docs --docs ./documents
 
-# Dual-model in-process build on Vulkan GPU (Granite-30M for code + Bilge 1-bit for Turkish/EN docs)
+# Dual-model in-process build on Vulkan GPU, needs the bitllm variant (Granite-30M for code + Bilge 1-bit for Turkish/EN docs)
 BITLLM_GPU=1 gleann index build workspace --docs ./repo --provider bitllm \
   --code-model granite-embedding-30m-english-Q8_0.gguf \
   --doc-model Bilge-embedding-1B-NanoQuant-1bit.gguf
@@ -129,18 +130,19 @@ Choose your workflow to see how Gleann accelerates your engineering:
 Connect Gleann directly to **Claude Code**, **Cursor**, **Windsurf**, **Cline**, **Zed**, **JetBrains**, or **Neovim**.
 - **1-Click Setup**: Run `gleann install` to automatically register the Model Context Protocol (MCP) server across 17+ AI platforms.
 - **Context Field Theory (Φ Scoring)**: Dynamic re-ranking prioritizes recency, frequency, and code proximity.
-- **Shell Output Compression**: 86 built-in patterns collapse verbose Git, Go, NPM, and Docker logs before they reach the LLM context window.
+- **Shell Output Compression** (`gleann_shell`): 86 built-in patterns collapse verbose Git, Go, NPM, and Docker logs before they reach the LLM context window.
 - **Documents through MCP**: `gleann_read` returns the extracted text of indexed PDFs, scans, office files and recordings (never the raw bytes), `gleann_doc_info` describes and lists them, `gleann_sync` with `files` converts a new one; `gleann doc list|info|read` is the CLI.
 - **Token Gain Tracking**: `gleann_gain` reports the tokens saved by `gleann_shell` and `gleann_read` since the MCP server started.
+- **Tool Profiles**: `gleann mcp` registers a core set of 12 tools; `gleann_shell`, `gleann_gain` and the other extras need `gleann mcp --tools full`.
 - 👉 Read the [MCP Setup Guide](docs/mcp.md) & [Agent Integration](docs/a2a.md).
 
 ---
 
 ### 🧠 2. Deep Code Intelligence & Blast Radius
 Vector search alone misses function calls, callers, and dependencies. Gleann combines vector search with an AST code graph stored in the index's own SQLite database (every build, including the pure-Go one).
-- **AST Chunking**: Tree-sitter partitions functions, structs, and interfaces cleanly at syntax boundaries.
-- **Call-Graph Traversal**: Discover callers and callees with `gleann graph callers <symbol>`.
-- **Blast Radius & Doc Links**: Trace upstream impact and view every Markdown/PDF document explaining a symbol with `gleann graph explain <symbol>`.
+- **AST Chunking**: functions, structs, and interfaces are split at syntax boundaries, with `go/ast` for Go and Tree-sitter for other languages (`-tags treesitter`, included in the `bitllm` variant; the lite build uses pattern matching).
+- **Call-Graph Traversal**: Discover callers and callees with `gleann graph callers <symbol> --index <name>`.
+- **Blast Radius & Doc Links**: Trace upstream impact and view every Markdown/PDF document explaining a symbol with `gleann graph explain <symbol> --index <name>`.
 - 👉 Read the [Code Graph Guide](docs/graph.md) & [Tree-sitter Details](docs/treesitter.md).
 
 ---
@@ -191,7 +193,7 @@ Running `gleann install` auto-detects and installs configuration for:
 | **Zed** | `AGENTS.md` | Fast Codebase Retrieval |
 | **Neovim** | `AGENTS.md` | In-editor RAG & Context |
 | **JetBrains** | `AGENTS.md` + `.junie/guidelines.md` | Multi-Index Knowledge Retrieval |
-| **Gemini CLI / Codex** | Agent Hooks + Config | Shell Compression + Token Gain |
+| **Gemini CLI / Codex** | SessionStart Hook + `GEMINI.md` / `AGENTS.md` | Auto Memory Injection |
 | **Aider / OpenClaw** | `AGENTS.md` (+ OpenClaw skill) | Long-Term Memory Recall |
 
 ---
@@ -262,7 +264,7 @@ gleann covers a lot of ground. This table says what is measured in CI on every c
 | A2A protocol | **Experimental** | Single-turn tasks only, no streaming; multi-turn is [RFC 007](docs/plans/007-a2a-multi-turn.md) |
 | Multimodal (images, audio, video) | **Experimental** | Needs an external multimodal model or plugin; not covered by the quality gates |
 | Web UI (`gleann serve`) | **Experimental** | Settings, chat and graph views; the CLI and TUI are the main interfaces |
-| FAISS backend (`-tags faiss`), Rust core (`-tags native`) | **Optional builds** | Not in the release binaries' default path |
+| FAISS backend (`-tags faiss`), Rust core (`-tags native`) | **Optional builds** | Not in the release binaries; build from source |
 
 Experimental features work, but their interfaces may change between minor versions.
 

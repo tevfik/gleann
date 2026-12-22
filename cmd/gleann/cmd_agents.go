@@ -188,7 +188,7 @@ Usage:
   gleann agents [dump] [--dir <dir>] [--index <name>] [--stdout] [--force]
 
 Options:
-  --dir <dir>      Target directory where AGENTS.md will be written (default: current directory)
+  --dir <dir>      Target directory where AGENTS.md will be written (default: current directory; alias: --docs)
   --index <name>   Index name to embed in instructions (default: auto-detected from folder name)
   --stdout         Output markdown directly to stdout instead of writing to file
   --force          Overwrite existing AGENTS.md file completely

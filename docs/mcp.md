@@ -7,17 +7,18 @@ Gleann includes a built-in [Model Context Protocol (MCP)](https://modelcontextpr
 To immediately configure gleann's MCP server for AI agents and editors without editing configuration files manually, run:
 
 ```bash
-# Auto-configure all detected targets (Claude Code, Cursor, Gemini/Antigravity, VS Code)
+# Configure all targets (Claude Code, Cursor, Gemini/Antigravity, VS Code, OpenCode)
 gleann mcp install --target all
 
 # Or configure a specific client:
 gleann mcp install --target claude-code   # Merges into ~/.claude.json
 gleann mcp install --target cursor        # Merges into ~/.cursor/mcp.json
-gleann mcp install --target gemini        # Merges into ~/.gemini/config/mcp_config.json
+gleann mcp install --target gemini        # Merges into ~/.gemini/config/mcp_config.json (alias: antigravity)
 gleann mcp install --target vscode        # Merges into .vscode/mcp.json
+gleann mcp install --target opencode      # Merges into ~/.config/opencode/opencode.json, writes AGENTS.md there
 ```
 
-The installer parses existing JSON configuration files, cleanly merges `gleann` under `mcpServers`, preserves all other configured tools and settings, and automatically backs up corrupt files to `.bak`.
+The installer parses existing JSON configuration files, cleanly merges `gleann` under `mcpServers` (OpenCode: `mcp.servers`), preserves all other configured tools and settings, and automatically backs up corrupt files to `.bak`. Depending on the target it also updates Claude Desktop, a workspace `.cursor/`, the Antigravity IDE and Roo Code when their directories exist. `--bin <path>` sets the binary to register and `--name <name>` the server name.
 
 ## One-command Platform Setup (`gleann install`)
 
@@ -46,6 +47,7 @@ gleann install --platform continue  # Continue
 gleann install --platform zed       # Zed IDE
 gleann install --platform neovim    # Neovim
 gleann install --platform jetbrains # JetBrains IDEs (.junie)
+gleann install --platform agents    # Any tool that reads AGENTS.md
 
 # List all supported platforms and detection status
 gleann install --list
@@ -69,11 +71,11 @@ follows the same rule. All other platforms are project-level, as listed below.
 | Platform | Files written | Integration type |
 |----------|--------------|-----------------|
 | **opencode** | `AGENTS.md` · `.opencode/plugins/gleann.js` · `.opencode/skills/gleann-code-intelligence/SKILL.md` · `.opencode/agents/gleann-explorer.md` · `opencode.json` · `~/.config/opencode/{opencode.json,AGENTS.md}` | OpenCode V2 keyed instructions, scoped compaction, failure-memory loop, auto-sync, read-only subagent, skill + MCP |
-| **claude** | `~/.claude/CLAUDE.md` (or `CLAUDE.md` with `--project`) · `~/.claude/settings.json` | `SessionStart` hook (once per session: memory context, bounded to 2000 bytes; hint when a `GRAPH_REPORT.md` exists). Older `PreToolUse` gleann hooks are removed on install |
+| **claude** | `~/.claude/CLAUDE.md` (or `CLAUDE.md` with `--project`) · `~/.claude/settings.json` (user-level install only) | `SessionStart` hook (once per session: memory context, bounded to 2000 bytes; hint when a `GRAPH_REPORT.md` exists). Older `PreToolUse` gleann hooks are removed on install |
 | **cursor** | `.cursor/rules/gleann.mdc` · `.cursor/mcp.json` | `alwaysApply: true` rules file |
 | **codex** | `AGENTS.md` · `.codex/hooks.json` | `SessionStart` hook (hint when a `GRAPH_REPORT.md` exists). Codex runs it after you trust it with `/hooks` |
 | **gemini** | `~/.gemini/GEMINI.md` + `settings.json` (or `GEMINI.md` · `.gemini/settings.json` with `--project`) | `SessionStart` hook (hint when a `GRAPH_REPORT.md` exists) |
-| **claw** | `AGENTS.md` · `~/.openclaw/skills/gleann/SKILL.md` | Always-on skill |
+| **claw** | `AGENTS.md` · `~/.openclaw/skills/gleann/SKILL.md` (not with `--project`) | Always-on skill |
 | **aider** | `AGENTS.md` | Always-on AGENTS.md |
 | **copilot** | `~/.copilot/skills/gleann/SKILL.md` (or `.github/skills/gleann/SKILL.md` with `--project`) | CLI skill |
 | **windsurf** | `.windsurf/rules/gleann.md` | Rules |
@@ -85,6 +87,7 @@ follows the same rule. All other platforms are project-level, as listed below.
 | **zed** | `AGENTS.md` | Instructions |
 | **neovim** | `AGENTS.md` | Instructions |
 | **jetbrains** | `AGENTS.md` · `.junie/guidelines.md` | Instructions + guidelines |
+| **agents** | `AGENTS.md` | Instructions (universal) |
 
 The `claude` and `gemini` sections are delimited by `<!-- gleann ... -->` / `<!-- /gleann -->`; `gleann install` replaces an older variant of the section instead of adding a second one. The user-level text applies only to projects that have a gleann index; a project-level install names the index. Hooks written by gleann end in the comment `# gleann-managed-hook`, and install and uninstall remove every gleann-owned hook from `PreToolUse` and `SessionStart` (foreign hooks stay).
 
@@ -209,6 +212,7 @@ side; the version a request declares decides, and there is nothing to configure.
 directory is configured; see `docs/env-vars.md`. Without an inbox, send
 `content_base64`. Uploading refuses a non-empty index and uses the same strict-read,
 new-index-only build as `POST /api/indexes/{name}/upload`.
+Over HTTP the whole request is also held to `GLEANN_MAX_BODY_BYTES` (default 16 MiB), so raise that for larger files.
 
 ## Server Instructions & Routing (gleann vs grep)
 
@@ -275,7 +279,7 @@ actually need. Use `gleann_get` to resolve citation references at any time.
 | Tool | Description |
 |------|-------------|
 | `gleann_search_ids` | Compact search returning ref/score/source/peek (no full text) |
-| `gleann_fetch` | Hydrate full passage content for selected refs from `gleann_search_ids` |
+| `gleann_fetch` | Hydrate full passage content for selected passage IDs from `gleann_search_ids` |
 | `gleann_get` | Citation lookup — resolve a persistent `"indexname:id"` reference |
 
 ### Session Tracking Tools
@@ -396,7 +400,7 @@ documents, name how many (for example `docs: 92 pdf, 14 audio`).
 Gleann supports scoping the MCP surface to prevent token bloat in client context windows:
 
 ```bash
-# Core profile (default, 11 essential tools for fast coding agent loops)
+# Core profile (default, 12 essential tools for fast coding agent loops)
 gleann mcp --tools core
 
 # Full profile (all tools registered; `all` is an alias)
@@ -408,7 +412,7 @@ gleann mcp --tools "search,read,symbol,recall,sync"
 
 The `core` profile exposes: `gleann_search`, `gleann_read`, `gleann_doc_info`, `gleann_def`, `gleann_graph_neighbors`, `gleann_impact`, `gleann_sync`, `memory_remember`, `memory_failure_add`, `memory_context`, `memory_search`, `memory_forget`.
 
-You can also set the default profile using the `GLEANN_TOOLS` environment variable. Passing `--clean-names` strips the `gleann_` prefix (e.g. `search`, `read`, `impact`).
+You can also set the default profile using the `GLEANN_TOOLS` environment variable. Passing `--clean-names` strips the `gleann_` prefix (e.g. `search`, `read`, `impact`), as does `GLEANN_MCP_CLEAN_NAMES=1`. `--llm-model` and `--llm-provider` choose the LLM for `gleann_ask` and `gleann_batch_ask`.
 
 ### Tool Annotations
 
@@ -417,21 +421,23 @@ Every advertised tool carries MCP annotations (`title`, `readOnlyHint`,
 document, read and pure memory-query tools are read-only. `memory_context` is a
 non-destructive write (it flags stale blocks as suspect) and `gleann_gain` is a
 non-destructive write (`reset: true` zeroes the counters). `memory_remember`,
-`memory_failure_add`, `inject_knowledge_graph`, the session tools and
-`gleann_sync` are non-destructive writes; `memory_remember`,
-`memory_failure_add` and `inject_knowledge_graph` are **not** idempotent:
+`memory_failure_add`, `inject_knowledge_graph`, `gleann_session_start`,
+`gleann_index_file` and `gleann_sync` are non-destructive writes. `memory_remember`,
+`memory_failure_add`, `inject_knowledge_graph`, `gleann_index_file`,
+`gleann_session_start` and `gleann_session_end` are **not** idempotent:
 repeating an identical remember/failure reinforces confidence and refreshes the
 timestamp, while an identical re-inject archives the previous node versions and
-re-embeds their content. Only `memory_forget`, `delete_graph_entity` and
-`gleann_session_end` are destructive — the last one prunes expired short-term
+re-embeds their content. Only `memory_forget`, `delete_graph_entity`,
+`gleann_index_delete` and `gleann_session_end` are destructive — the last one prunes expired short-term
 blocks when it closes the session.
 
-The open-world tools come in two groups. Eight reach the configured embedder
+The open-world tools come in two groups. Ten reach the configured embedder
 or LLM over HTTP: `gleann_ask` and `gleann_batch_ask` (the configured LLM),
 `gleann_search` and `gleann_search_ids` (the embedder on every query, plus a
 configured LLM/reranker endpoint when passed `expand: true` or `rerank: true`),
 and every tool that computes embeddings through the configured embedder:
-`gleann_search_multi` (query embedding), `gleann_def` (its passage search
+`gleann_search_multi` and `gleann_retrieve` (query embedding), `gleann_index_file`
+(the uploaded document, which may also go to a document plugin), `gleann_def` (its passage search
 fallback when the code graph has no match), `gleann_sync` (source contents are
 embedded to build or refresh the index) and `inject_knowledge_graph` (entity
 content is re-embedded for the vector store). With the default provider these
@@ -447,10 +453,10 @@ otherwise it probes a saved `server_addr` in `~/.gleann/config.json`, the
 address in `~/.gleann/server.pid`, then `http://localhost:8081`. Set
 `GLEANN_REMOTE_ADDR=off` to disable that REST forwarding path (the embedder
 and LLM tools still use their configured endpoint). This lets a running
-`gleann serve` and the MCP server share one memory store. The remaining 22 tools — including `memory_failure_add`,
+`gleann serve` and the MCP server share one memory store. The remaining 28 tools — including `memory_failure_add`,
 `memory_failure_list`, `gleann_session_status`, the code and document graph
 tools, `gleann_fetch`/`gleann_get`/`gleann_list`, `gleann_read`/`gleann_shell`/
-`gleann_gain` and `delete_graph_entity` — work against the local index, files
+`gleann_gain`, `gleann_index_delete` and `delete_graph_entity` — work against the local index, files
 and SQLite stores only. Clients can use these hints to auto-approve reads while
 asking for confirmation on deletes.
 
@@ -493,6 +499,9 @@ Search an index with optional filters and graph context:
   ]
 }
 ```
+
+Only `query` is required. Other parameters: `top_k` (default 5), `include_tests` (do not rank test code lower),
+`kind` (`code`, `docs` or `all`), `expand` (HyDE), `rerank`, `focus` (only the most relevant lines of each result), and `max_tokens` (cap on the returned text, at least 32).
 
 `filters` (with `filter_logic`: `and`, the default, or `or`) are applied
 during retrieval: a selective filter still returns `top_k` results when that
@@ -577,6 +586,8 @@ Go-to-definition for symbols (functions, methods, types, classes, structs). Retu
 }
 ```
 
+`top_k` (default 5) limits the number of definitions.
+
 ### gleann_graph_neighbors
 
 Find callers and callees of a function:
@@ -599,6 +610,8 @@ Analyze the blast radius of changing a symbol:
   "max_depth": 3
 }
 ```
+
+`max_depth` defaults to 5 (maximum 10).
 
 ### gleann_read_full_document
 
@@ -715,6 +728,9 @@ subsequent LLM query as part of the `<memory_context>` system message.
 }
 ```
 
+Optional: `tier` (default `long`), `label`, `scope`, `char_limit`, and the anchors `repo`, `paths`, `symbols` and
+`commit`, which let gleann flag the fact as suspect when that code changes.
+
 ### memory_forget
 
 Delete a memory block by ID (or unique ID prefix of 8+ hex characters) or by content match:
@@ -729,7 +745,7 @@ A query that matches several blocks deletes nothing and returns a tool error lis
 
 ### memory_search
 
-Search across all memory tiers:
+Search across all memory tiers (optional `scope`):
 
 ```json
 {
@@ -739,7 +755,7 @@ Search across all memory tiers:
 
 ### memory_list
 
-List all memory blocks, optionally filtered by tier:
+List all memory blocks, optionally filtered by `tier` and `scope`:
 
 ```json
 {
@@ -750,13 +766,41 @@ List all memory blocks, optionally filtered by tier:
 ### memory_context
 
 Returns the compiled memory context string — exactly what the LLM currently
-receives as a system message. No arguments required. The call is a
+receives as a system message. No arguments are required; `scope`, `command`, `paths`, `symbols` and `verbose`
+narrow or extend it. The call is a
 non-destructive write: blocks whose files or symbols changed since they were
 stored are flagged as suspect (and later shown in `<suspect_memory>`).
 
 ```json
 {}
 ```
+
+### memory_failure_add
+
+Record a failed command and its fix, so that the fix is recalled the next time. `command` and `error` are required:
+
+```json
+{
+  "command": "go test ./...",
+  "error": "missing go.sum entry",
+  "fix": "go mod tidy",
+  "scope": "my-repo"
+}
+```
+
+`paths` and `symbols` anchor it to code. `memory_failure_list` lists the records (optional `scope`).
+
+### gleann_sync
+
+```json
+{
+  "index": "my-code",
+  "files": ["internal/auth/token.go"]
+}
+```
+
+All parameters are optional: `index`, `docs_dir` (the index's source directory), `files` (only these), `mode`
+(`code`, `docs` or `all`) and `no_plugins`. See [Documents](#documents-pdfs-scans-office-files-recordings) for converting documents.
 
 ### gleann_batch_ask
 
@@ -778,7 +822,7 @@ that need to explore a topic from several angles without sequential round-trips.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `questions` | array | *(required)* | 1–10 questions to answer |
+| `questions` | array | *(required)* | 1–10 questions to answer; any after the tenth are ignored |
 | `index` | string | *(required)* | Target gleann index name |
 | `top_k` | number | `5` | RAG context chunks per question |
 | `concurrency` | number | `3` | Parallel question slots (max 5) |
@@ -799,13 +843,18 @@ Token-efficient search. Returns a compact result list — no full passage text.
 }
 ```
 
+`index` and `query` are required. `filters`, `filter_logic`, `include_tests`, `kind`, `one_per_file` and `rerank` work
+as in `gleann_search`.
+
 **Response fields per result:**
 
 | Field | Description |
 |-------|-------------|
-| `ref` | Persistent citation key (`"indexname:42"`) — pass to `gleann_fetch` or `gleann_get` |
-| `score` | Cosine similarity (0–1) |
+| `id` | Passage ID, for `gleann_fetch` |
+| `ref` | Persistent citation key (`"indexname:42"`) — pass to `gleann_get` |
+| `score` | Relevance score as in `gleann_search`; compare it only within one result list |
 | `source` | File path or document name |
+| `ext`, `title` | File extension and title, when known |
 | `type` | Chunk type (`text`, `code`, `heading`, …) |
 | `peek` | First 120 characters of the passage |
 
@@ -825,7 +874,7 @@ Hydrate full passage content for one or more passage IDs returned by `gleann_sea
 | Field | Required | Description |
 |-------|----------|-------------|
 | `ids` | ✅ | Array of integer passage IDs from `gleann_search_ids` |
-| `index` | optional | Override the index that `gleann_search_ids` used (rarely needed) |
+| `index` | ✅ | The index that `gleann_search_ids` searched |
 
 ### gleann_get
 
@@ -838,14 +887,37 @@ conversation — useful for sourcing a claim made earlier.
 }
 ```
 
-Returns the full passage text, source path, chunk type, and score metadata.
+Returns the ref, the source path and the full passage text.
+
+### Parameters of the other tools
+
+Required parameters are in bold.
+
+| Tool | Parameters |
+|------|------------|
+| `gleann_search_multi` | **`query`**, `indexes`, `top_k`, `max_tokens`, `include_tests`, `kind`, `one_per_file` |
+| `gleann_ask` | **`index`**, **`question`**, `graph_context`, `filters`, `filter_logic` |
+| `gleann_retrieve` | **`indexes`**, **`query`**, `retrieval_query`, `top_k`, `min_score`, `hybrid_alpha`, `filters`, `filter_logic`, `include_tests`, `kind`, `rerank`, `rerank_model`, `rerank_pool`, `cover`, `cover_share`, `cover_floor`, `cover_margin`, `max_context_chars`, `max_tokens` |
+| `gleann_index_file` | **`index`**, `source_name`, and `content_base64` or `path` |
+| `gleann_list` | `all` |
+| `gleann_passages`, `gleann_sections` | **`index`**, `limit`, `offset` |
+| `gleann_document_toc` | **`index`**, `vpath`, `format` |
+| `gleann_document_links` | **`index`**, **`doc_path`** |
+| `gleann_symbols_in_file` | **`index`**, **`file_path`** |
+| `gleann_navigate_symbol` | **`index`**, **`symbol`**, `depth` |
+| `gleann_repo_map` | `index`, `top_k`, `max_tokens` |
+| `gleann_risk_analysis` | `index`, `by_file`, `top` |
+| `gleann_graph_stats`, `gleann_communities`, `gleann_index_delete` | **`index`** |
+| `gleann_shell` | **`command`**, **`output`** |
+| `gleann_read` | **`path`**, `mode`, `lines`, `max_lines`, `query`, `section` |
+| `gleann_gain` | `reset` |
 
 ---
 
 ### gleann_session_start
 
-Begin a named work session. All subsequent `gleann_search` and `gleann_ask`
-calls are automatically logged to this session.
+Begin a named work session. All subsequent `gleann_search`, `gleann_search_ids`
+and `gleann_ask` calls are automatically logged to this session.
 
 ```json
 {
@@ -885,6 +957,13 @@ The MCP server also exposes resources:
 |----------|-----|-------------|
 | Index List | `gleann://indexes` | List of all indexes |
 | File Content | `gleann://{index}/{file_path}` | Read a file from an index |
+
+and two prompts (`index` is optional in both):
+
+| Prompt | Arguments | Description |
+|--------|-----------|-------------|
+| `gleann-bug-hunter` | `index`, `error_description` | Find the cause of a bug with search, the code graph and recorded failures |
+| `gleann-deep-refactor` | `index`, `component` | Plan a refactoring with callers and blast radius |
 
 ## Searcher Cache
 

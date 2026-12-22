@@ -21,6 +21,8 @@ Gleann is a self-contained AI/RAG backend implemented in Go. This test plan cove
 
 ## 🧪 1. GLEANN TEST PLAN
 
+REST examples assume `gleann serve` on its default address and `export GLEANN_API_TOKEN=$(gleann token show)`.
+
 ### 1.1 Core RAG Functionality
 
 | Test ID | Feature | Command/Action | Expected Result |
@@ -31,7 +33,7 @@ Gleann is a self-contained AI/RAG backend implemented in Go. This test plan cove
 | GL-RAG-004 | Multi-index query | `gleann ask docs,code "How does auth work?"` | Results merged by score |
 | GL-RAG-005 | Context injection | `gleann ask docs --continue-last "Explain error handling"` | Conversation history preserved |
 | GL-RAG-006 | Role control | `gleann ask docs "List endpoints" --role code --format json` | JSON output with code focus |
-| GL-RAG-007 | Streaming (SSE) | `curl http://localhost:8080/api/indexes/docs/ask?stream=true -d '{"question":"..."}'` | Server-Sent Events stream |
+| GL-RAG-007 | Streaming (SSE) | `curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://localhost:8081/api/indexes/docs/ask?stream=true -d '{"question":"..."}'` | Server-Sent Events stream |
 
 ### 1.2 Code Intelligence (AST Graph)
 
@@ -39,13 +41,13 @@ Gleann is a self-contained AI/RAG backend implemented in Go. This test plan cove
 |---------|---------|----------------|-----------------|
 | GL-CODE-001 | Build with graph | `gleann index build code --docs ./src --graph` | AST call graph indexed |
 | GL-CODE-002 | Callers/callees search | `gleann search code "handleRequest" --graph` | Graph context enriched results |
-| GL-CODE-003 | Blast radius analysis | `curl http://localhost:8080/api/graph/code/callers?symbol=Validate` | BFS traversal output |
+| GL-CODE-003 | Blast radius analysis | `curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://localhost:8081/api/graph/code/query -d '{"query":"impact","symbol":"Validate"}'` | BFS traversal output |
 
 ### 1.3 Long-Term Memory
 
 | Test ID | Feature | Command/Action | Expected Result |
 |---------|---------|----------------|-----------------|
-| GL-MEM-001 | Remember fact | `gleann memory remember "API key is abc123" --tier long` | Block stored with hash |
+| GL-MEM-001 | Remember fact | `gleann memory remember "API key is abc123"` | Block stored with hash |
 | GL-MEM-002 | Recall facts | `gleann memory search "API key"` | Matching blocks returned |
 | GL-MEM-003 | Context injection | `gleann ask docs "What do we know about API?"` | Memory injected into prompt |
 
@@ -54,20 +56,20 @@ Gleann is a self-contained AI/RAG backend implemented in Go. This test plan cove
 | Test ID | Feature | Command/Action | Expected Result |
 |---------|---------|----------------|-----------------|
 | GL-MCP-001 | Start server | `gleann mcp` | stdio-based MCP server running |
-| GL-MCP-002 | Discover tools | Check `mcp.listTools()` response | 4+ tools exposed (search, ask, etc.) |
+| GL-MCP-002 | Discover tools | Check `mcp.listTools()` response | 12 core tools exposed (search, def, read, memory, etc.); more with `--tools full` |
 
 ### 1.5 REST API Server
 
 | Test ID | Feature | Command/Action | Expected Result |
 |---------|---------|----------------|-----------------|
-| GL-API-001 | Health check | `curl http://localhost:8080/health` | `{"status":"ok"}` |
-| GL-API-002 | Agent card | `curl http://localhost:8080/.well-known/agent-card.json` | A2A agent manifest |
+| GL-API-001 | Health check | `curl http://localhost:8081/health` | `"status":"ok"` with engine and version, no token needed |
+| GL-API-002 | Agent card | `curl http://localhost:8081/.well-known/agent-card.json` | A2A agent manifest |
 
 ### 1.6 A2A Protocol (Agent-to-Agent)
 
 | Test ID | Feature | Command/Action | Expected Result |
 |---------|---------|----------------|-----------------|
-| GL-A2A-001 | Agent discovery | `curl http://localhost:8080/.well-known/agent-card.json` | Skills listed with tags/examples |
+| GL-A2A-001 | Agent discovery | `curl http://localhost:8081/.well-known/agent-card.json` | Skills listed with tags/examples |
 
 ### 1.7 Security & Privacy
 
@@ -91,15 +93,15 @@ Gleann is a self-contained AI/RAG backend implemented in Go. This test plan cove
 Embedding → Index → Search → RAG query akışı.
 
 ```
-gleann index build test-index --docs ./tests/integration/fixtures/code
+gleann index build test-index --docs ./tests/e2e/fixtures/code
 gleann search test-index "vector database"
-gleann ask test-index "What is HNSW?" --interactive false
+gleann ask test-index "What is HNSW?"
 ```
 
 ### INT-GL-002: Memory Engine ↔ RAG Context
 
 ```
-gleann memory remember "Project uses JWT" --tier long
+gleann memory remember "Project uses JWT"
 gleann ask docs "What do we know about authentication?"
 → Memory block injected into prompt
 ```
@@ -116,15 +118,15 @@ gleann search code "handleRequest" --graph
 **Amaç:** Her iki protokol de aynı LLM/Embedding backend'i kullanmalı.
 
 ```
-gleann mcp --addr :8079 &
-gleann serve --port 8080 &
+gleann mcp        # stdio, started by the editor
+gleann serve &    # 127.0.0.1:8081, A2A endpoints included
 # Both use same Ollama endpoint (localhost:11434)
 ```
 
 ### INT-GL-005: Cache Invalidation
 
 ```
-gleann config set embedding.model bge-m3
+gleann config set embedding_model bge-m3
 # Old cache invalid, rebuild required warning expected
 ```
 
@@ -135,13 +137,14 @@ gleann config set embedding.model bge-m3
 ### Scenario 1: Fresh Install Flow
 ```
 gleann setup --auto
-→ Detects Ollama → Pulls models → Builds initial index
+→ Detects Ollama → Picks installed models → Writes the configuration
+gleann index build docs --docs ./docs
 → All components working end-to-end
 ```
 
 ### Scenario 2: Long-Term Memory Retention
 ```
-1. gleann memory remember "Project X uses JWT" --tier long
+1. gleann memory remember "Project X uses JWT"
 2. Stop/start gleann serve
 3. gleann memory search "JWT"
    → Memory preserved across restarts

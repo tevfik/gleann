@@ -96,7 +96,7 @@ Usage:
   gleann memory forget   [--all] <query-or-id>   Remove memory by ID, or by content match (several matches need --all)
   gleann memory list     [--tier <tier>] [--scope <s>|all]  List memories (default: global + detected repo scope)
   gleann memory search   <query>                 Full-text search across all tiers
-  gleann memory add      <tier> <text>            Add note to specific tier
+  gleann memory add      <tier> <text>            Add note to specific tier (short needs a running gleann serve)
   gleann memory clear    [<tier>|--tier <tier>]  Delete memories of one tier (no tier = every tier)
   gleann memory stats                             Storage statistics
   gleann memory summarize --last                 Summarize last conversation → memory
@@ -120,9 +120,9 @@ Usage:
 Memory Tiers:
   short    In-memory, session-scoped
            → auto-promoted to medium when chat session ends
-  medium   BBolt, conversation digests, daily summaries
+  medium   SQLite, conversation digests, daily summaries
            → auto-archived to long after 30 days
-  long     BBolt, permanent facts, user preferences
+  long     SQLite, permanent facts, user preferences
            → never automatically deleted
 
 Options:
@@ -131,7 +131,7 @@ Options:
   --tag <tags>            Comma-separated tags (e.g. "preference,project")
   --label <label>         Semantic label (default: "note" or "user_memory")
   --age <duration>        Duration for prune (e.g. 30d, 90d, 2w, 24h)
-  --scope <scope>         Block/failure/context/list scope ("repo" or "." = the detected repository scope). remember: default global; failure/context/list: default detected repo + global. --scope all = global on add, every scope on list/context/export
+  --scope <scope>         Block/failure/context/list scope ("repo" or "." = the detected repository scope). remember: default global; failure/context/list: default detected repo + global. --scope all = global on remember, every scope on list/context/export
   --include-short         Also export the session-scoped short-term blocks (memory export)
   --include-expired       Also export blocks already past their expiry (memory export)
   --json                  Output as JSON (memory context includes the budget report)
@@ -200,9 +200,9 @@ func openMemoryManager() *memory.Manager {
 			fmt.Fprintln(os.Stderr, "hint: another process is holding the memory database lock.")
 			fmt.Fprintln(os.Stderr, "      Common cause: 'gleann serve' is running. Most memory subcommands")
 			fmt.Fprintln(os.Stderr, "      auto-route through the running server's REST API; if you see this")
-			fmt.Fprintln(os.Stderr, "      message, check it is reachable: curl http://localhost:8080/health")
+			fmt.Fprintln(os.Stderr, "      message, check it is reachable: curl http://127.0.0.1:8081/health")
 			fmt.Fprintln(os.Stderr, "      (override the discovery URL with GLEANN_REMOTE_ADDR=<url>, or set")
-			fmt.Fprintln(os.Stderr, "      GLEANN_REMOTE_ADDR=off to force direct bbolt access).")
+			fmt.Fprintln(os.Stderr, "      GLEANN_REMOTE_ADDR=off to force direct database access).")
 		}
 		exitFunc(1)
 	}
@@ -667,8 +667,8 @@ func cmdMemoryStats() {
 		if err == nil {
 			fmt.Println("🧠 Memory Statistics (via running server):")
 			fmt.Printf("  Short-term:  %d blocks (in-memory)\n", stats.ShortTermCount)
-			fmt.Printf("  Medium-term: %d blocks (BBolt)\n", stats.MediumTermCount)
-			fmt.Printf("  Long-term:   %d blocks (BBolt)\n", stats.LongTermCount)
+			fmt.Printf("  Medium-term: %d blocks (SQLite)\n", stats.MediumTermCount)
+			fmt.Printf("  Long-term:   %d blocks (SQLite)\n", stats.LongTermCount)
 			fmt.Printf("  Total:       %d blocks\n", stats.TotalCount)
 			fmt.Printf("  Disk size:   %s\n", formatMemSize(stats.DiskSizeBytes))
 			return
@@ -687,8 +687,8 @@ func cmdMemoryStats() {
 
 	fmt.Println("🧠 Memory Statistics:")
 	fmt.Printf("  Short-term:  %d blocks (in-memory)\n", stats.ShortTermCount)
-	fmt.Printf("  Medium-term: %d blocks (BBolt)\n", stats.MediumTermCount)
-	fmt.Printf("  Long-term:   %d blocks (BBolt)\n", stats.LongTermCount)
+	fmt.Printf("  Medium-term: %d blocks (SQLite)\n", stats.MediumTermCount)
+	fmt.Printf("  Long-term:   %d blocks (SQLite)\n", stats.LongTermCount)
 	fmt.Printf("  Total:       %d blocks\n", stats.TotalCount)
 	fmt.Printf("  Disk size:   %s\n", formatMemSize(stats.DiskSizeBytes))
 

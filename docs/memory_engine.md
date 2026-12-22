@@ -42,7 +42,8 @@ All Memory Engine stores live in the memory database, beside the long-term
 memory blocks:
 
 ```
-~/.gleann/memory/memory.sqlite      (or $GLEANN_MEMORY_DIR/memory.sqlite)
+~/.gleann/memory/memory.sqlite      (or $GLEANN_MEMORY_DIR/memory.sqlite,
+                                     or $GLEANN_CONFIG_DIR/memory/memory.sqlite)
 ```
 
 Each store is a namespace in that database: its name is the `ns` column of
@@ -71,7 +72,12 @@ database is opened.
 
 ## REST API
 
-Start the server with `gleann serve`, then use the four Memory Engine endpoints:
+Start the server with `gleann serve` (default address `127.0.0.1:8081`), then use
+the four Memory Engine endpoints. Every request needs the API token:
+
+```bash
+export GLEANN_API_TOKEN=$(gleann token show)
+```
 
 ### POST `/api/memory/{name}/inject`
 
@@ -107,16 +113,17 @@ operation is **idempotent** — re-submitting the same payload is safe.
 ```
 
 > **Note:** Edges whose endpoints do not yet exist in the graph are silently
-> skipped (`MATCH … MERGE` on a zero-result `MATCH` is a no-op).
+> skipped; `edges_sent` counts the edges of the request.
 
 ### DELETE `/api/memory/{name}/nodes/{id}`
 
 Remove the entity identified by `{id}` together with **all its incident
-RELATES_TO edges** (`DETACH DELETE` semantics). Deleting a non-existent node
+RELATES_TO edges**. Deleting a non-existent node
 is a no-op and returns `200 OK`.
 
 ```bash
-curl -X DELETE http://localhost:8080/api/memory/project/nodes/req-001
+curl -X DELETE -H "Authorization: Bearer $GLEANN_API_TOKEN" \
+  http://localhost:8081/api/memory/project/nodes/req-001
 ```
 
 **Response:**
@@ -130,7 +137,8 @@ Remove a single RELATES_TO relationship. Other edges between the same node pair
 under different `relation_type` values are not affected.
 
 ```bash
-curl -X DELETE http://localhost:8080/api/memory/project/edges \
+curl -X DELETE http://localhost:8081/api/memory/project/edges \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"from": "req-001", "to": "feat-jwt", "relation_type": "IMPLEMENTED_BY"}'
 ```
@@ -141,7 +149,8 @@ Walk RELATES_TO edges starting from `start_id` up to `depth` hops (default 1,
 max 10). Returns all reachable nodes and the intra-subgraph edges.
 
 ```bash
-curl -X POST http://localhost:8080/api/memory/project/traverse \
+curl -X POST http://localhost:8081/api/memory/project/traverse \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"start_id": "req-001", "depth": 2}'
 ```
@@ -163,11 +172,11 @@ curl -X POST http://localhost:8080/api/memory/project/traverse \
 ## MCP Tools
 
 Configure gleann as an MCP server in your AI editor. Three Memory Engine tools
-are available alongside the RAG tools.
+are available in the full tool profile (`gleann mcp --tools full`).
 
 ### `inject_knowledge_graph`
 
-Inject nodes and edges. Idempotent (`MERGE` semantics).
+Inject nodes and edges. Idempotent (upsert).
 
 ```json
 {
@@ -192,7 +201,7 @@ Remove an entity and all its incident edges.
 
 ### `traverse_knowledge_graph`
 
-Explore the graph from a starting node.
+Explore the graph from a starting node (`depth` default 2, max 10).
 
 ```json
 {"index": "project", "start_id": "req-001", "depth": 3}
@@ -295,7 +304,8 @@ Link product requirements to code symbols and then ask the agent:
 
 ```bash
 # 1. Inject requirements and code nodes
-curl -X POST localhost:8080/api/memory/myproject/inject -d '{
+curl -X POST -H "Authorization: Bearer $GLEANN_API_TOKEN" \
+  localhost:8081/api/memory/myproject/inject -d '{
   "nodes": [
     {"id": "req-login",  "type": "requirement", "content": "User login with OAuth"},
     {"id": "req-signup", "type": "requirement", "content": "User registration"},
@@ -310,7 +320,8 @@ curl -X POST localhost:8080/api/memory/myproject/inject -d '{
 }'
 
 # 2. Traverse from req-login (depth 1 → direct impacted symbols)
-curl -X POST localhost:8080/api/memory/myproject/traverse \
+curl -X POST -H "Authorization: Bearer $GLEANN_API_TOKEN" \
+  localhost:8081/api/memory/myproject/traverse \
   -d '{"start_id": "req-login", "depth": 1}'
 
 # → Returns sym-oauth and sym-user with their IMPLEMENTED_BY edges
@@ -325,6 +336,25 @@ Or via `traverse_knowledge_graph` MCP tool directly inside Cursor / Claude:
   "depth": 2
 }
 ```
+
+---
+
+## Long-term Memory Tiers
+
+The memory blocks behind `gleann memory`, `/remember` and the `memory_*` MCP
+tools live in the same database:
+
+| Tier | Storage | Lifetime |
+|------|---------|----------|
+| `short` | process memory of the chat, server or MCP session | promoted to `medium` when the session ends |
+| `medium` | `memory.sqlite` | moved to `long` after 30 days by the maintenance cycle |
+| `long` | `memory.sqlite` | permanent, no expiry by age |
+
+Conversation summaries are kept for 90 days. The maintenance cycle runs in the
+server every 24 hours (`GLEANN_MAINTENANCE_ENABLED`,
+`GLEANN_MAINTENANCE_INTERVAL_H`); `gleann memory maintain` runs it on demand.
+The context added to a prompt is capped at about 4000 tokens
+(`GLEANN_MEMORY_MAX_TOKENS`); `GLEANN_BLOCK_CHAR_LIMIT` optionally caps one block.
 
 ---
 
@@ -414,7 +444,7 @@ As conversations and autonomous agent interactions accumulate, memory blocks may
 - **Conflicts**: Incremented when an agent observes opposing statements.
 - **Recency Decay**: Temporal half-life decay (90-day half-life) discounts very old, unreferenced **short- and medium-term** memories.
 
-**Long-term facts never decay or expire by age.** A `long` block keeps its confidence at any age — an unconfirmed fact holds its 0.5 prior after 130 days, a year, or a decade — and is never reported stale by age. The long tier stays changeable, not immortal: facts can still be edited or merged (`gleann memory add` of the same fact confirms it), deleted (`gleann memory forget`), marked suspect when referenced code changes, or drop below the prune threshold when contradicted (`conflicts` outweigh `confirms`). An explicitly set `expires_at` is honored in every tier, including long; it is caller intent, not age. Short- and medium-term lifetime policy (per-fact TTL, user setting, fixed default) is drafted in [RFC 009](plans/009-memory-tier-lifetime.md).
+**Long-term facts never decay or expire by age.** A `long` block keeps its confidence at any age — an unconfirmed fact holds its 0.5 prior after 130 days, a year, or a decade — and is never reported stale by age. The long tier stays changeable, not immortal: facts can still be edited or merged (`gleann memory remember` of the same fact confirms it), deleted (`gleann memory forget`), marked suspect when referenced code changes, or drop below the prune threshold when contradicted (`conflicts` outweigh `confirms`). An explicitly set `expires_at` is honored in every tier, including long; it is caller intent, not age. Short- and medium-term lifetime policy (per-fact TTL, user setting, fixed default) is drafted in [RFC 009](plans/009-memory-tier-lifetime.md).
 
 ### Automated Context Filtering & Compaction
 

@@ -32,7 +32,10 @@ Options:
   --host <url>          Ollama host URL
   --quiet               Suppress model bootstrap output
   --ollama-api-key <k>  API key for Ollama / proxy authentication
-  --mcp-tools <profile> Enable Streamable HTTP MCP at /mcp (core, full, or comma-separated tools)`)
+  --mcp-tools <profile> Enable Streamable HTTP MCP at /mcp (core, full, or comma-separated tools)
+  -h, --help            Show this help message
+
+` + configFlagsHelp)
 		return
 	}
 

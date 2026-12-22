@@ -65,8 +65,8 @@ ollama list
 | nomic-embed | 3-10s | ~80ms per batch |
 
 **Tips:**
-- Use `--batch-size 64` for larger batches (faster throughput)
-- Use `--concurrency 2` to parallelize (if you have enough VRAM)
+- Ollama already gets batches of 256 texts, 2 at a time. With little VRAM lower them: `--batch-size 64 --concurrency 1`
+- With plenty of VRAM raise `--concurrency`
 - Consider [FAISS backend](faiss.md) for larger datasets
 
 ### "GPU not detected / Running on CPU"
@@ -219,14 +219,13 @@ directory is not read; `gleann index migrate X --cleanup` or
 
 ### "PDF files not indexed"
 
-Gleann requires the docs plugin for PDF/DOCX/XLSX files:
+Gleann reads the text of PDF, DOCX, XLSX, PPTX, CSV and HTML files by itself. Scanned
+PDFs, images and older Office formats need the docs plugin, which also keeps tables and
+structure better:
 
 ```bash
-# Install via TUI
-gleann tui
-# Navigate to Plugins → Install gleann-plugin-docs
-
-# Or download manually
+gleann plugin install gleann-plugin-docs
+# or: gleann tui → Plugins
 # See: docs/plugin-install-guide.md
 ```
 
@@ -236,11 +235,16 @@ gleann tui
 # Check plugin health
 curl http://localhost:<port>/health
 
-# Check plugin registration
-cat ~/.gleann/plugins.json
+# Registered plugins and their live status
+gleann plugin list
 
-# Restart gleann to reload plugins
+# Output of the plugin process
+cat ~/.gleann/logs/<plugin-name>.log
 ```
+
+After a failed start gleann waits 60 seconds before it starts the plugin again. A plugin
+that needs longer than 30 seconds to become ready needs a higher `plugin_start_timeout`
+(see [configuration](configuration.md)).
 
 ## Configuration Issues
 
@@ -317,7 +321,7 @@ If the issue persists, please [open an issue](https://github.com/tevfik/gleann/i
 
 **Symptoms:** API calls return HTTP 429 with a `Retry-After` header.
 
-**Why:** The server applies per-IP token-bucket rate limiting (default: 60 req/s sustained, 120 burst).
+**Why:** The server applies per-IP token-bucket rate limiting (default: 60 req/s sustained, 120 burst). Clients on the same machine (loopback) are not limited.
 
 **Fixes:**
 ```bash
@@ -326,6 +330,7 @@ export GLEANN_RATE_LIMIT=200
 export GLEANN_RATE_BURST=400
 gleann serve
 
+# Or save rate_limit / rate_burst with `gleann config set`.
 # Or in docker-compose.yml:
 environment:
   GLEANN_RATE_LIMIT: "200"
@@ -344,9 +349,9 @@ The `/health` and `/metrics` endpoints bypass rate limiting and can always be re
 
 | Endpoint | Default | Env var |
 |----------|---------|---------|
-| `/ask`, `/v1/chat/completions` | 5 min | `GLEANN_TIMEOUT_ASK_S` |
+| `/ask`, `/v1/chat/completions`, `/a2a/v1/message:send` | 5 min | `GLEANN_TIMEOUT_ASK_S` |
 | `/search` | 30 sec | `GLEANN_TIMEOUT_SEARCH_S` |
-| `/build` | 10 min | `GLEANN_TIMEOUT_BUILD_S` |
+| `/build`, `/upload`, `/index-path`, `/update`, `/mcp` | 10 min | `GLEANN_TIMEOUT_BUILD_S` |
 | All others | 60 sec | `GLEANN_TIMEOUT_DEFAULT_S` |
 
 **Fixes:**
@@ -367,8 +372,8 @@ SSE streaming endpoints (`?stream=true`) bypass the timeout middleware — they 
 **Why:** GPU memory pressure or Ollama restarts can cause transient 503/502 errors.
 
 **How gleann handles it:** All LLM and embedding calls use automatic exponential-backoff retry:
-- 3 attempts with 1s → 2s → 4s delays (LLM calls)
-- 3 attempts with 1s → 2s → 4s delays (embedding batch dispatch)
+- 3 attempts with delays of about 1s and 2s (LLM calls and the embedding batches of a build)
+- One quick retry for the embedding of a search query
 - Non-retryable errors (400, 401, 404) fail immediately
 
 If you see persistent failures, check Ollama's health:

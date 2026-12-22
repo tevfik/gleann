@@ -46,7 +46,7 @@ func openAPIPathsModels() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"models"},
 				"summary":     "Download a catalog model",
-				"description": "Starts a catalog download by id. Answers 202 with `state: downloading`; a blocked or already-downloading model answers 409; an unknown id answers 404; a non-JSON body answers 415; a bad id answers 400; another method answers 405.",
+				"description": "Starts a catalog download by id. Answers 202 with `state: downloading`; a blocked or already-downloading model answers 409; an unknown id answers 404; a non-JSON body answers 415; a bad id answers 400.",
 				"operationId": "downloadCatalogModel",
 				"requestBody": map[string]any{
 					"required": true,
@@ -60,7 +60,6 @@ func openAPIPathsModels() map[string]any {
 					"202": map[string]any{"description": "Download started", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "state": map[string]any{"type": "string", "example": "downloading"}}}}}},
 					"400": map[string]any{"description": "Invalid or empty id"},
 					"404": map[string]any{"description": "Unknown model id"},
-					"405": map[string]any{"description": "Method not allowed"},
 					"409": map[string]any{"description": "Model is blocked or already downloading"},
 					"415": map[string]any{"description": "Content-Type is not application/json"},
 				},
@@ -69,8 +68,8 @@ func openAPIPathsModels() map[string]any {
 		"/api/models/local": map[string]any{
 			"get": map[string]any{
 				"tags":        []string{"models"},
-				"summary":     "List local GGUF model files",
-				"description": "Returns the filenames of the .gguf files in the model catalogue directory, sorted.",
+				"summary":     "List local model files",
+				"description": "Returns the names of the .gguf, .eifm, .bin and .safetensors files in the models folder (default ~/.gleann/models), sorted.",
 				"operationId": "listLocalModels",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -93,20 +92,19 @@ func openAPIPathsModels() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"models"},
 				"summary":     "Download a model from a URL",
-				"description": "Fetches a model over HTTPS (or the loopback HTTP allowlist) into the model directory, streaming to a temp file and renaming into place, as a background task. Both `url` and `filename` are required; the filename must be safe.",
+				"description": "Fetches a model over HTTPS (with GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1 also from private and loopback hosts, loopback over plain HTTP too) into the model directory, streaming to a temp file and renaming into place, as a background task. Both `url` and `filename` are required; the filename must be safe.",
 				"operationId": "downloadModel",
 				"requestBody": map[string]any{
 					"required": true,
 					"content": map[string]any{
 						"application/json": map[string]any{
-							"schema": map[string]any{"type": "object", "required": []string{"url", "filename"}, "properties": map[string]any{"url": map[string]any{"type": "string", "description": "HTTPS model URL (loopback HTTP allowlist also accepted)"}, "filename": map[string]any{"type": "string", "description": "Safe target filename (.gguf, .eifm, .bin, ...)"}}},
+							"schema": map[string]any{"type": "object", "required": []string{"url", "filename"}, "properties": map[string]any{"url": map[string]any{"type": "string", "description": "HTTPS model URL"}, "filename": map[string]any{"type": "string", "description": "Safe target filename ending in .gguf, .eifm, .bin or .safetensors"}}},
 						},
 					},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{"description": "Download started", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{"task_id": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "example": "started"}}}}}},
 					"400": map[string]any{"description": "Bad body, missing url or filename, or an invalid scheme/filename"},
-					"405": map[string]any{"description": "Method not allowed"},
 					"500": map[string]any{"description": "Failed to start the download"},
 				},
 			},
@@ -122,7 +120,7 @@ func openAPIPathsBlockCompact() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"blocks"},
 				"summary":     "Prune decayed memory blocks",
-				"description": "Deletes expired blocks and blocks whose validity score has fallen below `min_validity` (query param, default 0.2; non-positive or unparsable values fall back to the default). Returns how many blocks were pruned.",
+				"description": "Deletes expired blocks and blocks whose validity score has fallen below `min_validity` (query param, or `{\"min_validity\": N}` in the body; default 0.2; non-positive or unparsable values fall back to the default). Returns how many blocks were pruned.",
 				"operationId": "compactBlocks",
 				"parameters": []map[string]any{
 					{"name": "min_validity", "in": "query", "required": false, "schema": map[string]any{"type": "number", "default": 0.2}, "description": "Validity threshold; blocks below it are pruned"},

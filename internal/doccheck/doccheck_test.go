@@ -349,9 +349,10 @@ func TestEnvVarsMatchEnvDoc(t *testing.T) {
 		docs[v] = true
 	}
 	// A documented name need not be read through os.Getenv (config loaders and
-	// helpers read some); it only has to appear as a string literal in code.
+	// helpers read some); it only has to appear as a string literal in code
+	// or in the install script.
 	literals := map[string]bool{}
-	for _, file := range goFiles(t, root, "ui") {
+	for _, file := range append(goFiles(t, root, "ui"), filepath.Join(root, "scripts/install.sh")) {
 		for _, v := range gleannVar.FindAllString(readFile(t, file), -1) {
 			literals[v] = true
 		}

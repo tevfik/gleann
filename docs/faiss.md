@@ -1,6 +1,6 @@
 # FAISS Backend (Optional)
 
-gleann includes an optional FAISS backend via CGo for significantly faster HNSW operations. The FAISS backend uses the same `BackendFactory` interface — just change `config.Backend = "faiss"`.
+gleann includes an optional FAISS backend via CGo for significantly faster HNSW operations. The FAISS backend uses the same `BackendFactory` interface — select it with `--backend faiss` or `"backend": "faiss"` in `config.json`. `faiss-hybrid` builds the index with FAISS and searches it with the pure-Go HNSW code.
 
 ## Quick local build
 
@@ -88,8 +88,8 @@ All benchmarks on Intel i9-13900H (20 threads), Linux, single run on 2026-12-18 
 | **Best for** | Simplicity, portability | Maximum throughput |
 | **Dependencies** | None | libfaiss, OpenBLAS, libomp |
 | **Cross-compile** | Yes | No (needs C toolchain) |
-| **Binary size** | ~70 MB (with embedded UI, linux/amd64) | see the release assets |
+| **Binary size** | ~70 MB (with embedded UI, linux/amd64) | Larger (bundled FAISS, OpenBLAS and OpenMP libraries) |
 | **Build speed** | Instant | Requires FAISS from source |
 | **SIMD** | No | AVX2/SSE (auto-detected) |
 | **Recall@10** | 98.8% (ef=128, 5K×128d benchmark) | Tunable via efSearch |
-| **Vector removal** | Supported | Not supported (rebuild needed) |
+| **Vector removal** | On `index sync`: marked dead, removed by a later rebuild of the vector file | Same |

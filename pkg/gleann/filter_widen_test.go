@@ -258,7 +258,12 @@ func (f endlessFactory) NewSearcher(config Config) BackendSearcher {
 	return f.backend
 }
 
-var registerEndlessOnce sync.Once
+// endless is shared by every run of the test in one process (-count=2): a
+// backend name can be registered only once.
+var (
+	endless             = &endlessBackend{}
+	registerEndlessOnce sync.Once
+)
 
 // TestFilteredSearch_CapBoundsWork: with a backend that never exhausts and a
 // filter that matches nothing, the pool doubles from 50 to filterPoolCap and
@@ -267,7 +272,7 @@ func TestFilteredSearch_CapBoundsWork(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	backend := &endlessBackend{}
+	backend := endless
 	registerEndlessOnce.Do(func() { RegisterBackend(endlessFactory{backend: backend}) })
 
 	dir := t.TempDir()

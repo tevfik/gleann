@@ -70,7 +70,7 @@ func TestCLIIndexHelpTexts(t *testing.T) {
 		{[]string{"index", "remove", "--help"}, "Usage: gleann index remove"},
 		{[]string{"index", "rebuild", "--help"}, "Usage: gleann index rebuild"},
 		{[]string{"index", "watch", "--help"}, "Usage: gleann index watch"},
-		{[]string{"index", "sync", "--help"}, "usage: gleann index sync"},
+		{[]string{"index", "sync", "--help"}, "Usage: gleann index sync"},
 		{[]string{"index", "storage", "--help"}, "Usage: gleann index storage"},
 		{[]string{"index", "tag", "--help"}, "usage: gleann index tag"},
 		{[]string{"index", "set", "--help"}, "usage: gleann index set"},

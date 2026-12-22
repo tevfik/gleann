@@ -21,9 +21,9 @@ Gleann is designed as a **local-first** tool. Key security notes:
 - **Local operation**: By default, all data stays on your machine.
   Embeddings are computed locally via Ollama.
 - **API keys**: When using cloud providers (OpenAI, Anthropic), API keys
-  are stored in `~/.gleann/config.json`. Ensure restrictive file
-  permissions (`chmod 600 ~/.gleann/config.json`).
-- **REST server**: The `gleann serve` command binds to `localhost:8080`
+  are stored in `~/.gleann/config.json`, which gleann writes with mode
+  0600. Keep it that way if you create or copy the file yourself.
+- **REST server**: The `gleann serve` command binds to `127.0.0.1:8081`
   by default. API authentication is on by default (`auth`, `GLEANN_AUTH`;
   `off` is accepted only on a loopback bind), see
   [docs/env-vars.md](docs/env-vars.md). If you expose the port to a network,
@@ -38,8 +38,10 @@ Gleann is designed as a **local-first** tool. Key security notes:
   removed). The optional `kuzu-memory-export` tool, used once to carry v1.9
   memory entities over, links the Kùzu library and opens the old stores
   read-only.
-- **MCP server**: Runs over stdio (not network), so it is inherently
-  local.
+- **MCP server**: `gleann mcp` runs over stdio (not network), so it is
+  inherently local. `gleann serve --mcp-tools ...` (off by default) also
+  serves MCP over HTTP at `/mcp`, behind the REST server's authentication;
+  tools that write need an admin token.
 - **Plugin system**: Plugins run as local HTTP servers. **Only install
   plugins you trust** — they receive raw document text and may execute
   arbitrary code on your machine.
@@ -52,16 +54,16 @@ Gleann is designed as a **local-first** tool. Key security notes:
 | Threat | Mitigation |
 |--------|------------|
 | Prompt injection in indexed documents | Search results are returned as structured JSON; downstream LLM consumers (Claude Code, OpenCode, etc.) are responsible for treating retrieved content as untrusted. |
-| Path traversal in `gleann build --docs` | The ingestion walker resolves symlinks and refuses to follow paths outside the chosen root. |
-| Webhook SSRF | `POST /api/webhooks` rejects non-http(s) schemes and hostnames resolving to loopback / link-local / private ranges (incl. 169.254.169.254). Override for trusted internal deployments with `GLEANN_WEBHOOK_ALLOW_PRIVATE=1`. |
-| Request body memory exhaustion | All POST/PUT/PATCH bodies are capped (default 16 MiB) via `http.MaxBytesReader`; tune via `GLEANN_MAX_BODY_BYTES` (0 disables). |
+| Path traversal in `gleann index build <name> --docs` | The ingestion walker does not follow directory symlinks, and skips file symlinks that leave the chosen root (unless `GLEANN_FOLLOW_EXTERNAL_SYMLINKS=1`). |
+| Webhook SSRF | `POST /api/webhooks` rejects non-http(s) schemes and hostnames resolving to loopback / link-local / private / CGNAT ranges (incl. 169.254.169.254), and hostnames that do not resolve. Override for trusted internal deployments with `GLEANN_WEBHOOK_ALLOW_PRIVATE=1`. |
+| Request body memory exhaustion | POST/PUT/PATCH bodies are capped (default 16 MiB) via `http.MaxBytesReader`; tune via `GLEANN_MAX_BODY_BYTES` (0 disables). Document uploads have their own cap (`GLEANN_MAX_UPLOAD_BYTES`, default 2 GiB), chat completions a fixed 64 MiB. |
 | Untrusted plugin execution | Plugins are launched as separate HTTP processes; the user explicitly enables each one in `~/.gleann/plugins.json`. |
-| Vulnerable Go stdlib / 3rd-party | `govulncheck` is run on each release; latest report in [`security/govulncheck.txt`](security/govulncheck.txt). |
-| Supply-chain compromise of deps | CycloneDX 1.5 SBOM committed in [`security/sbom.cdx.json`](security/sbom.cdx.json). |
+| Vulnerable Go stdlib / 3rd-party | `govulncheck` is run in CI and on each release; latest report in [`security/govulncheck.txt`](security/govulncheck.txt). |
+| Supply-chain compromise of deps | CycloneDX 1.6 SBOM committed in [`security/sbom.cdx.json`](security/sbom.cdx.json). |
 
 ## Supply Chain
 
-- **SBOM**: A CycloneDX 1.5 SBOM is committed under
+- **SBOM**: A CycloneDX 1.6 SBOM is committed under
   [`security/sbom.cdx.json`](security/sbom.cdx.json) (~95 KB, ~80
   modules with license metadata). Regenerate with:
   ```bash
@@ -86,8 +88,8 @@ When deploying `gleann serve` in a shared environment:
       isolated.
 - [ ] Run as a non-root user; restrict the index directory with
       `umask 077`.
-- [ ] Keep `go-git`, `cloudflare/circl`, and other transitive
-      cryptography deps current; they are commonly the source of CVEs.
+- [ ] Keep `golang.org/x/crypto`, `golang.org/x/net` and other
+      security-sensitive deps current; they are commonly the source of CVEs.
 
 ## Supported Versions
 

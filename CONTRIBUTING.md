@@ -27,8 +27,11 @@ make test
 # Run all pre-commit checks (vet + test)
 make vet && make test
 
-# Run linter
-go vet ./...
+# Run linters (staticcheck, govulncheck, go mod tidy -diff)
+make lint
+
+# Run the checks CI runs first (gofmt, vet, staticcheck, tidy, doccheck, web UI)
+make pre-push
 ```
 
 ## Go Modules Layout
@@ -56,20 +59,21 @@ go vet ./...
 
 ## Testing
 
-All tests live under `tests/`:
+Unit tests live next to the code they test (`*_test.go`); the suites that need more than one package live under `tests/`:
 
 ```
 tests/
   integration/   — Go integration tests (mock embedder, vault, plugins)
   benchmarks/    — Performance benchmarks (HNSW, recall, FAISS vs Go)
   e2e/           — Full end-to-end bash suite + fixtures + benchmark mode
-    run.sh       — Main e2e test runner (77+ checks)
+    run.sh       — Main e2e test runner (needs Ollama)
     fixtures/    — Deterministic test documents (MD, code, binary)
 ```
 
 - **Unit tests**: Co-located with source (`*_test.go`). Run with `make test`.
 - **Integration tests**: `make test-integration`.
-- **Full E2E suite**: `make test-e2e` (requires Ollama + markitdown).
+- **CLI E2E tests**: `make test-e2e` (Go tests in `tests/e2e/`, no Ollama needed).
+- **Full E2E suite**: `make build && tests/e2e/run.sh` (requires Ollama; `--quick` skips the LLM tests).
 - **Go benchmarks**: `go test -bench=. ./...`.
 - Write tests for all new functionality.
 - Aim for >80% coverage on new code.
@@ -79,7 +83,7 @@ tests/
 - Keep PRs focused on a single change
 - Include tests for new functionality
 - Update documentation if behavior changes
-- Ensure `make vet && make test` pass before submitting
+- Ensure `make vet && make test` pass before submitting (`make pre-push` covers the lint and documentation checks)
 
 ## Reporting Issues
 

@@ -103,8 +103,9 @@ gleann graph viz      --index <name>                 # interactive HTML graph
 ### OpenAI-compatible proxy
 ` + "```python" + `
 # gleann serve → exposes /v1/chat/completions
+import os
 from openai import OpenAI
-client = OpenAI(base_url="http://localhost:8080/v1", api_key=os.environ["GLEANN_API_TOKEN"])  # gleann token create x
+client = OpenAI(base_url="http://localhost:8081/v1", api_key=os.environ["GLEANN_API_TOKEN"])  # gleann token create x
 r = client.chat.completions.create(
     model="gleann/<index-name>",
     messages=[{"role": "user", "content": "How does auth work?"}]
@@ -114,7 +115,8 @@ r = client.chat.completions.create(
 ### A2A (Agent-to-Agent) HTTP API
 ` + "```bash" + `
 # gleann serve also exposes the Google A2A protocol
-curl -X POST http://localhost:8080/a2a/v1/message:send \
+curl -X POST http://localhost:8081/a2a/v1/message:send \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"message":{"role":"user","parts":[{"text":"explain validateToken"}]}}'
 ` + "```" + `

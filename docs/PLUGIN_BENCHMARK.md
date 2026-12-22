@@ -14,8 +14,8 @@ structural quality, and content fidelity using the same test documents.
 |:-----:|---------|------|--------------|----------|
 | -1 | **go-native** | In-process (Go) | Zero external deps | Always available (fallback) |
 | 0 | **markitdown-cli** | CLI subprocess | Python `markitdown` | When markitdown is installed |
-| 1a | **plugin-docs** | HTTP server | Python markitdown + docling | When plugin is installed |
-| 1b | **plugin-marker** | HTTP server | Python marker-pdf + surya OCR | When plugin is installed |
+| 1a | **plugin-docs** | HTTP server | Standalone Go + C binary (at the time of this run: Python markitdown + docling) | When plugin is installed |
+| 1b | **plugin-marker** | HTTP server | Python marker-pdf + surya OCR (plugin archived) | When plugin is installed |
 
 ### Fallback Chain
 
@@ -177,15 +177,10 @@ Plugins add higher-quality extraction for specific formats.
 ## Reproducing
 
 ```bash
-# Prerequisites: both plugins installed and running
-# Start plugins:
-gleann tui  # → Plugins → install gleann-docs and gleann-marker
-
-# Or start manually:
-~/.gleann/plugins/gleann-docs/.venv/bin/python \
-  ~/.gleann/plugins/_repos/gleann-plugin-docs/main.py --serve --port 8765 &
-~/.gleann/plugins/gleann-marker/.venv/bin/python \
-  ~/.gleann/plugins/_repos/gleann-plugin-marker/main.py --serve &
+# Backends without a running plugin are reported as errors.
+# Plugins are expected on their default ports: docs 8765, marker 8766.
+gleann plugin install gleann-plugin-docs
+<path>/gleann-plugin-docs --serve --port 8765 &   # path: "command" in ~/.gleann/plugins.json
 
 # Run benchmark
 go test ./tests/benchmarks/ -run TestPluginBenchmark -v -timeout 300s

@@ -170,7 +170,7 @@ func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string)
 func cmdMCPInstall(args []string) {
 	rejectUnknownFlags("mcp install", args, mcpInstallFlags)
 	fs := flag.NewFlagSet("gleann mcp install", flag.ExitOnError)
-	target := fs.String("target", "all", "Target platform (claude-code, cursor, gemini, antigravity, vscode, all)")
+	target := fs.String("target", "all", "Target platform (claude-code, cursor, gemini, antigravity, vscode, opencode, all)")
 	binPath := fs.String("bin", "", "Path to gleann binary")
 	serverName := fs.String("name", "gleann", "Server name in MCP config")
 	_ = fs.Parse(args)

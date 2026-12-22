@@ -81,6 +81,10 @@ func main() {
 	case "multimodal":
 		cmdMultimodal(args)
 	case "tui":
+		if wantsHelpIn(args, flagSet{}) {
+			fmt.Println("Usage: gleann tui\n\nInteractive terminal menu: chat, settings, indexes and plugins. Needs a terminal.")
+			return
+		}
 		rejectUnknownFlags("tui", args, flagSet{})
 		cmdTUI()
 	case "agents":
@@ -201,7 +205,7 @@ Examples:
   gleann memory search "migration"
 
   # 5. Run Web UI and MCP server
-  gleann serve --addr :8080
+  gleann serve
   gleann mcp
 
 Run 'gleann <command> --help' for detailed subcommand flags and options.`)

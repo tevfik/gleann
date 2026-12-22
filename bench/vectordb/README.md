@@ -50,8 +50,8 @@ make bench-vectordb [VECTORDB_SIZES=10000] [VECTORDB_DIMS=384] [VECTORDB_TAGS=<a
 - `-results`: output directory for JSON and Markdown reports (default: `results/`).
 - `-workdir`: parent directory for scratch databases (default: system temp).
 - `-dup`: share of vectors (0-1) replaced by near-copies of 20 base vectors, as in real corpora with license headers, boilerplate or repeated table text (default: `0`). Graph indexes whose neighbour selection rejects candidates that are closer to each other than to the node can starve on such data; `-dup 0.3` or `0.6` shows it.
+- `-efs`: comma-separated search widths to sweep; `0` means the store's default (default: `16,32,64,128,256`).
 - `-list`: list registered stores and exit.
-
 - `-vectors`: a `.fvecs` file of real embedding vectors to run on instead of the synthetic mixture; `-queries` of them are held out as queries, and `-sizes` / `-dims` come from the file.
 
 ## Real embeddings
@@ -68,6 +68,7 @@ go run ./cmd/vectorbench -vectors /tmp/myrepo.fvecs
 
 - `cmd/filtbench` measures gleann's **real** search path (`gleann.NewBuilder`, `LeannSearcher.Search` with metadata filters) against the same ground truth, for `-backend hnsw` or `diskann`, with `-ef` as the search width. The adapters above call the backend modules directly; this goes through the index format, the record store and the filter logic.
 - `cmd/buildbench` times a build through `gleann.NewBuilder` (passage staging, then the vector index) with `-cpuprofile` / `-memprofile`, for `-backend hnsw` or `diskann`. Run the same file on two checkouts to compare their build cost.
+- `cmd/corpusbench` times a lexical-only build of a real source tree through `indexing.Build` (walk, chunking, tokenization, SQLite/FTS5, optionally `-graph`): `go run ./cmd/corpusbench -docs /path/to/repo -graph`, with `-cpuprofile` / `-memprofile`; `-hash` prints content hashes of the index tables to compare two checkouts.
 - `gate/` is the recall gate: `go test -run TestRecallGate ./gate/` (or `make recall-gate` from the repository root) builds 10,000-vector indexes and fails when recall@10 is below the thresholds in `gate/thresholds.go`. CI runs it on every change.
 - `competitive/` compares the HNSW and BM25 modules with chromem-go (brute force): `go test -v -run TestCompetitive ./competitive/`.
 

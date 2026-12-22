@@ -18,7 +18,7 @@ RUN go mod download
 # Copy full source.
 COPY . .
 
-# Build full binary with tree-sitter support.
+# Build the binary with tree-sitter support (no FAISS, no eif engine).
 ARG TARGETARCH
 ARG VERSION=dev
 RUN CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH:-amd64} \

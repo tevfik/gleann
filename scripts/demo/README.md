@@ -58,7 +58,7 @@ LinkedIn post, or convert to GIF with `agg`.
 
 | # | Step | What it shows |
 |---|------|----------------|
-| 1 | `gleann --version` · `doctor` | Single binary, system check |
+| 1 | `gleann version` · `doctor` | Single binary, system check |
 | 2 | `ls sample-docs/`             | The corpus we will index |
 | 3 | `index build`                 | Local chunking + embedding via Ollama |
 | 4 | `search` semantic query       | Vector retrieval, no keyword match needed |

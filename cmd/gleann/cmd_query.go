@@ -37,7 +37,7 @@ func cmdList(args []string) {
 List all available vector indexes with stats, tags, and MCP status.
 
 Options:
-  --tag <tag>             Filter indexes by tag (e.g. --tag work)
+  --tag <tag>             Filter indexes by tag (e.g. --tag work; alias: --tags)
   --mcp, --public         Show only indexes exposed to MCP
   --private               Show only indexes hidden from MCP
   --json                  Output list as JSON
@@ -630,7 +630,9 @@ Options:
   --api-key KEY          API key for the active LLM provider
   --base-url URL         LLM endpoint (overrides the saved endpoint)
   --session FILE         Load session from FILE
-  -h, --help             Show this help message`)
+  -h, --help             Show this help message
+
+` + configFlagsHelp)
 		return
 	}
 	rejectUnknownFlags("chat", args, chatFlags)
@@ -858,6 +860,8 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --rerank-provider P  Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage")
 	fmt.Fprintln(os.Stderr, "  --no-expand          Do not expand the query, even when the saved settings enable it")
 	fmt.Fprintln(os.Stderr, "  -h, --help           Show this help message")
+	fmt.Fprintln(os.Stderr, "")
+	fmt.Fprintln(os.Stderr, configFlagsHelp)
 }
 
 // newAskSearcher builds the searcher of a single-index ask. Tests replace it

@@ -21,7 +21,7 @@ send `Authorization: Bearer <token>` on every `message:send` call (the agent car
 the `gleannBearer` scheme).
 
 - A **query** token can use the read-only skills: semantic search, RAG ask, code graph
-  analysis, memory recall/search, and multimodal analysis of *attached* files.
+  analysis, communities, repo map and risk, memory recall/search, and multimodal analysis of *attached* files.
 - An **admin** token is additionally required to **store memory blocks**
   (`memory-management` messages that start with `remember`, `hatırla`, `store` or `save`,
   such as `remember: <fact>` or `please remember that <fact>`) and to
@@ -34,14 +34,18 @@ server runs with `auth: off` (loopback only), all skills are available.
 
 ## Agent Card
 
-The Agent Card at `/.well-known/agent-card.json` advertises four built-in skills:
+The Agent Card at `/.well-known/agent-card.json` advertises eight built-in skills:
 
-| Skill | Keywords | Description |
-|-------|----------|-------------|
-| `semantic-search` | search, find, look up, where | Semantic search across indexed documents |
-| `ask-rag` | what, why, how, explain, summarize | RAG-based Q&A with source citations |
-| `code-analysis` | callers, callees, impact, symbol, function | AST graph queries (format-2 code graph, every build) |
-| `memory-management` | remember, recall, forget, memory | Store and retrieve long-term memory blocks |
+| Skill | Chosen by | Description |
+|-------|-----------|-------------|
+| `semantic-search` | keywords | Semantic search across indexed documents |
+| `ask-rag` | keywords, fallback | RAG-based Q&A with source citations |
+| `code-analysis` | keywords | AST graph queries (format-2 code graph, every build) |
+| `memory-management` | keywords | Store and recall long-term memory blocks |
+| `code-communities` | `metadata.skill` | Communities of the code graph |
+| `repo-map` | `metadata.skill` | Compact map of the most important symbols |
+| `risk-analysis` | `metadata.skill` | Change risk of symbols |
+| `multimodal-analyze` | `metadata.skill` | Analysis of images, audio and other media files |
 
 ## Sending Messages
 
@@ -66,9 +70,9 @@ curl -X POST http://127.0.0.1:8081/a2a/v1/message:send \
   -d '{
     "message": {
       "role": "user",
-      "parts": [{"text": "validateToken"}],
-      "metadata": {"skill": "code-analysis"}
-    }
+      "parts": [{"text": "validateToken"}]
+    },
+    "metadata": {"skill": "code-analysis", "index": "my-code"}
   }'
 
 # Store a memory (requires an admin token; a query token may only recall/search)
@@ -83,16 +87,27 @@ curl -X POST http://127.0.0.1:8081/a2a/v1/message:send \
   }'
 ```
 
+The optional top-level `metadata` object, next to `message`, takes `skill`, the index as `index`, `target` or
+`project` (the `X-Gleann-Target` header works too), `symbol`, `llm_model` and `llm_provider`. Without an index,
+`semantic-search` searches every accessible index, and `ask-rag` and `code-analysis` use the first accessible one.
+A part is `{"text": "..."}` or `{"file": {"name", "mimeType", "bytes"}}` with base64 `bytes`.
+
+The answer is `{"task": {...}}`; the text of the result is in `task.artifacts[0].parts[0].text`.
+
 ## Skill Routing
 
-Messages are automatically routed to the best skill using priority-ordered keyword matching:
+Messages are automatically routed to a skill by priority-ordered keyword matching. The first skill with a keyword
+anywhere in the text (upper or lower case, also inside a longer word) wins:
 
-1. **code-analysis** — triggered by: callers, callees, impact, symbol, function, method, class
-2. **memory-management** — triggered by: remember, recall, forget, memory
-3. **semantic-search** — triggered by: search, find, look up, where
-4. **ask-rag** — fallback for all other questions
+1. **code-analysis** — callers, callees, impact, dependency, graph, bağımlılık, who calls, call graph, depends on, references, symbol
+2. **memory-management** — remember, forget, recall, hatırla, unut, bellek, store this, note this, save this, block
+3. **semantic-search** — search, find, ara, bul, look for, grep, locate, where is, similar to
+4. **ask-rag** — ask, explain, how, why, what, describe, sor, anlat, nasıl, neden, tell me, summarize, özetle
 
-You can bypass auto-routing by setting `metadata.skill` in the message.
+Without any keyword, similar word beginnings decide, and `ask-rag` is the fallback. A `forget` message only searches
+the memory: nothing is deleted over A2A.
+
+You can bypass auto-routing by setting `metadata.skill` in the request (not inside `message`).
 
 ## Configuration
 
@@ -128,6 +143,7 @@ Any A2A-compatible orchestrator can discover and use gleann:
 
 ```python
 # Python example — discover gleann
+import os
 import requests
 
 card = requests.get("http://127.0.0.1:8081/.well-known/agent-card.json").json()
@@ -141,13 +157,16 @@ resp = requests.post("http://127.0.0.1:8081/a2a/v1/message:send", json={
         "role": "user",
         "parts": [{"text": "find all authentication-related code"}]
     }
-})
-task = resp.json()
-print(task["status"]["message"])  # The search results
+}, headers={"Authorization": f"Bearer {os.environ['GLEANN_API_TOKEN']}"})
+task = resp.json()["task"]
+if task["status"]["state"] == "TASK_STATE_COMPLETED":
+    print(task["artifacts"][0]["parts"][0]["text"])  # The search results
+else:
+    print(task["status"]["message"])  # Why it failed
 ```
 
 ## Task Lifecycle
 
-Tasks follow the A2A lifecycle: `submitted` → `working` → `completed` (or `failed`).
+Tasks follow the A2A lifecycle: `TASK_STATE_SUBMITTED` → `TASK_STATE_WORKING` → `TASK_STATE_COMPLETED` (or `TASK_STATE_FAILED`). A failed skill still answers HTTP `200`: check the state.
 
-All current skills execute synchronously (the response contains the final result immediately). The task ID can be used to retrieve results later via `GET /a2a/v1/tasks/{id}`.
+All current skills execute synchronously (the response contains the final result immediately). The task ID can be used to retrieve results later via `GET /a2a/v1/tasks/{id}`. Tasks are kept in memory only: a restart loses them, and above 1000 tasks the oldest finished ones are dropped.

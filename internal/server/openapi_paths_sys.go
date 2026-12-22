@@ -11,7 +11,7 @@ func openAPIPathsSystem() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"system"},
 				"summary":     "Recent server log lines",
-				"description": "Returns the last lines captured in the in-memory log ring buffer, oldest first.",
+				"description": "Returns the last 100 lines captured in the in-memory log ring buffer, oldest first.",
 				"operationId": "getLogs",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -34,7 +34,7 @@ func openAPIPathsSystem() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"proxy"},
 				"summary":     "List a provider's models (proxy)",
-				"description": "Queries the provider (ollama, openai, ...) for its model list so the UI can fill the model dropdown. When `apikey` is omitted or the redacted placeholder, the stored key is used (only for the configured host). Admin scope. A request that a web page of another origin caused (Sec-Fetch-Site cross-site/same-site, foreign Origin or Referer) is refused with 403. Redirects are not followed and the provider's body and errors are not echoed.",
+				"description": "Queries the provider (ollama, openai, ...) for its model list so the UI can fill the model dropdown. When `apikey` is omitted or the redacted placeholder, the stored key is used (only for the configured host). Admin scope. A request that a web page of another origin caused (Sec-Fetch-Site cross-site/same-site, foreign Origin or Referer) is refused with 403. Redirects are not followed, except on the host of the configured provider, and the provider's body and errors are not echoed.",
 				"operationId": "proxyModels",
 				"parameters": []map[string]any{
 					{"name": "provider", "in": "query", "required": false, "schema": map[string]any{"type": "string", "example": "ollama"}, "description": "Provider to query: ollama or openai. Any other value answers 200 with an empty list."},
@@ -67,7 +67,7 @@ func openAPIPathsSystem() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"proxy", "system"},
 				"summary":     "Stop a pass-through chat request",
-				"description": "Only in proxy_mode passthrough (outside it: 404). With an id (`id` query parameter, or the X-Request-Id header): a request still searching in the proxy is cancelled and the answer is 200 {\"stopped\":\"<id>\"} (the chat request ends with 499); a request already sent upstream gets POST <upstream>/stop?id=<id> (a 404 is retried for about two seconds): an unreachable upstream answers 502, a 404 for an id the proxy still tracks answers 200 {\"stopped\":\"<id>\"}, any other answer is copied (status and body, application/json). Whatever the upstream answered, the proxy's own request for the id then ends too (the chat request ends with 499, or simply ends when its reply is already streaming). An id unknown to the proxy gets the upstream's answer, so 404 when it does not know it either. Without an id the call is forwarded unchanged (raw query and body) to the upstream /stop. A client that closes its connection while its request runs upstream also gets the upstream stopped (best effort). Same token scope, target and tag checks as /v1/chat/completions. The upstream is the one the request was admitted for (X-Gleann-Upstream, see /v1/chat/completions); for an unknown id, or no id, the stop's own X-Gleann-Upstream header chooses it (400 malformed, 403 not allowed), else the configured server.",
+				"description": "Only in proxy_mode passthrough (outside it: 404). With an id (`id` query parameter, or the X-Request-Id header): a request still searching in the proxy is cancelled and the answer is 200 {\"stopped\":\"<id>\"} (the chat request ends with 499); a request already sent upstream gets POST <upstream>/stop?id=<id> (a 404 is retried for about two seconds): an unreachable upstream answers 502, a 404 for an id the proxy still tracks answers 200 {\"stopped\":\"<id>\"}, any other answer is copied (status and body, application/json). Whatever the upstream answered, the proxy's own request for the id then ends too (the chat request ends with 499, or simply ends when its reply is already streaming). An id unknown to the proxy gets the upstream's answer, so 404 when it does not know it either. Without an id the call needs an admin token and is forwarded unchanged (raw query and body) to the upstream /stop. A client that closes its connection while its request runs upstream also gets the upstream stopped (best effort). Same token scope, target and tag checks as /v1/chat/completions. The upstream is the one the request was admitted for (X-Gleann-Upstream, see /v1/chat/completions); for an unknown id, or no id, the stop's own X-Gleann-Upstream header chooses it (400 malformed, 403 not allowed), else the configured server.",
 				"operationId": "proxyStop",
 				"parameters": []map[string]any{
 					{"name": "id", "in": "query", "required": false, "description": "Request id (`[A-Za-z0-9._:-]`, 1 to 128 characters)", "schema": map[string]any{"type": "string"}},
@@ -77,7 +77,7 @@ func openAPIPathsSystem() map[string]any {
 				"responses": map[string]any{
 					"200": map[string]any{"description": "{\"stopped\":\"<id>\"}, or the upstream response copied"},
 					"400": map[string]any{"description": "Malformed request id or X-Gleann-Upstream"},
-					"403": map[string]any{"description": "X-Gleann-Upstream names a server that is not allowed, or the request's index is outside the client's target or the GLEANN_TAGS governance"},
+					"403": map[string]any{"description": "No request id and no admin token, X-Gleann-Upstream names a server that is not allowed, or the request's index is outside the client's target or the GLEANN_TAGS governance"},
 					"404": map[string]any{"description": "Not in proxy_mode passthrough, or the id is unknown to the proxy and the upstream"},
 					"502": map[string]any{"description": "Could not reach the upstream /stop"},
 					"503": map[string]any{"description": "No upstream LLM server is configured"},
@@ -88,7 +88,7 @@ func openAPIPathsSystem() map[string]any {
 			"post": map[string]any{
 				"tags":        []string{"indexes"},
 				"summary":     "Update (sync) an index with new or changed sources",
-				"description": "Re-embeds changed or added sources into an existing index; unchanged sources are dropped from the store. `sources` are read from disk under `docs_root` when `items` is empty. A never-built index answers 404; An index built with the configured `code_embedding_model` or `doc_embedding_model` is written with that model; any other model than the server's embedding_model answers 400.",
+				"description": "Removes the passages of `sources` and adds `items`. When `items` is empty and `docs_root` is given, each source is read from disk and added again as one passage; without `docs_root` the sources are only removed. A never-built index answers 404. An index built with the configured `code_embedding_model` or `doc_embedding_model` is written with that model; any other model than the server's embedding_model answers 400.",
 				"operationId": "updateIndex",
 				"parameters":  []map[string]any{nameParam},
 				"requestBody": map[string]any{
@@ -102,7 +102,7 @@ func openAPIPathsSystem() map[string]any {
 									"sources": map[string]any{
 										"type":        "array",
 										"items":       map[string]any{"type": "string"},
-										"description": "Files to re-index, relative to `docs_root` and inside it",
+										"description": "Sources whose passages are removed; with `docs_root` also the files to read, relative to it and inside it",
 									},
 									"docs_root": map[string]any{"type": "string", "description": "Base directory the `sources` paths are resolved against"},
 									"items": map[string]any{
@@ -134,7 +134,7 @@ func openAPIPathsSystem() map[string]any {
 										"updated_sources": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 										"items_count":     map[string]any{"type": "integer"},
 										"duration_ms":     map[string]any{"type": "integer", "format": "int64"},
-										"mode":            map[string]any{"type": "string", "description": "How the update was applied (incremental or compact)"},
+										"mode":            map[string]any{"type": "string", "enum": []string{"in-place", "merge", "compact", "emptied", "noop"}, "description": "in-place (only the new texts embedded), merge (vector file rewritten from the stored vectors), compact (rebuilt from the remaining passages), emptied or noop"},
 										"passages":        map[string]any{"type": "integer"},
 										"removed":         map[string]any{"type": "integer"},
 										"embedded_texts":  map[string]any{"type": "integer"},
@@ -148,6 +148,7 @@ func openAPIPathsSystem() map[string]any {
 					"400": map[string]any{"description": "Invalid name/body, no sources or items, a source path escaping docs_root, or a model mismatch"},
 					"403": map[string]any{"description": "A source resolves outside the allowed roots"},
 					"404": map[string]any{"description": "Index not found; build it before updating"},
+					"409": map[string]any{"description": "Another build or sync holds the index lock"},
 					"500": map[string]any{"description": "Update failed"},
 				},
 			},
@@ -168,7 +169,7 @@ func openAPIPathsSystem() map[string]any {
 								"required": []string{"path"},
 								"properties": map[string]any{
 									"path":        map[string]any{"type": "string", "description": "Server-side directory or file to index; must be inside the server's allowed roots"},
-									"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags to stamp on the resulting passages"},
+									"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags stored with the index"},
 									"description": map[string]any{"type": "string", "description": "Description stored with the index"},
 									"mcp_exposed": map[string]any{"type": "boolean", "description": "Expose the index through the MCP endpoint"},
 									"code_model":  map[string]any{"type": "string", "description": "Embedding model for code files"},
@@ -241,8 +242,12 @@ func openAPIPathsSystem() map[string]any {
 					"content": map[string]any{
 						"multipart/form-data": map[string]any{
 							"schema": map[string]any{
-								"type":       "object",
-								"properties": map[string]any{"file": map[string]any{"type": "string", "format": "binary"}},
+								"type":     "object",
+								"required": []string{"file"},
+								"properties": map[string]any{
+									"file": map[string]any{"type": "string", "format": "binary"},
+									"tags": map[string]any{"type": "string", "description": "Tags stored with the index, comma separated or repeated. Under GLEANN_TAGS an allowed tag is required"},
+								},
 							},
 						},
 					},
@@ -251,10 +256,12 @@ func openAPIPathsSystem() map[string]any {
 					"200": map[string]any{"description": "File indexed", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "string", "example": "indexed"}, "file": map[string]any{"type": "string"}}}}}},
 					"400": map[string]any{"description": "Invalid name, no file, or bad filename"},
 					"409": map[string]any{"description": "Index already has passages; upload targets empty indexes"},
-					"422": map[string]any{"description": "The document reader plugin answered with an error (other than 503) for the file; error carries the plugin's message. No index is left behind"},
-					"500": map[string]any{"description": "gleann's own failure: nothing to index, embedding, or writing the index. The body is short (no build log, no paths) and carries an error id that is also in the server log"},
+					"413": map[string]any{"description": "The file is larger than GLEANN_MAX_UPLOAD_BYTES (default 2 GiB)"},
+					"415": map[string]any{"description": "Not multipart/form-data, or a file type nothing can read"},
+					"422": map[string]any{"description": "The file has no text to index, or the document reader plugin answered with an error (other than 503) for the file; error carries the plugin's message. No index is left behind"},
+					"500": map[string]any{"description": "gleann's own failure: embedding or writing the index. The body is short (no build log, no paths) and carries an error id that is also in the server log"},
 					"504": map[string]any{"description": "The request deadline passed (or the client left) before the build finished: the build is cancelled and no index is created, so the same upload can be sent again (never 409). If something could not be taken back, the body says a partly built index may remain"},
-					"503": map[string]any{"description": "The document reader plugin is not available: it did not start or become healthy within plugin_start_timeout (gleann waits, then starts it once more), a call timed out or could not connect, or the plugin answered 503 (its Retry-After is passed on). Retry-After header in seconds; default 5", "headers": map[string]any{"Retry-After": map[string]any{"schema": map[string]any{"type": "string"}}}},
+					"503": map[string]any{"description": "A build or sync holds the index lock, or the document reader plugin is not available: it did not start or become healthy within plugin_start_timeout (gleann waits, then starts it once more), a call timed out or could not connect, or the plugin answered 503 (its Retry-After is passed on). Retry-After header in seconds; default 5", "headers": map[string]any{"Retry-After": map[string]any{"schema": map[string]any{"type": "string"}}}},
 				},
 			},
 		},
@@ -286,6 +293,7 @@ func openAPIPathsSystem() map[string]any {
 					"403": map[string]any{"description": "Dir resolves outside the allowed roots"},
 					"404": map[string]any{"description": "Index not found"},
 					"500": map[string]any{"description": "Read, watch, or auto-indexer error"},
+					"503": map[string]any{"description": "The watch changed but the index metadata could not be updated; retry"},
 				},
 			},
 		},

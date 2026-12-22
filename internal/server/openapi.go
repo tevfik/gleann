@@ -20,7 +20,7 @@ func (s *Server) openAPISpec() map[string]any {
 		"openapi": "3.0.3",
 		"info": map[string]any{
 			"title":       "Gleann API",
-			"description": "Unified vector + graph search engine. Index, search, and query code and documents with DiskANN, HNSW, FAISS, BM25, a SQLite code graph, and in-process bitllm.c (eif) models. Pass --mcp-tools to `gleann serve` to also enable the opt-in Streamable HTTP MCP endpoint at /mcp.",
+			"description": "Unified vector + graph search engine. Index, search, and query code and documents with DiskANN, HNSW, FAISS, BM25, a SQLite code graph, and in-process bitllm.c (eif) models. Pass --mcp-tools to `gleann serve` to also enable the opt-in Streamable HTTP MCP endpoint at /mcp. Not repeated on every operation: 401 (missing or invalid token), 403 (token scope too low, wrong Host, cross-origin write), 415 (Content-Type), 429 (rate limit) and 504 (request deadline).",
 			"version":     s.version,
 			"license": map[string]any{
 				"name": "MIT",
@@ -37,7 +37,7 @@ func (s *Server) openAPISpec() map[string]any {
 			{"name": "graph", "description": "Code graph queries (the SQLite graph of format-2 indexes, every build)"},
 			{"name": "memory", "description": "Memory Engine — generic Entity/RELATES_TO knowledge graph for external AI agents"},
 			{"name": "unified-memory", "description": "Unified Memory API — single interface orchestrating blocks, graph, and vector search"},
-			{"name": "blocks", "description": "Memory Blocks — hierarchical BBolt storage (short/medium/long tiers) providing infinite persistent memory for LLMs"},
+			{"name": "blocks", "description": "Memory Blocks — hierarchical SQLite storage (short/medium/long tiers) providing infinite persistent memory for LLMs"},
 			{"name": "a2a", "description": "A2A Protocol — Google Agent-to-Agent discovery and communication"},
 			{"name": "tasks", "description": "Background task management"},
 			{"name": "webhooks", "description": "Webhook notification management"},

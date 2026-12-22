@@ -296,7 +296,7 @@ func printNextSteps(indexName string) {
 	fmt.Println("    gleann install            # Auto-detect & configure your IDE")
 	fmt.Println()
 	fmt.Println("  Start the server (background):")
-	fmt.Println("    gleann service start      # Runs on :8080")
+	fmt.Println("    gleann service start      # Runs on 127.0.0.1:8081")
 	fmt.Println("    gleann service install    # Auto-start on login")
 	fmt.Println()
 	fmt.Println("  Use the MCP server (for Claude Code, Cursor, etc.):")

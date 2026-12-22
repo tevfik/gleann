@@ -4,7 +4,7 @@ This guide provides the initial setup and configuration steps for Gleann.
 
 ## Automated Setup: `gleann setup --auto`
 
-Already have Ollama running? Run one command inside any project directory:
+Already have gleann installed ([Step 1](#step-1-install-gleann)) and Ollama running? Run one command inside any project directory:
 
 ```bash
 cd ~/my-project
@@ -14,9 +14,9 @@ gleann setup --auto
 `gleann setup --auto` performs the entire setup automatically:
 
 1. **Detects** your Ollama instance and available models
-2. **Shows** the proposed configuration for confirmation
+2. **Shows** the proposed configuration for confirmation (type `y`; an empty answer cancels)
 3. **Pulls** any missing models (embedding + LLM)
-4. **Indexes** your current directory
+4. **Indexes** your current directory and writes a gleann section to its `AGENTS.md`
 5. **Prints** next steps (MCP, chat, service)
 
 Every option can be overridden:
@@ -34,16 +34,16 @@ For first-time setup or advanced configuration, continue with the steps below.
 
 | Requirement | Why | Install |
 |-------------|-----|---------|
-| **Go 1.27+** | Build gleann | [go.dev/dl](https://go.dev/dl/) |
-| **Ollama** | Local LLM + embeddings | [ollama.com/download](https://ollama.com/download) |
+| **Go 1.27+** | Only to build from source (Option B) | [go.dev/dl](https://go.dev/dl/) |
+| **Ollama** | Local LLM + embeddings (not needed for the `bitllm` variant with local GGUF models, or another provider) | [ollama.com/download](https://ollama.com/download) |
 
 ## Step 1: Install Gleann
 
 ```bash
 # Option A: One-liner install (Linux/macOS) — lite build
 curl -sSL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | sh
-# ...or with bitllm.c embeddings, FAISS and the tree-sitter parsers (linux amd64/arm64, macOS arm64):
-curl -sSL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | GLEANN_VARIANT=full sh
+# ...or with bitllm.c embeddings and the tree-sitter parsers (linux amd64/arm64, macOS arm64):
+curl -sSL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | GLEANN_VARIANT=bitllm sh
 
 # Option B: Build from source
 git clone https://github.com/tevfik/gleann.git
@@ -63,8 +63,8 @@ ollama serve &
 # Pull the embedding model (~1.5 GB)
 ollama pull bge-m3
 
-# Pull a chat model (~2 GB)
-ollama pull nemotron-3-nano:4b
+# Pull a chat model (the one `setup --auto` picks when none is installed)
+ollama pull gemma3:4b
 
 # Or any other Ollama-compatible model (e.g., llama3.2, phi4, qwen2.5)
 ```
@@ -72,7 +72,7 @@ ollama pull nemotron-3-nano:4b
 ## Step 3: Configure Gleann
 
 ```bash
-# Quick auto-config (detects Ollama, picks best models)
+# Quick auto-config (detects Ollama, picks installed models, downloads nothing)
 gleann setup --bootstrap
 
 # Or: interactive wizard with TUI
@@ -91,10 +91,12 @@ gleann index build my-code --docs ./src/ --graph
 
 **Expected output:**
 ```
-📂 Scanning ./my-documents/...
-📝 Found 42 files (156 chunks)
-🔢 Computing embeddings... [████████████████████] 100% (156/156)
-✅ Index "my-docs" built (156 chunks, 0.8s)
+📂 Reading documents from ./my-documents/...
+📝 Found 156 text chunks
+⚡ Phase 1: Storing instant lexical passages for "my-docs"...
+   ✅ Passages ready (156 chunks) — lexical BM25 search immediately active.
+🧠 Phase 2: Computing vector embeddings with model bge-m3...
+✅ Vector Index "my-docs" built: 156 passages in 8.2s
 ```
 
 ## Step 5: Search & Ask
@@ -118,11 +120,9 @@ Based on the documentation, the authentication flow works as follows:
 2. Server validates against the user store
 3. A JWT token is issued with 24h expiry
 ...
-
-Sources:
-  [1] docs/auth.md (score: 0.92)
-  [2] docs/api-reference.md (score: 0.87)
 ```
+
+Add `--cite` to list the sources each sentence came from.
 
 ### Power-user search options
 
@@ -133,10 +133,14 @@ gleann search code,docs "rate limiter implementation"
 # Search all indexes at once
 gleann search --all "deployment pipeline"
 
-# Enable cross-encoder reranking for higher precision (requires bge-reranker)
+# Enable cross-encoder reranking for higher precision
 gleann search my-docs "authentication" --rerank
-gleann search code,docs "cache invalidation" --rerank --rerank-model bge-reranker-v2-m3
+gleann search code,docs "cache invalidation" --rerank --rerank-url http://localhost:8085
 ```
+
+Ollama has no rerank API. Reranking needs the `bitllm` variant (in-process model) or a
+`llama-server --reranking` passed with `--rerank-url`; without one the search prints a
+warning and keeps the original order.
 
 ## Step 6: Code Intelligence (AST Graph)
 
@@ -176,7 +180,8 @@ gleann memory remember "This codebase uses hexagonal architecture"
 # Store sprint-scoped info (medium-tier)
 gleann memory add medium "Sprint 14: focus on latency improvements"
 
-# Session-only note (short-tier)
+# Session-only note (short-tier): lives in the memory of the running
+# `gleann serve`; without a server it is gone when the command exits
 gleann memory add short "Current task: refactoring auth module"
 
 # Recall everything
@@ -185,7 +190,7 @@ gleann memory search "architecture"
 
 # Housekeeping
 gleann memory summarize --last   # compress last conversation into memory
-gleann memory prune --age 90d    # remove entries older than 90 days
+gleann memory prune --age 90d    # remove short/medium entries older than 90 days (long-term facts stay)
 gleann memory stats
 ```
 
@@ -219,7 +224,7 @@ This writes the instructions for each platform, plus an MCP config, hook, skill 
 
 ### MCP Token-Saving Tools (available to all platforms)
 
-Once installed, AI agents gain access to three additional utility tools:
+Once the MCP server is registered, AI agents can use these utility tools. `gleann_shell` and `gleann_gain` belong to the full profile: start the server with `gleann mcp --tools full` or set `GLEANN_TOOLS=full`.
 
 | MCP Tool | Purpose |
 |----------|---------|
@@ -239,6 +244,7 @@ gleann serve
 
 # Use gleann as an OpenAI-compatible backend from any client
 # (after gleann serve is running)
+export GLEANN_API_TOKEN=$(gleann token show)
 python3 -c "
 from openai import OpenAI
 client = OpenAI(base_url='http://localhost:8081/v1', api_key=__import__('os').environ['GLEANN_API_TOKEN'])
@@ -276,13 +282,13 @@ source <(gleann completion bash)
 | Find a definition | `gleann def <symbol> [--index <name>] [--kind <kind>] [-k <N>] [--json]` |
 | List documents (PDFs, scans, recordings) | `gleann doc list [--index <name>] [--type pdf\|office\|audio\|video\|image\|all] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]` |
 | Describe a document | `gleann doc info <path> [--index <name>] [--json]` |
-| Read a document's extracted text | `gleann doc read <path> [--mode full\|map\|lines\|task] [--lines a:b] [--query <q>] [--max-tokens <n>]` |
+| Read a document's extracted text | `gleann doc read <path> [--mode full\|map\|lines\|task] [--lines a:b] [--query <q>] [--section <id\|title>] [--max-lines <n>] [--max-tokens <n>]` |
 | Graph explain | `gleann graph explain <symbol> --index <name>` |
 | Graph report | `gleann graph report --index <name>` |
 | Memory store | `gleann memory remember "<fact>"` |
 | Memory recall | `gleann memory list` |
 | Generate AGENTS.md | `gleann agents [dump] [--dir <dir>] [--index <name>] [--stdout] [--force]` |
-| Describe images/audio/video | `gleann multimodal analyze <file-or-dir> [--model <model>] [--host <url>]` |
+| Describe images/audio/video/PDF | `gleann multimodal analyze <file-or-dir> [--model <model>] [--host <url>]` |
 | Install for AI editor | `gleann install [--platform <name>]` |
 | Install (all 17 platforms) | `gleann install --list` |
 | Read file (smart mode) | `gleann_read` (MCP tool: `mode=signatures\|map\|entropy\|auto`) |
@@ -295,6 +301,13 @@ source <(gleann completion bash)
 | Shell completion | `gleann completion [bash\|zsh\|fish]` |
 | Token estimate | `gleann tokens <file-or-dir>` |
 | Health check | `gleann doctor` |
+| Update | `gleann update [--check]` |
+| Vector storage mode | `gleann index storage [<name>] [--set store\|recompute]` |
+| Merge vector updates | `gleann index compact <name>` |
+| Check / repair an index | `gleann index repair <name> [--check]` |
+| API tokens | `gleann token create <name> [--scope query\|admin]` |
+| Local GGUF models | `gleann models list` / `gleann models download <id>` |
+| Background tasks | `gleann tasks` (needs `gleann serve`) |
 | Uninstall | `gleann uninstall [--all] [-y]` (`--all` also removes `~/.gleann`) |
 | Help | `gleann help` |
 

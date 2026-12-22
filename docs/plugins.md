@@ -1,28 +1,34 @@
 # Plugin System
 
-Gleann supports external plugins for parsing complex file formats that Go cannot handle natively (PDFs, Office documents, audio/video, etc.).
+Gleann supports external plugins for file formats and content its built-in readers cannot handle or handle only partly (scanned PDFs, images, old Office formats, audio/video, etc.). The text of PDF, DOCX, XLSX, PPTX, CSV and HTML files is read without a plugin.
 
 ## How Plugins Work
 
 Plugins are standalone executables that expose a local HTTP API. Gleann manages their lifecycle:
 
 1. **Discovery**: Plugins are registered in `~/.gleann/plugins.json`
-2. **Auto-start**: When Gleann encounters a file extension handled by a plugin, it starts the plugin process
+2. **Auto-start**: When Gleann encounters a file extension handled by a plugin, it runs the plugin's `command` and waits until its `url` answers `/health`
 3. **Extraction**: The plugin processes the file and returns structured content (sections, metadata, graph nodes)
-4. **Shutdown**: Plugins are stopped when Gleann finishes
+4. **Shutdown**: The plugins gleann started get SIGINT when Gleann finishes, and are killed after 10 seconds (`GLEANN_PLUGIN_STOP_GRACE`)
 
 ## Available Plugins
 
 | Plugin | Formats | Backend | Description |
 |--------|---------|---------|-------------|
-| [gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs) | PDF, DOCX, XLSX, PPTX, CSV, PNG, JPG | Go + C (`bitllm.c` Docling BitNet 1.58b VLM) | Standalone native document extraction with OCR & OTSL table parsing |
-| [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) | MP3, WAV, MP4, etc. | whisper.cpp | Audio/video transcription |
+| [gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs) | PDF, DOCX, DOC, XLSX, XLS, PPTX, PPT, CSV, TXT, MD, PNG, JPG | Go + C (`bitllm.c` Docling BitNet 1.58b VLM) | Standalone native document extraction with OCR & OTSL table parsing |
+| [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, WEBM, MP4, MKV, AVI | whisper.cpp | Audio/video transcription |
 
 `gleann-plugin-marker` (Python, marker-pdf + Surya OCR) is archived and no longer
 listed in the catalog; gleann-plugin-docs replaces it. `gleann plugin install marker`
 still clones the read-only repository and prints a warning.
 
 ## Installation
+
+### Via CLI
+
+```bash
+gleann plugin install gleann-plugin-docs    # also: list, info, models, update
+```
 
 ### Via Setup Wizard
 
@@ -38,7 +44,7 @@ gleann tui
 # Navigate to Plugins tab
 ```
 
-The TUI plugin manager downloads the correct binary for your platform and registers it automatically.
+The plugin manager downloads the correct binary for your platform and registers it automatically.
 
 ## Plugin API
 
@@ -103,6 +109,7 @@ Extracts structured content from a file uploaded via `multipart/form-data`.
 
 **Request:**
 - `Content-Type: multipart/form-data`
+- Header `X-Gleann-Page-Marks: 1`: the plugin may put a `--- Page N ---` line in front of each page's text, so that passages get their page number
 - Form field `file`: Binary file upload with filename preserved.
 
 **Response — `PluginResult` schema:**
@@ -205,10 +212,23 @@ reference implementation (`internal/httpserver/settings.go`).
 
 A plugin can be written in any language. It must:
 
-1. Accept a `--port` flag to set the HTTP listen port
+1. Listen on the port of the `url` it is registered with. gleann runs `command` exactly as registered and adds no flag, so put the port into the command
 2. Implement the three endpoints above (`/health`, `/info`, `/convert`)
 3. Return structured content following the `PluginResult` schema
-4. Exit cleanly when the parent process sends SIGTERM
+4. Exit cleanly on SIGINT
+
+Register it in `~/.gleann/plugins.json`:
+
+```json
+{"plugins": [{"name": "my-plugin", "url": "http://127.0.0.1:9200",
+              "command": ["/path/to/my-plugin", "--port", "9200"],
+              "capabilities": ["document-extraction"], "extensions": [".xyz"]}]}
+```
+
+`capabilities` are `document-extraction`, `audio-transcription` and `vision-extraction`; audio files
+go to a plugin with `audio-transcription` only. Optional fields: `timeout` (seconds for one request,
+default 120; a larger `timeout` in `/health` wins), `priority` (the higher one wins when two plugins
+claim an extension), `version`, `schema_version` (at most 2) and `token`.
 
 ### Minimal Example (Python)
 
@@ -261,8 +281,9 @@ curl http://localhost:9200/health
 curl -X POST http://localhost:9200/convert \
   -F "file=@/path/to/test-file.xyz"
 
-# Check gleann's plugin log during index build
-GLEANN_LOG_LEVEL=debug gleann index build test --docs ./
+# Build with the registered plugin, then read what it printed
+gleann index build test --docs ./
+cat ~/.gleann/logs/my-plugin.log
 ```
 
 ### Reference Implementations

@@ -20,8 +20,8 @@ A clear and concise description of what you expected to happen.
 
 **Environment:**
  - OS: [e.g. Ubuntu 22.04, macOS Sonoma]
- - Go Version: [e.g. 1.22]
- - Gleann Version: [e.g. v1.2.0 or commit hash]
+ - Go Version, if built from source: [e.g. 1.27]
+ - Gleann Version: [output of `gleann version`, or commit hash]
 
 **Additional context**
 Add any other context about the problem here.

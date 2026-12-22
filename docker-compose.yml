@@ -4,7 +4,11 @@
 #   docker compose up -d
 #
 # This starts gleann in server mode with a local Ollama instance
-# for embedding computation.
+# for embedding computation. Pull the models once:
+#   docker compose exec ollama ollama pull bge-m3
+#   docker compose exec ollama ollama pull gemma3:4b
+#
+# The API needs a token: set GLEANN_API_TOKEN (16+ characters) below.
 
 services:
   gleann:
@@ -20,8 +24,7 @@ services:
     environment:
       GLEANN_INDEX_DIR: /data/indexes
       OLLAMA_HOST: http://ollama:11434
-      EMBEDDING_MODEL: bge-m3:latest
-      EMBEDDING_PROVIDER: ollama
+      # GLEANN_API_TOKEN: ${GLEANN_API_TOKEN}
     depends_on:
       ollama:
         condition: service_healthy
@@ -40,7 +43,7 @@ services:
     volumes:
       - ollama-data:/root/.ollama
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:11434/api/tags || exit 1"]
+      test: ["CMD", "ollama", "list"] # the image has no curl
       interval: 30s
       timeout: 10s
       start_period: 30s

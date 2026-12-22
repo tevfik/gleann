@@ -20,12 +20,13 @@
 │  + retry logic    │  ↑ memory context injected as system message     │
 ├───────────────────┴──────────────────────────────────────────────────┤
 │  Retry Layer  (pkg/retry — exponential backoff + circuit breaker via failsafe-go)        │
-│  ├── DefaultResilienceConfig  (3 retries, 2s→30s backoff, CB opens at 5 failures, 5 min) │
+│  ├── DefaultResilienceConfig  (3 retries, 1s→30s backoff, CB opens at 5 failures, 5 min) │
 │  └── EmbeddingResilienceConfig  (5 retries, 10 min, higher CB threshold for GPU pressure) │
 ├──────────────────────────────────────────────────────────────────────┤
 │  A2A Protocol Layer  (internal/a2a — Agent-to-Agent communication)   │
 │  ├── Agent Card   (/.well-known/agent-card.json)                     │
-│  ├── Skills       (semantic-search, ask-rag, code-analysis, memory)  │
+│  ├── Skills       (semantic-search, ask-rag, code-analysis, memory,  │
+│  │                 code-communities, repo-map)                       │
 │  ├── Skill Router (keyword match → scoring-based fallback)           │
 │  ├── Task FSM     (qmuntal/stateless — 6 states: SUBMITTED/WORKING/  │
 │  │                 COMPLETED/FAILED/CANCELED/INPUT_REQUIRED)         │
@@ -72,7 +73,7 @@
 │  └── Detects Ollama, picks best models, creates config automatically │
 ├──────────────────────────────────────────────────────────────────────┤
 │  Event Bus  (internal/eventbus — Watermill GoChannel pub/sub)        │
-│  ├── 16 typed topics: index lifecycle, search, memory, tasks, A2A,   │
+│  ├── 19 typed topics: index lifecycle, search, memory, tasks, A2A,   │
 │  │    plugin load/unload/error                                        │
 │  └── Decoupled consumers: plugins, TUI, metrics — no import cycles   │
 ├──────────────────────────────────────────────────────────────────────┤
@@ -141,7 +142,7 @@ prepended to every LLM query.
 The Memory Engine is a low-level graph store for structured entity-relationship
 knowledge that external agents inject via MCP or REST (no CLI interaction).
 
-
+### `recompute` storage mode
 
 In `recompute` storage mode (opt-in since v1.8.11; the default is `store`, which keeps the vectors in the index), gleann stores only the HNSW graph structure (CSR format) and recomputes embeddings on-demand during search. This is the core LEANN innovation:
 
@@ -166,7 +167,7 @@ In `recompute` storage mode (opt-in since v1.8.11; the default is `store`, which
 
 ### Memory Engine: Generic AI Agent Memory
 
-gleann v2 introduces a **Memory Engine** that transforms the system from a
+gleann has a **Memory Engine** that transforms the system from a
 closed RAG box into a generic knowledge graph backend for autonomous AI agents.
 
 ```
@@ -211,7 +212,7 @@ External Agent (e.g. Cursor, Claude)
 
 ### CSR Graph Format
 
-- Binary format with magic `0x474C454E` ("GLEN"), version 1
+- Binary format with magic `0x474C454E` ("GLEN"), versions 1 and 2
 - Per-level CSR adjacency + per-node level tracking
 - Selective embedding storage with entry-point preservation
 - O(1) node lookup by position
@@ -232,11 +233,11 @@ External Agent (e.g. Cursor, Claude)
 |---------|:---:|:---:|
 | HNSW Vector Index | ✅ FAISS | ✅ Pure Go + optional FAISS |
 | CSR / Graph Pruning | ✅ | ✅ |
-| Embedding Providers | Ollama, OpenAI, Gemini, MLX, SentenceTransformers | Ollama, OpenAI, Gemini |
+| Embedding Providers | Ollama, OpenAI, Gemini, MLX, SentenceTransformers | Ollama, OpenAI, Gemini, llama.cpp (embedded in the bitllm build) |
 | Prompt Templates | ✅ | ✅ |
 | Token Limit Detection | ✅ | ✅ |
 | Metadata Filtering | ✅ | ✅ |
-| LLM Chat (`ask`) | Ollama, OpenAI, Anthropic, Gemini, HuggingFace | Ollama, OpenAI, Anthropic |
+| LLM Chat (`ask`) | Ollama, OpenAI, Anthropic, Gemini, HuggingFace | Ollama, OpenAI, Anthropic, llama.cpp (embedded in the bitllm build) |
 | Multi-Index Chat | — | ✅ (comma-separated indexes) |
 | Conversations | — | ✅ (persist, continue, manage) |
 | Named Roles | — | ✅ (built-in + custom in config) |
@@ -277,10 +278,10 @@ External Agent (e.g. Cursor, Claude)
 | Deployment | `pip install` + system deps | Single binary |
 | Embedding Server | ZMQ (external process) | Goroutine pool (in-process) |
 | Concurrency | asyncio / threading | Goroutines + channels |
-| AST Parser | tree-sitter (C bindings) | Tree-sitter AST Chunker (default) + go/ast fallback |
+| AST Parser | tree-sitter (C bindings) | go/ast for Go + regex for other languages (default), optional tree-sitter (`-tags treesitter`) |
 | Storage Format | Custom binary | CSR binary (`GLEN` magic) |
 | Backends | 3 (HNSW, DiskANN, IVF) | 4 (`diskann`, `hnsw`, `faiss`, `faiss-hybrid`) |
-| CLI Framework | Click | cobra CLI + Bubble Tea TUI |
+| CLI Framework | Click | hand-written dispatch + Bubble Tea TUI |
 | File Walker | os.walk | unified `pkg/walker` + `.gleannignore` |
 | External Dependencies | ~40 PyPI packages | 0 (pure Go default) |
 
@@ -308,10 +309,10 @@ In alignment with the core mission of `gleann` as a lean, reliable agent memory 
 
 ## Planned refactors
 
-### Split `pkg/gleann` (god package, ~11k non-test lines)
+### Split `pkg/gleann` (god package, ~30k non-test lines)
 
 `pkg/gleann` mixes the searcher/builder core, the LLM chat client
-(`chat.go`, ~1.5k lines, plus `chat_eif.go`, `react.go`), the plugin
+(`chat.go`, ~1.8k lines, plus `chat_eif.go`, `react.go`), the plugin
 installer/runtime (`plugin.go`, `plugin_installer.go`, `plugin_download.go`,
 `markitdown.go`, `doc_extractor.go`) and configuration. The goal is to move
 the chat client to `internal/llm` and the plugin system to

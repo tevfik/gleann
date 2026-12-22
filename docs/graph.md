@@ -21,31 +21,40 @@ gleann graph callers "github.com/tevfik/gleann/pkg/gleann.MyFunc" --index my-cod
 
 # Search with graph context (callers/callees enrichment in results)
 gleann search my-code "handleSearch" --graph
+
+# Rebuild only the graph of an existing index; show its row counts and health
+gleann graph build my-code
+gleann graph stats --index my-code
+
+# Table of contents of the indexed documents, or of one document
+gleann graph toc --index my-code
+gleann graph toc docs/architecture.md --index my-code
+
+# Export for Gephi/yEd or Neo4j, per-community wiki pages, git post-commit sync hook
+gleann graph export --index my-code --format graphml --output graph.graphml
+gleann graph wiki --index my-code --output wiki/
+gleann graph hook install   # then set GLEANN_GRAPH_INDEX=my-code
 ```
 
 ## Graph Schema
 
 The property graph models both source code ASTs and the structural layout of documents. For a deeper dive into document structures, see [Hierarchical GraphRAG](hierarchical_graphrag.md).
 
-| Node | Properties |
-|------|------------|
-| `Folder` | `vpath`, `name` |
-| `Document` | `vpath`, `rpath`, `name`, `hash`, `summary` |
-| `Heading` | `id`, `name`, `level` |
-| `CodeFile` | `path`, `lang` |
-| `Symbol` | `fqn`, `name`, `kind`, `file`, `line` |
-| `DocChunk`, `Chunk` | `id`, `content` |
+| Node | Stored in | Properties |
+|------|-----------|------------|
+| Folder, document, heading, chunk | `doc_nodes` (`type` column) | `id`, `parent`, `name`, `level`, `rpath`, `hash`, `summary`, `text`, `start_char`, `end_char` |
+| Code file | `files` | `path`, `size`, `mtime_ns`, `hash`, `graph_hash`, `graph_dirty` |
+| Symbol | `symbols` | `fqn`, `name`, `kind`, `file`, `start_line`, `end_line`, `start_col`, `byte_offset`, `is_test`, `weight`, `doc` |
+| External target | `graph_nodes` | `fqn` |
 
-| Edge | From → To | Meaning |
+| Edge | From → To | Stored as |
 |------|----------|---------|
-| `CONTAINS_DOC` | `Folder → Document` | Folder contains a document |
-| `HAS_HEADING` | `Document → Heading` | Document contains a top-level heading |
-| `CHILD_HEADING` | `Heading → Heading` | H1 contains H2, etc. |
-| `HAS_CHUNK_DOC` | `Document → DocChunk` | Document contains text chunks (if no headings) |
-| `HAS_CHUNK_HEADING` | `Heading → Chunk` | Heading contains text chunks |
-| `DECLARES` | `CodeFile → Symbol` | File contains symbol |
-| `CALLS` | `Symbol → Symbol` | Function calls another |
-| `IMPLEMENTS` | `Symbol → Symbol` | Struct implements interface |
+| Document tree | folder → document → heading → heading → chunk | `doc_nodes.parent` |
+| `DECLARES` | code file → symbol | `symbols.file` |
+| `CALLS` | symbol → symbol | `graph_edges`: function calls another |
+| `IMPLEMENTS` | symbol → symbol | `graph_edges`: type implements interface |
+| `REFERENCES` | symbol → symbol | `graph_edges`: symbol refers to another |
+| `EXPLAINS` | document chunk → symbol | `doc_explains`: the text names the symbol |
 
 ## MCP Integration (Windsurf / Cursor / Claude Code)
 
@@ -53,6 +62,7 @@ When `gleann mcp` is running, AI editors can call these graph tools:
 
 - **`gleann_graph_neighbors`** — inspect incoming or outgoing edges (callers, callees, declarations)
 - **`gleann_impact`** — blast radius analysis: direct callers, transitive callers, affected files
+- with `gleann mcp --tools full` also `gleann_navigate_symbol`, `gleann_symbols_in_file`, `gleann_repo_map`, `gleann_communities`, `gleann_risk_analysis`, `gleann_graph_stats` and `gleann_document_toc`
 
 The AI can autonomously trace code execution paths without leaving the editor.
 
@@ -64,14 +74,16 @@ When searching with `--graph` (CLI) or `graph_context: true` (API/MCP), each sea
 - **Callers**: Functions/methods that call each symbol
 - **Callees**: Functions/methods called by each symbol
 
-This gives LLMs both semantic (vector) and structural (graph) context in a single query. Only symbols with at least one relationship are included (max 5 per file).
+This gives LLMs both semantic (vector) and structural (graph) context in a single query. Only symbols with at least one relationship are included (max 5 per result). For documents the result carries the heading path (`Location`) and the document summary; `gleann ask --graph` passes both to the LLM.
 
 ### API Usage
 
 ```bash
-# REST API
-curl -X POST http://localhost:8080/search -d '{
-  "index": "my-code",
+# REST API (GLEANN_API_TOKEN=$(gleann token show))
+curl -X POST http://localhost:8081/api/indexes/my-code/search \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
   "query": "handleSearch",
   "graph_context": true
 }'
@@ -86,7 +98,8 @@ Find the blast radius of changing any symbol — all direct callers, transitive 
 
 ```bash
 # REST API
-curl -X POST http://localhost:8080/api/graph/my-code/query \
+curl -X POST http://localhost:8081/api/graph/my-code/query \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "query": "impact",
@@ -217,13 +230,11 @@ Quantifies how risky it is to change a given symbol by combining three graph met
 # CLI
 gleann graph risk --index my-code --top 20
 
-# API
-curl -X POST http://localhost:8080/graph -d '{
-  "index": "my-code",
-  "query_type": "risk",
-  "top_k": 20
-}'
+# per file (highest symbol score of the file)
+gleann graph risk --index my-code --by-file
 ```
+
+There is no REST endpoint for it; over MCP it is `gleann_risk_analysis` (`gleann mcp --tools full`).
 
 Each symbol gets a risk level: `critical` (≥0.8), `high` (≥0.6), `medium` (≥0.3), `low` (<0.3).
 
@@ -252,18 +263,17 @@ gleann graph map --index my-code --top 30
 
 Output example:
 ```
-## Repository Map (by importance)
+🗺️  Repo Map — my-code (top 3 symbols by PageRank)
 
-### pkg/gleann/search.go
-- function `Search`
-- function `HybridSearch`
+📄 pkg/a.go
+   ██████████ example.com/proj/pkg.helper              0.4005
+   ███████ example.com/proj/pkg.Handler             0.2880
+   ███ example.com/proj/pkg.Service             0.1557
 
-### internal/graphstore/sqlite.go
-- function `New`
-- method `Callers`
+📊 Total: 4 nodes (code symbols), 2 edges (call edges only; the full graph also holds file nodes and DECLARES/IMPLEMENTS edges)
 ```
 
-**Configuration:**
+**Configuration** (Go API, used by the A2A `repo-map` skill, whose Markdown output is cut at the token budget):
 
 ```go
 cfg := community.DefaultRepoMapConfig()
@@ -279,7 +289,7 @@ When files change, gleann can incrementally update both the vector index and the
 
 ```bash
 # Watch mode: auto-detect changes and incrementally update
-gleann index watch my-code --docs ./src --graph --interval 5
+gleann index watch my-code --docs ./src --graph --interval 5   # seconds to wait after a change
 ```
 
 The incremental pipeline:
@@ -292,10 +302,9 @@ This enables near-instant index updates during active development.
 
 ## Smart Context Injection
 
-Combines repo map + graph-augmented search for optimal LLM context:
+Two sources reach the LLM of `gleann ask --graph`:
 
-1. **Repo map** provides high-level codebase overview (top-K symbols by PageRank)
-2. **Graph search** provides structural context (callers/callees for each result)
-3. **Vector search** provides semantic context (relevant passages)
+1. **Hybrid search** provides semantic context (relevant passages)
+2. **Graph search** provides structural context (callers/callees and document location for each result)
 
-The three are combined within a token budget, prioritizing the most relevant information. Used automatically when `--graph` is enabled for search and chat.
+`--context-budget N` keeps the selection under N tokens. The **repo map** is not added automatically: run `gleann graph map` or call `gleann_repo_map` when a high-level overview is needed.

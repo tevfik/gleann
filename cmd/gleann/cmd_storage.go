@@ -26,7 +26,8 @@ Show or change how an index keeps its vectors.
 Without --set the command lists the indexes with their mode and sizes.
 --set rebuilds the vector index from the stored passages (embeddings come from
 the embedding cache where possible); the source files are not needed. If the
-rebuild fails the previous index is restored. The DiskANN backend always stores
+rebuild fails the previous index is restored. --progress plain|json|none
+selects the progress report. The DiskANN backend always stores
 vectors and cannot be switched.
 
   gleann index storage                         # table of all indexes

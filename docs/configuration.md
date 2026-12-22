@@ -7,7 +7,7 @@ Gleann uses a layered configuration system. Settings are loaded in this order (l
 3. **Environment variables** (`GLEANN_*`, `OLLAMA_HOST`, … — see [Environment Variables](env-vars.md))
 4. **CLI flags** (highest priority)
 
-A few settings have their own documented precedence: `GLEANN_MMAP` overrides even `--no-mmap`, `OLLAMA_HOST` and `OLLAMA_API_KEY` are fallbacks *below* the config file (used only when it has no value), and the `task_eviction_age_hours` config key wins over `GLEANN_TASK_EVICTION_AGE_H`.
+A few settings have their own documented precedence: `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are fallbacks *below* the config file (used only when it has no value), and the `task_eviction_age_hours` config key wins over `GLEANN_TASK_EVICTION_AGE_H`.
 
 ## Setup Wizard
 
@@ -46,13 +46,14 @@ model pulls, `gleann doctor`):
 ```bash
 gleann config set ollama_host https://ollama.example.com
 gleann config set ollama_api_key <key>     # aliases: ollama-api-key, ollama_key
-export OLLAMA_API_KEY=<key>                # alternative: environment variable fallback
+export OLLAMA_API_KEY=<key>                # alternative: environment variable (beats the saved key)
 gleann ask docs "question" --ollama-api-key <key>   # one-off override
 gleann setup --bootstrap --host https://ollama.example.com --ollama-api-key <key>
 ```
 
-Precedence: `--ollama-api-key` flag → `ollama_api_key` in `~/.gleann/config.json` →
-`OLLAMA_API_KEY`. The key is chosen per provider: the embedding and LLM providers are
+Precedence: `--ollama-api-key` flag → `OLLAMA_API_KEY` → `ollama_api_key` in
+`~/.gleann/config.json` (the MCP server, `gleann doctor` and `gleann config validate`
+prefer the saved key over the variable). The key is chosen per provider: the embedding and LLM providers are
 resolved independently, `ollama` uses `ollama_api_key`, `openai` uses `openai_api_key`,
 so an OpenAI key is never sent to Ollama (and vice versa). `--api-key` still overrides the
 key for whichever LLM provider is active.
@@ -97,8 +98,8 @@ Location: `~/.gleann/config.json`
 | `code_embedding_model` | — (embedding model) | Embedding model for source code in mixed indexes. Empty uses `embedding_model`. CLI: `--code-model` |
 | `doc_embedding_provider` | — (embedding provider) | Optional embedding provider override for document indexing (e.g. `eif`/`bitllm`, `ollama`, `openai`). Empty uses `embedding_provider`. CLI: `--doc-provider` |
 | `doc_embedding_model` | — (embedding model) | Embedding model for documents in mixed indexes. Empty uses `embedding_model`. CLI: `--doc-model` |
-| `ollama_host` | `http://localhost:11434` | Ollama server URL |
-| `ollama_api_key` | — | Optional API key for Ollama, sent as `Authorization: Bearer <key>` on every Ollama request (chat, embeddings, reranker, model listing, multimodal). Only needed when Ollama sits behind an auth proxy or is a hosted Ollama endpoint. Falls back to the `OLLAMA_API_KEY` environment variable. Never sent to OpenAI/Anthropic |
+| `ollama_host` | `http://localhost:11434` | Ollama server URL. `OLLAMA_HOST` overrides it. CLI: `--host` |
+| `ollama_api_key` | — | Optional API key for Ollama, sent as `Authorization: Bearer <key>` on every Ollama request (chat, embeddings, reranker, model listing, multimodal). Only needed when Ollama sits behind an auth proxy or is a hosted Ollama endpoint. The `OLLAMA_API_KEY` environment variable beats it. Never sent to OpenAI/Anthropic |
 | `openai_api_key` | — | OpenAI API key (if using openai provider). Never sent to Ollama |
 | `openai_base_url` | — | OpenAI-compatible API base URL (vLLM, LM Studio, llama-server, Ollama's `/v1`, ...); `http://host:8000` and `http://host:8000/v1` are the same. **Required for the `openai` provider** (chat and embeddings): without it (or `OPENAI_BASE_URL`) gleann refuses to send anything and never falls back to OpenAI's cloud. Set `https://api.openai.com/v1` to use OpenAI's cloud, which sends your documents and questions there. The Ollama host is never used as an OpenAI endpoint |
 | `embedding_base_url` | — | A separate OpenAI-compatible server for embeddings, used by the `openai` embedding provider instead of `openai_base_url` (chat keeps `openai_base_url`). Same URL rules: trailing slashes and a trailing `/v1` are dropped. Unset: embeddings use `openai_base_url`, as before. Env: `GLEANN_EMBEDDING_BASE_URL` (wins over the config key). Not used by `ollama`, `eif`, `gemini` or the embedded `llamacpp` server. Takes effect on the next embedding call in `gleann serve` after a save |
@@ -108,17 +109,17 @@ Location: `~/.gleann/config.json`
 | `embedding_max_chars` | unset | Character cut applied to each text before it is embedded. Unset or `-1`: the token-limit estimate of the model (about 800 bytes for an unknown model name), except for the built-in `eif` engine, which tokenizes itself and gets the whole text. `0`: no cut, the whole text goes to the server, which must truncate by tokens itself. A positive number: cap at that many bytes. A change alters the vectors of long passages: rebuild existing indexes (the embedding cache keys on the cut, so stale vectors are not reused) |
 | `anthropic_api_key` | — | Anthropic API key (if using the `anthropic` LLM provider). Never sent to Ollama |
 | `index_dir` | `~/.gleann/indexes` | Root directory for all index data. Each named index `<name>` is a directory `<name>/` holding one SQLite database `<name>.db` (passages, FTS5 lexical index, manifest, code and document graph), the vector files and the metadata, plus the index lock file `<name>.lock` next to it; a memory namespace's vector index is the index `<name>_memory_vectors`. Memory entities live in `memory.sqlite` in the gleann home, not here |
-| `backend` | `hnsw` | Vector search backend: `hnsw`, `diskann`, `faiss`, `faiss-hybrid` |
+| `backend` | `hnsw` (`faiss` in a build with FAISS) | Vector search backend: `hnsw`, `diskann`, `faiss`, `faiss-hybrid` |
 | `use_mmap` | unset | `true`: memory-map the vector index for every backend; `false`: load it into RAM. Unset: the per-backend keys decide; both default to memory-mapped. The old keys `hnsw_config.use_mmap` and `diskann_config.use_mmap` are still read when `use_mmap` is unset. On Windows the "mapped" mode reads the file into memory and closes it (Windows cannot rename a new generation over a mapped or open file, which every incremental update and merge does while `serve` keeps the old searcher), so an open index costs its file size in RAM there. CLI flag: `--no-mmap`, env: `GLEANN_MMAP` |
 | `searcher_cache_budget` | `0` (unlimited) | Memory budget for cached index searchers in `gleann serve` and the MCP server (e.g. `500MB`, `1GB`, `100MiB`, or bytes as an integer). Evicts least-recently-used searchers when total estimated resident size exceeds the budget. Env: `GLEANN_SEARCHER_CACHE_BUDGET` |
 | `llm_provider` | `ollama` | Provider for ask/chat: `ollama`, `openai`, `anthropic`, `eif` (requires `-tags eif`: the `gleann-full` and `gleann-eif` builds) |
 | `llm_model` | `llama3.2:3b` | LLM model for ask/chat commands when the config sets none. The interactive `gleann setup` wizard saves the model you pick, or `nemotron-3-nano:4b` when it lists no models; `setup --bootstrap` picks a model from the ones it detects on your LLM server (`gemma3:4b` when none are reachable) |
-| `llamacpp_config.auto_download` | `false` | Explicit opt-in to foreground model downloads. When `true` and the llamacpp embedding model (and the llamacpp LLM, if configured) is a model of the catalogue (`gleann models list`) that is not installed, the next command that starts the embedded engine (`gleann serve`, `index build`, `search`, ...) downloads it right then through the same code as `gleann models download <id>`: progress on stderr, size and sha256 checked, written to a `.part` file that is renamed only when complete (a failure or Ctrl-C leaves no file). Already installed models and models that are not in the catalogue are left alone. `false` or unset: gleann never downloads a model by itself, and it never downloads in the background A catalogue id in `embedding_model` (the first-run default `bge-m3` works) is mapped to the installed file at start; the config is left as written. The same resolver runs for index builds and syncs started by `gleann mcp` (`gleann_sync`) or the server: with the flag on, such a call blocks until the foreground download finishes; with it off it fails fast with the `gleann models download` hint. |
+| `llamacpp_config.auto_download` | `false` | Explicit opt-in to foreground model downloads. When `true` and the llamacpp embedding model (and the llamacpp LLM, if configured) is a model of the catalogue (`gleann models list`) that is not installed, the next command that starts the embedded engine (`gleann serve`, `index build`, `search`, ...) downloads it right then through the same code as `gleann models download <id>`: progress on stderr, size and sha256 checked, written to a `.part` file that is renamed only when complete (a failure or Ctrl-C leaves no file). Already installed models and models that are not in the catalogue are left alone. `false` or unset: gleann never downloads a model by itself, and it never downloads in the background. A catalogue id in `embedding_model` (the first-run default `bge-m3` works) is mapped to the installed file at start; the config is left as written. The same resolver runs for index builds and syncs started by `gleann mcp` (`gleann_sync`) or the server: with the flag on, such a call blocks until the foreground download finishes; with it off it fails fast with the `gleann models download` hint. |
 | `setup_notice` | — | Written by first-run auto-setup, `setup --bootstrap` and `setup --auto` when Ollama is not reachable: how to get models (install Ollama, or use `llamacpp` and `gleann models download <id>`, or opt in with `llamacpp_config.auto_download`). Informational only; it is removed again once Ollama answers or the configured local embedding model is installed |
-| `temperature` | `0.7` | Sampling temperature for the interactive chat, `gleann chat` (0.05–2): 0 = focused and repeatable, higher = more creative |
+| `temperature` | `0.7` | Sampling temperature for the interactive chat (`gleann chat`), REST `/ask` and the OpenAI proxy (0.05–2): low = focused and repeatable, higher = more creative. Not read by a one-off `gleann ask` |
 | `repeat_penalty` | `1.1` | Repeat penalty (1–2): 1.0 = off, higher discourages the model from repeating itself. Read by `gleann ask` and the interactive chat |
-| `max_tokens` | `2048` | Upper limit on the length of one answer in the interactive chat (64–131072) |
-| `system_prompt` | — (gleann default) | Instructions given to the model before every conversation in the interactive chat. Empty uses gleann's built-in system prompt |
+| `max_tokens` | `2048` | Upper limit on the length of one answer in the interactive chat, REST `/ask` and the OpenAI proxy (64–131072). `setup --bootstrap` saves `4096` |
+| `system_prompt` | — (gleann default) | Instructions given to the model before every conversation in the interactive chat, REST `/ask` and the OpenAI proxy. Empty uses gleann's built-in system prompt |
 | `rerank_enabled` | `false` | Rerank search results (CLI `search`/`ask`, REST, MCP, chat). `--rerank` turns it on for one command, `--no-rerank` off |
 | `rerank_provider` | `auto` | Reranker engine: `auto`, `eif` (built-in bitllm.c cross-encoder), `ollama`, `llamacpp`, `jina`, `cohere`, `voyage`. `auto` uses the built-in engine when the build has it and the model is a local GGUF, otherwise the embedding provider |
 | `rerank_model` | built-in: `ms-marco-minilm-l6` for mostly-code results when downloaded, else `mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf`; server: `bge-reranker-v2-m3` | Reranker model: a catalog id, a GGUF in `~/.gleann/models` or a path for the built-in engine, a model name for a server |
@@ -149,10 +150,25 @@ Location: `~/.gleann/config.json`
 | `mcp_enabled` | `false` | Register gleann's MCP server with supported editors (Claude Code, Cursor, …) during installation so AI agents can use gleann's tools. `setup --bootstrap` saves `true`. Install-time choice like `server_enabled` |
 | `quiet` | `false` | TUI settings key ("Quiet output"): stored in `config.json` and editable in the settings screen (`gleann setup` → All Settings, web UI System → Settings, `GET/PUT /api/settings`), but no command reads it — it suppresses nothing. To silence command output, use the `--quiet` flag of `index build`/`index sync`/`index watch`, `serve`, `search`, `ask` and `chat` (see CLI Flags below) |
 | `word_wrap` | `0` | Wrap output at N columns (0 = terminal width) |
+| `multimodal_model` | — | Ollama model for media files (see [Multimodal Processing](#multimodal-processing)). Env, when unset: `GLEANN_MULTIMODAL_MODEL` |
+| `a2a_enabled` / `a2a_base_url` | `true` / derived | Agent-to-Agent endpoints (see [A2A Protocol](#a2a-protocol)) |
+| `rag` | — | Object with the retrieval, graph, reranker, context and chunking settings (see [Retrieval pipeline](#retrieval-pipeline-rag)) |
 | `roles` | — | Custom named roles (map of name → system prompt lines) |
 | `format_text` | — | Custom format instructions (map of format name → instruction) |
 
-Every field above is also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks.
+Most fields above are also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks. The screens do not list `use_mmap`, `searcher_cache_budget`, `llamacpp_config`, `roles` and `format_text` (edit the file with `gleann config edit`) or `rag` ( `gleann config set rag.<group>.<key> <value>`). gleann itself writes `setup_notice`, `completed`, `install_path` and `install_completions`.
+
+### Retrieval pipeline (`rag`)
+
+An optional object in `config.json`; keys left out keep their defaults. Set one key with, for example, `gleann config set rag.context.token_budget 8000`. CLI flags and flat keys that are set (`top_k`, `rerank_*`, `expand*`) win over it. With a `rag` object present, its defaults apply to every key it does not name: new indexes use chunks of 500 instead of 512, and a failing reranker is an error (`rerank.strict`).
+
+| Group | Keys and defaults |
+|-------|-------------------|
+| `rag.retrieval` | `top_k` 10, `hybrid_alpha` 0.7, `fusion` `rrf` (or `convex`), `adaptive_alpha` false, `min_score` 0, `one_per_file` false, `doc_prior` false, `doc_prior_weight` 0.15 (0–0.5), `kind` empty (`code`, `docs`), `include_tests` false, `max_bm25_passages` 0, `filters` none, `filter_logic` `and`, `expand` false, `expand_model` empty |
+| `rag.graph` | `context` false, `crossref` true, `crossref_scan_top_k` 5, `crossref_max_refs` 2, `crossref_max_hops` 2, `crossref_decay` 0.6, `parent_merge` true, `max_section_chars` 6000, `max_total_chars` 24000 |
+| `rag.rerank` | `enabled` false, `provider` `eif`, `model` empty, `pool` 20, `skip_identifiers` false, `strict` true, `max_chars` 0 |
+| `rag.context` | `mode` `auto` (or `expand`, `budget`, `none`), `token_budget` 0 (off), `preserve_top_m` 3, `prompt_overhead_tokens` 16, `trace` false; `celf.alpha` 1.0, `celf.gamma` 0.15, `celf.crossref_lambda` 0.5, `celf.vector_similarity` true; `tree_search.enabled` false, `tree_search.max_sections` 5, `tree_search.hybrid_anchors` 3 |
+| `rag.ingestion` | `semantic_headings` true, `chunk_size` 500, `chunk_overlap` 50 |
 
 ### A separate embedding server
 
@@ -372,10 +388,12 @@ gleann index storage docs --set store                       # convert in place (
 ```bash
 --index-dir <dir>       # Index storage directory
 --backend <backend>     # Vector backend: hnsw (default), diskann, faiss, faiss-hybrid
---chunk-size <n>        # Chunk size in tokens (default: 512)
---chunk-overlap <n>     # Chunk overlap in tokens (default: 50)
+--chunk-size <n>        # Chunk size (default: 512): about words for documents, characters for code
+--chunk-overlap <n>     # Overlap between chunks, in the same unit (default: 50)
 --graph                 # Build AST code graph
---prune                 # Prune unchanged files
+--prune <fraction>      # HNSW: keep only this fraction (0-1) of the vectors in the index;
+                        # searches re-embed the others (see Vector storage)
+--storage <mode>        # Vector storage: store (default), recompute
 --no-mmap               # Disable memory-mapped access
 --progress <surface>    # Progress reporting surface: plain (default), json, none
 --quiet                 # No status lines or progress (errors stay on stderr);
@@ -417,7 +435,7 @@ gleann index storage docs --set store                       # convert in place (
 gleann chat --list                # List all saved conversations
 gleann chat --show <id>           # Show a specific conversation
 gleann chat --show-last           # Show the most recent conversation
-gleann chat --delete <id> [id...] # Delete specific conversations
+gleann chat --delete <id>         # Delete a conversation (repeat --delete for more)
 gleann chat --delete-older-than 30d  # Delete old conversations
 ```
 
@@ -427,9 +445,9 @@ Gleann supports four vector search backends, selectable via config (`backend` fi
 
 | Backend | Default | CGo Required | Description |
 |---------|---------|-------------|-------------|
-| `hnsw` | **Yes** | No | Pure-Go HNSW. Fast in-memory search, good for datasets up to large corpora. |
+| `hnsw` | **Yes** (without FAISS) | No | Pure-Go HNSW. Fast in-memory search, good for datasets up to large corpora. |
 | `diskann` | No | No | Pure-Go Vamana graph with PQ prefiltering. Disk-resident search designed to use less RAM than HNSW for large datasets (the ~2.7x figure is unmeasured). |
-| `faiss` | No | Yes | C FAISS via CGo. SIMD-accelerated with IVF_FLAT, IVF_PQ, and IVF_SQ8 index types. Best throughput with GPU/AVX2 hardware. |
+| `faiss` | In a build with FAISS | Yes | C FAISS via CGo. SIMD-accelerated with IVF_FLAT, IVF_PQ, and IVF_SQ8 index types. Best throughput with GPU/AVX2 hardware. |
 | `faiss-hybrid` | No | Build only | FAISS builds the index (requires CGo at build time), but search is pure Go. No CGo needed at query time. |
 
 #### When to choose DiskANN
@@ -518,11 +536,11 @@ gleann adds the prompts the model was trained with, detected from a model id or 
 
 ### Prompt prefixes (`build_prompt_template` and `query_prompt_template`)
 
-Some embedding models are trained with a prefix or an instruction in front of the text. gleann adds the prefixes of the E5 family (`passage: ` and `query: `) and of EmbeddingGemma by itself, detected from the model name. For any other model, for example an instruction-trained one served over the `openai` provider, set them in `config.json`, `gleann config set` or the settings screens (group Embedding):
+Some embedding models are trained with a prefix or an instruction in front of the text. gleann adds the prefixes of the E5 family (`passage: ` and `query: `) and of EmbeddingGemma by itself, as well as the query instruction of Qwen3-Embedding and bilge-embedding, detected from the model name. For any other model, for example an instruction-trained one served over the `openai` provider, set them in `config.json`, `gleann config set` or the settings screens (group Embedding):
 
 - The value is a plain prefix: the embedded text is `prefix + text`. There is no `{text}` placeholder.
-- Setting either key replaces the automatic prefixes of both sides. An empty side then means no prefix on that side, so `query_prompt_template` alone leaves passages plain, which is what instruction models such as harrier-oss-v1 and Qwen3-Embedding want. With neither key set the automatic prefixes apply. There is no way to switch the automatic prefixes of an E5 or EmbeddingGemma model off by configuration.
-- The prefixes are read when an index is **built** and recorded in the index metadata (`passage_prefix`, `query_prefix`). Searches, `ask`, syncs and watch updates of that index use the recorded prefixes and ignore the keys, so one config can serve indexes built with different models and an incremental sync never changes them. Any rebuild applies the current keys, including `gleann index rebuild` and the automatic full rebuild a sync falls back to when it cannot update in place; to apply new prefixes rebuild the index (`gleann index build <name> --docs <dir> --force`). A build whose templates replace the automatic prompts of an E5 or EmbeddingGemma model logs a one-line note. Indexes built before the keys worked record none and stay unprefixed.
+- Setting either key replaces the automatic prefixes of both sides. An empty side then means no prefix on that side, so `query_prompt_template` alone leaves passages plain, which is what instruction models such as harrier-oss-v1 want. With neither key set the automatic prefixes apply. There is no way to switch the automatic prefixes of such a model off by configuration.
+- The prefixes are read when an index is **built** and recorded in the index metadata (`passage_prefix`, `query_prefix`). Searches, `ask`, syncs and watch updates of that index use the recorded prefixes and ignore the keys, so one config can serve indexes built with different models and an incremental sync never changes them. Any rebuild applies the current keys, including `gleann index rebuild` and the automatic full rebuild a sync falls back to when it cannot update in place; to apply new prefixes rebuild the index (`gleann index build <name> --docs <dir> --force`). A build whose templates replace the automatic prompts of a model logs a one-line note. Indexes built before the keys worked record none and stay unprefixed.
 - The prefix is part of the embedded text, so the embedding cache never serves a vector computed with another prefix.
 - The settings screens show a prefix with surrounding spaces, line breaks or control characters in double quotes, as a Go string, and read a value wrapped in double quotes the same way (`"passage: "`, `"Instruct: ...\nQuery: "`), so confirming a field without a change keeps the prefix. `gleann config set` keeps its argument as typed (`gleann config set query_prompt_template "query: "` stores `query: ` with the space); an argument wrapped in double quotes is read as a Go string. In `config.json` the string holds the prefix as is.
 
@@ -560,10 +578,10 @@ Per-IP token-bucket rate limiter. Requests exceeding the limit receive `429 Too 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GLEANN_RATE_LIMIT` | `60` | Sustained rate (tokens/second per IP) |
-| `GLEANN_RATE_BURST` | `120` | Burst capacity per IP |
+| `GLEANN_RATE_LIMIT` | `60` | Sustained rate (requests/second per IP). Config key: `rate_limit` |
+| `GLEANN_RATE_BURST` | `120` | Burst capacity per IP. Config key: `rate_burst` |
 
-The `/health` and `/metrics` endpoints are exempt from rate limiting.
+The `/health` and `/metrics` endpoints and clients on the same machine (loopback) are exempt from rate limiting.
 
 ### Request Timeouts
 
@@ -571,9 +589,9 @@ Each request gets a context deadline based on its endpoint. Timed-out requests r
 
 | Variable | Default | Applies to |
 |----------|---------|-----------|
-| `GLEANN_TIMEOUT_ASK_S` | `300` (5 min) | `/ask`, `/v1/chat/completions` |
+| `GLEANN_TIMEOUT_ASK_S` | `300` (5 min) | `/ask`, `/v1/chat/completions`, `/a2a/v1/message:send` |
 | `GLEANN_TIMEOUT_SEARCH_S` | `30` | `/search` |
-| `GLEANN_TIMEOUT_BUILD_S` | `600` (10 min) | `/build`, `/upload`, `/index-path`, `/update`. An upload gets three plugin start timeouts (`plugin_start_timeout`) on top, for the wait for its document reader to start |
+| `GLEANN_TIMEOUT_BUILD_S` | `600` (10 min) | `/build`, `/upload`, `/index-path`, `/update`, `/mcp`. An upload gets three plugin start timeouts (`plugin_start_timeout`) on top, for the wait for its document reader to start |
 | `GLEANN_TIMEOUT_DEFAULT_S` | `60` | All other endpoints |
 
 ### Background Maintenance & Tasks
@@ -617,7 +635,7 @@ Blocks can have a per-block character limit (`char_limit`) and a scope for isola
 
 ### Retry Logic
 
-LLM and embedding API calls automatically retry on transient errors (503, 502, 429, connection refused, timeouts). Default: 3 attempts with exponential backoff (1s → 2s → 4s). Non-retryable errors (400, 401, 404) fail immediately.
+LLM and embedding API calls automatically retry on transient errors (503, 502, 429, connection refused, timeouts). Default: 3 attempts with exponential backoff (about 1 s, then 2 s). Non-retryable errors (400, 401, 404) fail immediately.
 
 ### A2A Protocol
 
@@ -634,7 +652,7 @@ See [A2A Protocol](a2a.md) for full documentation.
 
 | Config Key | Env Var | Default | Description |
 |-----------|---------|---------|-------------|
-| `multimodal_model` | `GLEANN_MULTIMODAL_MODEL` | auto-detected | Ollama model for media processing |
+| `multimodal_model` | `GLEANN_MULTIMODAL_MODEL` | — | Ollama model for media processing. The `--multimodal-model` flag wins, then this key, then the variable (used only when the key is empty). Builds and syncs do not pick a model by themselves; `gleann multimodal` does |
 
 See [Multimodal Processing](multimodal.md) for supported models and media types.
 

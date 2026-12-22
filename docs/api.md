@@ -90,19 +90,19 @@ a token, but they are deliberately outside the spec.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/indexes` | List all indexes |
+| GET | `/api/indexes` | List indexes: `indexes` (metadata objects; `null` when there are none), `count`, `storage` (vector storage mode and size per index), `current_embedding_model` and `current_embedding_models`. Optional filters: `?tag=`, `?exposed_only=true`, `?target=` / `?index=` (or the `X-Gleann-Target` / `X-Gleann-Index` header); `GLEANN_TAGS` always applies |
 | GET | `/api/indexes/{name}` | Get index metadata. `400` invalid name, `403` access denied (client target or tag isolation), `404` unknown index, `409` old store format or the index was built with another embedding model than the server uses (`model mismatch: ...`), `500` index cannot be loaded (corrupt or unreadable), `503` index kept changing while loading (`Retry-After`) |
 | GET | `/api/indexes/{name}/passages` | List stored passages in internal ID order (`?limit=`, default 100, max 1000; `?offset=`). One SQLite page per request (`ORDER BY id LIMIT/OFFSET`); no vector file or embedder is loaded. `id` is the internal passage ID (the sort key), `vec_slot` the ID search results carry (null for a lexical-only passage). `400` invalid name/limit/offset, `403` client-target or tag isolation, `404` missing index, `409` old store format (run `gleann index migrate <name>`) |
 | GET | `/api/indexes/{name}/sections` | List document sections grouped from passage metadata (`section_id`, `section_title`, `section_path`, `section_summary`, falling back to `heading`/`title`) with the heading `level` (the chunker's `heading_level`, 0 when unknown), `passage_count` and the chunk and passage-ID ranges of each section. Passages without section metadata are not listed. Same `?limit=`/`?offset=` bounds and status codes as `/passages` |
 | GET | `/api/storage` | Disk space of the index directory: `index_dir`, `indexes`, `passages`, `bytes` (every file under it) and the file system's `disk_total_bytes` / `disk_free_bytes` (0 where the platform does not report it); also the whole gleann data folder (`GLEANN_CONFIG_DIR`, default `~/.gleann`): `data_dir`, `data_bytes` and `data_folders` (bytes per top-level entry, e.g. `models`). The data-folder walk is cached for 60 s |
 | POST | `/api/indexes/{name}/storage` | Convert the index between `store` and `recompute` vector storage (body `{"mode":"store"\|"recompute"}`); `202 {"task_id"}` while it re-indexes in the background (see Background Tasks), `200 {"unchanged":true}` when it already uses that mode, `409` when the index cannot be switched, `501` when the server was started without the converter |
 | PATCH | `/api/indexes/{name}` | Update index governance (`tags`, `description`, `mcp_exposed`); only fields present in the body change. `400` invalid name/body, `403` access denied (client target or tag isolation, as on `GET`), `404` unknown index (unrestricted clients), `500` metadata update failure |
-| POST | `/api/indexes/{name}/build` | Build index from texts/items. An existing index keeps its embedding model, by the same rule as `/update` |
+| POST | `/api/indexes/{name}/build` | Build index from texts/items; optional `backend`, `tags`, `description`, `mcp_exposed`. An existing index keeps its embedding model, by the same rule as `/update` (`400` otherwise), `409` while another process builds or syncs it |
 | POST | `/api/indexes/{name}/update` | Remove the passages of some sources and/or add items. An index built with the configured `code_embedding_model` or `doc_embedding_model` is written with that model; any other model than the server's `embedding_model` answers `400` and leaves the index as it was |
 | POST | `/api/indexes/{name}/index-path` | Index a directory on the server (must be inside `allowed_roots`, default: home). With both `code_model` and `doc_model` it builds `<name>-code` and `<name>-docs`. `"auto_watch": true` keeps every index it built in sync with the directory, each with its own kind of files |
 | POST | `/api/indexes/{name}/watch` | Watch and auto-sync the index on changes; body `{"enable": true|false, "dir": "..."}` (`enable` is required, 400 without it). The resolved absolute path of `dir` is watched and recorded. Without `dir` the recorded source directory is used; a relative one must still resolve inside `allowed_roots` (403 otherwise) |
 | POST | `/api/indexes/{name}/upload` | Upload a document into a new index. The build runs without the vault tracker and with a memory-only embedding cache, so the document lives only in its index (deleting the index removes it); at start the server removes vault records that older versions left for upload temp folders. The file is read strictly: a failed document reader plugin fails the request (see [Upload a document](#upload-a-document)) and no index is left behind |
-| DELETE | `/api/indexes/{name}` | Delete an index. `403` access denied (client target or tag isolation), `404` unknown index (unrestricted clients), `409` busy, `500` when the index directory cannot be read or the removal fails |
+| DELETE | `/api/indexes/{name}` | Delete an index. `403` access denied (client target or tag isolation), `404` unknown index (unrestricted clients), `409` a build or sync holds the index lock, `500` when the index directory cannot be read or the removal fails |
 
 
 ### Search & RAG
@@ -118,7 +118,7 @@ a token, but they are deliberately outside the spec.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/graph/{name}` | Graph statistics (404 when the index has no code graph) |
-| GET | `/api/graph/{name}/toc` | Document table of contents |
+| GET | `/api/graph/{name}/toc` | Table of contents of one document (`?path=`, alias `?vpath=`); without it the document list |
 | GET | `/api/graph/{name}/documents` | List indexed documents in graph |
 | POST | `/api/graph/{name}/query` | Query the code graph: `callers`, `callees`, `symbols_in_file`, `impact`, `toc`. Every build answers; `cypher` is gone (400 `raw Cypher was removed; use callers/callees/symbols_in_file/impact`); `toc` of a path that is not an indexed document is 404 |
 | POST | `/api/graph/{name}/index` | Trigger AST graph indexing into the index database (every build). An index in the old store format (gleann v1.9 or earlier): 409 with `index <name> uses the old store format; run: gleann index migrate <name>`. The `module` field is accepted and ignored (the Go module is read from `go.mod`) |
@@ -143,7 +143,7 @@ carried over with `kuzu-memory-export` and `gleann memory import-graph` (see
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/webhooks` | List registered webhooks |
+| GET | `/api/webhooks` | List registered webhooks (secrets are shown as `********`) |
 | POST | `/api/webhooks` | Register a webhook |
 | DELETE | `/api/webhooks` | Delete a webhook by URL |
 
@@ -176,7 +176,7 @@ Hierarchical memory store (SQLite, `memory.sqlite`) with three tiers (short, med
 | GET | `/api/blocks/search` | Full-text search across all tiers (`?q=` query, optional `?scope=`) |
 | GET | `/api/blocks/context` | Compiled memory context (optional `?scope=`, `?format=xml`, `?command=`, `?paths=`, `?symbols=`) |
 | GET | `/api/blocks/stats` | Storage statistics per tier |
-| POST | `/api/blocks/compact` | Trigger memory compaction |
+| POST | `/api/blocks/compact` | Delete expired blocks and blocks whose validity score is below `?min_validity=` (or the same key in a JSON body; default `0.2`) |
 | POST | `/api/blocks/failures` | Record a command failure and its fix (admin; optional `scope`/`repo`) |
 | GET | `/api/blocks/failures` | List recorded command failures (optional `?scope=`, `?command=`, `?paths=`/`?path=`, `?symbols=`/`?symbol=`) |
 
@@ -188,17 +188,18 @@ Use gleann indexes as if they were OpenAI models. Compatible with any tool that 
 |--------|------|-------------|
 | GET | `/v1/models` | List indexes as OpenAI-compatible model objects |
 | POST | `/v1/chat/completions` | Chat completions with automatic RAG injection |
-| POST | `/stop` | Pass-through mode only (below): stops one request by id, or is forwarded to the LLM server; `404` otherwise. Same token scope as `/v1/chat/completions` |
+| POST | `/stop` | Pass-through mode only (below): stops one request by id, or is forwarded to the LLM server; `404` otherwise. With an id: same token scope as `/v1/chat/completions`; without one: `admin` |
 
 **Model naming**: `"gleann/<index-name>"` for RAG-augmented answers, `"gleann/"` for pure LLM pass-through.
 
-`GET /v1/models` lists the indexes the caller can access (MCP exposure and `GLEANN_TAGS` governance apply) as OpenAI model objects and also includes
+`GET /v1/models` lists the indexes the caller can access (MCP exposure and `GLEANN_TAGS` governance apply) as OpenAI model objects, one
+`gleann/@tag` entry per tag (searches every index with that tag), and also includes
 the `gleann/` entry (the empty index name), which routes a completion straight
 to the LLM with no index retrieval (pass-through, no RAG). The index entries and `gleann/` carry
 a `description` field; the `gleann/` entry's says exactly that. The id stays
 `gleann/` so existing clients keep working.
 
-**Custom headers**: `X-Gleann-Top-K` (RAG result count), `X-Gleann-Min-Score` (score threshold), `X-Gleann-Hybrid-Alpha` (vector against lexical weight, a number from 0 to 1; `0` = lexical (BM25) search only, no query embedding; a value outside the range or not a number is ignored, like the other two; works in both proxy modes and, with several indexes, in the cross-index ranking).
+**Custom headers**: `X-Gleann-Top-K` (RAG result count, at most 100 in pass-through mode), `X-Gleann-Min-Score` (score threshold), `X-Gleann-Hybrid-Alpha` (vector against lexical weight, a number from 0 to 1; `0` = lexical (BM25) search only, no query embedding; a value outside the range or not a number is ignored, like the other two; works in both proxy modes and, with several indexes, in the cross-index ranking).
 
 **Pass-through mode** (`proxy_mode: "passthrough"` in the config, or `GLEANN_PROXY_MODE=passthrough`): the request
 goes to the configured OpenAI-compatible server unchanged (every field, e.g. `chat_template_kwargs`), and its reply
@@ -229,8 +230,8 @@ or searched (for example an index in the old store format) is left out and logge
 | `X-Conversation-Id: ID` | Forwarded to the LLM server unchanged. |
 | `X-Gleann-Upstream: URL` | Sends this request to another LLM server than the configured one, for example when several machines each serve a model. See "Choosing the LLM server" below. |
 | `X-Gleann-Cover-Margin: M`, `-Share: S`, `-Floor: F` | Thresholds of "close" for this request: vector distance margin (default 0.1), BM25 share 0 to 1 (default 0.6) and BM25 floor (default 1.0). Defaults are starting points, not calibrated to a model: distance and BM25 scales depend on your embedding model and corpus. Config: `proxy_cover_margin`, `proxy_cover_share`, `proxy_cover_floor`. Invalid values are ignored. |
-| `X-Gleann-Rerank: true` or a model | Rerank this request with the configured reranker, or with the named model. |
-| `X-Gleann-Rerank-Pool: N` | Candidates sent to the reranker. |
+| `X-Gleann-Rerank: true` or a model | Rerank this request with the configured reranker, or with the named model (`400` for an invalid model name). |
+| `X-Gleann-Rerank-Pool: N` | Candidates sent to the reranker (at most 200). |
 
 **Choosing the LLM server.** With several machines each serving a model, a client names the one it wants with
 `X-Gleann-Upstream: <base URL>` (for example `http://10.0.0.20:8080`; a trailing `/` or `/v1` is accepted) on
@@ -281,10 +282,11 @@ same id in flight to two of them is `409`.
 
 A client that closes its connection while its request runs on the LLM server also gets that server's
 `POST /stop?id=<id>` (best effort, in the background), unless a stop was already sent for it (a `404` there is retried briefly too). A malformed id is `400`.
-`POST /stop` without an id is forwarded to the LLM server's `/stop` unchanged (raw query and body) and its reply
-returned. The route needs the same token scope as `/v1/chat/completions` (it needed admin before), and `X-Gleann-Target`, `GLEANN_TAGS` and
+`POST /stop` without an id needs an **admin** token (`403` otherwise), because it stops whatever the LLM server runs: it
+is forwarded to that server's `/stop` unchanged (raw query and body) and its reply returned. With an id the route needs
+the same token scope as `/v1/chat/completions`, and `X-Gleann-Target`, `GLEANN_TAGS` and
 the request's indexes are checked as there. Request ids are chosen by clients and are not secrets: any client with
-the query scope that knows an id can stop that request, and a bare `POST /stop` stops whatever the LLM server runs.
+the query scope that knows an id can stop that request.
 
 **Response headers.** The reply carries the LLM server's `Content-Type`, `Cache-Control` and `X-Request-Id`. Further
 upstream headers are copied when the config key `proxy_response_headers` (or `GLEANN_PROXY_RESPONSE_HEADERS`,
@@ -307,7 +309,7 @@ Google's Agent-to-Agent protocol for agent discovery and inter-agent communicati
 | POST | `/a2a/v1/message:send` | Send a message to an A2A skill |
 | GET | `/a2a/v1/tasks/{id}` | Get task status by ID |
 
-**Built-in skills**: `semantic-search`, `ask-rag`, `code-analysis`, `memory-management`.
+**Built-in skills**: `semantic-search`, `ask-rag`, `code-analysis`, `memory-management` (chosen by keywords), and `code-communities`, `repo-map`, `risk-analysis`, `multimodal-analyze` (only with `metadata.skill`).
 
 A2A routes accept a query token, but privileged skill operations require an **admin** token:
 storing memory blocks (`memory-management`) and analyzing a server-local file path
@@ -328,17 +330,23 @@ Orchestrates all memory layers (block storage, knowledge graph, vector search) t
 | Field | Type | Description |
 |-------|------|-------------|
 | `facts[].content` | string | **Required.** The fact text to store |
+| `facts[].label` | string | Short label (default: the start of the content) |
 | `facts[].tags` | string[] | Searchable tags |
 | `facts[].tier` | string | `short` (default), `medium`, or `long` |
 | `facts[].metadata` | object | Arbitrary key-value metadata (e.g. `{"source_file": "auth.go"}`) |
-| `facts[].expires_in` | string | TTL as Go duration (`1h`, `7d`, `2w`) |
+| `facts[].expires_in` | string | TTL (`1h`, `7d`, `2w`) |
 | `facts[].char_limit` | int | Per-block character limit |
 | `relationships[].from` | string | Source entity ID |
 | `relationships[].to` | string | Target entity ID |
 | `relationships[].relation` | string | Relation type (e.g. `DEPENDS_ON`, `IMPLEMENTS`) |
 | `relationships[].weight` | float | Edge importance (default: 1.0) |
+| `relationships[].index` | string | Index namespace of the edge (default: `project`, else the first accessible index) |
 | `relationships[].attributes` | object | Edge metadata |
 | `scope` | string | Isolate facts to a conversation/agent |
+| `project` | string | Shorthand: sets the scope to `project:{name}` and the default index of the relationships |
+| `target` | string | Alias for `project` |
+
+The response is `{"facts_stored", "edges_created", "fact_ids", "errors"}`; `422` when nothing was stored.
 
 #### Recall Request Fields
 
@@ -460,11 +468,11 @@ and mounted at startup from `$GLEANN_PACKS_DIR` (default `<IndexDir>/packs`).
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/packs` | List all loaded packs (id, version, item count) |
+| GET | `/api/packs` | List the manifests of all loaded packs (optional `?app=` filter) |
 | GET | `/api/packs/{id}` | Get pack manifest (metadata, schema, license) |
 | GET | `/api/packs/{id}/data` | Return all items from the pack |
 | GET | `/api/packs/{id}/items/{slug}` | Fetch a single item by slug |
-| GET | `/api/packs/{id}/search` | Full-text search inside the pack (`?q=` query) |
+| GET | `/api/packs/{id}/search` | Substring search inside the pack (`?q=` query, `?n=` results: default 50, maximum 500) |
 | POST | `/api/packs/reload` | Re-scan the packs directory and reload manifests |
 
 Knowledge packs are immutable once loaded. To update a pack, drop the
@@ -476,8 +484,8 @@ new version into the packs directory and call `POST /api/packs/reload`.
 |--------|------|-------------|
 | GET | `/api/config` | Get server configuration |
 | POST | `/api/config` | Update server configuration: the body is applied on top of the running config, so fields it leaves out keep their value (`""` clears a string). `allowed_roots`, `index_dir`, `auth` and `cors_origins` are read-only here (and in `PUT /api/settings`): a body that changes one answers `403`; edit `config.json` or use `gleann setup`, then restart the server. A value sent back unchanged (compared exactly: same list, same order, same string) is accepted |
-| GET | `/api/logs` | Retrieve recent server logs |
-| GET | `/api/proxy/models` | List available models from configured provider |
+| GET | `/api/logs` | The last 100 server log lines, oldest first |
+| GET | `/api/proxy/models` | List a provider's models: `?provider=ollama\|openai`, optional `?host=` and `?apikey=` |
 | GET | `/api/settings` | gleann's settings form: the fields the TUI settings screen edits, with their values and a `revision` (only when the server was started by the CLI) |
 | PUT | `/api/settings` | Save settings: `{"values":{...},"revision":"..."}`; `422` with per-key errors saves nothing, `409` when the config changed since the GET |
 | GET | `/api/docs` | Swagger UI |
@@ -489,10 +497,16 @@ new version into the packs directory and call `POST /api/packs/reload`.
 | PUT | `/api/plugins/{name}/settings` | Save the plugin's settings (proxied, `{"values":{...}}`) |
 | GET | `/api/plugins/{name}/models` | The plugin's model catalog and download state (proxied; `501` when it has none) |
 | POST | `/api/plugins/{name}/models` | Start a plugin model download (proxied, `{"id":"..."}`) |
-| POST | `/api/models/download` | Download a model |
-| GET | `/api/models/local` | List the `.gguf` files in `~/.gleann/models/` (`{"models":[...]}`) |
+| POST | `/api/models/download` | Download a model in the background: `{"url":"https://...","filename":"..."}` (`.gguf`, `.eifm`, `.bin` or `.safetensors`); answers `{"task_id","status"}` |
+| GET | `/api/models/local` | List the `.gguf`, `.eifm`, `.bin` and `.safetensors` files in `~/.gleann/models/` (`{"models":[...]}`) |
 | GET | `/api/models/catalog` | The local GGUF model catalog with each model's state (`available`, `installed`, `downloading`, `failed`, `blocked`) |
 | POST | `/api/models/catalog` | Download a catalog model: `{"id":"..."}`; `202`, `404` unknown id, `409` already downloading or blocked |
+
+### MCP (opt-in)
+
+`gleann serve --mcp-tools <profile>` also mounts the MCP server at `/mcp` (Streamable HTTP), which is not part of the
+OpenAPI specification. A query token reaches it; tools that write need an admin token. See
+[mcp.md](mcp.md#streamable-http-mcp-gleann-serve).
 
 ## Examples
 
@@ -527,6 +541,8 @@ sent no API key, and is not followed through redirects. The same object is
 accepted by `POST /api/search`, which now reranks when `rerank` is true or
 `rerank_enabled` is saved (before, the flag had no effect there); it reranks
 each index on its own, so the cost grows with the number of indexes.
+
+`ef_search` and `recompute_embeddings` are accepted but currently have no effect.
 
 The response carries `results`, `count` and `query_ms`. When a reranker server
 refuses some candidates (for example a passage longer than its context), the
@@ -608,7 +624,17 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `role` | string | — | Named role (e.g. `code`, `shell`). Resolves to a system prompt from the role registry. |
 | `conversation_id` | string | — | Continue an existing conversation by ID (full or prefix) or title. Restores message history. A streamed answer is saved to that conversation, and the index asked is added to its list. |
 | `stream` | boolean | false | Enable SSE streaming |
-| `tree_search` | boolean | false | Opt-in two-stage hybrid + LLM TOC tree navigation for long structured documents |
+| `tree_search` | boolean | `rag.context.tree_search.enabled` | Two-stage hybrid + LLM TOC tree navigation for long structured documents |
+| `cite` | boolean | false | Link each answer sentence to its closest source passage (`citations` in the response) |
+| `expand` | boolean | saved setting | HyDE query expansion for the retrieval step |
+| `temperature` | number | saved setting | Chat temperature |
+| `format` | string or object | — | Output format passed to the LLM (`"json"` or a JSON schema) |
+| `images` | string[] | — | Base64-encoded images for a multimodal model |
+| `vision_rag` | boolean | false | Render the PDF pages of matching passages and send them to the multimodal model |
+| `rerank`, `rerank_model`, `rerank_pool`, `reranker_config` | — | saved setting | Reranking of the retrieved passages, as in [Search](#search) |
+| `strict_rerank` | boolean | false | Fail the request when the reranker fails |
+| `context_budget`, `context_mode` | integer, string | saved setting | Context token budget and stage mode (`auto`, `expand`, `budget`, `none`) |
+| `disable_parent_merge`, `disable_crossref`, `preserve_top_m` | — | saved setting | Switches for comparing pipeline stages |
 
 ### Ask with SSE Streaming
 
@@ -645,7 +671,9 @@ data: {"token":" works by..."}
 data: [DONE]
 ```
 
-Each `data:` line contains a JSON object with a `token` field. The stream ends with `data: [DONE]`. If an error occurs mid-stream, it sends `data: {"error": "..."}` before `[DONE]`.
+Each `data:` line contains a JSON object. Most have a `token` field; the others are `{"status": "..."}` (progress of
+vision or tree search), one event after the last token with `sources` and, when present, `citations`, `warnings`,
+`budget_report` and `trace`, and `{"conversation_id": "..."}`. The stream ends with `data: [DONE]`. If an error occurs mid-stream, it sends `data: {"error": "..."}` before `[DONE]`.
 
 **JavaScript example**:
 
@@ -666,7 +694,7 @@ while (true) {
   for (const line of text.split('\n')) {
     if (line.startsWith('data: ') && line !== 'data: [DONE]') {
       const { token } = JSON.parse(line.slice(6));
-      process.stdout.write(token); // or append to UI
+      if (token) process.stdout.write(token); // or append to UI
     }
   }
 }
@@ -805,6 +833,8 @@ curl -X POST http://localhost:8080/api/indexes/test-index/build \
 curl -X POST http://localhost:8080/api/indexes/scans/upload -F file=@report.pdf
 ```
 
+An optional form field `tags` (comma separated or repeated) is stored with the index.
+
 The upload is one explicit file, so it is read strictly: if the document reader plugin that handles the file
 (for example `gleann-plugin-docs` for a PDF) fails, the request fails. gleann does not fall back to its native
 reader, which can return only the title of a scanned PDF, and it leaves no index behind (the name stays free,
@@ -814,9 +844,11 @@ reader, which can return only the title of a scanned PDF, and it leaves no index
 |--------|---------|
 | 200 | Indexed: `{"status":"indexed","file":"report.pdf"}` |
 | 409 | The index already has passages (also when another request built it while this upload waited for the index lock); upload into a new name, or add the file to the index's source directory and run sync. The existing index is never touched |
-| 422 | The plugin answered with another error status, or with an answer gleann cannot parse, for this file. `error` carries the plugin's message. Retrying the same file will not help |
-| 500 | gleann's own failure: nothing to index, embedding, or writing the index. The body is short and never carries the build log, local paths or a command line: `{"error":"failed to index file (error id 3fa9c1b2): see the server log"}` (for an empty file: `failed to index file: no documents found (error id ...)`). The id is random (the server has no request id outside the OpenAI pass-through) and is printed with the full error in the server log, so an operator finds the detail by the id |
-| 503 | The plugin is not available: it did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered 503, 429, 502 or 504 (the document reader answers 503 when its remote inference server is down). `error` names the plugin and the reason, for example `plugin gleann-plugin-docs did not become healthy after 30s`. `Retry-After` (seconds) says when to try again: the plugin's own value when it sent one (delta-seconds clamped to 1-300, or an HTTP-date turned into seconds), else `5` |
+| 413 | The file is larger than `GLEANN_MAX_UPLOAD_BYTES` (default 2 GiB) |
+| 415 | The body is not `multipart/form-data`, or nothing can read this file type |
+| 422 | The file has no text to index (`the file has no text to index`), or the plugin answered with another error status, or with an answer gleann cannot parse, for this file. `error` then carries the plugin's message. Retrying the same file will not help |
+| 500 | gleann's own failure: embedding or writing the index. The body is short and never carries the build log, local paths or a command line: `{"error":"failed to index file (error id 3fa9c1b2): see the server log"}`. The id is random (the server has no request id outside the OpenAI pass-through) and is printed with the full error in the server log, so an operator finds the detail by the id |
+| 503 | A build or sync holds the index lock, or the plugin is not available: it did not start or become healthy, a call to it timed out or could not connect, or the plugin itself answered 503, 429, 502 or 504 (the document reader answers 503 when its remote inference server is down). `error` names the plugin and the reason, for example `plugin gleann-plugin-docs did not become healthy after 30s`. `Retry-After` (seconds) says when to try again: the plugin's own value when it sent one (delta-seconds clamped to 1-300, or an HTTP-date turned into seconds), else `5` |
 | 504 | The request deadline (`GLEANN_TIMEOUT_BUILD_S` plus the start budget below) passed, or the client left, before the build finished. The build is cancelled (the plugin start wait, the call to the plugin and the embedding; see the limits below) and the half-built index and its `<name>.lock` are removed under the index lock, so the body says `no index was created` and the same upload can be sent again at once (not `409`). An index directory that already existed and was empty is put back empty. When something cannot be taken back (the directory holds files gleann did not write, or on Windows the removal gave up after 2 seconds because a search holds the index), the body says instead that a partly built index may remain and must be deleted before uploading again |
 
 gleann does the waiting itself, so a `503` is the last resort. The upload waits for the plugin to start, up to the
@@ -853,7 +885,8 @@ Markdown and plain text files, and any file whose extension no plugin handles, a
 
 ### Update Index
 
-Remove the passages that came from some sources and/or add new items:
+Remove the passages that came from some sources and/or add new items. With `docs_root` and no `items`, each source is
+read from disk (relative to `docs_root`) and added again as one passage; without `docs_root` it is only removed:
 
 ```bash
 curl -X POST http://localhost:8080/api/indexes/test-index/update \
@@ -868,21 +901,26 @@ The response says how the update was applied and what it cost:
 
 ```json
 {"status": "ok", "index": "test-index", "updated_sources": ["notes.md"], "items_count": 1,
- "duration_ms": 41, "mode": "compact", "passages": 3, "removed": 1, "embedded_texts": 3}
+ "duration_ms": 41, "mode": "in-place", "passages": 3, "removed": 1, "embedded_texts": 1}
 ```
 
-`mode` is `in-place` when new passages were appended to the existing vector
-index (only the new texts are embedded), `compact` when passages were removed
-and the index was rebuilt from the remaining ones (every remaining passage is
+`mode` is `in-place` when the change was applied to the existing vector index
+(only the new texts are embedded; removed passages leave unused slots behind),
+`merge` when enough additions or unused slots had piled up and the vector file
+was rewritten from the stored vectors (again only the new texts are embedded),
+`compact` when the index was rebuilt from its remaining passages (each is
 embedded again; the embedding cache makes this cheap when the texts are
 unchanged), `emptied` when the last passage was removed (the vector index is
 deleted and the next add starts it afresh) and `noop` when there was nothing to
-do. Removing passages never edits the vector index in place: vectors are
-addressed by position, so doing so would attach them to the wrong passages.
+do. When the index has a code graph, which this route does not update, the
+response also has `graph_stale: true` and a `warning`. An embedding-model
+mismatch is `400`, an index that was never built `404`, a busy one `409`.
 
 ### Multi-Index Search
 
-Search across multiple indexes simultaneously. Results are merged by score:
+Search across multiple indexes simultaneously. Results are merged by score. `indexes` (aliases `targets`, `target`,
+`index`, `project`) takes names and `@tag` collections; without it, every index that is exposed to MCP and allowed by
+`GLEANN_TAGS` is searched:
 
 ```bash
 # Search specific indexes
@@ -894,7 +932,7 @@ curl -X POST http://localhost:8080/api/search \
     "top_k": 10
   }'
 
-# Search ALL available indexes
+# Search all exposed indexes
 curl -X POST http://localhost:8080/api/search \
   -H 'Content-Type: application/json' \
   -d '{
@@ -914,7 +952,7 @@ curl -X POST http://localhost:8080/api/search \
       "score": 0.92,
       "metadata": {"source": "auth/handler.go"},
       "graph_context": {
-        "symbols": [{"name": "HandleLogin", "kind": "function"}]
+        "symbols": [{"fqn": "auth.HandleLogin", "kind": "function"}]
       }
     },
     {
@@ -922,10 +960,12 @@ curl -X POST http://localhost:8080/api/search \
       "text": "Authentication uses JWT tokens...",
       "score": 0.88,
       "metadata": {"source": "auth.md"},
-      "document_context": {
-        "vpath": "auth.md",
-        "name": "Authentication Overview",
-        "summary": "This document explains the JWT flow..."
+      "graph_context": {
+        "document_context": {
+          "vpath": "auth.md",
+          "name": "Authentication Overview",
+          "summary": "This document explains the JWT flow..."
+        }
       }
     }
   ],
@@ -941,7 +981,7 @@ curl -X POST http://localhost:8080/api/search \
 gleann search backend-code,frontend-code "authentication"
 
 # Search all indexes
-gleann search --all dummy "authentication"
+gleann search --all "authentication"
 ```
 
 **CLI multi-index ask** (conversations work across multiple indexes):
@@ -994,6 +1034,10 @@ curl -X DELETE http://localhost:8080/api/webhooks \
   "timestamp": "2026-03-10T14:30:00Z"
 }
 ```
+
+The `index_deleted` payload has only `event`, `index` and `timestamp`. `build_complete` is sent for `POST .../build`,
+not for uploads, `index-path` or syncs. Webhooks are kept in memory and must be registered again after a restart. A URL
+that resolves to a private, loopback or link-local address is refused (`400`) unless `GLEANN_WEBHOOK_ALLOW_PRIVATE=1`.
 
 If a `secret` is configured, payloads include an `X-Gleann-Signature` header with HMAC-SHA256 signature: `sha256=<hex>`.
 
@@ -1083,9 +1127,10 @@ curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://127.0.0.1:8081/api/inde
   prints a web UI URL with `?token=`; the server turns it into an `HttpOnly; SameSite=Strict` cookie.
 - `gleann token create <name> [--scope query|admin]`, `list`, `revoke`, `rotate`, `show`.
   Tokens are shown once; only SHA-256 hashes are stored (`~/.gleann/auth/tokens.json`).
-- Scopes: `query` = search, ask, `/v1/*`, read-only `/a2a/*` skills, read-only index/graph/memory/conversation routes;
+- Scopes: `query` = search, ask, `/v1/*`, read-only `/a2a/*` skills, read-only `/mcp` tools, read-only index/graph/memory/conversation routes;
   `admin` = everything else (config, build, delete, plugins, memory writes — including A2A memory
   writes and A2A analysis of server-local file paths, ...).
+- A `GLEANN_API_TOKEN` of 16 or more characters in the server's environment is accepted as an admin token too (Docker, CI).
 - The CLI and stdio MCP memory tools read `GLEANN_API_TOKEN` or `~/.gleann/auth/admin.token` automatically.
 - OpenAI-compatible clients: set `api_key` to a token. A2A clients: the agent card advertises `gleannBearer`.
 - `401` = missing/invalid token, `403` = scope too low, wrong `Host`, or cross-origin cookie request.
@@ -1130,8 +1175,8 @@ another host and port. The CLI, curl, agents and the web UI itself (same-origin)
 suppresses the `Referer`, sends none of the three headers and gets through. That can still start an installed
 plugin (rate-limited) or send a blind GET to a public host; private, loopback and link-local hosts stay refused.
 
-`GET /api/proxy/models` needs the admin scope (a loopback server with auth off counts as admin). It never follows a
-redirect, refuses private, loopback and link-local hosts that are not the configured `ollama_host` /
+`GET /api/proxy/models` needs the admin scope (a loopback server with auth off counts as admin). It follows
+redirects only on the host of the configured provider, refuses private, loopback and link-local hosts that are not the configured `ollama_host` /
 `openai_base_url` (unless `GLEANN_MODEL_DOWNLOAD_ALLOW_PRIVATE=1`), answers only model names, and does not echo the
 provider's body or network errors; a provider answering anything but `200`, or that cannot be reached, gives `502` (`504` when it does not answer in time).
 
@@ -1144,7 +1189,7 @@ Cross-origin calls still need a bearer token.
 
 ## Error Responses
 
-All errors return JSON with a single `error` field:
+Errors of the REST routes are JSON with an `error` field:
 
 ```json
 {
@@ -1152,19 +1197,29 @@ All errors return JSON with a single `error` field:
 }
 ```
 
+Exceptions: `/a2a/v1/*` answers `{"error":{"code","status","message"}}`, `DELETE /api/blocks/{id}` adds `matches` to its
+`409`, and an unknown `/api` or `/v1` path is a plain-text `404`.
+
 Common HTTP status codes:
 
 | Code | Meaning |
 |------|---------|
 | 200 | Success |
-| 400 | Bad request (missing required fields) |
+| 201 / 202 | Created (blocks, failures, webhooks) / background task started |
+| 400 | Bad request (missing required fields, invalid values, a JSON body over `GLEANN_MAX_BODY_BYTES`) |
+| 401 | Missing or invalid token |
 | 403 | Scope too low, or a client-supplied path (`index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`) is outside `allowed_roots` (see below) |
-| 404 | Index or graph not found. `GLEANN_TAGS` restricts every index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory, multi-index search, the OpenAI proxy); a missing (or unreadable) index looks like a forbidden one to a restricted client: the same `403`, so index names cannot be probed. Exception: with `GLEANN_TAGS` set, `build` creates a new index when its `tags` include an allowed tag (stored with the index); `upload` cannot carry tags and so cannot create one. Under `GLEANN_TAGS`, `build`, `PATCH` and `index-path` accept only tags inside the allowed set (`build` and `PATCH` also at least one of them; `403` otherwise); `index-path` creates one under the same rule as `build`. `index-path` with both `code_model` and `doc_model` writes `<name>-code` and `<name>-docs`: the client must be allowed to write each of them (also under `X-Gleann-Target`), and the check is repeated when the background build starts. Memory writes (`inject`, node delete, `ingest`) also answer `403` when the mirror index `<name>_memory_vectors` carries other tags |
-| 409 | `upload` into an index that already has passages (uploading would replace them) |
-| 422 | `upload`: the document reader plugin answered with an error for the file (see [Upload a document](#upload-a-document)) |
+| 404 | Index or graph not found. `GLEANN_TAGS` restricts every index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory, multi-index search, the OpenAI proxy); a missing (or unreadable) index looks like a forbidden one to a restricted client: the same `403`, so index names cannot be probed. Exception: with `GLEANN_TAGS` set, `build` creates a new index when its `tags` include an allowed tag (stored with the index); `upload` does the same with its `tags` form field. Under `GLEANN_TAGS`, `build`, `PATCH` and `index-path` accept only tags inside the allowed set (`build` and `PATCH` also at least one of them; `403` otherwise); `index-path` creates one under the same rule as `build`. `index-path` with both `code_model` and `doc_model` writes `<name>-code` and `<name>-docs`: the client must be allowed to write each of them (also under `X-Gleann-Target`), and the check is repeated when the background build starts. Memory writes (`inject`, node delete, `ingest`) also answer `403` when the mirror index `<name>_memory_vectors` carries other tags |
+| 409 | Conflict: `upload` into an index that already has passages, an index busy with a build or sync, an index in the old store format or built with another embedding model, a request id already in flight, a settings `revision` that is out of date |
+| 413 | `upload` over `GLEANN_MAX_UPLOAD_BYTES`; a chat completion over 64 MiB |
+| 415 | Wrong `Content-Type` (see [Cross-site request protection](#cross-site-request-protection)), or an `upload` nothing can read |
+| 422 | `upload`: no text in the file, or the document reader plugin answered with an error for it (see [Upload a document](#upload-a-document)); `ingest`: nothing was stored; `PUT /api/settings`: invalid values |
 | 429 | Rate limit exceeded (per-IP token bucket; see `GLEANN_RATE_LIMIT`) — includes `Retry-After: 1` header |
+| 499 | Pass-through chat request stopped before a reply (see [OpenAI-Compatible Proxy](#openai-compatible-proxy)) |
 | 500 | Internal server error (also an index that exists but cannot be loaded: corrupt or unreadable) |
-| 503 | Feature unavailable; for `upload`, the document reader plugin is not available (carries `Retry-After`, see [Upload a document](#upload-a-document)) |
+| 501 | The plugin or server has no such feature (plugin settings/models, storage conversion) |
+| 502 | An LLM server, provider or plugin could not be reached |
+| 503 | Feature unavailable, or an index that keeps changing while it loads; for `upload`, the document reader plugin is not available (carries `Retry-After`, see [Upload a document](#upload-a-document)) |
 | 504 | Gateway timeout — request exceeded its deadline (see `GLEANN_TIMEOUT_*_S` env vars); for `upload`, the build was cancelled and no index was created (see [Upload a document](#upload-a-document)) |
 
 ## Allowed Paths
@@ -1183,9 +1238,15 @@ cannot leave a root. Anything else gets `403`:
 `gleann_read_full_document` read only inside the index's source directory, and `gleann_sync` holds an explicit
 `docs_dir` to the same roots (plus the index's source directory and the working directory).
 
+## Request Size
+
+Bodies of `POST`, `PUT` and `PATCH` are capped at `GLEANN_MAX_BODY_BYTES` (default 16 MiB, `0` disables the cap).
+`POST /api/indexes/{name}/upload` has its own limit, `GLEANN_MAX_UPLOAD_BYTES` (default 2 GiB, `0` disables it), and
+`/v1/chat/completions` a fixed one of 64 MiB.
+
 ## Rate Limiting
 
-The server applies per-IP token-bucket rate limiting (default: 60 req/s sustained, 120 burst). The `/health` and `/metrics` endpoints are exempt. Configure via `GLEANN_RATE_LIMIT` and `GLEANN_RATE_BURST` environment variables.
+The server applies per-IP token-bucket rate limiting (default: 60 req/s sustained, 120 burst). The `/health` and `/metrics` endpoints and clients on the same machine (loopback) are exempt. Configure via the `GLEANN_RATE_LIMIT` and `GLEANN_RATE_BURST` environment variables, or `rate_limit` and `rate_burst` in `config.json` (the environment wins).
 
 ## Request Timeouts
 
@@ -1193,12 +1254,12 @@ Each endpoint has a context deadline based on its path:
 
 | Endpoint pattern | Default timeout | Env var |
 |-----------------|----------------|---------|
-| `*/ask`, `/v1/chat/completions` | 5 minutes | `GLEANN_TIMEOUT_ASK_S` |
+| `*/ask`, `/v1/chat/completions`, `/a2a/v1/message:send` | 5 minutes | `GLEANN_TIMEOUT_ASK_S` |
 | `*/search` | 30 seconds | `GLEANN_TIMEOUT_SEARCH_S` |
-| `*/build` | 10 minutes | `GLEANN_TIMEOUT_BUILD_S` |
+| `*/build`, `*/update`, `*/upload`, `*/index-path`, `/mcp` | 10 minutes | `GLEANN_TIMEOUT_BUILD_S` |
 | All others | 60 seconds | `GLEANN_TIMEOUT_DEFAULT_S` |
 
-SSE streaming endpoints (`?stream=true` or `Accept: text/event-stream`) bypass the timeout middleware; they rely on client disconnect detection instead.
+On `*/ask`, `/v1/chat/completions` and `/api/tasks/*`, a request with `?stream=true` or `Accept: text/event-stream` bypasses the timeout middleware (as does `GET /mcp`) and relies on client disconnect detection instead; `"stream": true` in the body alone does not. Each `/mcp` tool call also has the limit of the matching REST route.
 
 ## Examples: Memory Blocks
 

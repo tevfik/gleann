@@ -60,9 +60,9 @@ gleann index build docs --docs ./docs/
 gleann index build meetings --docs ./recordings/
 
 # Search all indexes
-gleann search code "rate limiter implementation"
-gleann search docs "deployment architecture"
-gleann search meetings "decision about database migration"
+gleann search code "rate limiter implementation"            # one index
+gleann search code,docs "deployment architecture"           # several
+gleann search --all "decision about database migration"     # every index
 ```
 
 ## 4. Chat with Your Codebase
@@ -84,12 +84,19 @@ gleann chat myproject
 Analyze call graphs and dependency relationships:
 
 ```bash
-# Build code graph
+# Build the code graph of an existing index (or use: gleann index build ... --graph)
 gleann graph build myproject
 
-# Query relationships
-gleann graph query myproject "what calls handlePayment?"
-gleann graph query myproject "what does UserService depend on?"
+# Find the fully qualified name of a symbol by a part of its name
+gleann graph query handlePayment --index myproject
+
+# Who calls it, what does it call, what breaks when it changes?
+gleann graph callers handlePayment --index myproject
+gleann graph deps UserService.Create --index myproject
+gleann graph explain handlePayment --index myproject
+
+# Shortest path between two symbols (fully qualified names)
+gleann graph path example.com/shop/api.Checkout example.com/shop/pay.handlePayment --index myproject
 ```
 
 ## 6. REST API Server
@@ -97,15 +104,19 @@ gleann graph query myproject "what does UserService depend on?"
 Run gleann as an API server for integration with other tools:
 
 ```bash
-# Start server
-gleann serve --port 8080
+# Start server (default address: 127.0.0.1:8081)
+gleann serve
 
-# From another process:
-curl -X POST http://localhost:8080/api/indexes/myproject/search \
+# From another shell; every request except /health needs a token:
+export GLEANN_API_TOKEN=$(gleann token show)
+
+curl -X POST http://localhost:8081/api/indexes/myproject/search \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"query": "authentication flow", "top_k": 5}'
 
-curl -X POST http://localhost:8080/api/indexes/myproject/ask \
+curl -X POST http://localhost:8081/api/indexes/myproject/ask \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"question": "How does auth work?"}'
 ```
@@ -115,7 +126,10 @@ curl -X POST http://localhost:8080/api/indexes/myproject/ask \
 Expose gleann as an MCP (Model Context Protocol) server so LLMs can search your code:
 
 ```bash
-# Start MCP server on stdio
+# Register the server with your editors and agents
+gleann install
+
+# Start MCP server on stdio by hand
 gleann mcp
 
 # Or configure as an MCP server in your editor/agent config:
@@ -129,8 +143,9 @@ gleann mcp
 # }
 ```
 
-Available MCP tools:
-- `gleann_search` — Semantic search across indexes
+Some of the MCP tools (the complete list is in [mcp.md](mcp.md)). The default `core` profile has
+`gleann_search`, `gleann_def`, `gleann_read`, `gleann_doc_info`, `gleann_graph_neighbors`, `gleann_impact`,
+`gleann_sync` and the memory tools; the ones below need `gleann mcp --tools full`:
 - `gleann_search_ids` — Compact search (5-10× fewer tokens), returns refs + peeks
 - `gleann_fetch` — Hydrate full passage text for selected refs
 - `gleann_get` — Citation lookup by persistent `"indexname:id"` ref
@@ -154,7 +169,9 @@ jobs:
       - uses: actions/checkout@v4
       
       - name: Install gleann
-        run: curl -sSL https://github.com/tevfik/gleann/releases/latest/download/install.sh | bash
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/tevfik/gleann/main/scripts/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       
       - name: Start Ollama
         run: |
@@ -164,10 +181,10 @@ jobs:
           ollama pull bge-m3
       
       - name: Build Index
-        run: gleann index build ${{ github.repository }} --docs ./ --model bge-m3
+        run: gleann index build ${{ github.event.repository.name }} --docs ./ --model bge-m3
       
       - name: Verify Index
-        run: gleann search ${{ github.repository }} "main entry point" --top-k 1
+        run: gleann search ${{ github.event.repository.name }} "main entry point" --top-k 1
 ```
 
 ## 9. Docker Compose (Full Stack)
@@ -183,11 +200,12 @@ services:
     volumes: ["ollama_data:/root/.ollama"]
 
   gleann:
-    image: gleann:latest
+    build: .        # the Dockerfile of the gleann repository; no image is published
     ports: ["8080:8080"]
     environment:
       OLLAMA_HOST: http://ollama:11434
-    volumes: ["gleann_data:/root/.gleann"]
+      GLEANN_INDEX_DIR: "~/.gleann/indexes"
+    volumes: ["gleann_data:/home/nonroot"]   # the image runs as the user nonroot
     command: ["serve", "--addr", "0.0.0.0:8080"]   # --port binds 127.0.0.1 only; set GLEANN_API_TOKEN for a stable token
     depends_on: [ollama]
 
@@ -228,7 +246,10 @@ See [Environment Variables Reference](env-vars.md) for the complete list.
 When source files change, rebuild the index to keep search results current:
 
 ```bash
-# Full rebuild
+# Incremental update (only changed files are re-embedded)
+gleann index sync myproject
+
+# Full rebuild (without --docs: from the source directory the index records)
 gleann index rebuild myproject --docs ./
 
 # Watch mode — automatically re-indexes on file changes (incremental)
@@ -238,6 +259,7 @@ gleann index watch myproject --docs ./
 
 # Check index status
 gleann index list
+gleann index info myproject
 ```
 
 ## 12. Multiple Ollama Models
@@ -246,13 +268,13 @@ Use different models for different tasks:
 
 ```bash
 # Fast small model for casual chat
-GLEANN_CHAT_MODEL=gemma3:4b gleann chat myproject
+gleann chat myproject --llm-model gemma3:4b
 
 # Large model for complex questions
-GLEANN_CHAT_MODEL=llama3.1:70b gleann ask myproject "refactor strategy for the payment module"
+gleann ask myproject "refactor strategy for the payment module" --llm-model llama3.1:70b
 
 # Specialized coding model
-GLEANN_CHAT_MODEL=qwen2.5-coder:7b gleann ask myproject "find potential bugs in the auth handler"
+gleann ask myproject "find potential bugs in the auth handler" --llm-model qwen2.5-coder:7b
 ```
 
 ## 13. Long-term Memory
@@ -305,7 +327,7 @@ gleann memory remember "Use table-driven tests with t.Run()" --tag "convention"
 cat pkg/auth/handler.go | gleann ask myrepo "Review this file for convention violations"
 
 # 4. Impact analysis
-gleann graph callers "pkg/auth.ValidateToken" --index myrepo
+gleann graph callers "ValidateToken" --index myrepo
 
 # 5. End of day: summarize the conversation
 gleann memory summarize --last
@@ -313,7 +335,7 @@ gleann memory summarize --last
 
 ## 15. Batch Explore a Codebase (MCP)
 
-Use the `gleann_batch_ask` MCP tool to research multiple aspects of a codebase in one round-trip:
+Use the `gleann_batch_ask` MCP tool (`gleann mcp --tools full`; up to 10 questions per call) to research multiple aspects of a codebase in one round-trip:
 
 ```json
 {
@@ -341,9 +363,10 @@ Use gleann as a drop-in replacement for OpenAI in any compatible tool:
 
 ```python
 # Python — OpenAI SDK
+import os
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:8080/v1", api_key=os.environ["GLEANN_API_TOKEN"])  # a gleann token; "unused" gets 401
+client = OpenAI(base_url="http://localhost:8081/v1", api_key=os.environ["GLEANN_API_TOKEN"])  # a gleann token; "unused" gets 401
 resp = client.chat.completions.create(
     model="gleann/my-code",
     messages=[{"role": "user", "content": "Explain the auth flow"}],
@@ -353,7 +376,8 @@ print(resp.choices[0].message.content)
 
 ```bash
 # curl — stream tokens
-curl -N -X POST http://localhost:8080/v1/chat/completions \
+curl -N -X POST http://localhost:8081/v1/chat/completions \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "gleann/my-code",
@@ -366,16 +390,17 @@ curl -N -X POST http://localhost:8080/v1/chat/completions \
 
 ```bash
 # Store project knowledge
-curl -X POST http://localhost:8080/api/blocks \
+curl -X POST http://localhost:8081/api/blocks \
+  -H "Authorization: Bearer $GLEANN_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"content": "Uses PostgreSQL 16 with sqlx", "tier": "long", "tags": ["stack"]}'
 
 # Search memories
-curl 'http://localhost:8080/api/blocks/search?q=database'
+curl -H "Authorization: Bearer $GLEANN_API_TOKEN" 'http://localhost:8081/api/blocks/search?q=PostgreSQL'
 
 # See what the LLM receives
-curl http://localhost:8080/api/blocks/context
+curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://localhost:8081/api/blocks/context
 
 # Check storage stats
-curl http://localhost:8080/api/blocks/stats
+curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://localhost:8081/api/blocks/stats
 ```

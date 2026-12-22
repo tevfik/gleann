@@ -44,6 +44,34 @@ var configFlags = flagSet{
 	"--quiet": false, "--help": false,
 }
 
+// configFlagsHelp describes configFlags; the help of the commands that build,
+// search or chat ends with it (TestConfigFlagsHelpIsComplete).
+const configFlagsHelp = `Configuration (each flag overrides the saved setting for this run; see gleann config show):
+  --model <m>, --provider <p>
+                          Embedding model and provider (ollama, openai, gemini, llamacpp, ...)
+  --code-model <m>, --code-provider <p>
+                          Embedding model and provider for code
+  --doc-model <m>, --doc-provider <p>
+                          Embedding model and provider for documentation
+  --llm-model <m>, --llm-provider <p>
+                          Chat model and provider
+  --host <url>            Ollama server address
+  --ollama-api-key <key>  Optional Ollama API key (env: OLLAMA_API_KEY)
+  --openai-base-url <url> OpenAI-compatible endpoint
+  --index-dir <dir>       Directory that holds the indexes (env: GLEANN_INDEX_DIR)
+  --top-k <n>, --hybrid <alpha>, --ef-search <n>
+                          Search: results, vector vs BM25 weight, HNSW search width
+  --backend <b>, --metric <m>, --storage <store|recompute>, --prune <fraction>
+                          Vector index: backend (hnsw, diskann), distance metric, vector storage
+  --chunk-size <n>, --chunk-overlap <n>, --signatures, --signatures-only
+                          Chunking
+  --batch-size <n>, --concurrency <n>
+                          Embedding requests
+  --pq-dim, --pq-centroids, --search-l, --search-pq-rerank, --diskann-r, --diskann-l, --diskann-alpha <n>
+                          DiskANN tuning
+  --no-mmap               Read the vector index into memory instead of mapping it
+  --quiet                 Suppress status messages`
+
 // rerankExpandFlags are shared by search and ask (wantRerank,
 // rerankerConfigFromFlags, wantExpand, newQueryExpander).
 var rerankExpandFlags = flagSet{

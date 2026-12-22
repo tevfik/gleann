@@ -27,7 +27,7 @@ in an indexed project.
 
 Call `gleann://indexes` (MCP resource) or run `gleann index list`. Each index
 shows passage count, backend, and tags. If no index covers the current
-project, build one first: `gleann index build <path>`.
+project, build one first: `gleann index build <name> --docs <dir> --graph`.
 
 ## Core MCP tools
 
@@ -38,7 +38,7 @@ project, build one first: `gleann index build <path>`.
 - `gleann_graph_neighbors` — direct callers and callees of a symbol (FQN or partial name)
 - `gleann_impact` — transitive callers and affected files (blast radius) before changing a symbol
 - `gleann_sync` — refresh the index after editing code
-- `memory_context` / `memory_search` / `memory_remember` / `memory_forget` — persistent cross-session memory
+- `memory_context` / `memory_search` / `memory_remember` / `memory_forget` — persistent cross-session memory; `memory_failure_add` records a failed command with its fix
 
 ## Typical workflows
 
@@ -46,7 +46,7 @@ project, build one first: `gleann index build <path>`.
 - **Before editing a symbol**: `gleann_impact` to see blast radius; report affected files to the user when the change is risky.
 - **Trace a flow**: `gleann_def` then `gleann_graph_neighbors` hop by hop.
 - **After edits**: `gleann_sync` so later searches reflect the change.
-- **Scoping**: filter by index tags (`gleann index tag <name> --add work`, then search scoped to the tag).
+- **Scoping**: tag indexes (`gleann index tag <name> --add work`), list a tag with `gleann index list --tag work`, and set `GLEANN_TAGS=work` for the MCP server to limit it to those indexes.
 
 ## CLI fallback
 
@@ -66,4 +66,4 @@ gleann index sync <index>                     # refresh after edits
 - Search before reading blindly; read with `gleann_read` compact modes before opening whole files.
 - Always run `gleann_impact` before renames, signature changes, or deletions of public symbols.
 - Never delete or move files under the gleann model/index storage directories; manage indexes only through `gleann index` commands.
-- `gleann_gain` reports tokens saved by `gleann_shell`/`gleann_read` since server start — useful when the user asks about context savings.
+- `gleann_gain` (needs `gleann mcp --tools full`, like `gleann_shell`) reports tokens saved by `gleann_shell`/`gleann_read` since server start — useful when the user asks about context savings.

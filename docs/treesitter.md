@@ -1,6 +1,6 @@
 # Tree-sitter Backend (Optional)
 
-gleann includes an optional tree-sitter backend for precise AST-aware code chunking across all supported languages and for the call graph of non-Go languages. Without this tag, non-Go languages use regex-based boundary detection and contribute only their declarations to the code graph. The code graph itself (SQLite, in the index database) is part of every build; see [graph.md](graph.md).
+gleann includes an optional tree-sitter backend for precise AST-aware code chunking and for the call graph of non-Go languages. Without this tag, non-Go languages use regex-based boundary detection and contribute only their declarations to the code graph. The code graph itself (SQLite, in the index database) is part of every build; see [graph.md](graph.md).
 
 ## Default (Regex) vs Tree-sitter
 
@@ -12,6 +12,7 @@ gleann includes an optional tree-sitter backend for precise AST-aware code chunk
 | **Java/C#** | Regex: class/method | Full AST: inner classes, annotations |
 | **C/C++** | Regex: function/struct | Full AST: templates, namespaces |
 | **Rust** | Regex: fn/struct/impl | Full AST: generics, macros |
+| **Zig, PowerShell, Julia** | Regex | Regex (no bundled grammar) |
 | **Dependencies** | None | CGo + tree-sitter grammars |
 | **Chunk Expansion** | — | Parent scope context headers |
 

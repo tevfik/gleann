@@ -47,7 +47,7 @@ When working on `internal/graph`, `internal/indexing`, or Tree-sitter AST extrac
 
 2. **Source Anchors (No Phantom Symbols):**
    - Every first-party symbol node **must** have a concrete source declaration anchor: `(file_path, start_line, end_line, start_col, byte_offset)`.
-   - References to external / third-party / standard library symbols must be tagged explicitly as external stubs (`is_external: true`) and separated from project declarations.
+   - References to external / third-party / standard library symbols must be tagged explicitly as external (`graph_edges.dst_external = 1`, target in `graph_nodes`) and separated from project declarations.
    - Never synthesize phantom declaration nodes from call sites or import statements.
 
 3. **Referential Integrity on Incremental Sync:**
@@ -114,7 +114,7 @@ To ensure consistent, bug-free, and aligned development between collaborating ag
 
    # 2. Build tag checks
    go build ./cmd/gleann
-   go build -tags "eif" ./cmd/gleann
+   make build-eif-lib && go build -tags "eif" ./cmd/gleann   # needs the ext/bitllm.c submodule
    go build -tags "treesitter" ./cmd/gleann
 
    # 3. Integration & graph tests (if working on graph)
@@ -133,14 +133,14 @@ This project is indexed in [gleann](https://github.com/tevfik/gleann) under inde
 - `gleann ask gleann <question>` — RAG-powered Q&A across the codebase
 - `gleann index sync gleann` — incrementally sync index after editing code
 - `gleann graph explain <symbol> --index gleann` — inspect callers, callees, and blast radius
-- `gleann graph query <pattern> --index gleann` — find symbols by name/regex pattern
+- `gleann graph query <pattern> --index gleann` — find symbols by a part of their name or FQN (no regex)
 - `gleann graph path <from> <to> --index gleann` — find shortest dependency path
 
 ### Long-term Memory (Always ON)
 Persist decisions, conventions, and architectural notes across agent sessions:
 
 ```bash
-gleann memory remember "Hexagonal architecture: adapters live in internal/adapters"
+gleann memory remember "The code graph lives in internal/graphstore (SQLite, every build)"
 gleann memory remember "One build or sync per index at a time (index lock)" --tag "convention"
 gleann memory search "graph"
 gleann memory list --tier long
