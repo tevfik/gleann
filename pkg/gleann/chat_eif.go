@@ -82,8 +82,24 @@ func goEIFChatTokenCallback(piece *C.char, tokenID C.int, handleVal C.uintptr_t)
 
 type eifLLMInstance struct {
 	path string
-	llm  C.eif_llm_t
+	llm  *C.eif_llm_t
 	mu   sync.Mutex
+}
+
+// CloseEIFLLMInstances frees all cached in-process EIF LLM models.
+func CloseEIFLLMInstances() {
+	eifLLMMu.Lock()
+	defer eifLLMMu.Unlock()
+	for path, inst := range eifLLMInstances {
+		inst.mu.Lock()
+		if inst.llm != nil {
+			C.eif_llm_free(inst.llm)
+			C.free(unsafe.Pointer(inst.llm))
+			inst.llm = nil
+		}
+		inst.mu.Unlock()
+		delete(eifLLMInstances, path)
+	}
 }
 
 var (
@@ -152,15 +168,20 @@ func getOrLoadEIFLLM(modelPath string) (*eifLLMInstance, error) {
 		return nil, err
 	}
 
-	inst := &eifLLMInstance{path: modelPath}
+	llmPtr := (*C.eif_llm_t)(C.calloc(1, C.size_t(unsafe.Sizeof(C.eif_llm_t{}))))
+	if llmPtr == nil {
+		return nil, fmt.Errorf("failed to allocate EIF LLM handle for %s", modelPath)
+	}
 	cPath := C.CString(modelPath)
 	defer C.free(unsafe.Pointer(cPath))
 
-	rc := C.eif_llm_load(&inst.llm, cPath, nil, nil, 0)
+	rc := C.eif_llm_load(llmPtr, cPath, nil, nil, 0)
 	if rc != 0 {
+		C.free(unsafe.Pointer(llmPtr))
 		return nil, fmt.Errorf("failed to load EIF LLM model at %s (error code: %d)", modelPath, int(rc))
 	}
 
+	inst := &eifLLMInstance{path: modelPath, llm: llmPtr}
 	eifLLMInstances[modelPath] = inst
 	return inst, nil
 }
@@ -214,7 +235,7 @@ func fitEIFMessages(inst *eifLLMInstance, messages []ChatMessage) []ChatMessage 
 	count := func(ms []ChatMessage) int {
 		cp := C.CString(formatEIFPrompt(ms))
 		defer C.free(unsafe.Pointer(cp))
-		return int(C.c_eif_count_tokens(&inst.llm, cp))
+		return int(C.c_eif_count_tokens(inst.llm, cp))
 	}
 	msgs := append([]ChatMessage(nil), messages...)
 	for count(msgs) > eifPromptTokenBudget && len(msgs) > 2 {
@@ -252,6 +273,11 @@ func formatEIFPrompt(messages []ChatMessage) string {
 }
 
 func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	resolvedPath, err := resolveEIFLLMPath(c.config.Model)
 	if err != nil {
 		return err
@@ -264,12 +290,20 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	if inst.llm == nil {
+		return fmt.Errorf("EIF LLM model %s has been closed", resolvedPath)
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 
 	nThreads := runtime.NumCPU()
 	if nThreads > 8 {
 		nThreads = 8
 	}
-	C.eif_llm_reset(&inst.llm)
+	C.eif_llm_reset(inst.llm)
 
 	prompt := formatEIFPrompt(fitEIFMessages(inst, messages))
 	cPrompt := C.CString(prompt)
@@ -282,8 +316,9 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 	}
 	cfg.max_new_tokens = C.int(maxTokens)
 
+	// Preserve explicit 0 temperature (greedy decoding); only default when unset (< 0).
 	temp := float32(c.config.Temperature)
-	if temp <= 0 {
+	if temp < 0 {
 		temp = 0.7
 	}
 	cfg.temperature = C.float(temp)
@@ -303,7 +338,7 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 	h := cgo.NewHandle(streamFn)
 	defer h.Delete()
 
-	rc := C.c_eif_chat_generate_wrap(&inst.llm, cPrompt, &cfg, C.uintptr_t(h), C.int(nThreads))
+	rc := C.c_eif_chat_generate_wrap(inst.llm, cPrompt, &cfg, C.uintptr_t(h), C.int(nThreads))
 	if rc < 0 {
 		return fmt.Errorf("eif_llm_generate failed with code %d", int(rc))
 	}
