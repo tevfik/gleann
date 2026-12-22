@@ -59,10 +59,15 @@ func TestWaitReady(t *testing.T) {
 		t.Errorf("probed %d times, want 3", calls.Load())
 	}
 
-	// Alive but silent: not ready, not an error.
-	writePID(t, os.Getpid(), freeAddr(t))
+	// Alive but never healthy: not ready, not an error. The server keeps its
+	// port: a freed one can be taken by a test that answers 200.
+	sick := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer sick.Close()
+	writePID(t, os.Getpid(), strings.TrimPrefix(sick.URL, "http://"))
 	if ready, err := WaitReady(250 * time.Millisecond); ready || err != nil {
-		t.Errorf("silent server: ready=%v err=%v", ready, err)
+		t.Errorf("unhealthy server: ready=%v err=%v", ready, err)
 	}
 
 	// Dead.
