@@ -1,12 +1,14 @@
 name: CI
 
-# Where the work runs (macOS runner minutes are the scarce resource; see the
-# "heavy" definition below):
-#   - push to lane/**, pull requests, workflow_dispatch and the weekly schedule
-#     (which GitHub runs on the default branch): the full matrix.
+# Where the work runs (see the "heavy" definition below):
+#   - push to lane/**, pull requests and the weekly schedule (which GitHub runs
+#     on the default branch): Linux and Windows.
+#   - workflow_dispatch: the same plus macOS. macOS runs only on request:
+#     hosted arm64 runners are often not available for hours, which kept green
+#     lanes from being merged. Every run type-checks the darwin code on Linux.
 #   - push to main: only the cheap Linux jobs. Changes reach main by a
 #     fast-forward to a SHA whose lane run is already green, so re-running the
-#     macOS and Windows jobs on that identical SHA only burns runner minutes.
+#     Windows jobs on that identical SHA only burns runner minutes.
 #   - tags v* are verified and built by release.yml (which runs the full Go
 #     test suite plus all cross-platform release builds), avoiding duplicate
 #     macOS runner contention during releases.
@@ -35,17 +37,14 @@ env:
   # t.TempDir() cleanup, eliminating sporadic RemoveAll directory-not-empty races.
   GOTELEMETRY: "off"
 
-# "Heavy" (macOS, Windows and the extra Linux jobs) means: not a plain push to
+# "Heavy" (Windows and the extra Linux jobs) means: not a plain push to
 # main. The expression used below is
 #   !(github.event_name == 'push' && github.ref == 'refs/heads/main')
 # so a schedule or workflow_dispatch run on main is still heavy.
 #
 # macOS jobs: a runner that cannot be acquired ("The job was not acquired by
 # Runner of type hosted even after multiple attempts" / macOS arm64 capacity
-# constraints) cannot be retried from YAML; re-run the failed job and it will
-# normally get a runner. Every macOS job has an explicit timeout-minutes so a
-# stuck job fails visibly. The timeout counts from the start of the job, not
-# from the time it spent in the queue.
+# constraints) cannot be retried from YAML; re-run the failed job.
 
 jobs:
   # ── Fast Path Filter for Docs / Changelog Commits ────────────
@@ -104,10 +103,8 @@ jobs:
           fi
 
   # ── Cross-Platform Build & Test ──────────────────────────────
-  # Push to main: ubuntu only. Otherwise all three OSes. On macOS, lane pushes
-  # and pull requests run only the platform-sensitive packages (see the
-  # "Select test packages" step); schedule and workflow_dispatch run the
-  # whole suite there. Windows is always the whole suite.
+  # Push to main: ubuntu only. workflow_dispatch: all three OSes. Otherwise
+  # ubuntu and windows. Every OS runs the whole suite.
   test:
     name: Test (${{ matrix.os }})
     needs: changes
@@ -119,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(!(github.event_name == 'push' && github.ref == 'refs/heads/main') && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(!(github.event_name == 'push' && github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') || '["ubuntu-latest"]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -137,77 +134,15 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Vet (darwin/arm64, cross-compiled)
+        # The only check of the macOS code on lane pushes and pull requests.
+        if: matrix.os == 'ubuntu-latest'
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+
       - name: Build (macOS)
         # Replaces a separate macOS build job; see build-check.
         if: runner.os == 'macOS'
         run: go build -o build_check_bin ./cmd/gleann/ && rm -f build_check_bin
-
-      - name: Select test packages
-        id: pkgs
-        # The package list is computed here so it shows up in the log and is
-        # easy to edit. On macOS, lane pushes and pull requests test only the
-        # packages with file locking, path, symlink or OS-specific code
-        # (grep for runtime.GOOS, _darwin.go, _unix.go, flock, os.Symlink,
-        # filepath.EvalSymlinks, syscall) under -race. Everything else is
-        # platform-independent and is covered by the Linux and Windows jobs.
-        # Tags, the weekly schedule, workflow_dispatch and every other OS run
-        # the whole suite.
-        shell: bash
-        run: |
-          set -eu
-          # Edit this list to change what macOS tests on lane pushes and PRs.
-          MACOS_PKGS="
-            cmd/gleann
-            internal/cfgfile
-            internal/server
-            internal/store
-            internal/graphstore
-            internal/tui
-            internal/fsretry
-            internal/service
-            internal/pathpolicy
-            internal/netutil
-            internal/vault
-            internal/background
-            internal/indexing
-            internal/graph/indexer
-            internal/backend/llamacpp
-            pkg/memory
-            pkg/walker
-            modules/hnsw
-            modules/diskann
-          "
-          # pkg/gleann is the heavy vector suite (about 8 minutes under -race).
-          # Only the tests that touch the OS-specific files there (index_usage
-          # _unix.go, measure_dir, plugin install and self-update) run on lanes.
-          MACOS_GLEANN_RUN='MeasureIndexUsage|MeasureDir|Plugin|SelfUpdate|Installer'
-
-          NARROW=false
-          if [ "$RUNNER_OS" = "macOS" ] && { [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [[ "$GITHUB_REF" == refs/heads/lane/* ]]; }; then
-            NARROW=true
-          fi
-
-          if [ "$NARROW" = true ]; then
-            PKGS=""
-            for d in $MACOS_PKGS; do
-              if [ -d "$d" ]; then
-                PKGS="$PKGS ./$d"
-              else
-                echo "::warning::macOS package $d no longer exists; update the list in ci.yml"
-              fi
-            done
-            echo "macOS lane/PR run: platform-sensitive packages only"
-            echo "TEST_GLEANN_RUN=$MACOS_GLEANN_RUN" >> "$GITHUB_ENV"
-          else
-            PKGS="$(go list ./... | grep -v /tests/benchmarks | tr '\n' ' ')"
-            echo "full suite"
-          fi
-          echo "narrow=$NARROW" >> "$GITHUB_OUTPUT"
-          echo "TEST_NARROW=$NARROW" >> "$GITHUB_ENV"
-          echo "TEST_PKGS=$PKGS" >> "$GITHUB_ENV"
-          echo "Packages:"
-          for p in $PKGS; do echo "  $p"; done
-          if [ "$NARROW" = true ]; then echo "pkg/gleann -run '$MACOS_GLEANN_RUN'"; fi
 
       - name: Test (unit + integration, default tags)
         # pkg/gleann alone takes about 8 minutes under -race on a hosted runner;
@@ -221,16 +156,13 @@ jobs:
             COVER_FLAG=""
             RACE_FLAG=""
           fi
-          GOTOOLCHAIN=auto go test -v $RACE_FLAG -timeout 20m $COVER_FLAG $TEST_PKGS 2>&1 | tee test.log
-          if [ "$TEST_NARROW" = "true" ]; then
-            GOTOOLCHAIN=auto go test -v -race -timeout 10m -run "$TEST_GLEANN_RUN" ./pkg/gleann 2>&1 | tee -a test.log
-          fi
+          PKGS="$(go list ./... | grep -v /tests/benchmarks | tr '\n' ' ')"
+          GOTOOLCHAIN=auto go test -v $RACE_FLAG -timeout 20m $COVER_FLAG $PKGS 2>&1 | tee test.log
         shell: bash
 
       - name: Retrieval quality gate (no race detector)
         # The gate skips itself under -race (too slow); Windows already ran it above without -race.
-        # Not on the narrowed macOS lane run: it does not exercise OS-specific code.
-        if: matrix.os != 'windows-latest' && steps.pkgs.outputs.narrow != 'true'
+        if: matrix.os != 'windows-latest'
         timeout-minutes: 3
         run: GOTOOLCHAIN=auto go test -count=1 -v -run TestRetrievalQuality ./internal/quality
         shell: bash
@@ -282,8 +214,7 @@ jobs:
 
       - name: Test (modules/settings)
         # The settings registry plugins import; a separate module (stdlib only).
-        # Skipped on the narrowed macOS lane run (platform-independent).
-        if: matrix.os != 'windows-latest' && steps.pkgs.outputs.narrow != 'true'
+        if: matrix.os != 'windows-latest'
         timeout-minutes: 5
         run: |
           cd modules/settings
@@ -293,8 +224,7 @@ jobs:
       - name: Test (bench/graphdb, SQLite reference only)
         # The graph database benchmark harness is a nested module; its Kùzu
         # adapter needs CGo and the `kuzu` tag and is not built here.
-        # Skipped on the narrowed macOS lane run (platform-independent).
-        if: matrix.os != 'windows-latest' && steps.pkgs.outputs.narrow != 'true'
+        if: matrix.os != 'windows-latest'
         timeout-minutes: 5
         run: |
           cd bench/graphdb
@@ -417,11 +347,6 @@ jobs:
 
   # ── Build Verification (all platforms, both tags) ────────────
   # Not run on a push to main (the lane run of the same SHA already did).
-  # macOS builds only the default tags here. The macOS treesitter and native
-  # variants were removed from this job: release.yml's "Build Full (FAISS +
-  # Native)" builds darwin-arm64 with the treesitter and native tags on the
-  # same events (lane pushes, tags, pull requests, schedule), and the test job
-  # above already runs the treesitter tests on macOS.
   build-check:
     name: Build (${{ matrix.os }} / ${{ matrix.tags }})
     needs: changes
@@ -431,10 +356,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS entry: Test (macos-latest) builds the binary on the runner it
-        # already holds. A second macOS job only doubles the chance that no
-        # runner is free and the whole run fails without testing anything.
-        # release.yml builds the CGo variant on darwin-arm64.
+        # No macOS entry: release.yml builds the CGo variant on darwin-arm64.
         os: [ubuntu-latest, windows-latest]
         tags: ["", "treesitter", "native"]
         exclude:
