@@ -333,7 +333,13 @@ func TestWatch_DeleteWhileSyncing(t *testing.T) {
 // A delete takes <name>.lock: while another build or sync holds it the
 // delete is refused (409) and nothing is removed.
 func TestWatch_DeleteRefusedWhileLockHeld(t *testing.T) {
-	s, mux, cfg, docs := watchTestServer(t)
+	s, mux, cfg, _ := watchTestServer(t)
+	// The watched path has its symlinks resolved, the temporary directory of
+	// macOS and Windows runners has not: compare with the watch itself.
+	watched := s.getAutoIndexer().WatchedDir("watched")
+	if watched == "" {
+		t.Fatal("the index is not watched")
+	}
 	l, err := store.AcquireLock(filepath.Join(cfg.IndexDir, "watched.lock"))
 	if err != nil {
 		t.Fatal(err)
@@ -347,8 +353,8 @@ func TestWatch_DeleteRefusedWhileLockHeld(t *testing.T) {
 		t.Errorf("a refused delete removed the index: %v", err)
 	}
 	// A delete that did not happen leaves the watch as it was.
-	if got := s.getAutoIndexer().WatchedDir("watched"); got != docs {
-		t.Errorf("watch after a refused delete = %q, want %q", got, docs)
+	if got := s.getAutoIndexer().WatchedDir("watched"); got != watched {
+		t.Errorf("watch after a refused delete = %q, want %q", got, watched)
 	}
 	if w := deleteIndex(mux, "watched"); w.Code != http.StatusOK {
 		t.Errorf("DELETE after the lock was released = %d %s", w.Code, w.Body.String())

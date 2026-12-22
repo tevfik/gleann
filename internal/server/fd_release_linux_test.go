@@ -19,11 +19,22 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
+// resolvedDir is dir without symlinks, the form /proc/self/fd reports.
+func resolvedDir(t testing.TB, dir string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
 // openFilesUnder lists this process's open file descriptors for files under
 // dir. On Windows t.TempDir cleanup fails when any file below it is still
 // open; on Linux the removal succeeds anyway, so /proc/self/fd is the proof.
 func openFilesUnder(t testing.TB, dir string) []string {
 	t.Helper()
+	dir = resolvedDir(t, dir)
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Skipf("no /proc/self/fd: %v", err)
@@ -42,6 +53,7 @@ func openFilesUnder(t testing.TB, dir string) []string {
 // their targets.
 func openFDsUnder(t testing.TB, dir string) map[string]string {
 	t.Helper()
+	dir = resolvedDir(t, dir)
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Skipf("no /proc/self/fd: %v", err)
