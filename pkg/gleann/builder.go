@@ -162,6 +162,8 @@ func (b *LeannBuilder) BuildPassages(name string, items []Item) ([]int64, error)
 	}
 	if b.sourceDir != "" {
 		meta.SourceDir = b.sourceDir
+		cc := b.config.ChunkConfig
+		meta.ChunkSize, meta.ChunkOverlap, meta.ChunkMaxTokens = cc.ChunkSize, &cc.ChunkOverlap, cc.MaxTokens
 	} else if prevMeta != nil && prevMeta.SourceDir != "" && meta.SourceDir == "" {
 		meta.SourceDir = prevMeta.SourceDir
 	}

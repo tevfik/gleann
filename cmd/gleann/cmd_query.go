@@ -180,6 +180,12 @@ Options:
 	fmt.Printf("   Model:       %s\n", meta.EmbeddingModel)
 	fmt.Printf("   Dimensions:  %d\n", meta.Dimensions)
 	fmt.Printf("   Passages:    %d\n", meta.NumPassages)
+	switch {
+	case meta.ChunkMaxTokens > 0:
+		fmt.Printf("   Chunk size:  about %d tokens (from the embedding model's limit)\n", meta.ChunkMaxTokens)
+	case meta.ChunkSize > 0:
+		fmt.Printf("   Chunk size:  %d\n", meta.ChunkSize)
+	}
 	fmt.Printf("   MCP Status:  %s\n", mcpStatus)
 	if len(meta.Tags) > 0 {
 		fmt.Printf("   Tags:        %s\n", strings.Join(meta.Tags, ", "))

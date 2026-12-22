@@ -105,7 +105,7 @@ Location: `~/.gleann/config.json`
 | `embedding_api_key` | — | API key for `embedding_base_url`, sent as `Authorization: Bearer <key>` to the embedding server only. A secret: redacted in `GET /api/config` and `/api/settings`, never logged. Env: `GLEANN_EMBEDDING_API_KEY`. While a separate embedding URL is set, `openai_api_key` is **not** used for it (the chat key stays with the chat server) |
 | `embedding_batch_size` | `0` | Texts per embedding request, for every provider. `0` = `batch_size`, else the provider default (Ollama 256, llama.cpp 32, built-in 64, others 100) |
 | `embedding_concurrency` | `0` | Embedding requests in flight at once, for every provider. `0` = `concurrency`, else the provider default (Ollama and llama.cpp 2, built-in 1, others 20) |
-| `embedding_max_chars` | unset | Character cut applied to each text before it is embedded. Unset or `-1`: the token-limit estimate of the model (about 800 bytes for an unknown model name), except for the built-in `eif` engine, which tokenizes itself and gets the whole text. `0`: no cut, the whole text goes to the server, which must truncate by tokens itself. A positive number: cap at that many bytes. A change alters the vectors of long passages: rebuild existing indexes (the embedding cache keys on the cut, so stale vectors are not reused) |
+| `embedding_max_chars` | unset | Character cut applied to each text before it is embedded. Unset or `-1`: the token-limit estimate of the model (about 448 tokens for a model that reads 512, about 800 bytes for an unknown model name), except for the built-in `eif` engine, which tokenizes itself and gets the whole text. `0`: no cut, the whole text goes to the server, which must truncate by tokens itself. A positive number: cap at that many bytes. A change alters the vectors of long passages: rebuild existing indexes (the embedding cache keys on the cut, so stale vectors are not reused) |
 | `anthropic_api_key` | — | Anthropic API key (if using the `anthropic` LLM provider). Never sent to Ollama |
 | `index_dir` | `~/.gleann/indexes` | Root directory for all index data. Each named index `<name>` is a directory `<name>/` holding one SQLite database `<name>.db` (passages, FTS5 lexical index, manifest, code and document graph), the vector files and the metadata, plus the index lock file `<name>.lock` next to it; a memory namespace's vector index is the index `<name>_memory_vectors`. Memory entities live in `memory.sqlite` in the gleann home, not here |
 | `backend` | `hnsw` (`faiss` in a build with FAISS) | Vector search backend: `hnsw`, `diskann`, `faiss`, `faiss-hybrid` |
@@ -161,7 +161,7 @@ Most fields above are also editable from `gleann setup` → All Settings and fro
 
 ### Retrieval pipeline (`rag`)
 
-An optional object in `config.json`; keys left out keep their defaults. Set one key with, for example, `gleann config set rag.context.token_budget 8000`. CLI flags and flat keys that are set (`top_k`, `rerank_*`, `expand*`) win over it. With a `rag` object present, its defaults apply to every key it does not name: new indexes use chunks of 500 instead of 512, and a failing reranker is an error (`rerank.strict`).
+An optional object in `config.json`; keys left out keep their defaults. Set one key with, for example, `gleann config set rag.context.token_budget 8000`. CLI flags and flat keys that are set (`top_k`, `rerank_*`, `expand*`) win over it. With a `rag` object present, its defaults apply to every key it does not name: new indexes use chunks of 500 instead of 512 (unless the size [follows the embedding model](#chunk-size-and-the-embedding-model)), and a failing reranker is an error (`rerank.strict`).
 
 | Group | Keys and defaults |
 |-------|-------------------|
@@ -384,12 +384,23 @@ gleann index storage docs --set store                       # convert in place (
 
 `storage_mode` in `~/.gleann/config.json` sets the default for new indexes (Settings → Vector storage in the TUI and the web UI). In the TUI Index Manager, `s` switches the highlighted index and `g` toggles the default; in the web UI the Indexes page shows each index's mode with a switch button (`POST /api/indexes/{name}/storage {"mode":"store"|"recompute"}`, runs as a background task).
 
+### Chunk size and the embedding model
+
+Some embedding models read 512 tokens or less (`multilingual-e5-*`, `bge-small/base/large`, `mxbai-embed-large`, `snowflake-arctic-embed`, `gte-small/base/large`; `all-minilm` 256). The default of 512 is in words, and a 512-word chunk can hold 700 to 1,300 tokens; vector search does not see the part beyond the limit. For these models gleann therefore limits document chunks to about 440 tokens (220 for `all-minilm`), heading and table header included. Code chunks are short already and do not change.
+
+- A `--chunk-size` flag, or a `rag.ingestion.chunk_size` other than the default 500, is used as given.
+- Models that read long texts (`bge-m3`, `embeddinggemma`, `nomic-embed-text`, OpenAI's) and models gleann does not know keep the default.
+- The size is recorded in the index (`gleann index info <name>`), and `index sync` cuts changed files the same way. Indexes built by v1.29.2 or earlier stay as they are until they are rebuilt.
+
+On 187 questions over 60 research papers with `multilingual-e5-small`, hybrid search found 34% of the evidence in the first 6,000 characters of results, against 30% with 512 words. Chunks are shorter, so the same `--top-k` returns about a quarter less text (45% of the evidence in the first ten results, against 47%): raise it to get as much as before.
+
 ### Build Options
 
 ```bash
 --index-dir <dir>       # Index storage directory
 --backend <backend>     # Vector backend: hnsw (default), diskann, faiss, faiss-hybrid
---chunk-size <n>        # Chunk size (default: 512): about words for documents, characters for code
+--chunk-size <n>        # Chunk size (default: 512): about words for documents, characters for code;
+                        # without it, see "Chunk size and the embedding model"
 --chunk-overlap <n>     # Overlap between chunks, in the same unit (default: 50)
 --graph                 # Build AST code graph
 --prune <fraction>      # HNSW: keep only this fraction (0-1) of the vectors in the index;

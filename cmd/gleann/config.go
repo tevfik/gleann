@@ -116,6 +116,7 @@ func getConfig(args []string) gleann.Config {
 				scanNumberFlag("--chunk-size", args[i+1], &cs)
 				if cs > 0 {
 					config.ChunkConfig.ChunkSize = cs
+					config.ChunkConfig.SizeSet = true
 				}
 				i++
 			}
@@ -124,6 +125,7 @@ func getConfig(args []string) gleann.Config {
 				var co int
 				scanNumberFlag("--chunk-overlap", args[i+1], &co)
 				config.ChunkConfig.ChunkOverlap = co
+				config.ChunkConfig.OverlapSet = true
 				i++
 			}
 		case "--signatures", "--signatures-only":

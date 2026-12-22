@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 func TestGetConfigDefaultsExt(t *testing.T) {
@@ -289,5 +291,27 @@ func TestGetConfigMmapAndBudget(t *testing.T) {
 	cfgBudget := getConfig(nil)
 	if cfgBudget.SearcherCacheBudget != 512*1024*1024 {
 		t.Errorf("expected SearcherCacheBudget 512MB, got %d", cfgBudget.SearcherCacheBudget)
+	}
+}
+
+// A --chunk-size equal to the default is still the user's choice; the default
+// of the rag object is not.
+func TestChunkSizeChoice(t *testing.T) {
+	if !getConfig(nil).ChunkConfig.DefaultSize() {
+		t.Error("no flag: not a default size")
+	}
+	if c := getConfig([]string{"--chunk-size", "512", "--chunk-overlap", "10"}).ChunkConfig; c.DefaultSize() || !c.OverlapSet {
+		t.Errorf("flags not seen as chosen: %+v", c)
+	}
+	rag := gleann.DefaultRAGConfig()
+	cfg := gleann.DefaultConfig()
+	rag.ApplyTo(&cfg)
+	if !cfg.ChunkConfig.DefaultSize() {
+		t.Error("the rag default counts as chosen")
+	}
+	rag.Ingestion.ChunkSize = 300
+	rag.ApplyTo(&cfg)
+	if cfg.ChunkConfig.DefaultSize() {
+		t.Error("rag.ingestion.chunk_size 300 counts as a default")
 	}
 }

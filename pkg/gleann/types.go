@@ -149,6 +149,13 @@ type IndexMeta struct {
 	VectorReady    bool `json:"vector_ready,omitempty"`
 	SignaturesOnly bool `json:"signatures_only,omitempty"`
 
+	// ChunkSize, ChunkOverlap and ChunkMaxTokens are the ChunkConfig the sources were cut with, so that a sync cuts
+	// changed files the same way. All absent in an index of an earlier release: a sync then follows the
+	// configuration and cuts by words.
+	ChunkSize      int  `json:"chunk_size,omitempty"`
+	ChunkOverlap   *int `json:"chunk_overlap,omitempty"`
+	ChunkMaxTokens int  `json:"chunk_max_tokens,omitempty"`
+
 	// StoreFormat is the passage-store format of the index (RFC 003 section
 	// 6.3): absent or 1 = bbolt, 2 = the SQLite record store <name>.db. It is
 	// also stored in the database's own meta table; doctor cross-checks the
@@ -925,11 +932,22 @@ func ParseByteSize(s string) (int64, error) {
 
 // ChunkConfig holds text chunking parameters.
 type ChunkConfig struct {
-	// ChunkSize is the maximum number of tokens per chunk.
+	// ChunkSize is the maximum size of a chunk: words for documents, characters for code.
 	ChunkSize int `json:"chunk_size"`
 
-	// ChunkOverlap is the number of overlapping tokens between chunks.
+	// ChunkOverlap is the overlap between chunks, in the same unit.
 	ChunkOverlap int `json:"chunk_overlap"`
+
+	// SizeSet says the user asked for ChunkSize even though it may equal a default (--chunk-size). See
+	// DefaultSize.
+	SizeSet bool `json:"-"`
+
+	// OverlapSet says the same of ChunkOverlap (--chunk-overlap).
+	OverlapSet bool `json:"-"`
+
+	// MaxTokens, when positive, limits document chunks by estimated tokens instead of ChunkSize. The indexing
+	// pipeline sets it for embedding models that read a short input only, unless a chunk size was chosen.
+	MaxTokens int `json:"-"`
 
 	// SplitByParagraph enables paragraph-level splitting.
 	SplitByParagraph bool `json:"split_by_paragraph"`
@@ -938,10 +956,21 @@ type ChunkConfig struct {
 	SignaturesOnly bool `json:"signatures_only,omitempty"`
 }
 
+// DefaultSize reports whether ChunkSize is a default rather than the user's choice: 512, or the 500 a "rag" object
+// in config.json brings along for keys it does not name.
+func (c ChunkConfig) DefaultSize() bool {
+	return !c.SizeSet && (c.ChunkSize <= 0 || c.ChunkSize == defaultChunkSize || c.ChunkSize == defaultRAGChunkSize)
+}
+
+const (
+	defaultChunkSize    = 512
+	defaultRAGChunkSize = 500
+)
+
 // DefaultChunkConfig returns default chunking parameters.
 func DefaultChunkConfig() ChunkConfig {
 	return ChunkConfig{
-		ChunkSize:    512,
+		ChunkSize:    defaultChunkSize,
 		ChunkOverlap: 50,
 	}
 }

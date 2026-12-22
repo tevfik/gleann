@@ -64,7 +64,7 @@ const configFlagsHelp = `Configuration (each flag overrides the saved setting fo
   --backend <b>, --metric <m>, --storage <store|recompute>, --prune <fraction>
                           Vector index: backend (hnsw, diskann), distance metric, vector storage
   --chunk-size <n>, --chunk-overlap <n>, --signatures, --signatures-only
-                          Chunking
+                          Chunking (size: words for documents, characters for code)
   --batch-size <n>, --concurrency <n>
                           Embedding requests
   --pq-dim, --pq-centroids, --search-l, --search-pq-rerank, --diskann-r, --diskann-l, --diskann-alpha <n>

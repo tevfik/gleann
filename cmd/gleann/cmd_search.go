@@ -109,8 +109,9 @@ Index settings (shared with gleann index build):
   --diskann-alpha <a>     DiskANN graph pruning factor
   --signatures, --signatures-only
                           Index-time: embed only code signatures and docstrings
-  --chunk-size <N>        Index-time chunk size in characters
-  --chunk-overlap <N>     Index-time chunk overlap in characters
+  --chunk-size <N>        Index-time chunk size: words for documents, characters
+                          for code (default: fitted to the embedding model)
+  --chunk-overlap <N>     Index-time chunk overlap, in the same unit
   --batch-size <N>        Index-time embedding batch size
   --concurrency <N>       Index-time embedding parallelism
   --prune <fraction>      Index-time: keep this fraction of HNSW vectors and

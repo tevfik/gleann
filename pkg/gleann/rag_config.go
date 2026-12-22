@@ -129,7 +129,7 @@ func DefaultRAGConfig() RAGConfig {
 		},
 		Ingestion: RAGIngestionConfig{
 			SemanticHeadings: true,
-			ChunkSize:        500,
+			ChunkSize:        defaultRAGChunkSize,
 			ChunkOverlap:     50,
 		},
 	}
@@ -198,7 +198,7 @@ func (c RAGConfig) Validate() RAGConfig {
 		c.Graph.CrossRefScanTopK = 5
 	}
 	if c.Ingestion.ChunkSize <= 0 {
-		c.Ingestion.ChunkSize = 500
+		c.Ingestion.ChunkSize = defaultRAGChunkSize
 	}
 	if c.Ingestion.ChunkOverlap < 0 {
 		c.Ingestion.ChunkOverlap = 0

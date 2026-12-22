@@ -28,6 +28,7 @@ import (
 type ReadOptions struct {
 	ChunkSize      int
 	ChunkOverlap   int
+	MaxTokens      int // limits document chunks by estimated tokens instead (gleann.ChunkConfig.MaxTokens)
 	SignaturesOnly bool
 	// Tracker, when non-nil, receives file records for every processed file.
 	Tracker *vault.Tracker
@@ -94,6 +95,7 @@ func readOptionsFor(cfg gleann.Config, opts *Options, tracker *vault.Tracker, mm
 	return ReadOptions{
 		ChunkSize:         cfg.ChunkConfig.ChunkSize,
 		ChunkOverlap:      cfg.ChunkConfig.ChunkOverlap,
+		MaxTokens:         cfg.ChunkConfig.MaxTokens,
 		SignaturesOnly:    cfg.ChunkConfig.SignaturesOnly,
 		Tracker:           tracker,
 		Multimodal:        mm,
@@ -375,12 +377,14 @@ func readFileBatch(
 			defer workers.Done()
 			// Each worker gets its own splitter instances (they are not thread-safe).
 			splitter := chunking.NewSentenceSplitter(chunkSize, chunkOverlap)
+			splitter.MaxTokens = ro.MaxTokens
 			astCfg := chunking.DefaultASTChunkerConfig()
 			astCfg.MaxChunkSize = chunkSize
 			astCfg.ChunkOverlap = chunkOverlap
 			astCfg.SignaturesOnly = signaturesOnly
 			codeSplitter := chunking.NewASTChunker(astCfg)
 			mdChunker := chunking.NewMarkdownChunker(chunkSize, chunkOverlap)
+			mdChunker.SetMaxTokens(ro.MaxTokens)
 
 			for job := range jobCh {
 				fe := job.FileEntry
@@ -829,12 +833,14 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 	ignoreMatcher := walker.NewMatcher(dir, ro.IncludeSubmodules, nil)
 
 	splitter := chunking.NewSentenceSplitter(ro.ChunkSize, ro.ChunkOverlap)
+	splitter.MaxTokens = ro.MaxTokens
 	astCfg := chunking.DefaultASTChunkerConfig()
 	astCfg.MaxChunkSize = ro.ChunkSize
 	astCfg.ChunkOverlap = ro.ChunkOverlap
 	astCfg.SignaturesOnly = ro.SignaturesOnly
 	codeSplitter := chunking.NewASTChunker(astCfg)
 	mdChunker := chunking.NewMarkdownChunker(ro.ChunkSize, ro.ChunkOverlap)
+	mdChunker.SetMaxTokens(ro.MaxTokens)
 
 	var allItems []gleann.Item
 	var pluginDocs []*PluginDoc

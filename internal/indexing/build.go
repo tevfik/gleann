@@ -405,6 +405,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	if cached != nil {
 		builderEmb = cached
 	}
+	setChunkTokens(&cfg.ChunkConfig, cfg.EmbeddingModel, builderEmb)
 	builder, err := gleann.NewBuilder(cfg, builderEmb)
 	if err != nil {
 		return nil, err
@@ -681,6 +682,11 @@ func RebuildIndex(ctx context.Context, name, docsDir string, opts Options) ([]*P
 		return nil, err
 	}
 	defer cleanup()
+	if meta, err := gleann.GetIndexMeta(env.cfg.IndexDir, name); err == nil {
+		useRecordedChunks(&env.cfg.ChunkConfig, meta)
+	} else {
+		setChunkTokens(&env.cfg.ChunkConfig, env.cfg.EmbeddingModel, env.embedder)
+	}
 	pDocs, err := env.rebuild(ctx, name, docsDir)
 	if err != nil {
 		return pDocs, err

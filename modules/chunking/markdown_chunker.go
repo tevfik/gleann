@@ -59,6 +59,24 @@ type MarkdownChunker struct {
 	splitter     *SentenceSplitter
 }
 
+// SetMaxTokens limits chunks by estimated tokens, breadcrumb header included
+// (see SentenceSplitter.MaxTokens). 0 goes back to words.
+func (mc *MarkdownChunker) SetMaxTokens(n int) { mc.splitter.MaxTokens = max(n, 0) }
+
+// under returns a chunker whose pieces leave room for header, which is put
+// before each of them. A header that takes most of the budget gets no more
+// than three quarters of it: tiny pieces would be worse than a cut one.
+func (mc *MarkdownChunker) under(header string) *MarkdownChunker {
+	limit := mc.splitter.MaxTokens
+	if limit <= 0 || header == "" {
+		return mc
+	}
+	sub, sp := *mc, *mc.splitter
+	sp.MaxTokens = max(limit-mc.splitter.size(header), limit/4, 1)
+	sub.splitter = &sp
+	return &sub
+}
+
 // NewMarkdownChunker creates a new markdown-aware chunker.
 func NewMarkdownChunker(chunkSize, chunkOverlap int) *MarkdownChunker {
 	splitter := NewSentenceSplitter(chunkSize, chunkOverlap)
@@ -100,7 +118,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		contextHeader := buildContextHeader(path)
 
 		// Split section content into sub-chunks using table-aware splitter.
-		textPieces := mc.chunkSectionContent(section.Content)
+		textPieces := mc.under(contextHeader).chunkSectionContent(section.Content)
 
 		for i, piece := range textPieces {
 			text := piece.text
@@ -708,12 +726,38 @@ func (mc *MarkdownChunker) chunkSectionContent(content string) []contentPiece {
 	return pieces
 }
 
+// splitWideRows cuts the rows that do not fit in one chunk with the table's
+// header, so no part of a long cell lies beyond what the model reads.
+func splitWideRows(tbl tableBlock, s *SentenceSplitter) tableBlock {
+	room := max(s.MaxTokens-s.size(tbl.header)-s.size(tbl.separator), s.MaxTokens/4, 1)
+	var rows []string
+	for _, row := range tbl.rows {
+		rows = append(rows, splitTokens(row, room)...)
+	}
+	tbl.rows = rows
+	return tbl
+}
+
 func (mc *MarkdownChunker) chunkTable(tbl tableBlock) []contentPiece {
 	fullTableLines := append([]string{tbl.header, tbl.separator}, tbl.rows...)
 	fullTableText := strings.Join(fullTableLines, "\n")
 
-	// If table fits within ChunkSize, keep it atomic (never split)
-	if len(tbl.rows) == 0 || countWords(fullTableText) <= mc.ChunkSize {
+	size, limit := countWords, mc.ChunkSize
+	if mc.splitter.MaxTokens > 0 {
+		size, limit = mc.splitter.size, mc.splitter.limit()
+		if size(tbl.header)+size(tbl.separator) > limit*3/4 {
+			// No room to repeat the header with every part.
+			var pieces []contentPiece
+			for _, part := range splitTokens(fullTableText, limit) {
+				pieces = append(pieces, contentPiece{text: part, isTable: true, tableMeta: map[string]any{"table_subchunk": len(pieces)}})
+			}
+			return pieces
+		}
+		tbl = splitWideRows(tbl, mc.splitter)
+	}
+
+	// If table fits within the limit, keep it atomic (never split)
+	if len(tbl.rows) == 0 || size(fullTableText) <= limit {
 		return []contentPiece{
 			{
 				text:    fullTableText,
@@ -726,14 +770,14 @@ func (mc *MarkdownChunker) chunkTable(tbl tableBlock) []contentPiece {
 	}
 
 	// Large table: split rows while repeating header and separator on each chunk
-	headerWords := countWords(tbl.header) + countWords(tbl.separator)
+	headerSize := size(tbl.header) + size(tbl.separator)
 	var subChunks []contentPiece
 	var currentRows []string
-	currentWords := headerWords
+	currentSize := headerSize
 
 	for _, row := range tbl.rows {
-		rowWords := countWords(row)
-		if len(currentRows) > 0 && currentWords+rowWords > mc.ChunkSize {
+		rowSize := size(row)
+		if len(currentRows) > 0 && currentSize+rowSize > limit {
 			subTableLines := append([]string{tbl.header, tbl.separator}, currentRows...)
 			subChunks = append(subChunks, contentPiece{
 				text:    strings.Join(subTableLines, "\n"),
@@ -744,10 +788,10 @@ func (mc *MarkdownChunker) chunkTable(tbl tableBlock) []contentPiece {
 				},
 			})
 			currentRows = nil
-			currentWords = headerWords
+			currentSize = headerSize
 		}
 		currentRows = append(currentRows, row)
-		currentWords += rowWords
+		currentSize += rowSize
 	}
 
 	if len(currentRows) > 0 {

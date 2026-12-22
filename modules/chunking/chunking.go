@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tevfik/gleann/internal/tokenest"
 )
 
 // Chunk represents a piece of text and its associated metadata.
@@ -17,6 +19,12 @@ type Chunk struct {
 type SentenceSplitter struct {
 	ChunkSize    int
 	ChunkOverlap int
+
+	// MaxTokens, when positive, limits a chunk by its estimated tokens
+	// (tokenest) instead of by ChunkSize words: an embedding model with a short
+	// input does not see what lies beyond its limit. The overlap keeps the
+	// ratio ChunkOverlap/ChunkSize, and is dropped where it does not fit.
+	MaxTokens int
 }
 
 // NewSentenceSplitter creates a new sentence splitter with the given parameters.
@@ -49,9 +57,10 @@ func (s *SentenceSplitter) Chunk(text string) []string {
 	var chunks []string
 	var currentChunk strings.Builder
 	currentLen := 0
+	limit := s.limit()
 
 	for _, para := range paragraphs {
-		paraLen := weight(para)
+		paraLen := s.size(para)
 		if s.oversize(para) {
 			// A paragraph that alone exceeds the limit: flush what is pending
 			// and split it by sentences, hard-splitting where needed.
@@ -63,15 +72,15 @@ func (s *SentenceSplitter) Chunk(text string) []string {
 			chunks = append(chunks, s.chunkBySentences(para)...)
 			continue
 		}
-		if currentLen+paraLen > s.ChunkSize && currentLen > 0 {
+		if currentLen+paraLen > limit && currentLen > 0 {
 			chunks = append(chunks, strings.TrimSpace(currentChunk.String()))
 			// Overlap: keep some of the previous content.
-			overlapText := getOverlapText(currentChunk.String(), s.ChunkOverlap)
+			overlapText := s.overlapText(currentChunk.String(), paraLen)
 			currentChunk.Reset()
 			if overlapText != "" {
 				currentChunk.WriteString(overlapText)
 				currentChunk.WriteString("\n\n")
-				currentLen = weight(overlapText)
+				currentLen = s.size(overlapText)
 			} else {
 				currentLen = 0
 			}
@@ -115,7 +124,7 @@ func (s *SentenceSplitter) chunkBySentences(text string) []string {
 	for _, sent := range splitSentences(text) {
 		// Text without sentence punctuation (logs, minified text, CJK) arrives
 		// as one huge "sentence": hard-split it at the size limit.
-		sentences = append(sentences, splitOversize(sent, s.ChunkSize, s.ChunkSize*maxRunesPerWord)...)
+		sentences = append(sentences, s.hardSplit(sent)...)
 	}
 	if len(sentences) == 0 {
 		return nil
@@ -124,17 +133,18 @@ func (s *SentenceSplitter) chunkBySentences(text string) []string {
 	var chunks []string
 	var currentChunk strings.Builder
 	currentLen := 0
+	limit := s.limit()
 
 	for _, sent := range sentences {
-		sentLen := weight(sent)
-		if currentLen+sentLen > s.ChunkSize && currentLen > 0 {
+		sentLen := s.size(sent)
+		if currentLen+sentLen > limit && currentLen > 0 {
 			chunks = append(chunks, strings.TrimSpace(currentChunk.String()))
-			overlapText := getOverlapText(currentChunk.String(), s.ChunkOverlap)
+			overlapText := s.overlapText(currentChunk.String(), sentLen)
 			currentChunk.Reset()
 			if overlapText != "" {
 				currentChunk.WriteString(overlapText)
 				currentChunk.WriteString(" ")
-				currentLen = weight(overlapText)
+				currentLen = s.size(overlapText)
 			} else {
 				currentLen = 0
 			}
@@ -321,7 +331,57 @@ const maxRunesPerWord = 16
 
 // oversize reports whether text alone exceeds the chunk size.
 func (s *SentenceSplitter) oversize(text string) bool {
-	return weight(text) > s.ChunkSize
+	return s.size(text) > s.limit()
+}
+
+// limit is the most a chunk may hold, in the unit of size.
+func (s *SentenceSplitter) limit() int {
+	if s.MaxTokens > 0 {
+		return s.MaxTokens
+	}
+	return s.ChunkSize
+}
+
+// size measures text against limit: estimated tokens with MaxTokens, else
+// words (weight).
+func (s *SentenceSplitter) size(text string) int {
+	if s.MaxTokens > 0 {
+		return tokenest.Count(text)
+	}
+	return weight(text)
+}
+
+// hardSplit cuts text at the limit, if it is larger.
+func (s *SentenceSplitter) hardSplit(text string) []string {
+	if s.MaxTokens > 0 {
+		return splitTokens(text, s.MaxTokens)
+	}
+	return splitOversize(text, s.ChunkSize, s.ChunkSize*maxRunesPerWord)
+}
+
+// overlapText is the end of chunk to repeat before the next piece, which has
+// the given size.
+func (s *SentenceSplitter) overlapText(chunk string, next int) string {
+	if s.MaxTokens <= 0 {
+		return getOverlapText(chunk, s.ChunkOverlap)
+	}
+	room := min(s.MaxTokens*s.ChunkOverlap/max(s.ChunkSize, 1), s.MaxTokens-next)
+	return tailTokens(chunk, room)
+}
+
+// tailTokens returns the last whole words of text within limit estimated
+// tokens, or "" when not even one fits.
+func tailTokens(text string, limit int) string {
+	starts := tokenStarts(text)
+	from := len(text)
+	for i := len(starts) - 1; i >= 0; i-- {
+		// A word is at least one token, so this stops after limit steps.
+		if tokenest.Count(text[starts[i]:]) > limit {
+			break
+		}
+		from = starts[i]
+	}
+	return strings.TrimSpace(text[from:])
 }
 
 func isCJK(r rune) bool {
@@ -417,23 +477,7 @@ func splitOversize(text string, maxWords, maxRunes int) []string {
 			add(start, cut)
 			break
 		}
-		brk := cut
-		nl, sp := -1, -1
-		for i := cut - 1; i > start; i-- {
-			if rs[i] == '\n' {
-				nl = i
-				break
-			}
-			if sp < 0 && unicode.IsSpace(rs[i]) {
-				sp = i
-			}
-		}
-		switch {
-		case nl > start:
-			brk = nl + 1
-		case sp > start:
-			brk = sp + 1
-		}
+		brk := breakBefore(rs, start, cut)
 		add(start, brk)
 		start = brk
 	}
@@ -466,4 +510,45 @@ func tailRunes(text string, n int) string {
 	}
 	rs := []rune(text)
 	return string(rs[len(rs)-n:])
+}
+
+// breakBefore returns where to cut rs[start:] at or before cut: after the last
+// newline, else after the last space, else at cut.
+func breakBefore(rs []rune, start, cut int) int {
+	sp := -1
+	for i := cut - 1; i > start; i-- {
+		if rs[i] == '\n' {
+			return i + 1
+		}
+		if sp < 0 && unicode.IsSpace(rs[i]) {
+			sp = i
+		}
+	}
+	if sp > start {
+		return sp + 1
+	}
+	return cut
+}
+
+// splitTokens is splitOversize for a limit in estimated tokens.
+func splitTokens(text string, limit int) []string {
+	var out []string
+	for {
+		n := tokenest.Prefix(text, limit)
+		if n == len(text) {
+			if p := strings.TrimSpace(text); p != "" {
+				out = append(out, p)
+			}
+			return out
+		}
+		if n == 0 { // a limit below one rune: still make progress
+			_, n = utf8.DecodeRuneInString(text)
+		}
+		rs := []rune(text[:n])
+		brk := len(string(rs[:breakBefore(rs, 0, len(rs))]))
+		if p := strings.TrimSpace(text[:brk]); p != "" {
+			out = append(out, p)
+		}
+		text = text[brk:]
+	}
 }

@@ -129,7 +129,8 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	if err := reconcileModel(meta, &opts.Options, p); err != nil {
 		return nil, err
 	}
-	cfg.EmbeddingModel = opts.Config.EmbeddingModel
+	useRecordedChunks(&opts.Config.ChunkConfig, meta)
+	cfg.EmbeddingModel, cfg.ChunkConfig = opts.Config.EmbeddingModel, opts.Config.ChunkConfig
 
 	docsDir := opts.DocsDir
 	if docsDir == "" {

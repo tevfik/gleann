@@ -444,12 +444,20 @@ func (c *Computer) computeSingleRaw(ctx context.Context, text string) ([][]float
 }
 
 // computeSingleWithOverflowRetry embeds one text after a failed batch or
-// context-overflow error. It first tries c.cutText(text, 2), and if the
+// context-overflow error. It first tries the text as it is for a model with
+// a short limit (its chunks fill that limit, and only one text of the batch
+// may be at fault), then c.cutText(text, 2), and if the
 // provider still reports a context/token overflow (or a bare HTTP 500 on an
 // oversized input > 512 bytes, common on strict ctx=512 embedding servers),
 // iteratively halves the text (down to a 128-byte floor, up to 4 halvings) so
 // dense multilingual/technical passages never abort an index build.
 func (c *Computer) computeSingleWithOverflowRetry(ctx context.Context, text string) ([][]float32, error) {
+	if _, short := ShortTokenLimit(c.model); short {
+		single, err := c.computeSingleRaw(ctx, text)
+		if err == nil || !shouldHalveForRetry(err, text) {
+			return single, err
+		}
+	}
 	candidate := c.cutText(text, 2)
 	single, err := c.computeSingleRaw(ctx, candidate)
 	if err == nil || !shouldHalveForRetry(err, candidate) {
@@ -608,11 +616,15 @@ func (c *Computer) cutText(t string, shrink int) string {
 	case capChars > 0:
 		return capText(t, max(1, capChars/shrink))
 	}
+	if limit, short := ShortTokenLimit(c.model); short {
+		return truncateTokens(t, shortCutTokens(limit)/shrink)
+	}
 	return TruncateToTokenLimit(t, GetModelTokenLimit(c.model)/shrink)
 }
 
 // cacheSalt names the cut policy for the embedding cache key. The default
-// token-limit policy of the non-eif providers returns "" so existing cache
+// token-limit policy of the non-eif providers returns "" (except for the
+// models of ShortTokenLimit, whose cut has changed) so existing cache
 // entries stay valid; any other policy yields different vectors for long texts
 // and gets its own keys.
 func (c *Computer) cacheSalt() string {
@@ -623,6 +635,11 @@ func (c *Computer) cacheSalt() string {
 		salt = "cut=none"
 	case capChars > 0:
 		salt = fmt.Sprintf("cut=%d", capChars)
+	default:
+		if limit, short := ShortTokenLimit(c.model); short {
+			// Releases before the token estimate cut these at 800 to 1120 bytes.
+			salt = fmt.Sprintf("cut=%dt", shortCutTokens(limit))
+		}
 	}
 	// eif before bitllm.c's Dense-head fix left the EmbeddingGemma-300m Dense head out of its vectors; cached ones from
 	// those releases are in the wrong space, so the fixed engine gets its own keys. (The key still has no provider:
@@ -655,6 +672,9 @@ func GetModelTokenLimit(model string) int {
 		baseModel = baseModel[:idx]
 	}
 	if limit, ok := modelTokenLimits[baseModel]; ok {
+		return limit
+	}
+	if limit, ok := ShortTokenLimit(model); ok {
 		return limit
 	}
 	return modelTokenLimits["default"]
