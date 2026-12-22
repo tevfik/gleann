@@ -104,7 +104,10 @@ export function KnowledgeGraph() {
               min="1"
               max="10"
               value={depth}
-              onChange={e => setDepth(parseInt(e.target.value))}
+              onChange={e => {
+                const v = parseInt(e.target.value, 10);
+                if (!Number.isNaN(v)) setDepth(v);
+              }}
               className="w-full bg-black/30 border border-white/10 rounded-lg text-sm text-gray-300 px-3 py-2 outline-none text-center"
             />
           </div>

@@ -155,13 +155,18 @@ export function Indexes() {
     setInlineTagInput('');
 
     try {
-      await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${indexName}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: updatedTags })
       });
-    } catch (err) {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+    } catch (err: any) {
       console.error(err);
+      alert(`Could not update tags: ${err?.message || err}`);
       loadIndexes();
     }
   };
@@ -173,13 +178,18 @@ export function Indexes() {
     setIndexes(prev => prev.map(idx => idx.name === indexName ? { ...idx, tags: updatedTags } : idx));
 
     try {
-      await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${indexName}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: updatedTags })
       });
-    } catch (err) {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+    } catch (err: any) {
       console.error(err);
+      alert(`Could not remove tag: ${err?.message || err}`);
       loadIndexes();
     }
   };
@@ -191,13 +201,18 @@ export function Indexes() {
     setEditingDescFor(null);
 
     try {
-      await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${indexName}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ description: newDesc })
       });
-    } catch (err) {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+    } catch (err: any) {
       console.error(err);
+      alert(`Could not update description: ${err?.message || err}`);
       loadIndexes();
     }
   };
@@ -228,10 +243,15 @@ export function Indexes() {
   const handleDelete = async (name: string) => {
     if (!confirm(`Are you sure you want to delete index "${name}"?`)) return;
     try {
-      await fetch(`/api/indexes/${name}`, { method: 'DELETE' });
+      const res = await fetch(`/api/indexes/${name}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
       loadIndexes();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      alert(`Could not delete index "${name}": ${err?.message || err}`);
     }
   };
 
@@ -833,7 +853,7 @@ export function Indexes() {
                       <input 
                         type="checkbox" 
                         className="sr-only peer" 
-                        checked={idx.auto_watch}
+                        checked={Boolean(idx.auto_watch)}
                         onChange={(e) => handleToggleWatch(idx.name, e.target.checked, idx.source_dir)}
                       />
                       <div className="w-9 h-5 bg-black/50 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-gray-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>

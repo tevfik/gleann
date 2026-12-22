@@ -258,6 +258,7 @@ export function Chat() {
   
   const [indexes, setIndexes] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<string>('');
+  const [authRequired, setAuthRequired] = useState(false);
   
   const [mode, setMode] = useState<'ask' | 'search'>('ask');
   const [visionRAG, setVisionRAG] = useState(false);
@@ -285,8 +286,16 @@ export function Chat() {
   // Fetch initial data
   useEffect(() => {
     fetch('/api/indexes')
-      .then(res => res.json())
+      .then(async res => {
+        if (res.status === 401) {
+          setAuthRequired(true);
+          return null;
+        }
+        setAuthRequired(false);
+        return res.json();
+      })
       .then(data => {
+        if (!data) return;
         const idxs = data.indexes ? data.indexes.map((i: any) => i.name) : [];
         setIndexes(idxs);
         if (idxs.length > 0) setSelectedIndex(idxs[0]);
@@ -580,8 +589,10 @@ export function Chat() {
     try {
       const formData = new FormData();
       formData.append('file', file);
+      const slug = file.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'doc';
+      const uploadTarget = `${selectedIndex}-upload-${slug}-${Date.now().toString(36).slice(-4)}`;
 
-      const response = await fetch(`/api/indexes/${selectedIndex}/upload`, {
+      const response = await fetch(`/api/indexes/${encodeURIComponent(uploadTarget)}/upload`, {
         method: 'POST',
         body: formData
       });
@@ -677,12 +688,20 @@ export function Chat() {
                 I have access to your indexed code, documentation, and long-term memory. Ask me to explain the architecture, find bugs, or trace dependencies.
               </p>
               
-              {indexes.length === 0 && (
+              {authRequired ? (
+                <div className="flex items-start gap-3 bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl text-amber-200 max-w-md">
+                  <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                  <div className="text-sm">
+                    <strong className="font-semibold block mb-1">Authentication required</strong>
+                    Open this page with <code className="bg-black/30 px-1 py-0.5 rounded text-amber-100">?token=&lt;token&gt;</code> (run <code className="bg-black/30 px-1 py-0.5 rounded text-amber-100">gleann token show</code> in your terminal).
+                  </div>
+                </div>
+              ) : indexes.length === 0 && (
                 <div className="flex items-start gap-3 bg-red-500/10 border border-red-500/20 p-4 rounded-xl text-red-300 max-w-md">
                   <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
                   <div className="text-sm">
                     <strong className="font-semibold block mb-1">No indexes found</strong>
-                    Run <code className="bg-black/30 px-1 py-0.5 rounded text-red-200">gleann build my-index --dir .</code> in your terminal to create your first knowledge base.
+                    Run <code className="bg-black/30 px-1 py-0.5 rounded text-red-200">gleann index build my-index --docs .</code> in your terminal to create your first knowledge base.
                   </div>
                 </div>
               )}
