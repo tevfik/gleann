@@ -103,10 +103,69 @@ type PluginModel struct {
 	width         int
 	height        int
 	quitting      bool
-	status        string       // transient message
-	actionMsg     string       // action in progress
-	progressLines []string     // detailed progress log
-	settings      []settingRow // current settings of the plugin in the detail view
+	status        string              // transient message
+	actionMsg     string              // action in progress
+	progressLines []string            // detailed progress log
+	settings      []settingRow        // current settings of the plugin in the detail view
+	missing       []gleann.PluginTool // programs the selected plugin lacks (see fetchMissingTools)
+}
+
+// missingToolsMsg carries the external programs a plugin lacks.
+type missingToolsMsg struct {
+	plugin string
+	tools  []gleann.PluginTool
+}
+
+// missingPluginTools is a variable so tests need no plugin binary.
+var missingPluginTools = gleann.MissingPluginTools
+
+// fetchMissingTools asks the selected plugin which programs it lacks.
+func (m PluginModel) fetchMissingTools() tea.Cmd {
+	info := m.plugins[m.cursor]
+	bin := gleann.PluginBinary(m.registry, info.Name)
+	if bin == "" {
+		return nil
+	}
+	return func() tea.Msg { return missingToolsMsg{plugin: info.Name, tools: missingPluginTools(bin)} }
+}
+
+// installableTool returns the first missing program with a known install command.
+func (m PluginModel) installableTool() (gleann.PluginTool, bool) {
+	for _, t := range m.missing {
+		if len(t.Install) > 0 {
+			return t, true
+		}
+	}
+	return gleann.PluginTool{}, false
+}
+
+// startToolInstall hands the terminal to the install command shown on screen
+// (it may ask for a password) and checks again afterwards.
+func (m PluginModel) startToolInstall() (tea.Model, tea.Cmd) {
+	t, ok := m.installableTool()
+	if !ok {
+		return m, nil
+	}
+	name := m.plugins[m.cursor].Name
+	return m, tea.ExecProcess(exec.Command(t.Install[0], t.Install[1:]...), func(err error) tea.Msg {
+		if err != nil {
+			err = fmt.Errorf("%s was not installed (%w); run it yourself: %s", t.Name, err, t.Hint())
+		}
+		return pluginActionMsg{plugin: name, action: "tools", output: t.Name + " installed", err: err}
+	})
+}
+
+// viewMissing lists the missing programs with their commands ("" for none).
+func (m PluginModel) viewMissing() string {
+	var b strings.Builder
+	for _, t := range m.missing {
+		b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorError).Render("⚠ "+t.Name+" is not installed") + ": needed for " + t.NeededFor + "\n")
+		b.WriteString("    " + lipgloss.NewStyle().Foreground(ColorDimFg).Render(t.Hint()) + "\n")
+	}
+	if _, ok := m.installableTool(); ok {
+		b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorSuccess).Render("Press d to run the command") + "\n")
+	}
+	return b.String()
 }
 
 // settingRow is one setting shown in the detail view.
@@ -232,6 +291,12 @@ func (m PluginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case missingToolsMsg:
+		if (m.state == psDetail || m.state == psResult) && m.cursor >= 0 && m.cursor < len(m.plugins) && msg.plugin == m.plugins[m.cursor].Name {
+			m.missing = msg.tools
+		}
+		return m, nil
+
 	case pluginActionMsg:
 		if msg.err != nil {
 			m.status = ErrorBadge.Render(fmt.Sprintf("✗ %s", msg.err))
@@ -239,8 +304,11 @@ func (m PluginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = SuccessBadge.Render(fmt.Sprintf("✓ %s", msg.output))
 		}
 		m.refreshStatuses()
-		m.progressLines = nil
+		m.progressLines, m.missing = nil, nil
 		m.state = psResult
+		if m.cursor >= 0 && m.cursor < len(m.plugins) && msg.plugin == m.plugins[m.cursor].Name {
+			return m, m.fetchMissingTools()
+		}
 		return m, nil
 
 	case tea.KeyPressMsg:
@@ -280,12 +348,13 @@ func (m PluginModel) updateMain(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.cursor < 0 || m.cursor >= len(m.plugins) || m.cursor >= len(m.statuses) {
 			break
 		}
-		m.state, m.settings = psDetail, nil
+		m.state, m.settings, m.missing = psDetail, nil, nil
 		if m.statuses[m.cursor] == statusRunning {
 			if p := registered(m.registry, m.plugins[m.cursor]); p != nil {
-				return m, fetchSettingsSummary(m.plugins[m.cursor].Name, p.URL, m.manager.TokenFor(p))
+				return m, tea.Batch(m.fetchMissingTools(), fetchSettingsSummary(m.plugins[m.cursor].Name, p.URL, m.manager.TokenFor(p)))
 			}
 		}
+		return m, m.fetchMissingTools()
 
 	case "i":
 		// Quick install.
@@ -327,6 +396,9 @@ func (m PluginModel) updateDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.startInstall()
 		}
 
+	case "d":
+		return m.startToolInstall()
+
 	case "c":
 		// Open the plugin's own configuration TUI as a subprocess.
 		if m.statuses[m.cursor] != statusNotInstalled && m.plugins[m.cursor].HasSettings {
@@ -353,10 +425,13 @@ func (m PluginModel) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		m.quitting = true
 		return m, tea.Quit
-	default:
-		m.state = psMain
-		m.status = ""
+	case "d":
+		if _, ok := m.installableTool(); ok {
+			return m.startToolInstall()
+		}
 	}
+	m.state = psMain
+	m.status = ""
 	return m, nil
 }
 
@@ -733,6 +808,8 @@ func (m PluginModel) viewDetail() string {
 		}
 	}
 
+	b.WriteString(m.viewMissing())
+
 	// Current settings, read from the running plugin (see fetchSettingsSummary).
 	if status != statusNotInstalled && len(m.settings) > 0 {
 		b.WriteString("\n")
@@ -807,6 +884,9 @@ func (m PluginModel) viewResult() string {
 	b.WriteString("\n\n")
 	b.WriteString("  " + m.status + "\n")
 	b.WriteString("\n")
+	if miss := m.viewMissing(); miss != "" {
+		b.WriteString(miss + "\n")
+	}
 	b.WriteString(HelpStyle.Render("  Press any key to continue") + "\n")
 
 	return b.String()

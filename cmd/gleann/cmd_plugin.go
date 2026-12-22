@@ -400,6 +400,7 @@ func installCatalogPlugin(meta gleann.PluginMeta) {
 		return
 	}
 	fmt.Printf("✓ %s\n", out)
+	offerPluginTools(meta.Name)
 }
 
 // pluginModels executes the `models` subcommand of a target plugin binary.

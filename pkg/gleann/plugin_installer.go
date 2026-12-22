@@ -282,23 +282,21 @@ func prepareDocsOCR(binary string, progress chan<- string) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, "models", "download").CombinedOutput()
 	if err != nil {
-		progress <- fmt.Sprintf("⚠️  OCR setup skipped: %v (run `%s models download` later)", err, filepath.Base(binary))
-		_ = out
+		progress <- fmt.Sprintf("⚠️  OCR setup skipped: %s (run `%s models download` later)", setupFailure(err, out), filepath.Base(binary))
 		return
 	}
 	progress <- "✓ OCR runtime and models ready"
 }
 
 // prepareSoundModels asks the sound plugin to fetch the default speech recognition
-// model (base.en + Silero VAD) via `models download --default`.
+// model (multilingual base + Silero VAD) via `models download --default`.
 func prepareSoundModels(binary string, progress chan<- string) {
-	progress <- "📦 Fetching default speech recognition models (base.en + Silero VAD)..."
+	progress <- "📦 Fetching default speech recognition models (multilingual base + Silero VAD)..."
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, "models", "download", "--default").CombinedOutput()
 	if err != nil {
-		progress <- fmt.Sprintf("⚠️  Sound models setup skipped: %v (run `%s models download --default` later)", err, filepath.Base(binary))
-		_ = out
+		progress <- fmt.Sprintf("⚠️  Sound models setup skipped: %s (run `%s models download --default` later)", setupFailure(err, out), filepath.Base(binary))
 		return
 	}
 	progress <- "✓ Speech recognition models ready"

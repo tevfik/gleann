@@ -462,6 +462,11 @@ func checkPlugins(ok, warn func(string)) {
 				if filepath.Base(expanded) == "gleann-plugin-docs" {
 					checkDocsRuntime(expanded, ok, warn)
 				}
+				if bin := gleann.PluginBinary(&reg, p.Name); bin != "" {
+					for _, t := range missingPluginTools(tui.ExpandPath(bin)) {
+						warn(fmt.Sprintf("Plugin '%s' needs %s for %s. Fix: %s", p.Name, t.Name, t.NeededFor, t.Hint()))
+					}
+				}
 			}
 		} else if p.URL != "" {
 			ok(fmt.Sprintf("Plugin '%s' configured via URL (%s)", p.Name, p.URL))

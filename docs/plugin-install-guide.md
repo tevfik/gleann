@@ -21,13 +21,15 @@ gleann tui
 
 ## Method 2: Via Setup Wizard
 
-During initial setup, plugins are offered as an option:
+The setup ends by offering the plugins that are not installed yet:
 
 ```bash
 gleann setup
-# When prompted: "Manage Plugins?" → Yes
-# Select plugins to install
+# 🔌 Index PDF, Office and scanned documents too? … [y/N]
+# 🔌 Index audio and video recordings too? … [y/N]
 ```
+
+`gleann setup --auto` does not ask; it prints the install commands. Later, `gleann setup` → **Manage Plugins** opens the plugin screen.
 
 ## Method 3: Via CLI
 
@@ -40,7 +42,21 @@ gleann plugin models gleann-plugin-docs # local models of a plugin
 gleann plugin update                    # update from the latest release
 ```
 
-This is what the TUI does, too: it puts the plugin into `~/.gleann/plugins/<name>/`, downloads the release binary for your platform and lets the plugin register itself in `~/.gleann/plugins.json`. `gleann-plugin-docs` has release binaries for Linux (amd64, arm64) and macOS (arm64), `gleann-plugin-sound` also for Windows (amd64); on other platforms gleann builds the plugin from source, which needs Go and a C compiler. `gleann-plugin-sound` needs `ffmpeg` to decode files.
+This is what the TUI does, too: it puts the plugin into `~/.gleann/plugins/<name>/`, downloads the release binary for your platform and lets the plugin register itself in `~/.gleann/plugins.json`. `gleann-plugin-docs` has release binaries for Linux (amd64, arm64) and macOS (arm64), `gleann-plugin-sound` also for Windows (amd64); on other platforms gleann builds the plugin from source, which needs Go and a C compiler.
+
+The installation also downloads what the plugin needs to work: ONNX Runtime and the OCR models for `gleann-plugin-docs`, a Whisper and a voice-detection model for `gleann-plugin-sound`.
+
+### Programs from your system
+
+Plugins use a few programs that your package manager installs:
+
+| Plugin | Program | Without it |
+|--------|---------|------------|
+| `gleann-plugin-sound` | `ffmpeg` | no file can be transcribed (live dictation works) |
+| `gleann-plugin-docs` | poppler (`pdftotext`, `pdftoppm`) | no PDF can be read |
+| `gleann-plugin-docs` | LibreOffice (optional) | `.doc` and `.ppt` are read by the built-in converter instead |
+
+After installing a plugin, gleann names the missing ones with the command for your system and, on a terminal, runs it if you answer `y` (press `d` in the plugin screen). `gleann doctor` checks them again at any time.
 
 ## Method 4: Manual Installation
 

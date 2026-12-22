@@ -110,6 +110,7 @@ func cmdSetup(args []string) {
 		}
 		fmt.Println("✅ Configuration saved to ~/.gleann/config.json")
 		tui.RunInstall(result)
+		offerPlugins(true)
 		return
 	}
 }
@@ -308,6 +309,8 @@ func printNextSteps(indexName string) {
 	fmt.Println("  Customize settings:")
 	fmt.Println("    gleann setup              # Full configuration wizard")
 	fmt.Println("    gleann doctor             # Health check")
+	fmt.Println()
+	offerPlugins(false)
 }
 
 // printSetupUsage prints the help of `gleann setup`.
