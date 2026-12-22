@@ -131,10 +131,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	if docsDir == "" {
 		return nil, fmt.Errorf("%w: %q", ErrNoSourceDir, name)
 	}
-	absDocsDir, err := filepath.Abs(docsDir)
-	if err != nil {
-		absDocsDir = docsDir
-	}
+	absDocsDir := absSourceDir(docsDir)
 
 	unlock, err := lockIndex(ctx, cfg.IndexDir, name)
 	if err != nil {

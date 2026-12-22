@@ -1,21 +1,30 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/indexing"
 )
 
-// "app_graph" and "app.sync-bak" are valid index names, and also the names of
-// the old graph directory and of the rollback copy of an index "app". Deleting
-// "app" must not take another index with it.
+// An index may be called "app_graph", and older versions could create one
+// called "app.sync-bak": the names of the old graph directory and of the
+// rollback copy of an index "app". Deleting "app" must not take them with it.
 func TestDeleteIndexKeepsIndexesNamedAfterIt(t *testing.T) {
-	_, h, cfg := newBuildServer(t)
+	s, h, cfg := newBuildServer(t)
+	docs := docsUnderRoot(t)
 	buildTagged(t, h, "app", "team")
 	others := []string{"app_graph", "app.sync-bak"}
 	before := map[string]string{}
 	for _, n := range others {
-		buildTagged(t, h, n, "other")
+		opts := s.buildOptions(n, docs)
+		opts.Tags = []string{"other"}
+		opts.ReplacesIndex = true // the name is no longer given to new indexes
+		if _, err := indexing.Build(context.Background(), opts); err != nil {
+			t.Fatalf("build %s: %v", n, err)
+		}
 		before[n] = treeDigest(t, filepath.Join(cfg.IndexDir, n))
 	}
 	t.Setenv("GLEANN_TAGS", "team")

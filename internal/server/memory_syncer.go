@@ -2,12 +2,10 @@ package server
 
 import (
 	"github.com/tevfik/gleann/internal/embedding"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/memsync"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
-
-// memoryVectorsIndex is the index that mirrors the memory entities of name.
-func memoryVectorsIndex(name string) string { return name + "_memory_vectors" }
 
 // initMemorySyncer configures the VectorSyncer factory on the memoryPool so
 // that Memory Engine entity writes are automatically reflected in the HNSW+BM25
@@ -25,6 +23,6 @@ func (s *Server) initMemorySyncer(_ gleann.Config, _ *embedding.Computer) {
 		if err != nil {
 			return nil
 		}
-		return memsync.NewLeannSyncer(builder, memoryVectorsIndex(name), emb)
+		return memsync.NewLeannSyncer(builder, indexadmin.MemoryVectorsIndex(name), emb)
 	}
 }

@@ -8,12 +8,14 @@ All notable changes to this project will be documented in this file.
 - **Dependency updates:** excelize 2.11.1, goldmark 1.7.17, `golang.org/x/net` 0.64.0 and Go 1.27.5 clear 20 known vulnerabilities in code gleann calls. Most were in the Excel reader, where a damaged `.xlsx` could crash the process or exhaust its memory during indexing. The web UI packages are updated too.
 - **Damaged GGUF language models are refused** by the in-process engine; a truncated file could crash the process or load and answer with garbage. Encoder models with missing or undersized tensors are refused as well.
 - **API keys go only to their own provider.** With different providers for embeddings and the LLM, setup and the settings screens could send the OpenAI key to the Ollama host, or the other way round. `openai_base_url` is honoured there, and a separate embedding server without its own key no longer receives `OPENAI_API_KEY`.
-- **Tenant isolation:** on servers that separate tenants with `GLEANN_TAGS` or pin clients with `X-Gleann-Target`, a dual-model `index-path` build and memory writes could write to another tenant's `<name>-code`, `<name>-docs` or `<name>_memory_vectors` index. Access is now checked for every index a request writes, so a client pinned to `x` gets 403 for a dual-model build of `x`.
+- **Tenant isolation:** on servers that separate tenants with `GLEANN_TAGS` or pin clients with `X-Gleann-Target`, a dual-model `index-path` build and memory writes could write to another tenant's `<name>-code`, `<name>-docs` or `<name>_memory_vectors` index. Access is now checked for every index a request writes, so a client pinned to `x` gets 403 for a dual-model build of `x`. The MCP tools `inject_knowledge_graph` and `delete_graph_entity` follow the same rule, and updating, editing or deleting an index checks access again once the request holds the index lock.
 
 ### Changed
 - **MCP library updated to mcp-go 1.10.0.** The server also speaks the sessionless `2026-07-28` protocol version, over stdio and `/mcp`, and `notifications/cancelled` now stops the running tool call. Two things to know for scripts: closing stdin of `gleann mcp` cancels tool calls that are still running instead of finishing them, and `/mcp` answers `400` to a POST without a session ID (before: `404`) and to an unknown `Mcp-Protocol-Version` header.
+- **New indexes cannot take a name gleann uses for another index's own files** (ending in `.lock`, `.sync-bak`, `.sync.json`, `_graph.wal`, `_graph.shadow` or `_graph_file_hashes.db`); such an index could block building or deleting the other one. Existing indexes keep working.
 
 ### Fixed
+- **`gleann index build --docs <relative>` records the absolute path.** A later `index sync` from another directory failed, or replaced the index with the files of a directory of the same name there. Older indexes are corrected by the next sync that writes changes.
 - **Removing, syncing or migrating an index keeps other indexes.** Work on `app` also deleted separate indexes named `app_graph` or `app.sync-bak`.
 - **Leaving a step of the setup menu with Esc discards its changes.** Highlighting "Uninstall … all data", pressing Esc and then choosing Save & Exit removed gleann with its config and indexes. On Windows, the two uninstall entries were also mapped to the wrong action.
 - **Qwen2.5-0.5B Q4_K_M and other models with `Q5_0` or `Q5_1` tensors work in `gleann-eif`.** Those tensors were skipped silently, so the model only produced `!`.
@@ -30,6 +32,7 @@ All notable changes to this project will be documented in this file.
 - **Setup and classic chat screens:** a model list that arrives after Esc no longer reopens its step, a failed fetch shows the list you asked for, a failed answer leaves no empty bubble, and resizing the window behind an open panel resizes the chat too.
 - **Conversations over REST:** continuing one through `ask` with a short id or title extends the same record and keeps its earlier indexes in the list, and long titles are no longer cut inside a non-ASCII letter.
 - **Index updates over REST:** `/build` and `/update` accept an index built with the configured code or doc embedding model. `auto_watch` on a dual-model `index-path` build watches the two indexes it creates (rebuild existing ones to benefit), a watch stores the resolved directory that passed the `allowed_roots` check, and a delete that cannot read the index directory answers 500 instead of 404.
+- **Smaller index fixes:** a first `index-path` build that fails under `GLEANN_TAGS` stays visible to its owner, `gleann_index_delete` reports an unreadable index directory as an error instead of `not_found`, and labels of ingested facts are not cut inside a non-ASCII letter.
 
 ## [v1.29.2] — 2026-12-22
 

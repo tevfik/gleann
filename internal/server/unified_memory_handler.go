@@ -536,11 +536,13 @@ func parseTier(tier string) memory.Tier {
 	}
 }
 
+// truncate cuts s after n letters (runes, not bytes).
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return string(r[:n]) + "..."
 }
 
 func layerSet(layers []string) map[string]bool {

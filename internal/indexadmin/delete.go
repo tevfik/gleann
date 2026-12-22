@@ -30,6 +30,10 @@ type DeleteHooks struct {
 	// The returned restore function puts the watch back when the delete does
 	// not happen.
 	StopWatch func(ctx context.Context) (restore func(), err error)
+	// Authorize, when set, runs under the index lock before anything is removed;
+	// an error stops the delete with the index untouched and is returned as is.
+	// The index may have changed hands since the caller's own check.
+	Authorize func() error
 	// MarkDeleting marks the index as being deleted so new searches see 404;
 	// the returned function clears the mark.
 	MarkDeleting func() func()
@@ -75,6 +79,14 @@ func DeleteIndex(ctx context.Context, indexDir, name string, hooks DeleteHooks) 
 	cancel()
 	if lerr != nil {
 		return existed, fmt.Errorf("%w: %v", ErrBusy, lerr)
+	}
+	if hooks.Authorize != nil {
+		if aerr := hooks.Authorize(); aerr != nil {
+			// Taking the lock of an index that is gone created its lock file.
+			_, serr := os.Lstat(filepath.Join(indexDir, name))
+			release(os.IsNotExist(serr))
+			return existed, aerr
+		}
 	}
 	if hooks.MarkDeleting != nil {
 		if unmark := hooks.MarkDeleting(); unmark != nil {

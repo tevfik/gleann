@@ -53,6 +53,25 @@ func ValidateName(name string) error {
 	return nil
 }
 
+// companionSuffixes are the endings of the files and directories that gleann
+// keeps, or kept, beside the directory of an index: its locks (.lock,
+// .meta.lock, .rewrite.lock, .lex.lock), rollback copy, sync state and the
+// companions of the old graph database. "_graph" is not among them: every use
+// of that directory checks IsIndexDir, and such index names are common.
+var companionSuffixes = []string{".lock", ".sync-bak", ".sync.json", "_graph.wal", "_graph.shadow", "_graph_file_hashes.db"}
+
+// CheckNewIndexName refuses (ErrInvalidName) to create an index with the name
+// of a companion file of another index, whose builds or deletes would then
+// fail. An index that exists keeps its name. It comes on top of ValidateName.
+func CheckNewIndexName(indexDir, name string) error {
+	for _, suffix := range companionSuffixes {
+		if strings.HasSuffix(strings.ToLower(name), suffix) && !IsIndexDir(indexDir, name) {
+			return fmt.Errorf("%w: %q: a new index may not end in %q, gleann uses that name for a file of index %q", ErrInvalidName, name, suffix, name[:len(name)-len(suffix)])
+		}
+	}
+	return nil
+}
+
 // IsIndexDir reports whether <indexDir>/<name> holds the files of an index
 // called name. Names such as "app_graph" and "app.sync-bak" are valid index
 // names, and also those of the old graph directory and of the rollback copy of

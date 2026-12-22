@@ -106,6 +106,9 @@ func UploadFile(ctx context.Context, req UploadRequest) (UploadResult, error) {
 	if err := gleann.ValidateName(req.Index); err != nil {
 		return UploadResult{}, &UploadError{Kind: UploadErrInvalidName, Message: "invalid index name: " + err.Error(), Err: err}
 	}
+	if err := gleann.CheckNewIndexName(req.IndexDir, req.Index); err != nil {
+		return UploadResult{}, &UploadError{Kind: UploadErrInvalidName, Message: "invalid index name: " + err.Error(), Err: err}
+	}
 	fileName, ok := SanitizeUploadFilename(req.SourceName)
 	if !ok {
 		return UploadResult{}, &UploadError{Kind: UploadErrInvalidFilename, Message: "invalid file name"}

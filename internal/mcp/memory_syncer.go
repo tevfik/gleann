@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"github.com/tevfik/gleann/internal/embedding"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/memsync"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -17,6 +18,6 @@ func (srv *Server) wireMemorySyncer(cfg Config, glCfg gleann.Config, embedder *e
 		if err != nil {
 			return nil
 		}
-		return memsync.NewLeannSyncer(builder, name+"_memory_vectors", embedder)
+		return memsync.NewLeannSyncer(builder, indexadmin.MemoryVectorsIndex(name), embedder)
 	}
 }

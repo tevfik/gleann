@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -143,6 +144,15 @@ func (s *Server) buildInjectKGTool() mcpsdk.Tool {
 	}
 }
 
+// authorizeMemoryWrite checks the index whose memory store a tool writes and
+// the index that mirrors its entities, which the write changes as well.
+func (s *Server) authorizeMemoryWrite(indexName string) error {
+	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+		return err
+	}
+	return indexadmin.CheckMemoryVectorsAccess(s.currentConfig().IndexDir, indexName)
+}
+
 func (s *Server) handleInjectKG(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	args, ok := req.Params.Arguments.(map[string]any)
 	if !ok {
@@ -153,7 +163,7 @@ func (s *Server) handleInjectKG(ctx context.Context, req mcpsdk.CallToolRequest)
 	if indexName == "" {
 		return mcpsdk.NewToolResultError("index is required"), nil
 	}
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeMemoryWrite(indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
@@ -231,7 +241,7 @@ func (s *Server) handleDeleteEntity(ctx context.Context, req mcpsdk.CallToolRequ
 	if indexName == "" || entityID == "" {
 		return mcpsdk.NewToolResultError("index and id are required"), nil
 	}
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeMemoryWrite(indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 

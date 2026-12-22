@@ -153,6 +153,11 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 
 	meta, metaErr := gleann.GetIndexMeta(s.config.IndexDir, indexName)
 	isNew := (metaErr != nil)
+	if isNew {
+		if err := gleann.CheckNewIndexName(s.config.IndexDir, indexName); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+	}
 
 	docsDir := request.GetString("docs_dir", "")
 	// A docs_dir the client names is held to the allowed roots (allowed_roots,

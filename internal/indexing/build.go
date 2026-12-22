@@ -67,6 +67,11 @@ type BuildOptions struct {
 	CodeProvider string
 	DocProvider  string
 
+	// ReplacesIndex says that the caller has just removed an index of this name
+	// to build it again: the name is then not held to the rule for new indexes
+	// (gleann.CheckNewIndexName).
+	ReplacesIndex bool
+
 	// StrictReads makes a source that cannot be read, including one whose
 	// document plugin failed, fail the build instead of being read by the
 	// native reader or skipped. For a build of one explicit file (a REST
@@ -120,6 +125,24 @@ func (o *BuildOptions) IndexNames() []string {
 		return []string{o.Name + "-code", o.Name + "-docs"}
 	}
 	return []string{o.Name}
+}
+
+// setGovernance adds the tags, description and MCP exposure of the options to
+// the metadata of an index.
+func (o *BuildOptions) setGovernance(meta *gleann.IndexMeta) {
+	for _, t := range o.Tags {
+		t = strings.TrimSpace(t)
+		if t != "" && !meta.HasTag(t) {
+			meta.Tags = append(meta.Tags, strings.TrimPrefix(t, "@"))
+		}
+	}
+	if o.Description != "" {
+		meta.Description = o.Description
+	}
+	if o.MCPExposed != nil {
+		exp := *o.MCPExposed
+		meta.MCPExposed = &exp
+	}
 }
 
 // BuildResult describes a completed build.
@@ -276,6 +299,11 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	name, docsDir := opts.Name, opts.DocsDir
 	mode := opts.mode()
 
+	if !opts.ReplacesIndex {
+		if err := gleann.CheckNewIndexName(cfg.IndexDir, name); err != nil {
+			return nil, err
+		}
+	}
 	// An index in the old store format is converted (index migrate) or
 	// removed first (index rebuild), never overwritten by a build.
 	if err := gleann.CheckStoreFormat(cfg.IndexDir, name); err != nil {
@@ -380,7 +408,11 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	if err != nil {
 		return nil, err
 	}
-	builder.SetSourceDir(docsDir)
+	// The index is visible (lexical search) from the first metadata write on:
+	// it carries its tags from there, so a build that fails or is killed later
+	// does not leave an index that a tag-restricted client cannot see or delete.
+	builder.SetMetaHook(opts.setGovernance)
+	builder.SetSourceDir(absSourceDir(docsDir))
 	builder.SetProgressCallback(func(phase string, done, total int) {
 		approxBytes := int64(done) * est.TotalBytes / int64(max(total, 1))
 		prog.emit(phase, done, total, approxBytes, est.TotalBytes, done == total)
@@ -492,7 +524,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	}
 
 	updateMetaLogged(cfg.IndexDir, name, func(meta *gleann.IndexMeta) {
-		meta.SourceDir = docsDir
+		meta.SourceDir = absSourceDir(docsDir)
 		// Remembered for syncs that nobody passes a mode to (the server's
 		// watcher): without it a code index would take in documents.
 		meta.Mode = ""
@@ -501,19 +533,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 		}
 		meta.GleannVersion = gleann.GetGleannVersion()
 		meta.PluginVersions = gleann.GetInstalledPluginVersions()
-		for _, t := range opts.Tags {
-			t = strings.TrimSpace(t)
-			if t != "" && !meta.HasTag(t) {
-				meta.Tags = append(meta.Tags, strings.TrimPrefix(t, "@"))
-			}
-		}
-		if opts.Description != "" {
-			meta.Description = opts.Description
-		}
-		if opts.MCPExposed != nil {
-			exp := *opts.MCPExposed
-			meta.MCPExposed = &exp
-		}
+		opts.setGovernance(meta)
 	})
 
 	res := &BuildResult{
@@ -594,6 +614,15 @@ func discardNewIndex(indexDir, name string, p *printer) bool {
 	}
 }
 
+// absSourceDir is the form in which an index records its source directory: a
+// relative path would mean another directory to a sync started elsewhere.
+func absSourceDir(docsDir string) string {
+	if abs, err := filepath.Abs(docsDir); err == nil {
+		return abs
+	}
+	return docsDir
+}
+
 // pipelineEnv bundles the resolved resources shared by the rebuild and
 // incremental helpers.
 type pipelineEnv struct {
@@ -631,6 +660,9 @@ func (e *pipelineEnv) progressCallback() func(phase string, done, total int) {
 // watch mode and as Sync's fallback). opts.Embedder / opts.Tracker are used
 // when set; otherwise they are resolved for the duration of the call.
 func RebuildIndex(ctx context.Context, name, docsDir string, opts Options) ([]*PluginDoc, error) {
+	if err := gleann.CheckNewIndexName(opts.Config.IndexDir, name); err != nil {
+		return nil, err
+	}
 	unlock, err := lockIndex(ctx, opts.Config.IndexDir, name)
 	if err != nil {
 		return nil, err
@@ -733,7 +765,7 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 	if err != nil {
 		return nil, err
 	}
-	builder.SetSourceDir(docsDir)
+	builder.SetSourceDir(absSourceDir(docsDir))
 	builder.SetProgressCallback(e.progressCallback())
 	builder.SetPreviousMeta(e.prevMeta)
 
@@ -761,7 +793,7 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 			// build and is kept.
 			gleann.MergeUserMeta(meta, prev, prev, &cur)
 		}
-		meta.SourceDir = docsDir
+		meta.SourceDir = absSourceDir(docsDir)
 	})
 	e.p.Printf("✅ Rebuilt %q: %d passages in %s\n", name, len(items), time.Since(start).Round(time.Millisecond))
 	return pluginDocs, nil

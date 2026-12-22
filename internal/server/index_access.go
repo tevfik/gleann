@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -94,24 +95,11 @@ func (s *Server) firstAccessibleIndexName() string {
 	return ""
 }
 
-// allowedTags returns the tags GLEANN_TAGS restricts the server to (nil when
-// no restriction is configured).
-func allowedTags() []string {
-	var allowed []string
-	for _, t := range strings.Split(os.Getenv("GLEANN_TAGS"), ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			allowed = append(allowed, t)
-		}
-	}
-	return allowed
-}
+// allowedTags returns the tags GLEANN_TAGS restricts the server to.
+func allowedTags() []string { return indexadmin.AllowedTags() }
 
-// errIndexForbidden is the one refusal a tag-restricted client gets for an
-// index it may not use, whatever the reason: other tags, no such index, or
-// metadata that cannot be read. The reasons must not be distinguishable.
-func errIndexForbidden(indexName string) error {
-	return fmt.Errorf("access denied: index %q does not match required tags (%s)", indexName, os.Getenv("GLEANN_TAGS"))
-}
+// errIndexForbidden: see indexadmin.ErrIndexForbidden.
+func errIndexForbidden(indexName string) error { return indexadmin.ErrIndexForbidden(indexName) }
 
 // checkIndexAccess verifies both client target constraints and server-side tag isolation rules.
 // With GLEANN_TAGS set it fails closed: an index that does not exist, or whose
@@ -201,26 +189,9 @@ func (s *Server) checkIndexCreateTags(indexName string, reqTags []string) error 
 }
 
 // checkMemoryVectorsAccess guards the index that mirrors the memory entities
-// of indexName (memoryVectorsIndex). The server creates it without tags, so an
-// untagged one is its own; one that carries tags was built by a client, and
-// under GLEANN_TAGS a write must not reach it unless the tags match.
+// of indexName (see indexadmin.CheckMemoryVectorsAccess).
 func (s *Server) checkMemoryVectorsAccess(indexName string) error {
-	allowed := allowedTags()
-	if len(allowed) == 0 {
-		return nil
-	}
-	mirror := memoryVectorsIndex(indexName)
-	meta, err := gleann.GetIndexMeta(s.cfg().IndexDir, mirror)
-	switch {
-	case indexMissing(err):
-		return nil
-	case err != nil:
-		log.Printf("access check for index %q: %v", mirror, err)
-		return errIndexForbidden(mirror)
-	case len(meta.Tags) > 0 && !meta.HasAnyTag(allowed):
-		return errIndexForbidden(mirror)
-	}
-	return nil
+	return indexadmin.CheckMemoryVectorsAccess(s.cfg().IndexDir, indexName)
 }
 
 // denyIndexAccess answers 403 and reports true when the request may not use

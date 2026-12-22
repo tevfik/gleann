@@ -1448,6 +1448,17 @@ func UpdateIndexMeta(indexDir, name string, updateFn func(*IndexMeta)) error {
 // written, so the caller needs no second read (which would run outside the
 // lock and could collide with another update's replace on Windows).
 func UpdateIndexMetaResult(indexDir, name string, updateFn func(*IndexMeta)) (*IndexMeta, error) {
+	return UpdateIndexMetaIf(indexDir, name, func(meta *IndexMeta) error {
+		updateFn(meta)
+		return nil
+	})
+}
+
+// UpdateIndexMetaIf is UpdateIndexMetaResult with an update that can refuse:
+// when updateFn returns an error, nothing is written and that error is
+// returned. It sees the metadata that the write would replace, so a decision
+// made on it (an access check) cannot be out of date.
+func UpdateIndexMetaIf(indexDir, name string, updateFn func(*IndexMeta) error) (*IndexMeta, error) {
 	if err := checkPathName(name); err != nil {
 		return nil, err
 	}
@@ -1467,7 +1478,9 @@ func UpdateIndexMetaResult(indexDir, name string, updateFn func(*IndexMeta)) (*I
 	if err != nil {
 		return nil, err
 	}
-	updateFn(meta)
+	if err := updateFn(meta); err != nil {
+		return nil, err
+	}
 	meta.UpdatedAt = time.Now()
 
 	data, err := json.MarshalIndent(meta, "", "  ")

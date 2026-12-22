@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/tevfik/gleann/internal/indexadmin"
@@ -136,9 +134,7 @@ type patchIndexRequest struct {
 // indexMissing reports whether err from reading an index's metadata means the
 // index does not exist: no metadata file, or a plain file where the index
 // directory should be (GET answers 404 for both).
-func indexMissing(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
-}
+func indexMissing(err error) bool { return indexadmin.IndexMissing(err) }
 
 func (s *Server) handlePatchIndex(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -170,8 +166,13 @@ func (s *Server) handlePatchIndex(w http.ResponseWriter, r *http.Request) {
 	// One read-modify-write under the per-index lock: the metadata is read,
 	// changed and written without another update (or a second read of ours)
 	// interleaving. A not-exist error from the read is a missing index (404); one
-	// from the write (ErrIndexMetaWrite) is a server fault.
-	meta, err := gleann.UpdateIndexMetaResult(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) {
+	// from the write (ErrIndexMetaWrite) is a server fault. The tags are checked
+	// again on the metadata read under the lock: the index may have been
+	// replaced by another tenant's since the check above.
+	meta, err := gleann.UpdateIndexMetaIf(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) error {
+		if allowed := allowedTags(); len(allowed) > 0 && !meta.HasAnyTag(allowed) {
+			return errIndexForbidden(name)
+		}
 		if req.Tags != nil {
 			meta.Tags = *req.Tags
 		}
@@ -181,9 +182,12 @@ func (s *Server) handlePatchIndex(w http.ResponseWriter, r *http.Request) {
 		if req.MCPExposed != nil {
 			meta.MCPExposed = req.MCPExposed
 		}
+		return nil
 	})
 	if err != nil {
-		if indexMissing(err) && !errors.Is(err, gleann.ErrIndexMetaWrite) {
+		if errors.Is(err, indexadmin.ErrAccessDenied) {
+			writeError(w, http.StatusForbidden, err.Error())
+		} else if indexMissing(err) && !errors.Is(err, gleann.ErrIndexMetaWrite) {
 			writeError(w, http.StatusNotFound, fmt.Sprintf("index %q not found", name))
 		} else {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to update index metadata: %v", err))
@@ -231,6 +235,9 @@ func (s *Server) deleteIndex(ctx context.Context, name string) (bool, error) {
 				}
 			}, nil
 		},
+		// The index may have been replaced by another tenant's while the
+		// delete waited for the lock.
+		Authorize:    func() error { return s.checkIndexTags(name) },
 		MarkDeleting: func() func() { return s.markDeleting(name) },
 		BeforeRemove: func() {
 			if s.deleteHook != nil {
@@ -268,6 +275,10 @@ func (s *Server) handleDeleteIndex(w http.ResponseWriter, r *http.Request) {
 	// An error comes first: when the index directory cannot be read, existed is
 	// false without the index being known to be missing.
 	if err != nil {
+		if errors.Is(err, indexadmin.ErrAccessDenied) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, indexadmin.ErrBusy) {
 			writeError(w, http.StatusConflict, err.Error())
 			return

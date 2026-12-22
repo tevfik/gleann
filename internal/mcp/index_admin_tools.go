@@ -71,6 +71,7 @@ func (s *Server) handleIndexDelete(ctx context.Context, request mcp.CallToolRequ
 		existed, err = deleter.DeleteIndex(ctx, index)
 	} else {
 		hooks := indexadmin.DeleteHooks{
+			Authorize:  func() error { return s.authorizeIndexIfPresent(index) },
 			Invalidate: func() { s.evictIndex(index) },
 		}
 		if dh, ok := s.runtime.(DeleteHookRuntime); ok {
@@ -79,14 +80,19 @@ func (s *Server) handleIndexDelete(ctx context.Context, request mcp.CallToolRequ
 		}
 		existed, err = indexadmin.DeleteIndex(ctx, indexDir, index, hooks)
 	}
-	if !existed {
-		return newStructuredError(mcpErrNotFound, fmt.Sprintf("index %q not found", index), 0), nil
-	}
+	// An error comes first: when the index directory cannot be read, existed is
+	// false without the index being known to be missing.
 	if err != nil {
+		if errors.Is(err, indexadmin.ErrAccessDenied) {
+			return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
+		}
 		if errors.Is(err, indexadmin.ErrBusy) {
 			return newStructuredError(mcpErrBusy, err.Error(), 5), nil
 		}
 		return structuredError(err, fmt.Sprintf("deleting index %q", index)), nil
+	}
+	if !existed {
+		return newStructuredError(mcpErrNotFound, fmt.Sprintf("index %q not found", index), 0), nil
 	}
 	return structuredJSONResult(indexDeletePayload{Deleted: true, Existed: true}), nil
 }

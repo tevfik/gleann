@@ -139,7 +139,11 @@ Examples:
 ` + configFlagsHelp)
 }
 
-func cmdBuild(args []string) {
+func cmdBuild(args []string) { buildIndexCmd(args, false) }
+
+// buildIndexCmd is cmdBuild; replaces is set by `index rebuild`, which has just
+// removed the index (see indexing.BuildOptions.ReplacesIndex).
+func buildIndexCmd(args []string, replaces bool) {
 	if len(args) < 1 || wantsHelpIn(args, buildFlags) {
 		printBuildUsage()
 		if wantsHelpIn(args, buildFlags) {
@@ -369,6 +373,8 @@ func cmdBuild(args []string) {
 		Description: getFlag(args, "--desc"),
 		MCPExposed:  mcpExposed,
 		Estimate:    est,
+
+		ReplacesIndex: replaces,
 	}
 	opts.MultimodalModel = getFlag(args, "--multimodal-model")
 	if quiet {
@@ -540,6 +546,7 @@ Options:
 		return
 	}
 
+	existed := gleann.IsIndexDir(config.IndexDir, name)
 	// Step 1: Remove existing index (ignore error if it doesn't exist)
 	quiet := hasFlag(args, "--quiet")
 	if !quiet {
@@ -562,7 +569,7 @@ Options:
 	if !quiet {
 		fmt.Printf("🔨 Rebuilding index %q from %s...\n", name, getFlag(args, "--docs"))
 	}
-	cmdBuild(args)
+	buildIndexCmd(args, existed)
 }
 
 // rebuildArgs adds to the arguments of `index rebuild` what the existing

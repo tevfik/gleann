@@ -53,6 +53,10 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := gleann.CheckNewIndexName(s.cfg().IndexDir, name); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
+		return
+	}
 	// One build per index at a time, in this process and across processes (the
 	// same lock as the CLI's build and sync, <name>.lock). Two requests for one
 	// name used to overlap and fail with "assigning slots"; a CLI build running
@@ -340,6 +344,11 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
+	// The index may have been replaced by another tenant's while the request
+	// waited for the lock.
+	if s.denyIndexAccess(w, r, name) {
+		return
+	}
 	if s.graphPool != nil {
 		s.graphPool.close(name)
 	}
@@ -435,6 +444,10 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 	for _, n := range append([]string{name}, opts.IndexNames()...) {
 		if err := s.checkIndexCreateAccess(r, n, req.Tags); err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		if err := gleann.CheckNewIndexName(s.cfg().IndexDir, n); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid index name: "+err.Error())
 			return
 		}
 	}

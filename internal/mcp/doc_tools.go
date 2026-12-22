@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -42,7 +43,7 @@ type docRef struct {
 // must be exposed to MCP and match GLEANN_TAGS when that is set.
 func docIndexAllowed(meta *gleann.IndexMeta) error {
 	if !meta.IsMCPExposed() {
-		return fmt.Errorf("access denied: index %q is private and not exposed to MCP", meta.Name)
+		return fmt.Errorf("%w: index %q is private and not exposed to MCP", indexadmin.ErrAccessDenied, meta.Name)
 	}
 	if tagEnv := os.Getenv("GLEANN_TAGS"); tagEnv != "" {
 		for _, t := range strings.Split(tagEnv, ",") {
@@ -50,7 +51,7 @@ func docIndexAllowed(meta *gleann.IndexMeta) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("access denied: index %q does not match required tags (%s)", meta.Name, tagEnv)
+		return fmt.Errorf("%w: index %q does not match required tags (%s)", indexadmin.ErrAccessDenied, meta.Name, tagEnv)
 	}
 	return nil
 }
@@ -90,7 +91,7 @@ func (s *Server) authorizeIndexIfPresent(indexName string) error {
 	meta, err := gleann.GetIndexMeta(dir, indexName)
 	if err != nil {
 		if os.Getenv("GLEANN_TAGS") != "" {
-			return fmt.Errorf("access denied: index %q does not match required tags (%s)", indexName, os.Getenv("GLEANN_TAGS"))
+			return indexadmin.ErrIndexForbidden(indexName)
 		}
 		return nil
 	}
