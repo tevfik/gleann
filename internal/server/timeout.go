@@ -316,3 +316,23 @@ func (tw *timeoutWriter) Flush() {
 		f.Flush()
 	}
 }
+
+// claimResponse reports whether the response of this request may still be
+// written by the handler: it takes the response away from the deadline
+// middleware, which then does not answer 504 for it. A writer that cannot be
+// claimed (no middleware) is claimable while ctx lives.
+func claimResponse(ctx context.Context, w http.ResponseWriter) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	for {
+		if c, ok := w.(interface{ claim() bool }); ok {
+			return c.claim()
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return true
+		}
+		w = u.Unwrap()
+	}
+}

@@ -310,8 +310,8 @@ builds). No push.
 |---|---|
 | MCP server/tool registration/stdio | `internal/mcp/server.go`, `cmd/gleann/cmd_mcp.go`, `internal/mcp/profile.go`, `internal/mcp/instructions.go` |
 | MCP search/multi-search | `internal/mcp/server.go` (`handleSearch`), `internal/mcp/multi_search.go`, `internal/mcp/search_progressive.go` |
-| REST index lifecycle/upload/delete | `internal/server/server.go` (`handleUpload`, `handleDeleteIndex`, `runBuild`, `buildOptions`), `internal/indexing/build.go` (`NewIndexOnly`, `StrictReads`) |
-| REST listing/storage/health | `internal/server/passages_handler.go`, `storage_handler.go`, `server.go` (`handleHealth`, `handleListIndexes`), `pkg/gleann/passage_listing.go`, `pkg/gleann/index_usage.go` |
+| REST index lifecycle/upload/delete | `internal/server/upload_handler.go` (`handleUpload`), `index_handler.go` (`handleDeleteIndex`), `build_handler.go` (`runBuild`, `buildOptions`), `internal/indexing/build.go` (`NewIndexOnly`, `StrictReads`) |
+| REST listing/storage/health | `internal/server/passages_handler.go`, `storage_handler.go`, `server.go` (`handleHealth`), `index_handler.go` (`handleListIndexes`), `pkg/gleann/passage_listing.go`, `pkg/gleann/index_usage.go` |
 | Proxy retrieval/context/cover | `internal/server/proxy_handler.go`, `proxy_cover.go`, `proxy_passthrough.go` |
 | Security/auth | `internal/server/security.go`, `internal/auth/` |
 | mcp-go capabilities | `mcp-go v0.44.1`: `mcp.WithOutputSchema`, `mcp.NewToolResultStructured`, `server.NewStreamableHTTPServer` |

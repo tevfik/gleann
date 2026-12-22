@@ -303,7 +303,7 @@ func TestE2E_ContextBudget_TruncStr(t *testing.T) {
 	}
 }
 
-// truncStr mirrors the helper in internal/tui/chat.go.
+// truncStr mirrors the helper in internal/tui/chat_view.go.
 func truncStr(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s

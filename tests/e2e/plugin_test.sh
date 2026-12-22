@@ -369,11 +369,11 @@ if grep -q '"/usr/local/bin"' internal/tui/install.go; then
     ISSUES="$ISSUES\n  ${YELLOW}⚠${NC}  install.go: /usr/local/bin path is Unix-only"
 fi
 
-# onboard.go: install path options are Unix-specific
-if grep -q '~/.local/bin' internal/tui/onboard.go; then
+# onboard.go, onboard_result.go: install path options are Unix-specific
+if grep -q '~/.local/bin' internal/tui/onboard.go internal/tui/onboard_result.go; then
     ISSUES="$ISSUES\n  ${YELLOW}⚠${NC}  onboard.go: ~/.local/bin install option is Unix-only"
 fi
-if grep -q 'needs sudo' internal/tui/onboard.go; then
+if grep -q 'needs sudo' internal/tui/onboard.go internal/tui/onboard_result.go; then
     ISSUES="$ISSUES\n  ${YELLOW}⚠${NC}  onboard.go: 'needs sudo' install option is Unix-only"
 fi
 
