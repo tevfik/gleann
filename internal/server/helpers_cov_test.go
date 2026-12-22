@@ -23,12 +23,12 @@ func TestParseTierCov(t *testing.T) {
 		{"long", memory.TierLong},
 		{"LONG", memory.TierLong},
 		{"", memory.TierShort},
-		{"unknown", memory.TierShort},
+		{"unknown", ""}, // an error
 	}
 	for _, tt := range tests {
-		got := parseTier(tt.in)
-		if got != tt.want {
-			t.Errorf("parseTier(%q) = %v, want %v", tt.in, got, tt.want)
+		got, err := parseTier(tt.in)
+		if got != tt.want || (err != nil) != (tt.want == "") {
+			t.Errorf("parseTier(%q) = %v, want %v (err %v)", tt.in, got, tt.want, err)
 		}
 	}
 }

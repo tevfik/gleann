@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/internal/background"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/internal/store"
@@ -216,6 +217,20 @@ func (s *Server) dropIfGone(indexName string, err error) bool {
 	return true
 }
 
+// updateAccessibleMeta changes the metadata of an index and checks its tags
+// again under the metadata lock: the index may have been replaced by another
+// tenant's since the request was checked.
+func (s *Server) updateAccessibleMeta(name string, update func(*gleann.IndexMeta)) error {
+	_, err := gleann.UpdateIndexMetaIf(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) error {
+		if allowed := allowedTags(); len(allowed) > 0 && !meta.HasAnyTag(allowed) {
+			return errIndexForbidden(name)
+		}
+		update(meta)
+		return nil
+	})
+	return err
+}
+
 // handleWatch toggles watch state for an index
 func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -302,21 +317,31 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := gleann.UpdateIndexMeta(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) {
+		if err := s.updateAccessibleMeta(name, func(meta *gleann.IndexMeta) {
 			meta.AutoWatch = true
 			meta.SourceDir = dirToWatch
 		}); err != nil {
+			if errors.Is(err, indexadmin.ErrAccessDenied) {
+				ai.Unwatch(name)
+				writeError(w, http.StatusForbidden, err.Error())
+				return
+			}
 			log.Printf("watch %q: metadata not written: %v", name, err)
 			writeError(w, http.StatusServiceUnavailable, "watching started but the index metadata could not be updated; retry")
 			return
 		}
 	} else {
+		err := s.updateAccessibleMeta(name, func(meta *gleann.IndexMeta) {
+			meta.AutoWatch = false
+		})
+		if errors.Is(err, indexadmin.ErrAccessDenied) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 		if ai := s.getAutoIndexer(); ai != nil {
 			ai.Unwatch(name)
 		}
-		if err := gleann.UpdateIndexMeta(s.cfg().IndexDir, name, func(meta *gleann.IndexMeta) {
-			meta.AutoWatch = false
-		}); err != nil {
+		if err != nil {
 			log.Printf("unwatch %q: metadata not written: %v", name, err)
 			writeError(w, http.StatusServiceUnavailable, "watching stopped but the index metadata could not be updated; retry")
 			return

@@ -26,16 +26,16 @@ import (
 //     refresh UpdatedAt, so they are not idempotent; inject_knowledge_graph
 //     archives the previous node versions and re-embeds node content on every
 //     call, so it is not idempotent either.
-//   - OpenWorldHint: the tool may reach a configured network service. Fifteen
+//   - OpenWorldHint: the tool may reach a configured network service. Seventeen
 //     tools qualify, in two groups.
 //
-//     Eight reach the configured embedder or LLM over HTTP: the LLM-backed ask
+//     Ten reach the configured embedder or LLM over HTTP: the LLM-backed ask
 //     tools, any search that accepts rerank/expand (a configured cross-encoder
 //     or LLM endpoint), and every tool that computes embeddings through the
 //     configured embedder: gleann_search, gleann_search_multi,
-//     gleann_search_ids, gleann_def (its passage-search fallback), gleann_sync
-//     (it embeds source contents) and inject_knowledge_graph (entity vector
-//     sync). With the default Ollama provider these are HTTP calls to
+//     gleann_search_ids, gleann_retrieve, gleann_def (its passage-search
+//     fallback), gleann_sync and gleann_index_file (they embed source contents)
+//     and inject_knowledge_graph (entity vector sync). With the default Ollama provider these are HTTP calls to
 //     http://localhost:11434/api/embed, and a saved config can point them at a
 //     remote host.
 //
@@ -48,7 +48,7 @@ import (
 //     ~/.gleann/config.json, the addr in ~/.gleann/server.pid, or the default
 //     http://localhost:8081; GLEANN_REMOTE_ADDR=off disables that path.
 //
-//     The remaining 23 tools — including memory_failure_add,
+//     The remaining 28 tools — including memory_failure_add,
 //     memory_failure_list, gleann_session_status, the code/doc graph tools,
 //     gleann_fetch/get/list, gleann_read/shell/gain and delete_graph_entity —
 //     work against the local index, files and SQLite stores only.

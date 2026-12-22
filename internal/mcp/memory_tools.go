@@ -329,11 +329,7 @@ func (s *Server) handleTraverseKG(ctx context.Context, req mcpsdk.CallToolReques
 	for _, n := range nodes {
 		fmt.Fprintf(out, "  [%s] id=%q type=%q", markStart(n.ID, startID), n.ID, n.Type)
 		if n.Content != "" {
-			preview := n.Content
-			if len(preview) > 120 {
-				preview = preview[:120] + "…"
-			}
-			fmt.Fprintf(out, " content=%q", preview)
+			fmt.Fprintf(out, " content=%q", cutPreview(n.Content, 120))
 		}
 		if len(n.Attributes) > 0 {
 			b, _ := json.Marshal(n.Attributes)

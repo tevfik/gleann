@@ -77,6 +77,23 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Checked for every fact before anything is stored.
+	tiers := make([]memory.Tier, len(req.Facts))
+	lifetimes := make([]time.Duration, len(req.Facts))
+	for i, f := range req.Facts {
+		var err error
+		if tiers[i], err = parseTier(f.Tier); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid facts[%d].tier: %v", i, err))
+			return
+		}
+		if f.ExpiresIn != "" {
+			if lifetimes[i], err = parseDuration(f.ExpiresIn); err != nil {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid facts[%d].expires_in %q: want a duration such as 24h, 7d or 2w", i, f.ExpiresIn))
+				return
+			}
+		}
+	}
+
 	// Resolve target / client constraint
 	clientTarget := r.Header.Get("X-Gleann-Target")
 	if clientTarget == "" {
@@ -132,12 +149,12 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			resp.Errors = append(resp.Errors, "block memory unavailable: "+err.Error())
 		} else {
-			for _, f := range req.Facts {
+			for i, f := range req.Facts {
 				if f.Content == "" {
 					resp.Errors = append(resp.Errors, "empty fact content skipped")
 					continue
 				}
-				tier := parseTier(f.Tier)
+				tier := tiers[i]
 				label := f.Label
 				if label == "" {
 					label = truncate(f.Content, 50)
@@ -164,11 +181,9 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 					needsUpdate = true
 				}
 				if f.ExpiresIn != "" {
-					if d, derr := parseDuration(f.ExpiresIn); derr == nil {
-						exp := time.Now().Add(d)
-						block.ExpiresAt = &exp
-						needsUpdate = true
-					}
+					exp := time.Now().Add(lifetimes[i])
+					block.ExpiresAt = &exp
+					needsUpdate = true
 				}
 				if needsUpdate {
 					// Delete old copy first, then re-add with updated fields.
@@ -525,15 +540,12 @@ func (s *Server) recallVector(ctx context.Context, req UnifiedRecallRequest) []R
 	return hits
 }
 
-func parseTier(tier string) memory.Tier {
-	switch strings.ToLower(tier) {
-	case "medium":
-		return memory.TierMedium
-	case "long":
-		return memory.TierLong
-	default:
-		return memory.TierShort
+// parseTier parses the tier of an ingested fact (default: short).
+func parseTier(tier string) (memory.Tier, error) {
+	if tier == "" {
+		return memory.TierShort, nil
 	}
+	return memory.ParseTier(strings.ToLower(tier))
 }
 
 // truncate cuts s after n letters (runes, not bytes).

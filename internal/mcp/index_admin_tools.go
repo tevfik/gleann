@@ -142,12 +142,22 @@ func (s *Server) handleIndexFile(ctx context.Context, request mcp.CallToolReques
 	if hasB64 == hasPath {
 		return newStructuredError(mcpErrInvalidArgument, "provide exactly one of content_base64 or path", 0), nil
 	}
-	if meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index); err == nil {
-		if err := docIndexAllowed(meta); err != nil {
-			return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
+	if err := s.authorizeIndexCreate(index); err != nil {
+		code := mcpErrInternal
+		if errors.Is(err, indexadmin.ErrAccessDenied) {
+			code = mcpErrUnauthorized
 		}
+		return newStructuredError(code, err.Error(), 0), nil
+	}
+	if meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index); err == nil {
 		if meta.NumPassages > 0 {
 			return newStructuredError(mcpErrAlreadyExists, fmt.Sprintf("index %q already has %d passages; uploading would replace them", index, meta.NumPassages), 0), nil
+		}
+	}
+	var tags []string
+	if _, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index); err != nil {
+		if tags, err = newIndexTags(index); err != nil {
+			return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
 		}
 	}
 	maxBytes := s.effectiveMaxUploadBytes()
@@ -212,6 +222,7 @@ func (s *Server) handleIndexFile(ctx context.Context, request mcp.CallToolReques
 		Config:     s.uploadBuildConfig(),
 		Embedder:   s.currentEmbedder(),
 		MaxBytes:   maxBytes,
+		Tags:       tags,
 		Hooks: indexadmin.UploadHooks{
 			BeforeBuild:   func() { s.evictIndex(index) },
 			BeforeDiscard: func() { s.evictIndex(index) },

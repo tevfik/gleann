@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - **API keys go only to their own provider.** With different providers for embeddings and the LLM, setup and the settings screens could send the OpenAI key to the Ollama host, or the other way round. `openai_base_url` is honoured there, and a separate embedding server without its own key no longer receives `OPENAI_API_KEY`.
 - **Tenant isolation:** on servers that separate tenants with `GLEANN_TAGS` or pin clients with `X-Gleann-Target`, a dual-model `index-path` build and memory writes could write to another tenant's `<name>-code`, `<name>-docs` or `<name>_memory_vectors` index. Access is now checked for every index a request writes, so a client pinned to `x` gets 403 for a dual-model build of `x`. The MCP tools `inject_knowledge_graph` and `delete_graph_entity` follow the same rule, and updating, editing or deleting an index checks access again once the request holds the index lock.
 - **`gleann_read_full_document` stays inside the index's own source directory.** A relative path was resolved against the current directory and could return a file of another project.
+- **MCP indexing under `GLEANN_TAGS`:** `gleann_sync` and `gleann_index_file` refuse to build over an index whose metadata cannot be read (it could belong to another tenant, and was replaced). A new index gets the allowed tag when there is exactly one; with several, the tools refuse to create an index instead of creating one the client cannot see.
 
 ### Changed
 - **MCP library updated to mcp-go 1.10.0.** The server also speaks the sessionless `2026-07-28` protocol version, over stdio and `/mcp`, and `notifications/cancelled` now stops the running tool call. Two things to know for scripts: closing stdin of `gleann mcp` cancels tool calls that are still running instead of finishing them, and `/mcp` answers `400` to a POST without a session ID (before: `404`) and to an unknown `Mcp-Protocol-Version` header.
@@ -41,7 +42,8 @@ All notable changes to this project will be documented in this file.
 - **`gleann ask --agent`** no longer crashes when the model uses its search tool.
 - **Memory:** `gleann memory add short` without a running server stores the note as medium-term and says so instead of losing it, `memory stats` shows the real database file, and a relation without a weight gets 1.0 instead of 0.
 - **Command line:** `gleann --version` and `-v` work, `graph path` accepts short symbol names, `graph toc --output` writes the file, `setup --auto` accepts `--include-submodules`, and the help pages list the flags they left out. The main help example no longer exposes the server on every network interface.
-- **Docker image:** `/data/indexes` belongs to the image's user, so a new volume is writable.
+- **Docker image:** `/data/indexes` belongs to the image's user, so a new volume can be written.
+- **REST answers:** `POST /api/memory/ingest` answers 400 for an unknown `tier` or an invalid `expires_in` instead of ignoring it, and `indexes` and `updated_sources` are `[]` instead of `null` when empty. MCP previews are not cut inside a non-ASCII letter.
 
 ## [v1.29.2] — 2026-12-22
 

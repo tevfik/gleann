@@ -15,38 +15,38 @@ import (
 // ── parseTier ──────────────────────────────────────────────────
 
 func TestParseTierShort(t *testing.T) {
-	if tier := parseTier("short"); tier != "short" {
+	if tier, err := parseTier("short"); err != nil || tier != "short" {
 		t.Errorf("got %q, want short", tier)
 	}
 }
 
 func TestParseTierMedium(t *testing.T) {
-	if tier := parseTier("medium"); tier != "medium" {
+	if tier, err := parseTier("medium"); err != nil || tier != "medium" {
 		t.Errorf("got %q, want medium", tier)
 	}
 }
 
 func TestParseTierLong(t *testing.T) {
-	if tier := parseTier("long"); tier != "long" {
+	if tier, err := parseTier("long"); err != nil || tier != "long" {
 		t.Errorf("got %q, want long", tier)
 	}
 }
 
 func TestParseTierDefault(t *testing.T) {
-	if tier := parseTier(""); tier != "short" {
+	if tier, err := parseTier(""); err != nil || tier != "short" {
 		t.Errorf("got %q, want short (default)", tier)
 	}
 }
 
 func TestParseTierCaseInsensitive(t *testing.T) {
-	if tier := parseTier("MEDIUM"); tier != "medium" {
+	if tier, err := parseTier("MEDIUM"); err != nil || tier != "medium" {
 		t.Errorf("got %q, want medium", tier)
 	}
 }
 
 func TestParseTierUnknown(t *testing.T) {
-	if tier := parseTier("unknown"); tier != "short" {
-		t.Errorf("got %q, want short (fallback)", tier)
+	if tier, err := parseTier("unknown"); err == nil {
+		t.Errorf("got %q, want an error", tier)
 	}
 }
 

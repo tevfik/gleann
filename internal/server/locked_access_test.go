@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,9 +37,19 @@ func TestIndexWritesRecheckAccessUnderTheLock(t *testing.T) {
 		{http.MethodPatch, "/api/indexes/x", `{"tags":["team"],"description":"mine now"}`, metaLock},
 		{http.MethodDelete, "/api/indexes/x", "", indexLock},
 		{http.MethodPost, "/api/indexes/x/update", `{"items":[{"text":"more"}]}`, indexLock},
+		{http.MethodPost, "/api/indexes/x/watch", `{"enable":true,"dir":"DOCS"}`, metaLock},
+		{http.MethodPost, "/api/indexes/x/watch", `{"enable":false}`, metaLock},
 	} {
-		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
-			_, h, cfg := newBuildServer(t)
+		t.Run(tc.method+" "+tc.path+" "+tc.body, func(t *testing.T) {
+			s, h, cfg := newBuildServer(t)
+			docs, err := json.Marshal(docsUnderRoot(t))
+			must(t, err)
+			tc.body = strings.ReplaceAll(tc.body, `"DOCS"`, string(docs))
+			t.Cleanup(func() {
+				if ai := s.getAutoIndexer(); ai != nil {
+					ai.Stop()
+				}
+			})
 			buildTagged(t, h, "x", "team")
 			t.Setenv("GLEANN_TAGS", "team")
 
@@ -62,6 +74,9 @@ func TestIndexWritesRecheckAccessUnderTheLock(t *testing.T) {
 			}
 			if treeDigest(t, filepath.Join(cfg.IndexDir, "x")) != before {
 				t.Error("the refused request changed the index")
+			}
+			if ai := s.getAutoIndexer(); ai != nil && len(ai.WatchedIndexes()) != 0 {
+				t.Errorf("the refused request left a watch on %v", ai.WatchedIndexes())
 			}
 		})
 	}

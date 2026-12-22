@@ -172,11 +172,7 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 			cr.Title = v
 		}
 		// Include a short peek so the LLM can decide without fetching.
-		peek := r.Text
-		if len(peek) > 120 {
-			peek = peek[:120] + "…"
-		}
-		cr.Peek = peek
+		cr.Peek = cutPreview(r.Text, 120)
 		compact = append(compact, cr)
 	}
 
@@ -314,4 +310,13 @@ func (s *Server) handleGet(ctx context.Context, request mcp.CallToolRequest) (*m
 		source = fmt.Sprintf(" [%v]", v)
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Ref: %s%s\n\n%s", ref, source, p.Text)), nil
+}
+
+// cutPreview cuts s after n letters (runes, not bytes).
+func cutPreview(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }

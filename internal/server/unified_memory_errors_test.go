@@ -72,11 +72,10 @@ func TestUnifiedIngest_ClientTargetConstraint(t *testing.T) {
 
 func TestUnifiedIngest_FactOptionsArePersisted(t *testing.T) {
 	s := unifiedServer(t)
-	body := `{"facts":[{"content":"long lived","tier":"long","tags":["a"],"metadata":{"k":"v"},"char_limit":500,"expires_in":"1h"},` +
-		`{"content":"bad ttl ignored","expires_in":"soon"}]}`
+	body := `{"facts":[{"content":"long lived","tier":"long","tags":["a"],"metadata":{"k":"v"},"char_limit":500,"expires_in":"1h"}]}`
 	w := unifiedPost(s, s.handleUnifiedIngest, "/api/memory/ingest", body, nil)
 	resp := decodeIngest(t, w)
-	if w.Code != http.StatusOK || resp.FactsStored != 2 || len(resp.FactIDs) != 2 {
+	if w.Code != http.StatusOK || resp.FactsStored != 1 || len(resp.FactIDs) != 1 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	blocks, err := s.blockMem.Search("long lived")

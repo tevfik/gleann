@@ -49,6 +49,7 @@ type SyncOptions struct {
 	Mode       string // "code", "docs", "all"
 	NoPlugins  bool
 	IsNew      bool
+	Tags       []string // of a new index
 	OnProgress func(phase string, pct float64, done, total int, rate, etaSec float64)
 }
 
@@ -153,8 +154,16 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 
 	meta, metaErr := gleann.GetIndexMeta(s.config.IndexDir, indexName)
 	isNew := (metaErr != nil)
+	var newTags []string
 	if isNew {
+		if err := s.authorizeIndexCreate(indexName); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		if err := gleann.CheckNewIndexName(s.config.IndexDir, indexName); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		var err error
+		if newTags, err = newIndexTags(indexName); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 	}
@@ -282,6 +291,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		Mode:      mode,
 		NoPlugins: noPlugins,
 		IsNew:     isNew,
+		Tags:      newTags,
 	}
 
 	sortedFiles := append([]string(nil), files...)
@@ -554,6 +564,10 @@ func (s *Server) defaultSyncRunner(ctx context.Context, opts SyncOptions) (strin
 			Name:    opts.IndexName,
 			DocsDir: opts.DocsDir,
 			Graph:   true,
+			Tags:    opts.Tags,
+			// Checked again under the index lock: someone else may have
+			// created the index meanwhile.
+			Authorize: s.authorizeIndexCreate,
 		}
 		// New builds honour the specialised per-mode models from config
 		// (code_embedding_model / doc_embedding_model). The model chosen here

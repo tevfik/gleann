@@ -325,14 +325,14 @@ func TestParseTier(t *testing.T) {
 		{"short", memory.TierShort},
 		{"medium", memory.TierMedium},
 		{"long", memory.TierLong},
-		{"unknown", memory.TierShort},
+		{"unknown", ""}, // an error
 		{"", memory.TierShort},
 		{"LONG", memory.TierLong},
 	}
 	for _, tt := range tests {
-		got := parseTier(tt.input)
-		if got != tt.want {
-			t.Errorf("parseTier(%q) = %v, want %v", tt.input, got, tt.want)
+		got, err := parseTier(tt.input)
+		if got != tt.want || (err != nil) != (tt.want == "") {
+			t.Errorf("parseTier(%q) = %v, want %v (err %v)", tt.input, got, tt.want, err)
 		}
 	}
 }

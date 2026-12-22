@@ -4,7 +4,7 @@ package mcp
 //
 //   gleann_session_start  — begin a named work session; all subsequent
 //                           gleann_search_ids / gleann_search / gleann_ask
-//                           calls are automatically logged to BBolt memory
+//                           calls are automatically logged to block memory
 //                           under that session's scope.
 //
 //   gleann_session_end    — end the active session and write a summary block.
@@ -32,7 +32,7 @@ type activeSession struct {
 
 // ── sessionLog is called by other MCP handlers ────────────────────────────────
 
-// sessionLog records a search or ask event to BBolt if a session is active.
+// sessionLog records a search or ask event to block memory if a session is active.
 // It is intentionally fire-and-forget (errors are silently dropped) so that
 // session tracking never disrupts the primary tool call.
 func (s *Server) sessionLog(action, index, query string, resultCount int) {
@@ -70,7 +70,7 @@ func (s *Server) buildSessionStartTool() mcp.Tool {
 		Description: "Begin a named work session.  All gleann_search, gleann_search_ids and " +
 			"gleann_ask calls made while the session is active are automatically logged to " +
 			"gleann's persistent memory so the next session can resume context.  " +
-			"Sessions are scoped to BBolt and survive server restarts.",
+			"Sessions are kept in gleann's memory store and survive server restarts.",
 		InputSchema: mcp.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{

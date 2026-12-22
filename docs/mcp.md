@@ -211,7 +211,8 @@ side; the version a request declares decides, and there is nothing to configure.
 64 MiB) and only accepts the `path` form from `GLEANN_MCP_UPLOAD_INBOX` when that
 directory is configured; see `docs/env-vars.md`. Without an inbox, send
 `content_base64`. Uploading refuses a non-empty index and uses the same strict-read,
-new-index-only build as `POST /api/indexes/{name}/upload`.
+new-index-only build as `POST /api/indexes/{name}/upload`. It also refuses an index whose
+metadata cannot be read, and a [reserved name](#gleann_sync).
 Over HTTP the body limit of `/mcp` follows this limit (plus the base64 overhead), not `GLEANN_MAX_BODY_BYTES`.
 
 ## Server Instructions & Routing (gleann vs grep)
@@ -249,7 +250,7 @@ model before the first tool call. They describe the intended routing:
 | `gleann_sections` | List stored section groups of an index with limit/offset (structured) |
 | `gleann_retrieve` | Proxy-compatible multi-index retrieval with per-call ranking/cover/context options; returns structured passages, the exact context block, ordered sources and skipped indexes |
 | `gleann_index_file` | Upload one base64 file (or a path inside the configured upload inbox) and build it as a new index with the REST upload lifecycle |
-| `gleann_index_delete` | Delete an index and its files with the REST delete lifecycle |
+| `gleann_index_delete` | Delete an index and its files with the REST delete lifecycle. Errors: `not_found` (no such index), `busy`, `unauthorized` (private or other tags; checked again after waiting for the index lock) |
 | `gleann_ask` | RAG Q&A with an index |
 | `gleann_graph_neighbors` | Query callers/callees of a symbol |
 | `gleann_document_links` | Get document structure links |
@@ -562,6 +563,10 @@ In your AI editor's MCP configuration, you can set the `GLEANN_TAGS` environment
 }
 ```
 
+An index that `gleann_sync` or `gleann_index_file` creates on such a server gets the allowed tag. With several
+allowed tags, as above, nothing says which one is meant, so both tools refuse to create an index: build it with
+`gleann index build <name> --docs <dir> --tag <tag>`. Existing indexes are synced as usual.
+
 #### 4. Federated Multi-Index Search via `@tag`
 Agents can search across all indexes tagged with a collection by prefixing the tag name with `@`:
 ```json
@@ -631,6 +636,9 @@ Entity and relation rows are merged (upsert), so no duplicate entities are
 created; each call still archives the prior version of every updated node in
 `entity_archive` and re-embeds node content in the vector store, so repeating an
 identical payload has additional side effects.
+
+The vectors go into the index `<index>_memory_vectors`. With `GLEANN_TAGS` set, this tool and
+`delete_graph_entity` are refused when an index of that name carries other tags or its metadata cannot be read.
 
 ```json
 {
@@ -801,6 +809,10 @@ Record a failed command and its fix, so that the fix is recalled the next time. 
 
 All parameters are optional: `index`, `docs_dir` (the index's source directory), `files` (only these), `mode`
 (`code`, `docs` or `all`) and `no_plugins`. See [Documents](#documents-pdfs-scans-office-files-recordings) for converting documents.
+
+An index that does not exist is built. A new index may not have the name of another index's companion file (ending in
+`.lock`, `.sync-bak`, `.sync.json`, `_graph.wal`, `_graph.shadow` or `_graph_file_hashes.db`), and an index whose
+metadata cannot be read is refused rather than built anew (`gleann index rebuild <name> --docs <dir>` repairs it).
 
 ### gleann_batch_ask
 

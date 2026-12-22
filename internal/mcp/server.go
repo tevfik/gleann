@@ -80,7 +80,7 @@ type Server struct {
 	searcherLRU     []string                               // tracks access order: most recent at end
 	searcherRefs    map[*gleann.LeannSearcher]*searcherRef // borrowers of each searcher, guarded by searcherMu
 	memPool         *mcpMemoryPool                         // Memory Engine: generic Entity/RELATES_TO graph
-	blockMem        *blockMemPool                          // BBolt hierarchical memory blocks (pkg/memory)
+	blockMem        *blockMemPool                          // SQLite hierarchical memory blocks (pkg/memory)
 	gPool           *graphPool                             // Community detection graph pool
 	syncRunner      syncRunnerFunc
 	syncMu          sync.Mutex
@@ -287,12 +287,12 @@ func NewServer(cfg Config) *Server {
 	srv.addTool(srv.buildFetchTool(), srv.handleFetch)
 	srv.addTool(srv.buildGetTool(), srv.handleGet)
 
-	// Session tracking — log searches/asks to BBolt for cross-session context.
+	// Session tracking — log searches/asks to SQLite for cross-session context.
 	srv.addTool(srv.buildSessionStartTool(), srv.handleSessionStart)
 	srv.addTool(srv.buildSessionEndTool(), srv.handleSessionEnd)
 	srv.addTool(srv.buildSessionStatusTool(), srv.handleSessionStatus)
 
-	// Memory Block tools — persistent hierarchical memory (BBolt, no CGo).
+	// Memory Block tools — persistent hierarchical memory (SQLite, no CGo).
 	srv.addTool(srv.buildMemoryRememberTool(), srv.handleMemoryRemember)
 	srv.addTool(srv.buildMemoryForgetTool(), srv.handleMemoryForget)
 	srv.addTool(srv.buildMemorySearchTool(), srv.handleMemorySearch)

@@ -98,6 +98,36 @@ func (s *Server) authorizeIndexIfPresent(indexName string) error {
 	return docIndexAllowed(meta)
 }
 
+// authorizeIndexCreate checks a request that creates the index, or writes it
+// when it exists. Metadata that cannot be read is not a missing index: whether
+// the client may write that index is unknown, so it is refused.
+func (s *Server) authorizeIndexCreate(indexName string) error {
+	meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, indexName)
+	switch {
+	case err == nil:
+		return docIndexAllowed(meta)
+	case indexadmin.IndexMissing(err):
+		return nil
+	case len(indexadmin.AllowedTags()) > 0:
+		return indexadmin.ErrIndexForbidden(indexName)
+	default:
+		return fmt.Errorf("the metadata of index %q cannot be read; rebuild it with `gleann index rebuild %s --docs <dir>`", indexName, indexName)
+	}
+}
+
+// newIndexTags returns the tags a new index gets: under GLEANN_TAGS an
+// untagged one would be out of reach of the client that made it. With one
+// allowed tag that is the tag; with several nothing says which one is meant,
+// and setting all of them would show the index to every group, so it is
+// refused.
+func newIndexTags(indexName string) ([]string, error) {
+	tags := dedupStrings(gleann.NormalizeTags(indexadmin.AllowedTags()))
+	if len(tags) > 1 {
+		return nil, fmt.Errorf("cannot create index %q here: this server is restricted to several tags (GLEANN_TAGS=%s) and a new index needs one of them; ask the user to run `gleann index build %s --docs <dir> --tag <tag>`", indexName, strings.Join(tags, ","), indexName)
+	}
+	return tags, nil
+}
+
 // docIndexes returns the indexes a document tool may look at: the named one
 // (refused when private, unknown or filtered out), or the resolved index
 // followed by every other index exposed to MCP.

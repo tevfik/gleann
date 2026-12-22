@@ -376,10 +376,14 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 	// requests release it).
 	s.invalidateSearcher(name)
 
+	updated := req.Sources
+	if updated == nil {
+		updated = []string{} // [] in the answer, not null
+	}
 	resp := map[string]any{
 		"status":          "ok",
 		"index":           name,
-		"updated_sources": req.Sources,
+		"updated_sources": updated,
 		"items_count":     len(items),
 		"duration_ms":     time.Since(start).Milliseconds(),
 		// How the update was applied and what it cost: "compact" means the index

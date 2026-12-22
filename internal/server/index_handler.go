@@ -43,7 +43,7 @@ func (s *Server) handleListIndexes(w http.ResponseWriter, r *http.Request) {
 	exposedOnly := r.URL.Query().Get("exposed_only") == "true"
 	tagEnv := os.Getenv("GLEANN_TAGS")
 
-	var filtered []gleann.IndexMeta
+	filtered := []gleann.IndexMeta{} // [] in the answer, not null
 	for _, idx := range indexes {
 		if clientTarget != "" && !strings.EqualFold(idx.Name, clientTarget) {
 			continue
