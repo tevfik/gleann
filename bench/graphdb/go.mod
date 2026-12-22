@@ -2,7 +2,7 @@ module github.com/tevfik/gleann/bench/graphdb
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/kuzudb/go-kuzu v0.11.3

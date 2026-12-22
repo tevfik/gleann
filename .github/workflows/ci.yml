@@ -137,6 +137,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Build (macOS)
+        # Replaces a separate macOS build job; see build-check.
+        if: runner.os == 'macOS'
+        run: go build -o build_check_bin ./cmd/gleann/ && rm -f build_check_bin
+
       - name: Select test packages
         id: pkgs
         # The package list is computed here so it shows up in the log and is
@@ -422,23 +427,21 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ${{ matrix.os }}
-    # macOS: a cold pure-Go build takes a few minutes; 10 minutes is the cap.
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS entry: Test (macos-latest) builds the binary on the runner it
+        # already holds. A second macOS job only doubles the chance that no
+        # runner is free and the whole run fails without testing anything.
+        # release.yml builds the CGo variant on darwin-arm64.
+        os: [ubuntu-latest, windows-latest]
         tags: ["", "treesitter", "native"]
         exclude:
           # treesitter (CGo) requires C toolchain — skip on Windows for now
           - os: windows-latest
             tags: treesitter
           - os: windows-latest
-            tags: native
-          # Covered by release.yml's Build Full (FAISS + Native) on darwin-arm64.
-          - os: macos-latest
-            tags: treesitter
-          - os: macos-latest
             tags: native
 
     steps:
@@ -486,6 +489,30 @@ jobs:
         run: bash scripts/doc-drift.sh
       - name: Run internal/doccheck suite
         run: GOTOOLCHAIN=auto go test -count=1 ./internal/doccheck/...
+
+  # ── Web UI ───────────────────────────────────────────────────
+  web-ui:
+    name: Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # The tests are TypeScript files run by node itself (type stripping).
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Type check and build
+        run: npm run build
+      - name: Known vulnerabilities (high and critical)
+        run: npm audit --audit-level=high
 
   # ── Installer script & pure-Go go install smoke ──────────────
   # scripts/test-install.sh checks install.sh's checksum verification and
@@ -544,7 +571,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # Both tools are compiled here by the job's Go 1.27.4 (setup-go, then the
+      # Both tools are compiled here by the job's Go (setup-go, then the
       # toolchain line of go.mod): a prebuilt binary made with an older Go cannot
       # read Go 1.27 export data. staticcheck v0.8.2 is the first release that can;
       # govulncheck at @latest for the same reason (its x/tools must be current).
@@ -554,7 +581,9 @@ jobs:
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           staticcheck ./...
       - name: govulncheck
-        continue-on-error: true
+        # Blocking on purpose: with continue-on-error, 20 reachable
+        # vulnerabilities stayed unnoticed. It reports only what the code calls;
+        # update the module or the toolchain line of go.mod to clear it.
         run: |
           # The vulnerability database itself is fetched at run time.
           go install golang.org/x/vuln/cmd/govulncheck@latest
