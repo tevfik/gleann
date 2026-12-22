@@ -102,15 +102,29 @@ func AcquireLockWait(path string, wait time.Duration) (*Lock, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("creating directory for lock file %s: %w", path, err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("opening lock file %s: %w", path, err)
-	}
+	netfs := IsNetworkFS(filepath.Dir(path))
 	deadline := time.Now().Add(wait)
+	var f *os.File
 	for {
+		if f == nil {
+			var err error
+			f, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+			if err != nil {
+				return nil, fmt.Errorf("opening lock file %s: %w", path, err)
+			}
+		}
 		lerr := lockFile(f)
 		if lerr == nil {
-			return &Lock{f: f}, nil
+			l := &Lock{f: f, path: path, netfs: netfs}
+			if l.atPath() {
+				return l, nil
+			}
+			_ = l.Release()
+			f = nil
+			if !time.Now().Before(deadline) {
+				return nil, fmt.Errorf("%w: lock file %s kept being replaced within %s", ErrLockTimeout, path, wait)
+			}
+			continue
 		}
 		if !time.Now().Before(deadline) {
 			f.Close()

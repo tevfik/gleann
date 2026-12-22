@@ -386,10 +386,28 @@ func TestBuilderErrors(t *testing.T) {
 	if _, err := b.Build(ctx, nil); err == nil {
 		t.Fatal("Build of no embeddings succeeded")
 	}
-	// 9 dimensions cannot be split into the default 2 sub-quantizers.
+	// 9 dimensions cannot be split into 2 sub-quantizers. An explicit PQDim is
+	// refused; the default picks a divisor, and the index finds its vectors.
 	odd := randomVectors(rand.New(rand.NewSource(1)), 5, 9)
-	if _, err := b.Build(ctx, odd); err == nil || !strings.Contains(err.Error(), "divisible") {
-		t.Fatalf("Build of 9-dim vectors: err = %v", err)
+	explicit := DefaultConfig()
+	explicit.DiskANNConfig.PQDim = 2
+	if _, err := (&Factory{}).NewBuilder(explicit).Build(ctx, odd); err == nil || !strings.Contains(err.Error(), "divisible") {
+		t.Fatalf("Build of 9-dim vectors with PQDim 2: err = %v", err)
+	}
+	data, err := b.Build(ctx, odd)
+	if err != nil {
+		t.Fatalf("Build of 9-dim vectors: %v", err)
+	}
+	s := (&Factory{}).NewSearcher(DefaultConfig())
+	defer s.Close()
+	if err := s.Load(ctx, data, IndexMeta{}); err != nil {
+		t.Fatalf("Load of 9-dim index: %v", err)
+	}
+	for i, v := range odd {
+		ids, _, err := s.Search(ctx, v, 1)
+		if err != nil || len(ids) != 1 || ids[0] != int64(i) {
+			t.Fatalf("Search for vector %d: ids %v, err %v", i, ids, err)
+		}
 	}
 	if _, err := b.AddVectors(ctx, []byte("not an index"), odd, 0); err == nil || !strings.Contains(err.Error(), "load index") {
 		t.Fatalf("AddVectors on garbage: err = %v", err)

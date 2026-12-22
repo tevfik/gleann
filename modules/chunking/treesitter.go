@@ -465,6 +465,7 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 			}
 
 			// Handle decorated definitions (Python @decorator).
+			bodyNode := node
 			if nodeType == "decorated_definition" {
 				// The actual definition is a child.
 				for i := 0; i < int(node.ChildCount()); i++ {
@@ -472,6 +473,7 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 					if child.Type() == "function_definition" || child.Type() == "class_definition" {
 						chunkType = targetTypes[child.Type()]
 						name = extractNodeName(child, child.Type(), lang, sourceBytes)
+						bodyNode = child
 						break
 					}
 				}
@@ -484,7 +486,23 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 					if ct, ok := targetTypes[child.Type()]; ok {
 						chunkType = ct
 						name = extractNodeName(child, child.Type(), lang, sourceBytes)
+						bodyNode = child
 						break
+					}
+				}
+			}
+
+			// Handle C++ template declarations to use inner chunk type
+			if nodeType == "template_declaration" {
+				for i := 0; i < int(node.ChildCount()); i++ {
+					child := node.Child(i)
+					if child.Type() == "class_specifier" || child.Type() == "struct_specifier" || child.Type() == "function_definition" {
+						if ct, ok := targetTypes[child.Type()]; ok {
+							chunkType = ct
+							name = extractNodeName(child, child.Type(), lang, sourceBytes)
+							bodyNode = child
+							break
+						}
 					}
 				}
 			}
@@ -525,8 +543,8 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 				if parentScope != "" {
 					scope = parentScope + "::" + name
 				}
-				for i := 0; i < int(node.ChildCount()); i++ {
-					child := node.Child(i)
+				for i := 0; i < int(bodyNode.ChildCount()); i++ {
+					child := bodyNode.Child(i)
 					// In C++, struct/class contents are usually under field_declaration_list
 					if child.Type() == "field_declaration_list" {
 						for j := 0; j < int(child.ChildCount()); j++ {

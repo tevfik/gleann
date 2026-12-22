@@ -926,6 +926,10 @@ func exprName(expr ast.Expr) string {
 		return exprName(e.X)
 	case *ast.SelectorExpr:
 		return exprName(e.X) + "." + e.Sel.Name
+	case *ast.IndexExpr:
+		return exprName(e.X)
+	case *ast.IndexListExpr:
+		return exprName(e.X)
 	default:
 		return ""
 	}

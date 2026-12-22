@@ -29,9 +29,18 @@ func (b *Builder) Build(ctx context.Context, embeddings [][]float32) ([]byte, er
 	if len(embeddings) == 0 {
 		return nil, fmt.Errorf("no embeddings to build index from")
 	}
+	dims := len(embeddings[0])
+	if dims == 0 {
+		return nil, fmt.Errorf("embeddings have 0 dimensions")
+	}
+	for i, v := range embeddings {
+		if len(v) != dims {
+			return nil, fmt.Errorf("embedding %d has %d dimensions, want %d", i, len(v), dims)
+		}
+	}
 
 	cfg := b.config.DiskANNConfig
-	cfg.Defaults(len(embeddings[0]))
+	cfg.Defaults(dims)
 
 	idx, err := BuildDiskIndex(embeddings, cfg)
 	if err != nil {
@@ -51,6 +60,13 @@ func (b *Builder) AddVectors(ctx context.Context, indexData []byte, embeddings [
 	existing, err := ReadDiskIndex(bytes.NewReader(indexData))
 	if err != nil {
 		return nil, fmt.Errorf("load index: %w", err)
+	}
+
+	// Validate appended embeddings match existing dimensionality.
+	for i, v := range embeddings {
+		if len(v) != existing.Dims {
+			return nil, fmt.Errorf("embedding %d has %d dimensions, index has %d", i, len(v), existing.Dims)
+		}
 	}
 
 	// Merge embeddings.
@@ -86,6 +102,7 @@ func (s *Searcher) Load(ctx context.Context, indexData []byte, meta IndexMeta) e
 
 	if s.idx != nil {
 		_ = s.idx.Close()
+		s.idx = nil
 	}
 	idx, err := ReadDiskIndex(bytes.NewReader(indexData))
 	if err != nil {
@@ -102,6 +119,7 @@ func (s *Searcher) LoadFromFile(ctx context.Context, path string) error {
 
 	if s.idx != nil {
 		_ = s.idx.Close()
+		s.idx = nil
 	}
 	idx, err := OpenDiskIndexMmap(path)
 	if err != nil {
@@ -162,6 +180,12 @@ func (s *Searcher) SearchWithRecompute(ctx context.Context, query []float32, top
 			return vec
 		}
 		// Fall back to recompute callback.
+		if recompute == nil {
+			if recomputeErr == nil {
+				recomputeErr = fmt.Errorf("missing embedding for node %d and recompute callback is nil", id)
+			}
+			return nil
+		}
 		vecs, err := recompute(ctx, []int64{id})
 		if err != nil || len(vecs) == 0 {
 			if recomputeErr == nil {

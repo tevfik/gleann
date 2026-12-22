@@ -22,6 +22,9 @@ func (s *MmapSearcher) Load(ctx context.Context, indexData []byte, meta IndexMet
 	if err != nil {
 		return err
 	}
+	if s.mmapGraph != nil {
+		_ = s.mmapGraph.Close()
+	}
 	s.mmapGraph = mg
 	return nil
 }
@@ -34,6 +37,9 @@ func (s *MmapSearcher) LoadFromFile(ctx context.Context, path string) error {
 	mg, err := OpenMmapGraph(path)
 	if err != nil {
 		return err
+	}
+	if s.mmapGraph != nil {
+		_ = s.mmapGraph.Close()
 	}
 	s.mmapGraph = mg
 	return nil
@@ -128,27 +134,27 @@ func (s *MmapSearcher) searchZeroCopy(query []float32, topK, ef int, distFunc Di
 		return nil
 	}
 
+	metric := s.config.HNSWConfig.DistanceMetric
+	// Only cache recomputed (pruned) embeddings; stored embeddings are scored
+	// directly in place via DistanceToStoredEmbedding without heap allocation.
 	embeddingCache := make(map[int64][]float32)
-	getEmbedding := func(idx int64) []float32 {
-		if vec, ok := embeddingCache[idx]; ok {
-			return vec
-		}
-		// Try get stored
+	distanceTo := func(idx int64) (float32, bool) {
 		extID := s.mmapGraph.GetExternalID(idx)
-		vec := s.mmapGraph.GetStoredEmbedding(extID)
-		if vec != nil {
-			embeddingCache[idx] = vec
-			return vec
+		if dist, ok := s.mmapGraph.DistanceToStoredEmbedding(query, extID, metric); ok {
+			return dist, true
 		}
-		// Recompute uses external ID
-		vec = recompute([]int64{extID})[0]
-		if vec != nil {
-			embeddingCache[idx] = vec
+		if vec, ok := embeddingCache[idx]; ok {
+			return distFunc(query, vec), true
 		}
-		return vec
+		vec := recompute([]int64{extID})[0]
+		if vec == nil {
+			return 0, false
+		}
+		embeddingCache[idx] = vec
+		return distFunc(query, vec), true
 	}
-	// prefetch recomputes every neighbour that is not cached or stored in one
-	// batched call instead of one request per node.
+	// prefetch recomputes every neighbour that is neither stored nor cached in
+	// one batched call instead of one request per node.
 	prefetch := func(idxs []int64) {
 		var missing, extIDs []int64
 		for _, idx := range idxs {
@@ -156,9 +162,10 @@ func (s *MmapSearcher) searchZeroCopy(query []float32, topK, ef int, distFunc Di
 				continue
 			}
 			extID := s.mmapGraph.GetExternalID(idx)
-			if vec := s.mmapGraph.GetStoredEmbedding(extID); vec != nil {
-				embeddingCache[idx] = vec
-				continue
+			if s.mmapGraph.storedOffsets != nil {
+				if _, stored := s.mmapGraph.storedOffsets[extID]; stored {
+					continue
+				}
 			}
 			missing = append(missing, idx)
 			extIDs = append(extIDs, extID)
@@ -181,8 +188,8 @@ func (s *MmapSearcher) searchZeroCopy(query []float32, topK, ef int, distFunc Di
 			continue
 		}
 
-		epVec := getEmbedding(epIdx)
-		if epVec == nil {
+		epDist, ok := distanceTo(epIdx)
+		if !ok {
 			continue
 		}
 
@@ -193,13 +200,13 @@ func (s *MmapSearcher) searchZeroCopy(query []float32, topK, ef int, distFunc Di
 			prefetch(neighbors)
 
 			for _, nIdx := range neighbors {
-				nVec := getEmbedding(nIdx)
-				if nVec == nil {
+				nDist, ok := distanceTo(nIdx)
+				if !ok {
 					continue
 				}
-				if distFunc(query, nVec) < distFunc(query, epVec) {
+				if nDist < epDist {
 					epIdx = nIdx
-					epVec = nVec
+					epDist = nDist
 					changed = true
 				}
 			}
@@ -210,11 +217,10 @@ func (s *MmapSearcher) searchZeroCopy(query []float32, topK, ef int, distFunc Di
 	visited := make(map[int64]bool)
 	visited[epIdx] = true
 
-	epVec := getEmbedding(epIdx)
-	if epVec == nil {
+	epDist, ok := distanceTo(epIdx)
+	if !ok {
 		return nil
 	}
-	epDist := distFunc(query, epVec)
 
 	candidates := &candidateHeap{
 		items: []Candidate{{ID: epIdx, Distance: epDist}},
@@ -247,12 +253,10 @@ func (s *MmapSearcher) searchZeroCopy(query []float32, topK, ef int, distFunc Di
 			}
 			visited[nIdx] = true
 
-			nVec := getEmbedding(nIdx)
-			if nVec == nil {
+			dist, ok := distanceTo(nIdx)
+			if !ok {
 				continue
 			}
-
-			dist := distFunc(query, nVec)
 
 			if results.Len() < ef || dist < results.Peek().Distance {
 				candidates.Push(Candidate{ID: nIdx, Distance: dist})
@@ -280,7 +284,9 @@ func (s *MmapSearcher) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.mmapGraph != nil {
-		return s.mmapGraph.Close()
+		err := s.mmapGraph.Close()
+		s.mmapGraph = nil
+		return err
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package diskann
 
 import (
+	"math"
 	"sort"
 )
 
@@ -53,6 +54,9 @@ func SearchDiskIndex(idx *DiskIndex, query []float32, topK, searchL, rerankK int
 	sort.Slice(reranked, func(i, j int) bool {
 		return reranked[i].Distance < reranked[j].Distance
 	})
+	if topK <= 0 {
+		return nil
+	}
 	if len(reranked) > topK {
 		reranked = reranked[:topK]
 	}
@@ -73,9 +77,9 @@ func beamSearchPQ(idx *DiskIndex, query []float32, l int, pqTable [][]float32) [
 	for {
 		// Find closest unexpanded candidate in beam
 		bestIdx := -1
-		bestDist := float32(1e30)
+		bestDist := float32(math.Inf(1))
 		for i, c := range candidates {
-			if !expanded[c.ID] && c.Distance < bestDist {
+			if !expanded[c.ID] && (bestIdx < 0 || c.Distance < bestDist) {
 				bestDist = c.Distance
 				bestIdx = i
 			}

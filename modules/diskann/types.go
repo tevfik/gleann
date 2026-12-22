@@ -78,10 +78,19 @@ func (c *DiskANNConfig) Defaults(dims int) {
 		c.Alpha = 1.2
 	}
 	if c.PQDim <= 0 {
-		c.PQDim = dims / 4
-		if c.PQDim < 1 {
-			c.PQDim = 1
+		target := dims / 4
+		if target < 1 {
+			target = 1
 		}
+		// Pick the largest divisor of dims <= target so dims%PQDim == 0 holds.
+		chosen := 1
+		for m := target; m >= 1; m-- {
+			if dims > 0 && dims%m == 0 {
+				chosen = m
+				break
+			}
+		}
+		c.PQDim = chosen
 	}
 	if c.PQDim > dims {
 		c.PQDim = dims

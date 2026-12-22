@@ -405,10 +405,20 @@ func (g *Graph) SearchWithRecompute(query []float32, topK, ef int, recompute fun
 		if vec, ok := embeddingCache[id]; ok {
 			return vec
 		}
-		// Check if node has stored vector first.
-		if node := g.nodes.get(id); node != nil && len(node.Vector) > 0 {
-			embeddingCache[id] = node.Vector
-			return node.Vector
+		// Check if node has stored vector first (FP32 or FP16).
+		if node := g.nodes.get(id); node != nil {
+			if len(node.Vector) > 0 {
+				embeddingCache[id] = node.Vector
+				return node.Vector
+			}
+			if len(node.VectorF16) > 0 {
+				f32 := make([]float32, len(node.VectorF16))
+				for i, h := range node.VectorF16 {
+					f32[i] = Float16ToFloat32(h)
+				}
+				embeddingCache[id] = f32
+				return f32
+			}
 		}
 		// Recompute.
 		vecs := recompute([]int64{id})

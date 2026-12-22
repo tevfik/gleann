@@ -1,6 +1,7 @@
 package diskann
 
 import (
+	"math"
 	"math/rand"
 	"runtime"
 	"sort"
@@ -467,8 +468,8 @@ func (g *VamanaGraph) findMedoid() int64 {
 		centroid[j] /= fn
 	}
 
-	bestID := int64(-1)
-	bestDist := float32(1e30)
+	bestID := int64(0)
+	bestDist := float32(math.Inf(1))
 	for id, vec := range g.nodes {
 		d := g.distFunc(centroid, vec)
 		if d < bestDist {
@@ -481,6 +482,9 @@ func (g *VamanaGraph) findMedoid() int64 {
 
 // Search performs greedy search on the built graph.
 func (g *VamanaGraph) Search(query []float32, topK, l int) []Candidate {
+	if topK <= 0 {
+		return nil
+	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 

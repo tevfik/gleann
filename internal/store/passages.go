@@ -476,9 +476,14 @@ func (s *Store) ReassignSlotsTx(ctx context.Context, tx *sql.Tx, oldToNew map[in
 
 	type change struct{ id, newSlot int64 }
 	changes := make([]change, 0, len(olds))
+	selStmt, err := tx.PrepareContext(ctx, `SELECT id FROM passages WHERE vec_slot = ?`)
+	if err != nil {
+		return fmt.Errorf("reassigning slots: prepare select: %w", err)
+	}
+	defer selStmt.Close()
 	for _, old := range olds {
 		var id int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM passages WHERE vec_slot = ?`, old).Scan(&id)
+		err := selStmt.QueryRowContext(ctx, old).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("reassigning slots: no passage with vec_slot %d", old)
 		}
@@ -487,13 +492,23 @@ func (s *Store) ReassignSlotsTx(ctx context.Context, tx *sql.Tx, oldToNew map[in
 		}
 		changes = append(changes, change{id: id, newSlot: oldToNew[old]})
 	}
+	clearStmt, err := tx.PrepareContext(ctx, `UPDATE passages SET vec_slot = NULL WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("reassigning slots: prepare clear: %w", err)
+	}
+	defer clearStmt.Close()
 	for _, c := range changes {
-		if _, err := tx.ExecContext(ctx, `UPDATE passages SET vec_slot = NULL WHERE id = ?`, c.id); err != nil {
+		if _, err := clearStmt.ExecContext(ctx, c.id); err != nil {
 			return fmt.Errorf("reassigning slots: clearing slot of passage %d: %w", c.id, err)
 		}
 	}
+	setStmt, err := tx.PrepareContext(ctx, `UPDATE passages SET vec_slot = ? WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("reassigning slots: prepare set: %w", err)
+	}
+	defer setStmt.Close()
 	for _, c := range changes {
-		if _, err := tx.ExecContext(ctx, `UPDATE passages SET vec_slot = ? WHERE id = ?`, c.newSlot, c.id); err != nil {
+		if _, err := setStmt.ExecContext(ctx, c.newSlot, c.id); err != nil {
 			return fmt.Errorf("reassigning slots: setting slot %d on passage %d: %w", c.newSlot, c.id, err)
 		}
 	}
@@ -521,9 +536,14 @@ func (s *Store) AssignSlotsTx(ctx context.Context, tx *sql.Tx, idToSlot map[int6
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 
+	selStmt, err := tx.PrepareContext(ctx, `SELECT id FROM passages WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("assigning slots: prepare select: %w", err)
+	}
+	defer selStmt.Close()
 	for _, id := range ids {
 		var found int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM passages WHERE id = ?`, id).Scan(&found)
+		err := selStmt.QueryRowContext(ctx, id).Scan(&found)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("assigning slots: no passage with id %d", id)
 		}
@@ -531,17 +551,39 @@ func (s *Store) AssignSlotsTx(ctx context.Context, tx *sql.Tx, idToSlot map[int6
 			return fmt.Errorf("assigning slots: looking up passage %d: %w", id, err)
 		}
 	}
+	clearStmt, err := tx.PrepareContext(ctx, `UPDATE passages SET vec_slot = NULL WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("assigning slots: prepare clear: %w", err)
+	}
+	defer clearStmt.Close()
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `UPDATE passages SET vec_slot = NULL WHERE id = ?`, id); err != nil {
+		if _, err := clearStmt.ExecContext(ctx, id); err != nil {
 			return fmt.Errorf("assigning slots: clearing slot of passage %d: %w", id, err)
 		}
 	}
+	setStmt, err := tx.PrepareContext(ctx, `UPDATE passages SET vec_slot = ? WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("assigning slots: prepare set: %w", err)
+	}
+	defer setStmt.Close()
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `UPDATE passages SET vec_slot = ? WHERE id = ?`, idToSlot[id], id); err != nil {
+		if _, err := setStmt.ExecContext(ctx, idToSlot[id], id); err != nil {
 			return fmt.Errorf("assigning slots: setting slot %d on passage %d: %w", idToSlot[id], id, err)
 		}
 	}
 	return nil
+}
+
+// MaxVecSlot returns the highest assigned vec_slot, or -1 when no passage has a slot.
+func (s *Store) MaxVecSlot(ctx context.Context) (int64, error) {
+	var maxSlot sql.NullInt64
+	if err := s.reader.QueryRowContext(ctx, `SELECT MAX(vec_slot) FROM passages`).Scan(&maxSlot); err != nil {
+		return -1, fmt.Errorf("reading max vec_slot: %w", err)
+	}
+	if !maxSlot.Valid {
+		return -1, nil
+	}
+	return maxSlot.Int64, nil
 }
 
 // Get returns one passage by internal ID. A missing ID returns an error
