@@ -136,8 +136,17 @@ func buildGraphIndexSQLite(opts GraphOptions, p *printer) error {
 // the cross-file declaration dedupe (first declaration wins, the rule kuzu's
 // dedupeSymbols applied) is deterministic.
 func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root string, includeSubmodules bool, p *printer) error {
-	var files []string
-	walkErr := walker.Walk(root, walker.Options{IncludeSubmodules: includeSubmodules, FollowSymlinks: true}, func(path string, d fs.DirEntry, err error) error {
+	var files, externalLinks []string
+	wopts := walker.Options{
+		IncludeSubmodules: includeSubmodules,
+		FollowSymlinks:    true,
+		OnExternalSymlink: func(path string) {
+			if chunking.IsCodeSourceFile(path) {
+				externalLinks = append(externalLinks, path)
+			}
+		},
+	}
+	walkErr := walker.Walk(root, wopts, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -150,6 +159,7 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 	if walkErr != nil {
 		return fmt.Errorf("walking source tree: %w", walkErr)
 	}
+	p.warnExternalLinks(externalLinks)
 	sort.Strings(files)
 
 	var nonGoFiles int

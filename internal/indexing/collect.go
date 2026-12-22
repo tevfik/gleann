@@ -27,6 +27,10 @@ type CollectOptions struct {
 	PluginManager     *gleann.PluginManager
 	NativeExtractor   *gleann.NativeExtractor
 	Multimodal        *multimodal.Processor
+
+	// OnExternalSymlink is called for every file skipped because it is a
+	// symlink to a target outside dir (see walker.FollowExternalSymlinks).
+	OnExternalSymlink func(path string)
 }
 
 // CollectEligibleFiles walks dir and returns files eligible for indexing,
@@ -39,6 +43,7 @@ func CollectEligibleFiles(ctx context.Context, dir string, co CollectOptions) ([
 	opts := walker.Options{
 		IncludeSubmodules: co.IncludeSubmodules,
 		FollowSymlinks:    true,
+		OnExternalSymlink: co.OnExternalSymlink,
 	}
 	pluginManager, nativeExtractor, mmProcessor, mode := co.PluginManager, co.NativeExtractor, co.Multimodal, co.Mode
 

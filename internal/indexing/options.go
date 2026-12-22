@@ -8,6 +8,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
+	"github.com/tevfik/gleann/pkg/walker"
 )
 
 // Progress is a machine-readable progress update emitted by Build.
@@ -109,6 +110,8 @@ type printer struct {
 	mu  sync.Mutex
 	out io.Writer
 	err io.Writer
+
+	externalLinksReported bool
 }
 
 func newPrinter(out, errw io.Writer) *printer {
@@ -131,6 +134,26 @@ func (p *printer) Warnf(format string, a ...any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	fmt.Fprintf(p.err, format, a...)
+}
+
+// warnExternalLinks tells the user, once per operation, how many files were
+// left out because they are symlinks to a target outside the indexed directory.
+func (p *printer) warnExternalLinks(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.externalLinksReported {
+		return
+	}
+	p.externalLinksReported = true
+	noun := "files that are symbolic links"
+	if len(paths) == 1 {
+		noun = "file that is a symbolic link"
+	}
+	fmt.Fprintf(p.err, "⚠️  Skipped %d %s to a target outside the indexed directory (for example %s). Set %s=1 to index them.\n",
+		len(paths), noun, paths[0], walker.ExternalSymlinksEnv)
 }
 
 // progressEmitter derives Pct/Rate/ETA and forwards to a ProgressFunc.

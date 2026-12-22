@@ -15,6 +15,7 @@ import (
 	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
+	"github.com/tevfik/gleann/pkg/walker"
 )
 
 // ErrNoSourceDir is returned by Sync when no DocsDir was given and the
@@ -182,6 +183,8 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	var changedFiles, deletedFiles, eligiblePaths []string
 
 	if len(opts.Files) > 0 {
+		followExternal := walker.FollowExternalSymlinks()
+		var externalLinks []string
 		for _, f := range opts.Files {
 			f = strings.TrimSpace(f)
 			if f == "" {
@@ -200,27 +203,35 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 					return nil, fmt.Errorf("checking %s: %w", absF, err)
 				}
 				deletedFiles = append(deletedFiles, absF)
+			} else if !followExternal && walker.IsExternalSymlink(absDocsDir, absF) {
+				// Same rule as the full walk, so a watched or named file does
+				// not enter the index only to be dropped by the next sync.
+				externalLinks = append(externalLinks, absF)
 			} else {
 				changedFiles = append(changedFiles, absF)
 			}
 		}
+		p.warnExternalLinks(externalLinks)
 		// A directory that was renamed or removed vanishes as one path, but
 		// every file indexed under it is gone too.
 		deletedFiles = expandVanishedDirs(cfg.IndexDir, name, absDocsDir, deletedFiles)
 	} else {
 		pluginManager, closePlugins := openPluginManager(opts.NoPlugins, mode, cfg.PluginStartTimeout)
 		mmProcessor := newMultimodalProcessorFor(cfg, &opts.Options, p.Printf)
+		var externalLinks []string
 		eligibleEntries, walkErr := CollectEligibleFiles(ctx, absDocsDir, CollectOptions{
 			Mode:              mode,
 			IncludeSubmodules: opts.IncludeSubmodules,
 			PluginManager:     pluginManager,
 			NativeExtractor:   gleann.NewNativeExtractor(),
 			Multimodal:        mmProcessor,
+			OnExternalSymlink: func(path string) { externalLinks = append(externalLinks, path) },
 		})
 		closePlugins()
 		if walkErr != nil {
 			return nil, fmt.Errorf("scanning workspace: %w", walkErr)
 		}
+		p.warnExternalLinks(externalLinks)
 
 		eligiblePaths = make([]string, len(eligibleEntries))
 		for i, e := range eligibleEntries {

@@ -283,16 +283,19 @@ func readDocumentsBatched(
 	nativeExtractor := gleann.NewNativeExtractor()
 
 	// Phase 1: collect eligible file paths (serial walk is fast — just syscalls).
+	var externalLinks []string
 	files, walkErr := CollectEligibleFiles(ctx, dir, CollectOptions{
 		Mode:              ro.Mode,
 		IncludeSubmodules: ro.IncludeSubmodules,
 		PluginManager:     pluginManager,
 		NativeExtractor:   nativeExtractor,
 		Multimodal:        ro.Multimodal,
+		OnExternalSymlink: func(path string) { externalLinks = append(externalLinks, path) },
 	})
 	if walkErr != nil {
 		return walkErr
 	}
+	p.warnExternalLinks(externalLinks)
 
 	if len(files) == 0 {
 		return nil

@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Options configures the directory walking behavior.
@@ -16,8 +17,60 @@ type Options struct {
 	ExtraIgnores []string
 
 	// FollowSymlinks specifies whether symlinked files are followed.
-	// Dangling symlinks or symlinks to directories are always skipped.
+	// Dangling symlinks or symlinks to directories are always skipped, and
+	// symlinks to files outside the root are skipped unless
+	// FollowExternalSymlinks reports true.
 	FollowSymlinks bool
+
+	// OnExternalSymlink, when set, is called for every symlinked file that is
+	// skipped only because its target lies outside the root. Ignored files are
+	// not reported.
+	OnExternalSymlink func(path string)
+}
+
+// ExternalSymlinksEnv is the opt-in that lets a walk follow symlinked files
+// whose target lies outside the walked directory.
+const ExternalSymlinksEnv = "GLEANN_FOLLOW_EXTERNAL_SYMLINKS"
+
+// FollowExternalSymlinks reports whether the user opted in to following
+// symlinked files that leave the walked directory. The default is false: a
+// link in a checked-out repository could otherwise pull in any readable file
+// of the machine.
+func FollowExternalSymlinks() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(ExternalSymlinksEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// IsExternalSymlink reports whether path is, or is reached through, a symlink
+// that takes it from inside root to a target outside root. A path that is not
+// lexically below root is not a link out of it and reports false.
+func IsExternalSymlink(root, path string) bool {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil || !within(absRoot, absPath) {
+		return false
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return false
+	}
+	realPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return false
+	}
+	return !within(realRoot, realPath)
+}
+
+// within reports whether path is root or lies below it. Both must be absolute.
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // Walk traverses the directory tree rooted at root using common ignore rules:
@@ -31,6 +84,13 @@ func Walk(root string, opts Options, walkFn func(path string, d fs.DirEntry, err
 	if err != nil {
 		return err
 	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		realRoot = absRoot
+	}
+	realRoot = filepath.Clean(realRoot)
+
+	followExternal := FollowExternalSymlinks()
 
 	matcher := NewMatcher(absRoot, opts.IncludeSubmodules, opts.ExtraIgnores)
 
@@ -64,6 +124,17 @@ func Walk(root string, opts Options, walkFn func(path string, d fs.DirEntry, err
 			target, statErr := os.Stat(path)
 			if statErr != nil || target.IsDir() {
 				return nil // Skip dangling symlinks and directory symlinks
+			}
+			realTarget, evalErr := filepath.EvalSymlinks(path)
+			if evalErr != nil {
+				return nil
+			}
+			if !followExternal && !within(realRoot, realTarget) {
+				// Skip symlinks pointing outside root
+				if opts.OnExternalSymlink != nil && !matcher.ShouldIgnore(relPath, false) {
+					opts.OnExternalSymlink(path)
+				}
+				return nil
 			}
 		}
 
