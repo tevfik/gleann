@@ -313,7 +313,10 @@ func cmdAsk(args []string) {
 		}
 	}
 
-	applyLlamaChatOverride(&chatConfig)
+	if err := startLlamaChat(context.Background(), &chatConfig, config, quiet); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+	}
 	chat := gleann.NewChat(searcher, chatConfig)
 
 	// Inject the current repository's memory context (global + repo scope).
@@ -749,7 +752,10 @@ Options:
 		chatCfg.APIKey = apiKey
 	}
 
-	applyLlamaChatOverride(&chatCfg)
+	if err := startLlamaChat(context.Background(), &chatCfg, cfg, hasFlag(args, "--quiet")); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+	}
 	chat := gleann.NewChat(searcher, chatCfg)
 
 	if sessionFile := getFlag(args, "--session"); sessionFile != "" {

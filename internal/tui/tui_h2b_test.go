@@ -88,6 +88,8 @@ func h2bHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("OLLAMA_HOST", "") // it beats the saved host
+	t.Setenv("OLLAMA_API_KEY", "")
 	t.Setenv("GLEANN_CHAT_UI", "")
 	t.Setenv("GLEANN_CONFIG_DIR", "") // models live under the temporary HOME
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

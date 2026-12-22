@@ -338,20 +338,15 @@ func loadConfig() gleann.Config {
 		if saved.Backend != "" {
 			cfg.Backend = saved.Backend
 		}
+		saved.ApplyEngineTo(&cfg, nil)
 		if saved.StorageMode != "" {
 			cfg.StorageMode = saved.StorageMode
-		}
-		if saved.OllamaHost != "" {
-			cfg.OllamaHost = saved.OllamaHost
 		}
 		if saved.OpenAIKey != "" {
 			cfg.OpenAIAPIKey = saved.OpenAIKey
 		}
 		if saved.OpenAIBaseURL != "" {
 			cfg.OpenAIBaseURL = saved.OpenAIBaseURL
-		}
-		if saved.OllamaAPIKey != "" {
-			cfg.OllamaAPIKey = saved.OllamaAPIKey
 		}
 		if saved.TopK > 0 {
 			cfg.SearchConfig.TopK = saved.TopK
@@ -374,12 +369,14 @@ func loadConfig() gleann.Config {
 			cfg.IndexDir = saved.IndexDir // already expanded by LoadSavedConfig
 		}
 	}
-	if envHost := os.Getenv("OLLAMA_HOST"); envHost != "" && (saved == nil || saved.OllamaHost == "") {
-		cfg.OllamaHost = gleann.NormalizeOllamaHost(envHost)
+	// Host and key are overridden together: a key from the environment must not
+	// go to a saved host while OLLAMA_HOST names another one.
+	savedHost, savedKey := "", ""
+	if saved != nil {
+		savedHost, savedKey = saved.OllamaHost, saved.OllamaAPIKey
 	}
-	if envKey := os.Getenv("OLLAMA_API_KEY"); envKey != "" && (saved == nil || saved.OllamaAPIKey == "") {
-		cfg.OllamaAPIKey = envKey
-	}
+	cfg.OllamaHost = gleann.ResolveOllamaHost("", savedHost)
+	cfg.OllamaAPIKey = gleann.ResolveOllamaAPIKeyFrom("", savedKey)
 	if envDir := os.Getenv("GLEANN_INDEX_DIR"); envDir != "" && (saved == nil || saved.IndexDir == "") {
 		cfg.IndexDir = envDir
 	}

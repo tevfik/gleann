@@ -12,7 +12,7 @@
 #                             lite (default)  pure Go, no native code (works with instant BM25 + AST graph or external Ollama/OpenAI)
 #                             bitllm          + bitllm.c local in-process embeddings & reranking (alias: eif)
 #                           bitllm exists for linux-amd64, linux-arm64, darwin-arm64.
-#                           Prebuilt `full` (FAISS) archives are no longer published; build from source with `make build-full`.
+#                           Prebuilt `full` (FAISS) archives are no longer published; build from source with `make full`.
 #   GLEANN_BITLLM=1         Same as GLEANN_VARIANT=bitllm
 #   GLEANN_EIF=1            Backward-compatible alias for GLEANN_VARIANT=bitllm
 #
@@ -110,7 +110,7 @@ main() {
     case "${KIND}" in
         lite)        VARIANT="gleann" ;;
         bitllm|eif)  KIND="bitllm"; VARIANT="gleann-eif" ;;
-        full)        fail "Prebuilt gleann-full (FAISS) archives are no longer published in GitHub Releases. Use GLEANN_VARIANT=bitllm for in-process bitllm.c embeddings with DiskANN/HNSW, or build FAISS from source with 'make build-full'." ;;
+        full)        fail "Prebuilt gleann-full (FAISS) archives are no longer published in GitHub Releases. Use GLEANN_VARIANT=bitllm for in-process bitllm.c embeddings with DiskANN/HNSW, or build FAISS from source with 'make full'." ;;
         *)           fail "Unknown GLEANN_VARIANT=${KIND}. Use lite or bitllm (alias: eif)." ;;
     esac
     if [ "${KIND}" != "lite" ]; then

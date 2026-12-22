@@ -96,12 +96,21 @@ func NewManager(workers int) *Manager {
 			case <-m.stopCh:
 				return
 			case <-ticker.C:
-				m.Cleanup(m.getEvictionAge())
+				m.Cleanup(m.EvictionAge())
 			}
 		}
 	}()
 
 	return m
+}
+
+// EvictionAgeFromEnv returns the age set with GLEANN_TASK_EVICTION_AGE_H; ok is false when it is unset or invalid.
+func EvictionAgeFromEnv() (age time.Duration, ok bool) {
+	h, err := strconv.Atoi(os.Getenv("GLEANN_TASK_EVICTION_AGE_H"))
+	if err != nil || h <= 0 {
+		return 0, false
+	}
+	return time.Duration(h) * time.Hour, true
 }
 
 // SetEvictionAge sets the task history eviction age dynamically.
@@ -111,16 +120,15 @@ func (m *Manager) SetEvictionAge(d time.Duration) {
 	m.evictionAge = d
 }
 
-func (m *Manager) getEvictionAge() time.Duration {
+// EvictionAge returns how long finished tasks are kept.
+func (m *Manager) EvictionAge() time.Duration {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.evictionAge > 0 {
 		return m.evictionAge
 	}
-	if v := os.Getenv("GLEANN_TASK_EVICTION_AGE_H"); v != "" {
-		if h, err := strconv.Atoi(v); err == nil && h > 0 {
-			return time.Duration(h) * time.Hour
-		}
+	if d, ok := EvictionAgeFromEnv(); ok {
+		return d
 	}
 	return 24 * time.Hour
 }

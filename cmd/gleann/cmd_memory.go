@@ -262,7 +262,7 @@ func cmdMemoryRemember(args []string) {
 		scope = ""
 	}
 
-	// Prefer running server (avoids bbolt lock collision with `gleann serve`).
+	// Prefer running server (avoids a lock collision with `gleann serve`).
 	if rc := remoteMemoryClient(); rc != nil {
 		if label == "" {
 			label = "note"
@@ -801,7 +801,7 @@ func defaultSummarizerConfig() memory.SummarizerConfig {
 			if savedCfg.OllamaHost != "" && os.Getenv("OLLAMA_HOST") == "" {
 				sumCfg.BaseURL = savedCfg.OllamaHost
 			}
-			sumCfg.APIKey = gleann.ResolveOllamaAPIKey(savedCfg.OllamaAPIKey)
+			sumCfg.APIKey = gleann.ResolveOllamaAPIKeyFrom("", savedCfg.OllamaAPIKey)
 		case "openai":
 			sumCfg.BaseURL = savedCfg.OpenAIBaseURL
 			sumCfg.APIKey = savedCfg.OpenAIKey

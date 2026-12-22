@@ -557,6 +557,10 @@ func (r *OnboardResult) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*plain)(r)); err != nil {
 		return err
 	}
+	r.engine = engineSettings{}
+	if err := json.Unmarshal(data, &r.engine); err != nil {
+		return err
+	}
 	var nested struct {
 		SearchConfig struct {
 			RerankerConfig struct {

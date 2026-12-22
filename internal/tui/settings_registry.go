@@ -911,7 +911,7 @@ func llmProviderOptions() []settings.Option {
 		"ollama", "Ollama server",
 		"openai", "OpenAI-compatible API",
 		"anthropic", "Anthropic",
-		"llamacpp", "llama.cpp (embedded llama-server, local GGUF)")
+		"llamacpp", "llama.cpp (local GGUF; ask and chat in the terminal only, not the server)")
 	if gleann.IsEIFSupported() {
 		opts = append(opts, settings.Option{Value: "eif", Label: "Built-in bitllm.c (in process, local GGUF)"})
 	}

@@ -55,6 +55,12 @@ func TestConfigKeysAreDocumented(t *testing.T) {
 		}
 	}
 
+	for _, key := range jsonKeys(t, filepath.Join(root, "internal/tui/config_engine.go"), "engineSettings") {
+		if !strings.Contains(doc, "`"+key+"`") {
+			t.Errorf("config key %q (engineSettings) is not in docs/configuration.md", key)
+		}
+	}
+
 	ragFile := filepath.Join(root, "pkg/gleann/rag_config.go")
 	for group, typeName := range map[string]string{
 		"retrieval": "RAGRetrievalConfig", "graph": "RAGGraphConfig", "rerank": "RAGRerankConfig",

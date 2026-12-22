@@ -40,18 +40,10 @@ func getConfig(args []string) gleann.Config {
 	args = expandFlagValues(args, configFlags)
 	config := gleann.DefaultConfig()
 
-	if env := os.Getenv("GLEANN_MMAP"); env != "" {
-		if strings.EqualFold(env, "0") || strings.EqualFold(env, "false") || strings.EqualFold(env, "off") || strings.EqualFold(env, "no") {
-			f := false
-			config.UseMmap = &f
-			config.HNSWConfig.UseMmap = false
-			config.DiskANNConfig.UseMmap = false
-		} else if strings.EqualFold(env, "1") || strings.EqualFold(env, "true") || strings.EqualFold(env, "on") || strings.EqualFold(env, "yes") {
-			t := true
-			config.UseMmap = &t
-			config.HNSWConfig.UseMmap = true
-			config.DiskANNConfig.UseMmap = true
-		}
+	if on, ok := gleann.MmapFromEnv(); ok {
+		config.UseMmap = &on
+		config.HNSWConfig.UseMmap = on
+		config.DiskANNConfig.UseMmap = on
 	}
 	if hasFlag(args, "--no-mmap") {
 		f := false
@@ -59,10 +51,8 @@ func getConfig(args []string) gleann.Config {
 		config.HNSWConfig.UseMmap = false
 		config.DiskANNConfig.UseMmap = false
 	}
-	if env := os.Getenv("GLEANN_SEARCHER_CACHE_BUDGET"); env != "" {
-		if b, err := gleann.ParseByteSize(env); err == nil {
-			config.SearcherCacheBudget = b
-		}
+	if b, ok := gleann.SearcherCacheBudgetFromEnv(); ok {
+		config.SearcherCacheBudget = b
 	}
 
 	config.IndexDir = tui.DefaultIndexDir()
@@ -358,11 +348,7 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	if savedCfg.OpenAIKey != "" && config.OpenAIAPIKey == "" {
 		config.OpenAIAPIKey = savedCfg.OpenAIKey
 	}
-	if envKey := os.Getenv(gleann.OllamaAPIKeyEnv); envKey != "" && config.OllamaAPIKey == "" {
-		config.OllamaAPIKey = envKey
-	} else if savedCfg.OllamaAPIKey != "" && config.OllamaAPIKey == "" {
-		config.OllamaAPIKey = savedCfg.OllamaAPIKey
-	}
+	config.OllamaAPIKey = gleann.ResolveOllamaAPIKeyFrom(config.OllamaAPIKey, savedCfg.OllamaAPIKey)
 	savedCfg.ApplyEmbeddingTo(config)
 	if savedCfg.OpenAIBaseURL != "" && config.OpenAIBaseURL == "" {
 		// Same normalisation as --openai-base-url: a saved key ending in "/"
@@ -400,6 +386,13 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	// Result count from saved config (an explicit --top-k wins).
 	if getFlag(args, "--top-k") == "" && savedCfg.TopK > 0 {
 		config.SearchConfig.TopK = savedCfg.TopK
+	}
+	// Memory mapping, cache budget, batching and the per-backend objects.
+	expanded := expandFlagValues(args, configFlags)
+	for _, msg := range savedCfg.ApplyEngineTo(config, func(flag string) bool {
+		return hasFlag(expanded, flag) || getFlag(expanded, flag) != ""
+	}) {
+		warnConfigOnce(msg)
 	}
 	// Vector storage mode from saved config (an explicit --prune/--storage wins).
 	if getFlag(args, "--storage") == "" && getFlag(args, "--prune") == "" && savedCfg.StorageMode != "" {
@@ -535,6 +528,15 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	}
 }
 
+var configWarned sync.Map
+
+// warnConfigOnce reports a config.json value that was skipped, once per process.
+func warnConfigOnce(msg string) {
+	if _, seen := configWarned.LoadOrStore(msg, true); !seen {
+		fmt.Fprintf(os.Stderr, "warning: config.json: %s\n", msg)
+	}
+}
+
 // applySavedLlamaCPP merges the saved local-engine settings into config. Only
 // non-zero saved values win, so a partial config.json keeps the
 // gleann.DefaultConfig defaults (in particular ModelStorageDir) instead of
@@ -572,16 +574,14 @@ func applySavedReranker(config *gleann.Config, saved *tui.OnboardResult) {
 }
 
 // resolveOllamaAPIKey returns the Ollama API key to use: the value in cfg
-// (from --ollama-api-key or applySavedConfig), then the saved config's
-// ollama_api_key, then the OLLAMA_API_KEY environment variable.
+// (from --ollama-api-key or applySavedConfig), then the OLLAMA_API_KEY
+// environment variable, then the saved config's ollama_api_key.
 func resolveOllamaAPIKey(cfg gleann.Config) string {
-	if cfg.OllamaAPIKey != "" {
-		return cfg.OllamaAPIKey
+	savedKey := ""
+	if saved := tui.LoadSavedConfig(); saved != nil {
+		savedKey = saved.OllamaAPIKey
 	}
-	if saved := tui.LoadSavedConfig(); saved != nil && saved.OllamaAPIKey != "" {
-		return saved.OllamaAPIKey
-	}
-	return gleann.ResolveOllamaAPIKey("")
+	return gleann.ResolveOllamaAPIKeyFrom(cfg.OllamaAPIKey, savedKey)
 }
 
 // newEmbedder initializes an embedding.Computer from gleann.Config, properly

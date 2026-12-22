@@ -7,7 +7,7 @@ Gleann uses a layered configuration system. Settings are loaded in this order (l
 3. **Environment variables** (`GLEANN_*`, `OLLAMA_HOST`, … — see [Environment Variables](env-vars.md))
 4. **CLI flags** (highest priority)
 
-A few settings have their own documented precedence: `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are fallbacks *below* the config file (used only when it has no value), and the `task_eviction_age_hours` config key wins over `GLEANN_TASK_EVICTION_AGE_H`.
+A few settings differ: `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are fallbacks *below* the config file (used only when it has no value).
 
 ## Setup Wizard
 
@@ -52,8 +52,7 @@ gleann setup --bootstrap --host https://ollama.example.com --ollama-api-key <key
 ```
 
 Precedence: `--ollama-api-key` flag → `OLLAMA_API_KEY` → `ollama_api_key` in
-`~/.gleann/config.json` (the MCP server, `gleann doctor` and `gleann config validate`
-prefer the saved key over the variable). The key is chosen per provider: the embedding and LLM providers are
+`~/.gleann/config.json`, in every command, the MCP server and the TUI. The key is chosen per provider: the embedding and LLM providers are
 resolved independently, `ollama` uses `ollama_api_key`, `openai` uses `openai_api_key`,
 so an OpenAI key is never sent to Ollama (and vice versa). `--api-key` still overrides the
 key for whichever LLM provider is active.
@@ -112,7 +111,9 @@ Location: `~/.gleann/config.json`
 | `backend` | `hnsw` (`faiss` in a build with FAISS) | Vector search backend: `hnsw`, `diskann`, `faiss`, `faiss-hybrid` |
 | `use_mmap` | unset | `true`: memory-map the vector index for every backend; `false`: load it into RAM. Unset: the per-backend keys decide; both default to memory-mapped. The old keys `hnsw_config.use_mmap` and `diskann_config.use_mmap` are still read when `use_mmap` is unset. On Windows the "mapped" mode reads the file into memory and closes it (Windows cannot rename a new generation over a mapped or open file, which every incremental update and merge does while `serve` keeps the old searcher), so an open index costs its file size in RAM there. CLI flag: `--no-mmap`, env: `GLEANN_MMAP` |
 | `searcher_cache_budget` | `0` (unlimited) | Memory budget for cached index searchers in `gleann serve` and the MCP server (e.g. `500MB`, `1GB`, `100MiB`, or bytes as an integer). Evicts least-recently-used searchers when total estimated resident size exceeds the budget. Env: `GLEANN_SEARCHER_CACHE_BUDGET` |
-| `llm_provider` | `ollama` | Provider for ask/chat: `ollama`, `openai`, `anthropic`, `eif` (requires `-tags eif`: the `gleann-full` and `gleann-eif` builds) |
+| `batch_size` / `concurrency` | `0` (provider default) | Texts per embedding request and requests in flight; `embedding_batch_size` and `embedding_concurrency` win over them. CLI: `--batch-size` / `--concurrency` |
+| `hnsw_config`, `diskann_config`, `faiss_config` | — | Parameters of the vector backends (see [Vector Backends](#vector-backends)). Keys left out keep their defaults, a value out of range is skipped with a warning |
+| `llm_provider` | `ollama` | Provider for ask/chat: `ollama`, `openai`, `anthropic`, `eif` (requires `-tags eif`: the `gleann-full` and `gleann-eif` builds), `llamacpp` (a local GGUF in `llm_model`; `gleann ask`, `gleann chat` and the TUI start an embedded llama-server for it, the REST API, the web UI and the MCP server refuse it) |
 | `llm_model` | `llama3.2:3b` | LLM model for ask/chat commands when the config sets none. The interactive `gleann setup` wizard saves the model you pick, or `nemotron-3-nano:4b` when it lists no models; `setup --bootstrap` picks a model from the ones it detects on your LLM server (`gemma3:4b` when none are reachable) |
 | `llamacpp_config.auto_download` | `false` | Explicit opt-in to foreground model downloads. When `true` and the llamacpp embedding model (and the llamacpp LLM, if configured) is a model of the catalogue (`gleann models list`) that is not installed, the next command that starts the embedded engine (`gleann serve`, `index build`, `search`, ...) downloads it right then through the same code as `gleann models download <id>`: progress on stderr, size and sha256 checked, written to a `.part` file that is renamed only when complete (a failure or Ctrl-C leaves no file). Already installed models and models that are not in the catalogue are left alone. `false` or unset: gleann never downloads a model by itself, and it never downloads in the background. A catalogue id in `embedding_model` (the first-run default `bge-m3` works) is mapped to the installed file at start; the config is left as written. The same resolver runs for index builds and syncs started by `gleann mcp` (`gleann_sync`) or the server: with the flag on, such a call blocks until the foreground download finishes; with it off it fails fast with the `gleann models download` hint. |
 | `setup_notice` | — | Written by first-run auto-setup, `setup --bootstrap` and `setup --auto` when Ollama is not reachable: how to get models (install Ollama, or use `llamacpp` and `gleann models download <id>`, or opt in with `llamacpp_config.auto_download`). Informational only; it is removed again once Ollama answers or the configured local embedding model is installed |
@@ -156,7 +157,7 @@ Location: `~/.gleann/config.json`
 | `roles` | — | Custom named roles (map of name → system prompt lines) |
 | `format_text` | — | Custom format instructions (map of format name → instruction) |
 
-Most fields above are also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks. The screens do not list `use_mmap`, `searcher_cache_budget`, `llamacpp_config`, `roles` and `format_text` (edit the file with `gleann config edit`) or `rag` ( `gleann config set rag.<group>.<key> <value>`). gleann itself writes `setup_notice`, `completed`, `install_path` and `install_completions`.
+Most fields above are also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks. The screens do not list `use_mmap`, `searcher_cache_budget`, `llamacpp_config`, `roles` and `format_text` (edit the file with `gleann config edit`) or `rag` ( `gleann config set rag.<group>.<key> <value>`). Saves from the screens and `gleann config set` keep every key they do not show. gleann itself writes `setup_notice`, `completed`, `install_path` and `install_completions`.
 
 ### Retrieval pipeline (`rag`)
 
@@ -509,6 +510,19 @@ HNSW parameters can be tuned in the config file under `hnsw_config`:
 | `ef_search` | `128` | Candidate list size during search |
 | `vector_dtype` | `f32` | Storage format of stored vectors: `f32` (float32, default) or `f16` (IEEE 754 half-precision float16). Halves index file size and resident memory with on-the-fly distance computation. Override with `GLEANN_HNSW_DTYPE` |
 
+Further keys: `max_level` (`0` = auto), `distance_metric` (`l2`, `cosine`, `ip`; CLI `--metric`), `use_heuristic` (`true`), and `prune_embeddings` / `prune_keep_fraction` (CLI `--prune`; `storage_mode` wins over them).
+
+### FAISS Configuration
+
+`faiss_config` is read by the `faiss` backend:
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `index_type` | `hnsw` | `hnsw`, `hnsw_pq`, `hnsw_sq8`, `ivf_flat`, `ivf_pq` or `ivf_sq8` |
+| `pq_sub_dim` | `0` (16) | PQ sub-vector size for the `_pq` types |
+| `nlist` | `0` (square root of the vector count) | IVF partitions |
+| `nprobe` | `0` (at most 10) | IVF partitions searched per query |
+
 ## Recommended Models
 
 ### Embeddings
@@ -604,7 +618,7 @@ A background scheduler periodically promotes medium-term memory blocks to long-t
 | `GLEANN_MAINTENANCE_INTERVAL_H` | `24` | Hours between maintenance runs |
 | `GLEANN_TASK_EVICTION_AGE_H` | `24` | Hours before finished background tasks are evicted from memory history |
 
-Maintenance is controlled by these environment variables only — there are no `maintenance_enabled` / `maintenance_interval_h` config keys. Task eviction also reads the `task_eviction_age_hours` config key, which wins over the environment variable when set.
+Maintenance is controlled by these environment variables only — there are no `maintenance_enabled` / `maintenance_interval_h` config keys. Task eviction also reads the `task_eviction_age_hours` config key (0 or absent = default); the environment variable wins over it.
 
 ### Sleep-Time Compute (Letta-inspired)
 

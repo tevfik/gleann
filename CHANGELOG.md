@@ -11,10 +11,13 @@ All notable changes to this project will be documented in this file.
 - **Tenant isolation:** on servers that separate tenants with `GLEANN_TAGS` or pin clients with `X-Gleann-Target`, a dual-model `index-path` build and memory writes could write to another tenant's `<name>-code`, `<name>-docs` or `<name>_memory_vectors` index. Access is now checked for every index a request writes, so a client pinned to `x` gets 403 for a dual-model build of `x`. The MCP tools `inject_knowledge_graph` and `delete_graph_entity` follow the same rule, and updating, editing or deleting an index checks access again once the request holds the index lock.
 - **`gleann_read_full_document` stays inside the index's own source directory.** A relative path was resolved against the current directory and could return a file of another project.
 - **MCP indexing under `GLEANN_TAGS`:** `gleann_sync` and `gleann_index_file` refuse to build over an index whose metadata cannot be read (it could belong to another tenant, and was replaced). A new index gets the allowed tag when there is exactly one; with several, the tools refuse to create an index instead of creating one the client cannot see.
+- **`GLEANN_AUTH=on` overrides a saved `auth: off`.** The API stayed open on loopback before.
 
 ### Changed
 - **MCP library updated to mcp-go 1.10.0.** The server also speaks the sessionless `2026-07-28` protocol version, over stdio and `/mcp`, and `notifications/cancelled` now stops the running tool call. Two things to know for scripts: closing stdin of `gleann mcp` cancels tool calls that are still running instead of finishing them, and `/mcp` answers `400` to a POST without a session ID (before: `404`) and to an unknown `Mcp-Protocol-Version` header.
 - **New indexes cannot take a name gleann uses for another index's own files** (ending in `.lock`, `.sync-bak`, `.sync.json`, `_graph.wal`, `_graph.shadow` or `_graph_file_hashes.db`); such an index could block building or deleting the other one. Existing indexes keep working.
+- **More `config.json` keys take effect:** `use_mmap`, `searcher_cache_budget`, `task_eviction_age_hours`, `batch_size`, `concurrency`, `hnsw_config`, `diskann_config` and `faiss_config` were documented but ignored when the file was loaded. Check them if your file has old values there; an invalid value is reported and skipped.
+- **`OLLAMA_API_KEY` wins over the saved key everywhere;** some commands used the saved key first.
 
 ### Fixed
 - **`gleann index build --docs <relative>` records the absolute path.** A later `index sync` from another directory failed, or replaced the index with the files of a directory of the same name there. Older indexes are corrected by the next sync that writes changes.
@@ -44,6 +47,8 @@ All notable changes to this project will be documented in this file.
 - **Command line:** `gleann --version` and `-v` work, `graph path` accepts short symbol names, `graph toc --output` writes the file, `setup --auto` accepts `--include-submodules`, and the help pages list the flags they left out. The main help example no longer exposes the server on every network interface.
 - **Docker image:** `/data/indexes` belongs to the image's user, so a new volume can be written.
 - **REST answers:** `POST /api/memory/ingest` answers 400 for an unknown `tier` or an invalid `expires_in` instead of ignoring it, and `indexes` and `updated_sources` are `[]` instead of `null` when empty. MCP previews are not cut inside a non-ASCII letter.
+- **`llm_provider: llamacpp` works in `gleann ask` and `gleann chat`;** where it cannot run, the error says so.
+- **`GLEANN_A2A_ENABLED`** also accepts `0`, `off` and `no`.
 
 ## [v1.29.2] — 2026-12-22
 

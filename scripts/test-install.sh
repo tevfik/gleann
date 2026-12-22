@@ -269,8 +269,8 @@ if GLEANN_VERSION="${VERSION}" \
    sh "${INSTALL_SH}" > "${OUTPUT}" 2>&1; then
     fail "GLEANN_VARIANT=full should have been rejected" "$(cat "${OUTPUT}")"
 else
-    if grep -q "make build-full" "${OUTPUT}" && grep -q "no longer published" "${OUTPUT}"; then
-        pass "GLEANN_VARIANT=full cleanly rejected with make build-full hint"
+    if grep -q "make full" "${OUTPUT}" && grep -q "no longer published" "${OUTPUT}"; then
+        pass "GLEANN_VARIANT=full cleanly rejected with make full hint"
     else
         fail "GLEANN_VARIANT=full failed without expected hint" "$(cat "${OUTPUT}")"
     fi

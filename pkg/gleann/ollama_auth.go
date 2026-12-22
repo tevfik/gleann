@@ -21,6 +21,18 @@ func ResolveOllamaAPIKey(key string) string {
 	return os.Getenv(OllamaAPIKeyEnv)
 }
 
+// ResolveOllamaAPIKeyFrom is the single place that decides which Ollama API key
+// a command uses. Precedence: explicit flag > OLLAMA_API_KEY > saved config,
+// the same order as ResolveOllamaHost, so a key and the host it belongs to are
+// overridden together. ResolveOllamaAPIKey, in contrast, takes a key that is
+// already resolved and only falls back to the variable when there is none.
+func ResolveOllamaAPIKeyFrom(flagKey, savedKey string) string {
+	if key := ResolveOllamaAPIKey(flagKey); key != "" {
+		return key
+	}
+	return savedKey
+}
+
 // APIKeyForProvider returns the API key that should be sent to the given
 // LLM or embedding provider: the Ollama key (or OLLAMA_API_KEY) for "ollama"
 // and the empty/default provider, OpenAIAPIKey for "openai" and "llamacpp"

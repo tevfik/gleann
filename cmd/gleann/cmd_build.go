@@ -29,7 +29,7 @@ import (
 	"github.com/tevfik/gleann/pkg/walker"
 )
 
-var exitFunc = os.Exit
+var exitFunc = exitStoppingServers
 
 // IndexMode represents the filtering mode for indexing.
 type IndexMode = indexing.Mode

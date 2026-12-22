@@ -207,7 +207,7 @@ func NewServer(config gleann.Config, addr, version string) *Server {
 	memPool := newMemoryPool(config.IndexDir)
 
 	bgMgr := background.NewManager(2)
-	if config.TaskEvictionAgeHours > 0 {
+	if _, env := background.EvictionAgeFromEnv(); !env && config.TaskEvictionAgeHours > 0 {
 		bgMgr.SetEvictionAge(time.Duration(config.TaskEvictionAgeHours) * time.Hour)
 	}
 
@@ -382,12 +382,27 @@ func (s *Server) buildMux() *http.ServeMux {
 	return mux
 }
 
+// authOff reports whether API authentication is disabled. GLEANN_AUTH (env) wins over the config value in both
+// directions; a value other than on or off is reported and ignored, so it never disables authentication.
+func authOff(env, config string) bool {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case "on":
+		return false
+	case "off":
+		return true
+	case "":
+	default:
+		log.Printf("WARNING: GLEANN_AUTH=%q ignored (want on or off)", env)
+	}
+	return strings.EqualFold(config, "off")
+}
+
 // PrepareAuth resolves the auth/transport policy and, when auth is on,
 // provisions the admin token. It returns the admin token ("" when auth is off).
 // It refuses auth:"off" on a non-loopback bind. Safe to call more than once.
 func (s *Server) PrepareAuth() (string, error) {
 	cfg := s.cfg()
-	off := strings.EqualFold(cfg.Auth, "off") || os.Getenv("GLEANN_AUTH") == "off"
+	off := authOff(os.Getenv("GLEANN_AUTH"), cfg.Auth)
 	if off {
 		if !bindIsLoopback(s.addr) {
 			return "", fmt.Errorf("auth is disabled but %q is not a loopback address: refusing to expose an unauthenticated API (bind 127.0.0.1 or enable auth)", s.addr)

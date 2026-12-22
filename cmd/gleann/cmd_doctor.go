@@ -71,7 +71,7 @@ func cmdDoctor() {
 	if cfg != nil {
 		ollamaKey = cfg.OllamaAPIKey
 	}
-	ollamaKey = gleann.ResolveOllamaAPIKey(ollamaKey)
+	ollamaKey = gleann.ResolveOllamaAPIKeyFrom("", ollamaKey)
 	keyStatus := "no API key"
 	if ollamaKey != "" {
 		keyStatus = "API key configured"
@@ -215,7 +215,7 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 	available := make(map[string]bool)
 	ollamaTagsOK := false
 	client := &http.Client{Timeout: 10 * time.Second}
-	if resp, err := gleann.OllamaGet(client, host+"/api/tags", gleann.ResolveOllamaAPIKey(ollamaKey)); err == nil {
+	if resp, err := gleann.OllamaGet(client, host+"/api/tags", gleann.ResolveOllamaAPIKeyFrom("", ollamaKey)); err == nil {
 		defer resp.Body.Close()
 		var tagsResp struct {
 			Models []struct {
@@ -621,7 +621,7 @@ func describeEmbeddingEndpoint(cfg *tui.OnboardResult) (msg string, good bool) {
 	gc := gleann.DefaultConfig()
 	gc.EmbeddingProvider = cfg.EmbeddingProvider
 	gc.OllamaHost = cfg.OllamaHost
-	gc.OllamaAPIKey = cfg.OllamaAPIKey
+	gc.OllamaAPIKey = gleann.ResolveOllamaAPIKeyFrom("", cfg.OllamaAPIKey)
 	gc.OpenAIBaseURL = cfg.OpenAIBaseURL
 	gc.OpenAIAPIKey = cfg.OpenAIKey
 	gc.EmbeddingBaseURL = cfg.EmbeddingBaseURL

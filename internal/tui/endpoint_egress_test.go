@@ -127,6 +127,7 @@ func TestTUIChatEndpointFollowsTheProvider(t *testing.T) {
 			t.Setenv("OPENAI_BASE_URL", "")
 			t.Setenv("OPENAI_API_KEY", "")
 			t.Setenv("ANTHROPIC_API_KEY", "")
+			t.Setenv("OLLAMA_HOST", "") // it beats the saved host
 			t.Setenv(gleann.OllamaAPIKeyEnv, "")
 			c := tuiChatConfig(t, tc.saved).Config()
 			if c.BaseURL != tc.wantBase || c.APIKey != tc.wantKey {

@@ -137,6 +137,11 @@ Options:
 		}
 	}
 
+	if config.LLMProvider == string(gleann.LLMLlamaCPP) {
+		fmt.Fprintln(os.Stderr, "warning: llm_provider llamacpp works in gleann ask and gleann chat, not in the server: "+
+			"questions to the API and the web UI will fail. Use ollama, openai, anthropic or eif.")
+	}
+
 	config.EmbedderResolver = defaultEmbedderResolver(config)
 	srv := server.NewServer(config, addr, version)
 	if tools := getFlag(args, "--mcp-tools"); tools != "" {

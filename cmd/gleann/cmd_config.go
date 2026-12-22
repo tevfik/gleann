@@ -235,7 +235,7 @@ func cmdConfigValidate() {
 		client := http.Client{
 			Timeout: 2 * time.Second,
 		}
-		resp, err := gleann.OllamaGet(&client, host+"/api/tags", gleann.ResolveOllamaAPIKey(cfg.OllamaAPIKey))
+		resp, err := gleann.OllamaGet(&client, host+"/api/tags", gleann.ResolveOllamaAPIKeyFrom("", cfg.OllamaAPIKey))
 		if err != nil {
 			fmt.Printf("\n⚠️  Ollama service at %s is unreachable.\n   Hint: Make sure Ollama is running ('ollama serve') or check your network/host configuration.\n", host)
 		} else {

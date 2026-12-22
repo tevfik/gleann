@@ -13,6 +13,8 @@ func TestLoadConfig_DefaultsWithoutSavedConfig(t *testing.T) {
 }
 
 func TestLoadConfig_SavedValuesOverrideDefaults(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "") // it beats the saved host
+	t.Setenv("OLLAMA_API_KEY", "")
 	t.Setenv("HOME", t.TempDir())
 	idx := t.TempDir()
 	if err := SaveConfig(OnboardResult{

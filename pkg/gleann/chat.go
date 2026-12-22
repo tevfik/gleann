@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,7 +31,16 @@ const (
 	LLMMock      LLMProvider = "mock"
 	LLMEIF       LLMProvider = "eif"
 	LLMBitLLM    LLMProvider = "bitllm" // canonical alias for in-process bitllm.c runtime
+
+	// LLMLlamaCPP is the embedded llama-server. gleann ask, gleann chat and the
+	// TUI start one and then use LLMOpenAI; NewChat itself cannot run it.
+	LLMLlamaCPP LLMProvider = "llamacpp"
 )
+
+// errLlamaCPPChat is returned where no embedded chat server was started
+// (REST API, MCP server).
+var errLlamaCPPChat = errors.New("LLM provider llamacpp works only in gleann ask, gleann chat and the TUI, which start the embedded llama-server; " +
+	"here use ollama, openai, anthropic or eif, or run llama-server yourself and set llm_provider openai with openai_base_url")
 
 // ChatConfig holds configuration for LLM chat.
 type ChatConfig struct {
@@ -754,6 +764,8 @@ func (c *LeannChat) chatStream(ctx context.Context, messages []ChatMessage, call
 		return c.chatMockStream(ctx, messages, callback)
 	case LLMEIF:
 		return c.chatEIFStream(ctx, messages, callback)
+	case LLMLlamaCPP:
+		return errLlamaCPPChat
 	default:
 		return fmt.Errorf("unsupported LLM provider for streaming: %s", c.config.Provider)
 	}
@@ -947,6 +959,8 @@ func (c *LeannChat) chat(ctx context.Context, messages []ChatMessage) (string, e
 		answer, doErr = c.chatMock(ctx, messages)
 	case LLMEIF:
 		answer, doErr = c.chatEIF(ctx, messages)
+	case LLMLlamaCPP:
+		return "", errLlamaCPPChat
 	default:
 		return "", fmt.Errorf("unsupported LLM provider: %s", c.config.Provider)
 	}

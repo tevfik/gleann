@@ -336,6 +336,12 @@ func serverConfigMap(cfg gleann.Config) (map[string]any, error) {
 	if v := cfg.SearchConfig.RerankerConfig.MaxDocChars; v != 0 {
 		m["rerank_max_chars"] = v
 	}
+	// use_mmap carries omitempty, but false differs from absent (true) when the file is read again.
+	for k, on := range map[string]bool{"hnsw_config": cfg.HNSWConfig.UseMmap, "diskann_config": cfg.DiskANNConfig.UseMmap} {
+		if sub, ok := m[k].(map[string]any); ok {
+			sub["use_mmap"] = on
+		}
+	}
 	return m, nil
 }
 
@@ -369,5 +375,29 @@ func saveServerConfig(prev, cfg gleann.Config) error {
 			remove = append(remove, k)
 		}
 	}
-	return cfgfile.Edit(cfgPath, set, remove)
+	return cfgfile.Update(cfgPath, func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		// Inside the per-backend objects only the changed keys are written as well: a value that comes from a
+		// flag or the environment of this process must not be saved along with another one.
+		for _, k := range []string{"hnsw_config", "diskann_config", "faiss_config"} {
+			sub, ok := set[k].(map[string]any)
+			if !ok {
+				continue
+			}
+			old, _ := before[k].(map[string]any)
+			disk := map[string]any{}
+			_ = json.Unmarshal(cur[k], &disk)
+			for name, v := range sub {
+				if ov, ok := old[name]; !ok || !reflect.DeepEqual(ov, v) {
+					disk[name] = v
+				}
+			}
+			for name := range old {
+				if _, ok := sub[name]; !ok {
+					delete(disk, name)
+				}
+			}
+			set[k] = disk
+		}
+		return set, remove, nil
+	})
 }

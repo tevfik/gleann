@@ -429,8 +429,7 @@ func TestCLID1InitLlamaCPP(t *testing.T) {
 		t.Fatalf("ollama config changed: %+v %v", cfg, err)
 	}
 	chat := gleann.ChatConfig{Provider: gleann.LLMOllama}
-	applyLlamaChatOverride(&chat)
-	if chat.Provider != gleann.LLMOllama {
+	if err := startLlamaChat(context.Background(), &chat, cfg, true); err != nil || chat.Provider != gleann.LLMOllama {
 		t.Error("chat overridden without a runner")
 	}
 
@@ -482,15 +481,8 @@ func TestCLID1InitLlamaCPP(t *testing.T) {
 
 	// An embedding-only runner must not hijack an ollama LLM provider.
 	chat = gleann.ChatConfig{Provider: gleann.LLMOllama}
-	applyLlamaChatOverride(&chat)
-	if chat.Provider != gleann.LLMOllama {
+	if err := startLlamaChat(context.Background(), &chat, cfg, true); err != nil || chat.Provider != gleann.LLMOllama {
 		t.Errorf("embedding-only runner hijacked ollama chat: %+v", chat)
-	}
-	// An explicit llamacpp LLM provider does use the embedded runner.
-	chat = gleann.ChatConfig{Provider: gleann.LLMProvider("llamacpp")}
-	applyLlamaChatOverride(&chat)
-	if chat.Provider != gleann.LLMOpenAI || chat.BaseURL != fake.BaseURL() || chat.APIKey != "gleann-embedded" {
-		t.Errorf("chat override for llamacpp: %+v", chat)
 	}
 	r = captureRun(t, "", cleanupLlamaCPP)
 	if !fake.stopped || !strings.Contains(r.Err, "Shutting down embedded llama-server") {

@@ -215,6 +215,9 @@ type OnboardResult struct {
 	// Format instructions per output format (json, markdown, text, etc.).
 	FormatText map[string]string `json:"format_text,omitempty"`
 
+	// engine holds the keys of the file no settings screen shows (see ApplyEngineTo); never saved from here.
+	engine engineSettings
+
 	// Uninstall (transient, not persisted).
 	Uninstall     bool `json:"-"`
 	UninstallData bool `json:"-"`

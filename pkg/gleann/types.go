@@ -7,6 +7,7 @@ package gleann
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -821,6 +822,32 @@ func withIndexDefaults(c Config) Config {
 		c.DiskANNConfig = def.DiskANNConfig
 	}
 	return c
+}
+
+// MmapFromEnv returns the choice made with GLEANN_MMAP; ok is false when it is unset or not a boolean.
+func MmapFromEnv() (on, ok bool) { return parseEnvBool(os.Getenv("GLEANN_MMAP")) }
+
+// A2AEnabledFromEnv returns the choice made with GLEANN_A2A_ENABLED; ok is false when it is unset or not a boolean.
+func A2AEnabledFromEnv() (on, ok bool) { return parseEnvBool(os.Getenv("GLEANN_A2A_ENABLED")) }
+
+func parseEnvBool(v string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "0", "false", "off", "no":
+		return false, true
+	case "1", "true", "on", "yes":
+		return true, true
+	}
+	return false, false
+}
+
+// SearcherCacheBudgetFromEnv returns GLEANN_SEARCHER_CACHE_BUDGET in bytes; ok is false when it is unset or invalid.
+func SearcherCacheBudgetFromEnv() (budget int64, ok bool) {
+	v := os.Getenv("GLEANN_SEARCHER_CACHE_BUDGET")
+	if v == "" {
+		return 0, false
+	}
+	b, err := ParseByteSize(v)
+	return b, err == nil
 }
 
 // MmapEnabled reports whether memory-mapping is enabled for vector indexes (default: true).

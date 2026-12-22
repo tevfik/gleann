@@ -17,7 +17,7 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 | `GLEANN_THEME` | — | agenttui default | Colour theme of the agent chat TUI, by name (for example `opencode`, `dracula`, `nord`, `gruvbox`, `catppuccin`, `tokyo-night`) |
 | `GLEANN_CHAT_UI` | — | agent chat | Set to `classic` to use the original chat interface (same as `--classic`) |
 | `OLLAMA_HOST` | `ollama_host` | `http://localhost:11434` | Ollama server URL; beats a saved `ollama_host` |
-| `OLLAMA_API_KEY` | `ollama_api_key` | — | Optional Ollama API key, sent as `Authorization: Bearer <key>` (Ollama behind an auth proxy / hosted Ollama). Beats a saved `ollama_api_key` in the CLI and `gleann serve`; the MCP server, `gleann doctor` and `gleann config validate` use the saved key first |
+| `OLLAMA_API_KEY` | `ollama_api_key` | — | Optional Ollama API key, sent as `Authorization: Bearer <key>` (Ollama behind an auth proxy / hosted Ollama). Beats a saved `ollama_api_key` |
 | `GLEANN_MMAP` | `use_mmap` | unset | `1`/`true`: memory-map the vector index for every backend; `0`/`false`: load it into RAM. Unset: the per-backend keys decide (both default to memory-mapped) |
 | `GLEANN_HNSW_DTYPE` | `hnsw_config.vector_dtype` | `f32` | Stored vector encoding for HNSW indexes: `f32` (32-bit float, default) or `f16` (16-bit half-precision float). Halves index file size and resident memory with distance evaluated on the fly |
 | — (config key) | `storage_mode` | `store` | `store` keeps vectors in the index (fast search); `recompute` keeps none and re-embeds on every search (slow). Manage with `gleann index storage` or the Index Manager TUI |
@@ -27,7 +27,7 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 | Variable | Config Key | Default | Description |
 |----------|-----------|---------|-------------|
 | `GLEANN_API_TOKEN` | — | — | Token the CLI/MCP clients send; on the server, a value of 16+ characters is also accepted as an admin token (Docker/CI) |
-| `GLEANN_AUTH` | `auth` | `on` | `off` disables API authentication (loopback bind only) |
+| `GLEANN_AUTH` | `auth` | `on` | `off` disables API authentication (loopback bind only), `on` requires it; beats the `auth` config key |
 | `GLEANN_ALLOWED_HOSTS` | — | — | Extra `Host` names accepted on a loopback bind (comma separated) |
 | `GLEANN_ALLOWED_ROOTS` | `allowed_roots` | home directory | Directories the REST server (and the MCP `gleann_sync` `docs_dir`) may index on a client's request (path-list separated: `:` on Unix, `;` on Windows) |
 | `GLEANN_CORS_ORIGINS` | `cors_origins` | — | Browser origins allowed cross-origin (comma separated); none by default |
@@ -98,7 +98,7 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_MAINTENANCE_ENABLED` | `true` | Enable background maintenance scheduler (`false` or `0` to disable) |
 | `GLEANN_MAINTENANCE_INTERVAL_H` | `24` | Hours between maintenance runs (promotes medium→long, prunes expired blocks) |
 | `GLEANN_AUTO_INDEX_DIRS` | — | Directories the server's auto-indexer watches for changes, as `name1:dir1,name2:dir2` (an entry without both parts is skipped); indexes with `auto_watch` set in their metadata are watched too |
-| `GLEANN_TASK_EVICTION_AGE_H` | `24` | Hours before finished (completed/failed) background tasks are evicted from memory history |
+| `GLEANN_TASK_EVICTION_AGE_H` | `24` | Hours before finished (completed/failed) background tasks are evicted from memory history; beats the `task_eviction_age_hours` config key |
 
 ## Sleep-Time Compute (Letta-inspired)
 

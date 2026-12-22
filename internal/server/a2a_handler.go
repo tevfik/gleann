@@ -28,9 +28,9 @@ import (
 // backed by gleann's actual search, RAG, memory, and graph engines.
 func (s *Server) mountA2A(mux *http.ServeMux) {
 	// Check if A2A is disabled (env var overrides config).
-	if env := os.Getenv("GLEANN_A2A_ENABLED"); env == "false" {
+	if on, ok := gleann.A2AEnabledFromEnv(); ok && !on {
 		return
-	} else if env == "" && s.cfg().A2AEnabled != nil && !*s.cfg().A2AEnabled {
+	} else if !ok && s.cfg().A2AEnabled != nil && !*s.cfg().A2AEnabled {
 		return
 	}
 
