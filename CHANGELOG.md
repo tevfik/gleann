@@ -2,7 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v1.29.2] — 2026-12-22
+
+### Security
+- **Index and memory isolation on A2A and `/mcp`:** A2A skills honour the caller's `X-Gleann-Target` / `?target=` pin for index access and scope memory to it; HTTP `/mcp` ignores client-supplied workspace roots, `gleann_storage` needs an admin token, and query tokens no longer trigger stale-block writes through `memory_context`.
+- **Pack and plugin installation:** pack files must stay inside their pack directory (16 MiB per file), duplicate or reserved pack ids are refused, and plugin archives with entries that leave the destination, links or oversized files are refused.
+- **Proxy and limits:** the default-mode proxy caps its request body, `X-Gleann-Top-K` and `X-Gleann-Rerank-Pool` are capped (100 / 200), `X-Gleann-Rerank` accepts model ids such as `BAAI/bge-reranker-v2-m3` but not file paths, `POST /stop` without a request id needs an admin token, and a spoofed `X-Forwarded-For: 127.0.0.1` no longer bypasses the rate limiter.
+- **Credentials:** user info and ports in a git remote URL are not stored in memory scopes; existing scopes are rewritten once when the memory database is opened, so stored memory stays readable; and the settings screen masks secrets while they are typed.
+
+### Added
+- `GLEANN_MAX_UPLOAD_BYTES` (default 2 GiB, `0` disables) caps `POST /api/indexes/{name}/upload`.
+- `GLEANN_FOLLOW_EXTERNAL_SYMLINKS=1` indexes symbolic links to files outside the indexed directory.
+
+### Changed
+- **Symbolic links that point outside the indexed directory are skipped** during indexing, and the build or sync prints how many. A file that was indexed through such a link leaves the index at the next sync; set `GLEANN_FOLLOW_EXTERNAL_SYMLINKS=1` before that sync to keep it.
+- **Temperature `0` with the in-process LLM means greedy decoding**; it was replaced by 0.7 before.
+- **Code graph format 2:** methods of generic Go types keep their receiver name and exported TypeScript classes are no longer duplicated. Graphs built by older releases are reported as stale; rebuild them with `gleann graph build <name>`.
+- **A2A memory writes need a leading verb** (`remember: …`, `please remember …`, `hatırla: …`, `store …`, `save …`); a question that contains the word only reads.
+- **A file attached in the web chat gets an index of its own** (`<index>-upload-<file>-…`); it is no longer uploaded into the selected index.
+- The pack API answers server-side failures with a generic message; the details go to the server log.
+
+### Fixed
+- **`gleann service start` / `restart` report an error** when the server process has already exited, instead of printing a success line; a PID of 0 or below is never signalled.
+- **DiskANN with dimensions not divisible by the default PQ split** (for example 9) builds: the default now picks a divisor. Mixed dimensions are refused with a clear error.
+- **Inner-product scores:** negative distances are normalised over their range, so the ranking and scores of IP indexes stay ordered.
+- **New passages take the slot after the highest one in use**, so adding after deletions cannot reuse a live slot.
+- **`gleann-eif` built from source on glibc 2.38 or newer hung at startup when `OMP_NUM_THREADS` was set.** The release binaries were not affected.
+- **Corrupt or partly downloaded GGUF embedding models are refused** by the in-process engine with a clear error; before, a damaged file could crash the process, and a truncated one loaded as if it were complete.
+- Conversations are written atomically; titles, summaries and A2A snippets are cut on characters, not bytes.
+- Concurrent downloads of the same model no longer share one temporary file, and Ollama pull errors are reported.
 
 ## [v1.29.1] — 2026-12-21
 
