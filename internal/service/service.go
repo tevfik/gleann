@@ -174,6 +174,11 @@ func Start(gleannBin, addr string) error {
 	if st := GetStatus(); st.Running {
 		return fmt.Errorf("gleann server already running (PID %d)", st.PID)
 	}
+	// The new server could not listen there, and its /health probe would be
+	// answered by the other program.
+	if addrInUse(addr) {
+		return fmt.Errorf("another program is already listening on %s (stop it, or choose another port with --port)", addr)
+	}
 
 	// Open log file.
 	if err := os.MkdirAll(gleannDir(), 0o755); err != nil {

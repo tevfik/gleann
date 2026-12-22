@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/tevfik/gleann/internal/service"
 )
@@ -13,7 +14,12 @@ var (
 	serviceInstall   = service.Install
 	serviceUninstall = service.Uninstall
 	serviceStart     = service.Start
+	serviceWaitReady = service.WaitReady
 )
+
+// serviceReadyTimeout bounds how long start and restart wait for the server to
+// answer before they return with it still loading.
+const serviceReadyTimeout = 15 * time.Second
 
 func cmdService(args []string) {
 	if len(args) < 1 {
@@ -54,13 +60,7 @@ func cmdService(args []string) {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			exitFunc(1)
 		}
-		st := service.GetStatus()
-		if !st.Running {
-			fmt.Fprintln(os.Stderr, "error: gleann server exited right after start; see: gleann service logs")
-			exitFunc(1)
-			return
-		}
-		fmt.Printf("✅ gleann server started (PID %d, %s)\n", st.PID, st.Addr)
+		reportServiceStart("started")
 
 	case "stop":
 		if err := service.Stop(); err != nil {
@@ -77,13 +77,7 @@ func cmdService(args []string) {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			exitFunc(1)
 		}
-		st := service.GetStatus()
-		if !st.Running {
-			fmt.Fprintln(os.Stderr, "error: gleann server exited right after start; see: gleann service logs")
-			exitFunc(1)
-			return
-		}
-		fmt.Printf("✅ gleann server restarted (PID %d, %s)\n", st.PID, st.Addr)
+		reportServiceStart("restarted")
 
 	case "status":
 		st := service.GetStatus()
@@ -108,6 +102,21 @@ func cmdService(args []string) {
 	}
 }
 
+// reportServiceStart waits for the server just launched and prints the outcome.
+func reportServiceStart(verb string) {
+	ready, err := serviceWaitReady(serviceReadyTimeout)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+		return
+	}
+	st := service.GetStatus()
+	fmt.Printf("✅ gleann server %s (PID %d, %s)\n", verb, st.PID, st.Addr)
+	if !ready {
+		fmt.Printf("   It does not answer requests yet (waited %s); follow it with: gleann service logs\n", serviceReadyTimeout)
+	}
+}
+
 func printServiceUsage() {
 	fmt.Println(`Usage: gleann service <command> [options]
 
@@ -121,8 +130,8 @@ Commands:
   logs       Show server logs
 
 Options:
-  --addr <host:port>   Server address (default: :8080)
-  --port <n>           Server port (install/start/restart; shorthand for --addr :<n>)
+  --addr <host:port>   Server address (default: server_addr from config.json, else 127.0.0.1:8081)
+  --port <n>           Server port (install/start/restart; shorthand for --addr 127.0.0.1:<n>)
   --bin  <path>        Path to gleann binary (default: auto-detect)
   --lines <n>          Number of log lines to show (default: 50)
 

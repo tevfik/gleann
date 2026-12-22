@@ -16,8 +16,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tevfik/gleann/internal/modelcatalog"
+	"github.com/tevfik/gleann/internal/service"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -239,8 +241,15 @@ func TestCLID1ModelsListAndDownload(t *testing.T) {
 func TestCLID1Service(t *testing.T) {
 	e := newCLIEnv(t)
 	var calls []string
-	oi, ou, os_ := serviceInstall, serviceUninstall, serviceStart
-	t.Cleanup(func() { serviceInstall, serviceUninstall, serviceStart = oi, ou, os_ })
+	oi, ou, os_, ow := serviceInstall, serviceUninstall, serviceStart, serviceWaitReady
+	t.Cleanup(func() { serviceInstall, serviceUninstall, serviceStart, serviceWaitReady = oi, ou, os_, ow })
+	ready := true
+	serviceWaitReady = func(time.Duration) (bool, error) {
+		if !service.GetStatus().Running {
+			return false, service.ErrExited
+		}
+		return ready, nil
+	}
 	fail := false
 	serviceInstall = func(bin, addr string) error {
 		calls = append(calls, "install "+bin+" "+addr)
@@ -280,6 +289,15 @@ func TestCLID1Service(t *testing.T) {
 	r = e.run("service", "start", "--addr", "127.0.0.1:9001")
 	wantExit(t, r, 0)
 	mustContain(t, "start", r.Out, fmt.Sprintf("gleann server started (PID %d, 127.0.0.1:9001)", pid))
+	if strings.Contains(r.Out, "does not answer") {
+		t.Errorf("start of a ready server warns: %q", r.Out)
+	}
+	// Still loading when the wait ends: reported, but not a failure.
+	ready = false
+	r = e.run("service", "start", "--addr", "127.0.0.1:9001")
+	wantExit(t, r, 0)
+	mustContain(t, "slow start", r.Out, "gleann server started", "does not answer requests yet")
+	ready = true
 	// restart and stop signal the recorded PID: never leave the test's own there.
 	const deadPID = `{"pid":99999999,"addr":"127.0.0.1:9001","started":"now"}`
 	d1WriteFile(t, pidFile, deadPID)
@@ -290,7 +308,7 @@ func TestCLID1Service(t *testing.T) {
 	r = e.run("service", "uninstall")
 	wantExit(t, r, 0)
 	mustContain(t, "uninstall", r.Out, "gleann service uninstalled")
-	want := []string{"install /x/gleann 127.0.0.1:9000", "start  127.0.0.1:9001", "start  127.0.0.1:9002", "uninstall"}
+	want := []string{"install /x/gleann 127.0.0.1:9000", "start  127.0.0.1:9001", "start  127.0.0.1:9001", "start  127.0.0.1:9002", "uninstall"}
 	if strings.Join(calls, "|") != strings.Join(want, "|") {
 		t.Errorf("service calls %q, want %q", calls, want)
 	}
@@ -300,7 +318,7 @@ func TestCLID1Service(t *testing.T) {
 	for _, sub := range []string{"start", "restart"} {
 		r = e.run("service", sub)
 		wantExit(t, r, 1)
-		mustContain(t, sub+" of a dead server", r.Err, "exited right after start")
+		mustContain(t, sub+" of a dead server", r.Err, "exited during startup")
 	}
 
 	// The recorded PID is not running: status reports it, stop refuses.

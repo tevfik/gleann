@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **Qwen2.5-0.5B Q4_K_M and other models with `Q5_0` or `Q5_1` tensors work in `gleann-eif`.** Those tensors were skipped silently, so the model only produced `!`.
+- **`gleann service start` and `restart` wait until the server answers** (up to 15 seconds). They reported success even when the server died a moment later; now that is an error that points to the log, and a port that another program already uses is refused up front.
 
 ## [v1.29.2] — 2026-12-22
 

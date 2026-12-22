@@ -3,6 +3,7 @@
 package service
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,5 +266,21 @@ func TestTaskSchedulerInstalled_ParsesQueryOutput(t *testing.T) {
 	t.Setenv("PATH", bin2+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if taskSchedulerInstalled() {
 		t.Error("expected installed=false when schtasks fails")
+	}
+}
+
+// The reported bug: a server that dies a moment after launch must not count as
+// started.
+func TestStartThenWaitReady_ServerDiesLate(t *testing.T) {
+	setHome(t)
+	bin := fakeBin(t, t.TempDir(), "gleann", "sleep 0.5; exit 1")
+	if err := Start(bin, freeAddr(t)); err != nil {
+		t.Fatal(err)
+	}
+	if !GetStatus().Running {
+		t.Fatal("server should still be alive right after Start")
+	}
+	if ready, err := WaitReady(20 * time.Second); ready || !errors.Is(err, ErrExited) {
+		t.Fatalf("ready=%v err=%v, want ErrExited", ready, err)
 	}
 }
