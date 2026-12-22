@@ -104,9 +104,9 @@ func RunAgentChat(chat *gleann.LeannChat, indexName, modelName string) error {
 	ac.close()
 
 	// Same wrap-up as the classic chat: end memory session, save the transcript.
-	if memMgr, memErr := memory.DefaultManager(); memErr == nil {
-		_ = memMgr.EndSession()
-		memMgr.Close()
+	if ac.cm != nil && ac.cm.memoryMgr != nil {
+		_ = ac.cm.memoryMgr.EndSession()
+		ac.cm.memoryMgr.Close()
 	}
 	if saved, saveErr := chat.SaveSession(filepath.Join(gleannConfigDir(), "chatsessions"), indexName); saveErr != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not save chat session: %v\n", saveErr)

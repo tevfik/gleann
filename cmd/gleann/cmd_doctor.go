@@ -117,6 +117,7 @@ func cmdDoctor() {
 	if cfg != nil && cfg.IndexDir != "" {
 		indexDir = cfg.IndexDir
 	}
+	indexDir = tui.ExpandPath(indexDir)
 	indexes, listErr := gleann.ListIndexes(indexDir)
 	if listErr != nil {
 		warn(fmt.Sprintf("Cannot read index directory: %v", listErr))
@@ -211,26 +212,24 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 	if cfg != nil {
 		ollamaKey = cfg.OllamaAPIKey
 	}
+	available := make(map[string]bool)
+	ollamaTagsOK := false
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := gleann.OllamaGet(client, host+"/api/tags", gleann.ResolveOllamaAPIKey(ollamaKey))
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-
-	var tagsResp struct {
-		Models []struct {
-			Name string `json:"name"`
-		} `json:"models"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&tagsResp); err != nil {
-		warn("Cannot parse Ollama model list")
-		return
-	}
-
-	available := make(map[string]bool, len(tagsResp.Models))
-	for _, m := range tagsResp.Models {
-		available[m.Name] = true
+	if resp, err := gleann.OllamaGet(client, host+"/api/tags", gleann.ResolveOllamaAPIKey(ollamaKey)); err == nil {
+		defer resp.Body.Close()
+		var tagsResp struct {
+			Models []struct {
+				Name string `json:"name"`
+			} `json:"models"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&tagsResp); err != nil {
+			warn("Cannot parse Ollama model list")
+		} else {
+			ollamaTagsOK = true
+			for _, m := range tagsResp.Models {
+				available[m.Name] = true
+			}
+		}
 	}
 
 	// Check embedding model.
@@ -253,6 +252,8 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		}
 	} else if cfg != nil && cfg.EmbeddingProvider != "" && cfg.EmbeddingProvider != "ollama" {
 		ok(fmt.Sprintf("Embedding model '%s' configured for %s provider", embModel, cfg.EmbeddingProvider))
+	} else if !ollamaTagsOK {
+		// Ollama is unreachable; already reported by section 2.
 	} else if available[embModel] || available[embModel+":latest"] {
 		ok(fmt.Sprintf("Embedding model '%s' available", embModel))
 	} else {
@@ -293,6 +294,8 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 		ok(fmt.Sprintf("LLM model '%s' via Anthropic API", llmModel))
 	} else if cfg != nil && cfg.LLMProvider != "" && cfg.LLMProvider != "ollama" {
 		ok(fmt.Sprintf("LLM model '%s' configured for %s provider", llmModel, cfg.LLMProvider))
+	} else if !ollamaTagsOK {
+		// Ollama is unreachable; already reported by section 2.
 	} else if available[llmModel] || available[llmModel+":latest"] {
 		ok(fmt.Sprintf("LLM model '%s' available", llmModel))
 	} else {
@@ -315,6 +318,8 @@ func checkModels(cfg *tui.OnboardResult, host string, ok, warn, fail func(string
 			} else {
 				warn(fmt.Sprintf("Reranker model file not found at %s", path))
 			}
+		} else if !ollamaTagsOK {
+			// Skip Ollama tag check when Ollama is unreachable.
 		} else if available[rerankModel] || available[rerankModel+":latest"] {
 			ok(fmt.Sprintf("Reranker model '%s' available", rerankModel))
 		} else if unusable == "" {

@@ -6,6 +6,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,7 +108,18 @@ func xmlEscape(s string) string {
 	return r.Replace(s)
 }
 
+func validateServiceAddr(addr string) error {
+	if strings.ContainsAny(addr, "\r\n\t \"'%") {
+		return fmt.Errorf("invalid service address %q: contains forbidden characters", addr)
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return fmt.Errorf("invalid service address %q: %w", addr, err)
+	}
+	return nil
+}
+
 func systemdQuote(s string) string {
+	s = strings.ReplaceAll(s, "%", "%%")
 	if strings.ContainsAny(s, " \t\"\\") {
 		s = strings.ReplaceAll(s, `\`, `\\`)
 		s = strings.ReplaceAll(s, `"`, `\"`)
@@ -120,6 +132,12 @@ func systemdQuote(s string) string {
 func Install(gleannBin, addr string) error {
 	gleannBin = resolveServiceBin(gleannBin)
 	addr = normalizeAddr(addr)
+	if strings.ContainsAny(gleannBin, "\r\n") {
+		return fmt.Errorf("invalid binary path %q: contains newline", gleannBin)
+	}
+	if err := validateServiceAddr(addr); err != nil {
+		return err
+	}
 
 	switch runtime.GOOS {
 	case "linux":
@@ -212,7 +230,7 @@ func Stop() error {
 		return fmt.Errorf("gleann server is not running")
 	}
 
-	// Stop via systemd when it manages the running service.
+	// Stop via systemd/launchd when the OS service manager supervises it.
 	if runtime.GOOS == "linux" && systemdInstalled() {
 		if spid := systemdMainPID(); spid > 0 && spid == st.PID {
 			if out, err := exec.Command("systemctl", "--user", "stop", "gleann.service").CombinedOutput(); err == nil {
@@ -222,6 +240,20 @@ func Stop() error {
 				return fmt.Errorf("systemctl stop failed: %w (%s)", err, strings.TrimSpace(string(out)))
 			}
 		}
+	}
+	if runtime.GOOS == "darwin" && launchdInstalled() {
+		if lpid := launchdPID(); lpid > 0 && lpid == st.PID {
+			if out, err := exec.Command("launchctl", "unload", launchdPlistPath()).CombinedOutput(); err == nil {
+				os.Remove(pidFile())
+				return nil
+			} else {
+				return fmt.Errorf("launchctl unload failed: %w (%s)", err, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	if st.PID <= 0 {
+		os.Remove(pidFile())
+		return fmt.Errorf("refusing to stop invalid PID %d", st.PID)
 	}
 
 	proc, err := os.FindProcess(st.PID)
@@ -278,16 +310,16 @@ func GetStatus() Status {
 			Started string `json:"started"`
 		}
 		if json.Unmarshal(data, &pidInfo) == nil {
-			st.PID = pidInfo.PID
-			st.Addr = pidInfo.Addr
-			if isProcessAlive(pidInfo.PID) {
+			if pidInfo.PID > 0 && isProcessAlive(pidInfo.PID) {
+				st.PID = pidInfo.PID
+				st.Addr = pidInfo.Addr
 				st.Running = true
 				if started, perr := time.Parse(time.RFC3339, pidInfo.Started); perr == nil {
 					st.Uptime = time.Since(started).Round(time.Second).String()
 				}
 				return st
 			}
-			// Stale PID file.
+			// Stale or invalid PID file.
 			os.Remove(pidFile())
 		}
 	}

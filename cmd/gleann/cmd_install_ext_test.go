@@ -218,6 +218,8 @@ func TestInstallOpenCodeV2PluginSkillAndUninstall(t *testing.T) {
 		`ctx.session.instructions.entry.put`,
 		`key: "gleann-failure-hint"`,
 		`gleann_memory_failure_add`,
+		`primaryCommandToken`,
+		`failureHintTurnsBySession`,
 		`["memory", "context", "--scope"`,
 		`["memory", "context", "--scope", ".", "--command", cmd, "--max-bytes", "1500"]`,
 		`{ cwd: projectDir || process.cwd(), encoding: "utf8", timeout: 3000 }`,

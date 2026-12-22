@@ -296,6 +296,9 @@ func cmdSearch(args []string) {
 		elapsed := time.Since(start)
 
 		if asJSON {
+			if multiResults == nil {
+				multiResults = []gleann.MultiSearchResult{}
+			}
 			data, _ := json.MarshalIndent(multiResults, "", "  ")
 			fmt.Println(string(data))
 			return
@@ -364,6 +367,9 @@ func cmdSearch(args []string) {
 			}
 			data, _ = json.MarshalIndent(out, "", "  ")
 		} else {
+			if results == nil {
+				results = []gleann.SearchResult{}
+			}
 			data, _ = json.MarshalIndent(results, "", "  ")
 		}
 		fmt.Println(string(data))

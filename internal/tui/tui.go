@@ -13,7 +13,6 @@ import (
 	"github.com/tevfik/gleann/internal/backend/llamacpp"
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/pkg/gleann"
-	"github.com/tevfik/gleann/pkg/memory"
 
 	// Register HNSW backend.
 	_ "github.com/tevfik/gleann/pkg/backends"
@@ -113,12 +112,16 @@ func RunChat(chat *gleann.LeannChat, indexName, modelName string) error {
 	if !UseClassicUI && os.Getenv("GLEANN_CHAT_UI") != "classic" {
 		return RunAgentChat(chat, indexName, modelName)
 	}
-	_, err := runProgram(NewChatModel(chat, indexName, modelName))
+	cm := NewChatModel(chat, indexName, modelName)
+	finalModel, err := runProgram(cm)
 
-	// End memory session (promote short-term → medium-term).
-	if memMgr, memErr := memory.DefaultManager(); memErr == nil {
-		_ = memMgr.EndSession()
-		memMgr.Close()
+	// End memory session (promote short-term → medium-term) on the model's own manager.
+	if fm, ok := finalModel.(ChatModel); ok && fm.memoryMgr != nil {
+		_ = fm.memoryMgr.EndSession()
+		fm.memoryMgr.Close()
+	} else if cm.memoryMgr != nil {
+		_ = cm.memoryMgr.EndSession()
+		cm.memoryMgr.Close()
 	}
 
 	sessionDir := filepath.Join(gleannConfigDir(), "chatsessions")

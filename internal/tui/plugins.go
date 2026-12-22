@@ -140,6 +140,9 @@ func (m *PluginModel) refreshStatuses() {
 		m.registry = &gleann.PluginRegistry{}
 	}
 	if mgr, err := gleann.NewPluginManager(); err == nil {
+		if m.manager != nil {
+			m.manager.Close()
+		}
 		m.manager = mgr
 	}
 
@@ -224,7 +227,7 @@ func (m PluginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, msg.continueCmd
 
 	case settingsSummaryMsg:
-		if m.state == psDetail && msg.plugin == m.plugins[m.cursor].Name {
+		if m.state == psDetail && m.cursor >= 0 && m.cursor < len(m.plugins) && msg.plugin == m.plugins[m.cursor].Name {
 			m.settings = msg.rows
 		}
 		return m, nil
@@ -274,6 +277,9 @@ func (m PluginModel) updateMain(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case "enter", "right", "l":
+		if m.cursor < 0 || m.cursor >= len(m.plugins) || m.cursor >= len(m.statuses) {
+			break
+		}
 		m.state, m.settings = psDetail, nil
 		if m.statuses[m.cursor] == statusRunning {
 			if p := registered(m.registry, m.plugins[m.cursor]); p != nil {
@@ -283,19 +289,19 @@ func (m PluginModel) updateMain(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "i":
 		// Quick install.
-		if m.statuses[m.cursor] == statusNotInstalled {
+		if m.cursor >= 0 && m.cursor < len(m.statuses) && m.statuses[m.cursor] == statusNotInstalled {
 			return m.startInstall()
 		}
 
 	case "u":
 		// Quick uninstall.
-		if m.statuses[m.cursor] != statusNotInstalled {
+		if m.cursor >= 0 && m.cursor < len(m.statuses) && m.statuses[m.cursor] != statusNotInstalled {
 			return m.startUninstall()
 		}
 
 	case "m":
 		// Install markitdown CLI when the selected plugin requires it.
-		if m.plugins[m.cursor].RequiresMarkitdown && !m.markitdown.available {
+		if m.cursor >= 0 && m.cursor < len(m.plugins) && m.plugins[m.cursor].RequiresMarkitdown && !m.markitdown.available {
 			return m.startMarkitdownInstall()
 		}
 

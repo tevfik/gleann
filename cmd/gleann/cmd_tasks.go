@@ -17,11 +17,11 @@ import (
 )
 
 func cmdTasks(args []string) {
-	rejectUnknownFlags("tasks", args, tasksFlags)
-	if len(args) > 0 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+	if wantsHelpIn(args, tasksFlags) || (len(args) > 0 && args[0] == "help") {
 		printTasksUsage()
 		return
 	}
+	rejectUnknownFlags("tasks", args, tasksFlags)
 
 	asJSON := hasFlag(args, "--json")
 	statusFilter := getFlag(args, "--status")

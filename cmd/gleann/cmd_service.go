@@ -55,6 +55,11 @@ func cmdService(args []string) {
 			exitFunc(1)
 		}
 		st := service.GetStatus()
+		if !st.Running {
+			fmt.Fprintln(os.Stderr, "error: gleann server exited right after start; see: gleann service logs")
+			exitFunc(1)
+			return
+		}
 		fmt.Printf("✅ gleann server started (PID %d, %s)\n", st.PID, st.Addr)
 
 	case "stop":
@@ -73,6 +78,11 @@ func cmdService(args []string) {
 			exitFunc(1)
 		}
 		st := service.GetStatus()
+		if !st.Running {
+			fmt.Fprintln(os.Stderr, "error: gleann server exited right after start; see: gleann service logs")
+			exitFunc(1)
+			return
+		}
 		fmt.Printf("✅ gleann server restarted (PID %d, %s)\n", st.PID, st.Addr)
 
 	case "status":

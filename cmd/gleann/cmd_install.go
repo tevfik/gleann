@@ -745,7 +745,7 @@ gleann graph viz      --index <name>                 # interactive HTML graph
 ` + "```python" + `
 # gleann serve → exposes /v1/chat/completions
 from openai import OpenAI
-client = OpenAI(base_url="http://localhost:8080/v1", api_key=os.environ["GLEANN_API_TOKEN"])  # gleann token create --name x
+client = OpenAI(base_url="http://localhost:8080/v1", api_key=os.environ["GLEANN_API_TOKEN"])  # gleann token create x
 r = client.chat.completions.create(
     model="gleann/<index-name>",
     messages=[{"role": "user", "content": "How does auth work?"}]
@@ -1039,6 +1039,16 @@ function extractCommandText(event) {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
+function primaryCommandToken(cmd) {
+  const parts = String(cmd || "").trim().split(/\s+/);
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(part)) continue;
+    return part.toLowerCase();
+  }
+  return "";
+}
+
 function isFailedShellEvent(event) {
   if (event?.status === "error" || event?.status === "failed") return true;
   if (typeof event?.result?.metadata?.exit === "number" && event.result.metadata.exit !== 0) return true;
@@ -1144,8 +1154,25 @@ export default Plugin.define({
   id: "gleann",
   async setup(ctx) {
     const projectDir = ctx.location?.directory || ctx.directory || ctx.worktree || "";
+    // Deduplicate when both global (~/.config/opencode/plugins/gleann.js) and
+    // project (.opencode/plugins/gleann.js) copies are loaded for the same workspace.
+    const activeKey = normalizePath(projectDir || process.cwd());
+    const activeSet = (globalThis.__gleannOpenCodeActive ||= new Set());
+    if (activeSet.has(activeKey)) return () => {};
+    activeSet.add(activeKey);
+
     const injectedHintBySession = new Map();
     const lastFailedCmdBySession = new Map();
+    const failureHintTurnsBySession = new Map();
+    const setBounded = (m, k, v, max = 64) => {
+      if (m.has(k)) m.delete(k);
+      m.set(k, v);
+      while (m.size > max) {
+        const oldest = m.keys().next().value;
+        if (oldest === undefined) break;
+        m.delete(oldest);
+      }
+    };
     let syncTimer = null;
     let syncing = false;
     let resyncPending = false;
@@ -1192,9 +1219,22 @@ export default Plugin.define({
     // compaction and reverts); fall back to event.system.push when unavailable.
     await ctx.session.hook("context", async (event) => {
       try {
+        const sessionID = event?.sessionID;
+        if (sessionID) {
+          const remaining = failureHintTurnsBySession.get(sessionID);
+          if (remaining !== undefined) {
+            if (remaining > 1) {
+              setBounded(failureHintTurnsBySession, sessionID, remaining - 1);
+            } else {
+              failureHintTurnsBySession.delete(sessionID);
+              if (typeof ctx.session?.instructions?.entry?.delete === "function") {
+                await ctx.session.instructions.entry.delete({ sessionID, key: "gleann-failure-hint" });
+              }
+            }
+          }
+        }
         const hint = getActiveContextHint(projectDir);
         if (!hint) return;
-        const sessionID = event?.sessionID;
         if (sessionID && typeof ctx.session?.instructions?.entry?.put === "function") {
           if (injectedHintBySession.get(sessionID) !== hint) {
             await ctx.session.instructions.entry.put({
@@ -1203,6 +1243,10 @@ export default Plugin.define({
               value: hint,
             });
             injectedHintBySession.set(sessionID, hint);
+            if (injectedHintBySession.size > 64) {
+              const oldest = injectedHintBySession.keys().next().value;
+              if (oldest !== undefined) injectedHintBySession.delete(oldest);
+            }
           }
           return;
         }
@@ -1238,7 +1282,7 @@ export default Plugin.define({
 
           if (isFailedShellEvent(event)) {
             if (sessionID) {
-              lastFailedCmdBySession.set(sessionID, { cmd, ts: Date.now() });
+              setBounded(lastFailedCmdBySession, sessionID, { cmd, ts: Date.now() });
             }
             const failureHint = getFailureHint(cmd, projectDir);
             if (failureHint && sessionID && typeof ctx.session?.instructions?.entry?.put === "function") {
@@ -1248,19 +1292,30 @@ export default Plugin.define({
                 key: "gleann-failure-hint",
                 value: "Past failure memory matching " + bt + cmd.slice(0, 120) + bt + ":\n" + failureHint,
               });
+              setBounded(failureHintTurnsBySession, sessionID, 2);
             }
           } else if (event?.status === "completed" && sessionID) {
             const prev = lastFailedCmdBySession.get(sessionID);
             if (prev && Date.now() - prev.ts <= FAILURE_REMINDER_WINDOW_MS) {
-              lastFailedCmdBySession.delete(sessionID);
-              if (typeof ctx.session?.instructions?.entry?.put === "function") {
-                const bt = String.fromCharCode(96);
-                await ctx.session.instructions.entry.put({
-                  sessionID,
-                  key: "gleann-failure-hint",
-                  value: "Command succeeded after earlier failure (" + bt + prev.cmd.slice(0, 120) + bt + "). If you fixed a non-obvious root cause, record it via gleann_memory_failure_add so future sessions avoid it.",
-                });
+              const curTok = primaryCommandToken(cmd);
+              const prevTok = primaryCommandToken(prev.cmd);
+              if (curTok !== "" && curTok === prevTok) {
+                lastFailedCmdBySession.delete(sessionID);
+                if (typeof ctx.session?.instructions?.entry?.put === "function") {
+                  const bt = String.fromCharCode(96);
+                  await ctx.session.instructions.entry.put({
+                    sessionID,
+                    key: "gleann-failure-hint",
+                    value:
+                      "Command " + bt + cmd.slice(0, 120) + bt + " succeeded after earlier failure " +
+                      bt + prev.cmd.slice(0, 120) + bt +
+                      ". If the fix is reusable, record it with gleann_memory_failure_add.",
+                  });
+                  setBounded(failureHintTurnsBySession, sessionID, 2);
+                }
               }
+            } else if (prev) {
+              lastFailedCmdBySession.delete(sessionID);
             }
           }
         } catch (_) { /* never disrupt tool execution */ }
@@ -1328,6 +1383,7 @@ export default Plugin.define({
 
     return () => {
       disposed = true;
+      activeSet.delete(activeKey);
       injectedHintBySession.clear();
       lastFailedCmdBySession.clear();
       if (syncTimer) {
@@ -1571,7 +1627,9 @@ func removeOpenCodeFileAndEmptyParent(path string) {
 func installOpenCode(dir, home string) error {
 	activeIdx := getActiveInstallIndex(dir)
 	if activeIdx == "" && !noIndexFlag && hasIndexableSourceFiles(dir) {
-		if name, err := bootstrapOpenCodeIndex(dir); err == nil {
+		if what := broadDocsTarget(dir); what != "" {
+			fmt.Printf("  • Skipped auto-indexing %s (%s); run 'gleann install --platform opencode' inside a project directory to auto-index\n", dir, what)
+		} else if name, err := bootstrapOpenCodeIndex(dir); err == nil {
 			activeIdx = name
 			fmt.Printf("  • Built instant code + AST graph index %q (BM25 + graph, zero embedder required)\n", name)
 			fmt.Printf("    Tip: upgrade to hybrid semantic vectors anytime with: gleann setup && gleann index repair %s\n", name)
@@ -1692,8 +1750,30 @@ func patchOpenCodeRemoteMCPServer(path, serverName, mcpURL string, defaultCodemo
 		"type": "remote",
 		"url":  mcpURL,
 	}
+	if prev, ok := servers[serverName].(map[string]interface{}); ok {
+		if headers, ok := prev["headers"]; ok {
+			entry["headers"] = headers
+		}
+		if cm, ok := prev["codemode"]; ok {
+			entry["codemode"] = cm
+		}
+	}
 	if defaultCodemodeFalse {
-		entry["codemode"] = false
+		if _, hasCM := entry["codemode"]; !hasCM {
+			entry["codemode"] = false
+		}
+	}
+	hasAuth := false
+	if hdrs, ok := entry["headers"].(map[string]interface{}); ok {
+		for k := range hdrs {
+			if strings.EqualFold(k, "Authorization") {
+				hasAuth = true
+				break
+			}
+		}
+	}
+	if !hasAuth {
+		fmt.Printf("  Tip: if the remote server requires auth, add \"headers\": {\"Authorization\": \"Bearer <token>\"} (token from: gleann token show)\n")
 	}
 	servers[serverName] = entry
 	mcpSection["servers"] = servers
@@ -1766,6 +1846,32 @@ func patchOpenCodeMCPServer(path, serverName, binPath string, args []string, def
 
 	// Check if already registered.
 	if existing, exists := servers[serverName]; exists {
+		// Switching back from remote (--mcp-url) to local stdio must replace the
+		// entry cleanly rather than appending "command" onto a remote object.
+		if exMap, ok := existing.(map[string]interface{}); ok && exMap["type"] == "remote" {
+			cmdSlice := make([]interface{}, 0, 1+len(args))
+			cmdSlice = append(cmdSlice, binPath)
+			for _, a := range args {
+				cmdSlice = append(cmdSlice, a)
+			}
+			entry := map[string]interface{}{
+				"type":    "local",
+				"command": cmdSlice,
+			}
+			if cm, ok := exMap["codemode"]; ok {
+				entry["codemode"] = cm
+			} else if defaultCodemodeFalse {
+				entry["codemode"] = false
+			}
+			servers[serverName] = entry
+			mcpSection["servers"] = servers
+			config["mcp"] = mcpSection
+			out, err := marshalKeepingOrder(data, config)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(path, append(out, '\n'), 0o644)
+		}
 		// Ensure --clean-names is in command args, and heal any stale ephemeral runtime paths.
 		if exMap, ok := existing.(map[string]interface{}); ok {
 			cmdList, _ := exMap["command"].([]interface{})

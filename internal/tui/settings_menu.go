@@ -389,8 +389,12 @@ func (m SettingsModel) render() string {
 			lines = append(lines, NormalItemStyle.Render("  "+line))
 		case m.editing:
 			cursorLine = len(lines)
+			shown := m.input
+			if f.Type == settings.Secret {
+				shown = strings.Repeat("•", len([]rune(m.input)))
+			}
 			lines = append(lines, ActiveItemStyle.Render(fmt.Sprintf("▸ %-24s ", f.Label))+
-				lipgloss.NewStyle().Foreground(ColorAccent).Render(m.input+"█"))
+				lipgloss.NewStyle().Foreground(ColorAccent).Render(shown+"█"))
 		default:
 			cursorLine = len(lines)
 			lines = append(lines, ActiveItemStyle.Render("▸ "+line))

@@ -35,6 +35,10 @@ func cmdPlugin(args []string) {
 		pluginUsage()
 		exitFunc(1)
 	}
+	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" || wantsHelpIn(args[1:], pluginFlagSets[args[0]]) {
+		pluginUsage()
+		return
+	}
 	if fs, ok := pluginFlagSets[args[0]]; ok {
 		rejectUnknownFlags("plugin "+args[0], args[1:], fs)
 	}

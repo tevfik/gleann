@@ -14,6 +14,9 @@ func platformSysProcAttr() *syscall.SysProcAttr {
 // isProcessAlive checks if a process with the given PID exists.
 // On Unix, FindProcess always succeeds; Signal(0) checks existence.
 func isProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {
 		return false

@@ -257,12 +257,13 @@ func TestCLID1Service(t *testing.T) {
 		return nil
 	}
 	pidFile := filepath.Join(e.Home, ".gleann", "server.pid")
+	pid := os.Getpid() // a live process
 	serviceStart = func(bin, addr string) error {
 		calls = append(calls, "start "+bin+" "+addr)
 		if fail {
 			return errors.New("port busy")
 		}
-		d1WriteFile(t, pidFile, `{"pid":99999999,"addr":"`+addr+`","started":"now"}`)
+		d1WriteFile(t, pidFile, fmt.Sprintf(`{"pid":%d,"addr":%q,"started":"now"}`, pid, addr))
 		return nil
 	}
 
@@ -278,16 +279,28 @@ func TestCLID1Service(t *testing.T) {
 	mustContain(t, "install", r.Out, "gleann service installed")
 	r = e.run("service", "start", "--addr", "127.0.0.1:9001")
 	wantExit(t, r, 0)
-	mustContain(t, "start", r.Out, "gleann server started (PID 99999999, 127.0.0.1:9001)")
+	mustContain(t, "start", r.Out, fmt.Sprintf("gleann server started (PID %d, 127.0.0.1:9001)", pid))
+	// restart and stop signal the recorded PID: never leave the test's own there.
+	const deadPID = `{"pid":99999999,"addr":"127.0.0.1:9001","started":"now"}`
+	d1WriteFile(t, pidFile, deadPID)
 	r = e.run("service", "restart", "-p", ":9002")
 	wantExit(t, r, 0)
-	mustContain(t, "restart", r.Out, "gleann server restarted (PID 99999999, 127.0.0.1:9002)")
+	mustContain(t, "restart", r.Out, fmt.Sprintf("gleann server restarted (PID %d, 127.0.0.1:9002)", pid))
+	d1WriteFile(t, pidFile, deadPID)
 	r = e.run("service", "uninstall")
 	wantExit(t, r, 0)
 	mustContain(t, "uninstall", r.Out, "gleann service uninstalled")
 	want := []string{"install /x/gleann 127.0.0.1:9000", "start  127.0.0.1:9001", "start  127.0.0.1:9002", "uninstall"}
 	if strings.Join(calls, "|") != strings.Join(want, "|") {
 		t.Errorf("service calls %q, want %q", calls, want)
+	}
+
+	// A server that dies right after start is an error, not a success.
+	pid = 99999999
+	for _, sub := range []string{"start", "restart"} {
+		r = e.run("service", sub)
+		wantExit(t, r, 1)
+		mustContain(t, sub+" of a dead server", r.Err, "exited right after start")
 	}
 
 	// The recorded PID is not running: status reports it, stop refuses.

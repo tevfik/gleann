@@ -188,6 +188,17 @@ func wantsHelpIn(args []string, known flagSet) bool {
 			return true
 		}
 		if strings.HasPrefix(a, "--") && !strings.Contains(a, "=") && known[a] {
+			// --mcp accepts an optional boolean value (bare --mcp or --mcp false);
+			// do not swallow --help or another flag as its value.
+			if a == "--mcp" {
+				if i+1 < len(args) {
+					switch strings.ToLower(args[i+1]) {
+					case "true", "false", "1", "0", "yes", "no":
+						i++
+					}
+				}
+				continue
+			}
 			i++ // the next argument is the flag's value
 		}
 	}

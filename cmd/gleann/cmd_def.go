@@ -119,6 +119,9 @@ func cmdDef(args []string) {
 	}
 
 	if asJSON {
+		if defs == nil {
+			defs = []gleann.DefinitionResult{}
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(defs)

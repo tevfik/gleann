@@ -34,6 +34,10 @@ func cmdToken(args []string) {
 		fmt.Println(tokenUsage)
 		return
 	}
+	if wantsHelpIn(args[1:], tokenFlagSets[args[0]]) {
+		fmt.Println(tokenUsage)
+		return
+	}
 	if fs, ok := tokenFlagSets[args[0]]; ok {
 		rejectUnknownFlags("token "+args[0], args[1:], fs)
 	}

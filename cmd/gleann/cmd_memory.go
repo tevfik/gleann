@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -421,6 +422,9 @@ func cmdMemoryList(args []string) {
 	}
 
 	if asJSON {
+		if blocks == nil {
+			blocks = []memory.Block{}
+		}
 		data, _ := json.MarshalIndent(blocks, "", "  ")
 		fmt.Println(string(data))
 		return
@@ -491,6 +495,9 @@ func cmdMemorySearch(args []string) {
 	}
 
 	if asJSON {
+		if blocks == nil {
+			blocks = []memory.Block{}
+		}
 		data, _ := json.MarshalIndent(blocks, "", "  ")
 		fmt.Println(string(data))
 		return
@@ -1133,7 +1140,9 @@ func resolveRepoScopeAlias(scope string) string {
 	if trimmed == "repo" || trimmed == "." {
 		return memory.DetectRepoScope()
 	}
-	if trimmed != "" {
+	// Only probe the filesystem for path-like values so explicit logical scopes
+	// like --scope docs are not hijacked when a ./docs directory exists.
+	if trimmed != "" && (filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || strings.ContainsAny(trimmed, "/\\")) {
 		if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
 			return memory.DetectRepoScopeAt(trimmed)
 		}
@@ -1219,6 +1228,9 @@ func cmdMemoryFailureList(args []string) {
 	}
 
 	if asJSON {
+		if failures == nil {
+			failures = []memory.Block{}
+		}
 		data, _ := json.MarshalIndent(failures, "", "  ")
 		fmt.Println(string(data))
 		return
@@ -1295,9 +1307,13 @@ func cmdMemoryCompact(args []string) {
 	minVal := 0.2
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--min-validity" && i+1 < len(args) {
-			if v, err := strconv.ParseFloat(args[i+1], 64); err == nil {
-				minVal = v
+			v, err := strconv.ParseFloat(args[i+1], 64)
+			if err != nil || v < 0 {
+				fmt.Fprintf(os.Stderr, "error: invalid --min-validity %q (must be a number >= 0.0)\n", args[i+1])
+				exitFunc(1)
+				return
 			}
+			minVal = v
 			i++
 		}
 	}

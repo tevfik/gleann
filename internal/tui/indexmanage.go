@@ -120,8 +120,10 @@ func (m IndexManageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		indexes, err := gleann.ListIndexes(m.indexDir)
 		m.indexes = indexes
 		m.err = err
-		if m.cursor >= len(m.indexes) && m.cursor > 0 {
-			m.cursor--
+		if len(m.indexes) == 0 {
+			m.cursor = 0
+		} else if m.cursor >= len(m.indexes) {
+			m.cursor = len(m.indexes) - 1
 		}
 		m.state = imList
 		return m, nil
@@ -135,6 +137,11 @@ func (m IndexManageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		indexes, err := gleann.ListIndexes(m.indexDir)
 		m.indexes, m.err = indexes, err
+		if len(m.indexes) == 0 {
+			m.cursor = 0
+		} else if m.cursor >= len(m.indexes) {
+			m.cursor = len(m.indexes) - 1
+		}
 		m.state = imList
 		return m, nil
 
@@ -211,8 +218,10 @@ func (m IndexManageModel) updateList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		indexes, err := gleann.ListIndexes(m.indexDir)
 		m.indexes = indexes
 		m.err = err
-		if m.cursor >= len(m.indexes) && m.cursor > 0 {
-			m.cursor--
+		if len(m.indexes) == 0 {
+			m.cursor = 0
+		} else if m.cursor >= len(m.indexes) {
+			m.cursor = len(m.indexes) - 1
 		}
 		m.status = "↻ Refreshed"
 	}
@@ -262,6 +271,10 @@ func (m IndexManageModel) updateStorage(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		m.quitting = true
 		return m, tea.Quit
 	case "y", "Y":
+		if m.cursor < 0 || m.cursor >= len(m.indexes) {
+			m.state = imList
+			return m, nil
+		}
 		idx := m.indexes[m.cursor]
 		vs := gleann.InspectVectorStorage(m.indexDir, idx)
 		target := otherStorageMode(vs.Mode)
@@ -294,6 +307,10 @@ func (m IndexManageModel) updateConfirm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		return m, tea.Quit
 
 	case "y", "Y":
+		if m.cursor < 0 || m.cursor >= len(m.indexes) {
+			m.state = imList
+			return m, nil
+		}
 		name := m.indexes[m.cursor].Name
 		dir := m.indexDir
 		return m, func() tea.Msg {
