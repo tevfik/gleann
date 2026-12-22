@@ -68,8 +68,8 @@ func ExtractSignature(content string, targetLine int) (string, string) {
 		sigLines = append(sigLines, strings.TrimRight(line, "\r"))
 
 		trimmed := strings.TrimSpace(line)
-		// Stop if signature ends
-		if strings.HasSuffix(trimmed, "{") || strings.HasSuffix(trimmed, ":") || strings.HasSuffix(trimmed, ";") {
+		// Stop if signature ends (or a single-line definition closes its body).
+		if strings.HasSuffix(trimmed, "{") || strings.HasSuffix(trimmed, "}") || strings.HasSuffix(trimmed, ":") || strings.HasSuffix(trimmed, ";") {
 			break
 		}
 	}

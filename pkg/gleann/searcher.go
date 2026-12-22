@@ -238,6 +238,7 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 
 	// Load passages in read-only mode from the SQLite record store. An index
 	// in the old store format is refused (*OldFormatError).
+	s.loaded = false
 	ps, err := OpenPassageStore(basePath, true)
 	if err != nil {
 		if errors.Is(err, ErrOldStoreFormat) {
@@ -247,9 +248,13 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 	}
 	s.passages = ps
 	s.storeFormat = 2
-	// Every later failure of this Load releases the store again.
+	// Every later failure of this Load releases the store and backend again.
 	defer func() {
 		if retErr != nil {
+			if s.backend != nil {
+				_ = s.backend.Close()
+				s.backend = nil
+			}
 			if s.passages != nil {
 				_ = s.passages.Close()
 				s.passages = nil
@@ -261,6 +266,7 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 				s.graphDB.Close()
 				s.graphDB = nil
 			}
+			s.loaded = false
 		}
 	}()
 	// The format-2 opener may have rolled an interrupted vector publication
@@ -572,13 +578,11 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	_, idScorer := s.backend.(VectorIDScorer)
 	canScoreExact := idScorer && queryEmb != nil && searchOpts.HybridAlpha > 0
 	exactTried, scoredExactly := false, false
-	// Vector score normalizer, fixed at the first round (pool == retrieveK):
-	// the max distance among the first retrieveK candidates — exactly the
-	// normalizer the unfiltered search uses. Widening the pool must not
-	// change a passage's score, so every later round (and the pre-selection
-	// fallback) reuses it instead of the wider pool's max distance.
-	var normDist float32
-	normSet := false
+	// Vector score normalizer, fixed at the first round that returned vector
+	// candidates (pool == retrieveK). Widening the pool must not change a
+	// passage's score, so every later round (and the pre-selection fallback)
+	// reuses it instead of the wider pool's bounds.
+	var normState vectorNormState
 	dst := s.dstate.Load() // one state for the whole query, whatever a refresh does meanwhile
 	for {
 		// Vector search. With dead slots the backend is asked for more hits,
@@ -613,25 +617,9 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 
 		// Convert distances to cosine-like scores (higher = better).
 		vectorScores := make(map[int64]float32, len(ids))
-		maxDist := normDist
-		if !normSet {
-			for _, d := range distances {
-				if d > maxDist {
-					maxDist = d
-				}
-			}
-			// Fixed at the first round that returned vector candidates; an
-			// empty first round must not pin the normalizer to 0.
-			if len(distances) > 0 {
-				normDist, normSet = maxDist, true
-			}
-		}
+		normState.init(distances, s.distanceMetric())
 		for i, id := range ids {
-			if maxDist > 0 {
-				vectorScores[id] = 1.0 - distances[i]/maxDist
-			} else {
-				vectorScores[id] = 1.0
-			}
+			vectorScores[id] = normState.score(distances[i])
 		}
 
 		// Hybrid search with BM25 (RRF by default, optional convex combination)
@@ -682,7 +670,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		if canScoreExact && !exactTried {
 			if few, tablePass := s.filterFewMatches(passedCount, preFilterCount); few {
 				exactTried = true
-				if pre, _, ok := s.searchPreselectedLimit(ctx, query, rq, queryEmb, searchOpts, topK, filterEngine, normDist, 2*filterExactMax, true, tablePass); ok {
+				if pre, _, ok := s.searchPreselectedLimitNorm(ctx, query, rq, queryEmb, searchOpts, topK, filterEngine, normState, 2*filterExactMax, true, tablePass); ok {
 					results, scoredExactly = pre, true
 					break
 				}
@@ -708,7 +696,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	// those; otherwise the loop's result stands.
 	// (A filter whose matches are few was already scored exactly in the loop.)
 	if !scoredExactly && hitCap && len(results) < topK && filterEngine != nil && s.storeFormat == 2 {
-		if pre, exact, ok := s.searchPreselected(ctx, query, rq, queryEmb, searchOpts, topK, filterEngine, normDist); ok {
+		if pre, exact, ok := s.searchPreselectedLimitNorm(ctx, query, rq, queryEmb, searchOpts, topK, filterEngine, normState, filterPreselectCap, false, true); ok {
 			if exact {
 				results = pre
 			} else {
@@ -2094,7 +2082,66 @@ func (s *LeannSearcher) searchPreselected(ctx context.Context, query, rq string,
 // vector distance (tier 1): the few-matches path replaces k results the loop
 // already holds, which a lexical-only ranking must not do. tablePass allows
 // the pre-selection a pass over the passages table (preselectFilterIDsLimit).
+type vectorNormState struct {
+	set     bool
+	isRange bool
+	minDist float32
+	maxDist float32
+}
+
+func (ns *vectorNormState) init(distances []float32, metric DistanceMetric) {
+	if ns.set || len(distances) == 0 {
+		return
+	}
+	minD, maxD := distances[0], distances[0]
+	hasNeg := distances[0] < 0
+	for _, d := range distances[1:] {
+		if d < minD {
+			minD = d
+		}
+		if d > maxD {
+			maxD = d
+		}
+		if d < 0 {
+			hasNeg = true
+		}
+	}
+	ns.set = true
+	if metric == DistanceIP || hasNeg {
+		ns.isRange = true
+		ns.minDist = minD
+		ns.maxDist = maxD
+		return
+	}
+	ns.maxDist = maxD
+}
+
+func (ns vectorNormState) score(d float32) float32 {
+	if ns.isRange {
+		span := ns.maxDist - ns.minDist
+		if span > 0 {
+			return (ns.maxDist - d) / span
+		}
+		return 1.0
+	}
+	if ns.maxDist > 0 {
+		return 1.0 - d/ns.maxDist
+	}
+	return 1.0
+}
+
+func (s *LeannSearcher) distanceMetric() DistanceMetric {
+	if s.config.Backend == "diskann" {
+		return DistanceMetric(s.config.DiskANNConfig.DistanceMetric)
+	}
+	return s.config.HNSWConfig.DistanceMetric
+}
+
 func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq string, queryEmb []float32, searchOpts SearchConfig, topK int, engine *MetadataFilterEngine, normDist float32, limit int, vectorOnly, tablePass bool) (results []SearchResult, exact, ok bool) {
+	return s.searchPreselectedLimitNorm(ctx, query, rq, queryEmb, searchOpts, topK, engine, vectorNormState{set: true, maxDist: normDist}, limit, vectorOnly, tablePass)
+}
+
+func (s *LeannSearcher) searchPreselectedLimitNorm(ctx context.Context, query, rq string, queryEmb []float32, searchOpts SearchConfig, topK int, engine *MetadataFilterEngine, norm vectorNormState, limit int, vectorOnly, tablePass bool) (results []SearchResult, exact, ok bool) {
 	allowed, ran := s.preselectFilterIDsLimit(ctx, engine, limit, tablePass)
 	if !ran {
 		return nil, false, false
@@ -2120,15 +2167,22 @@ func (s *LeannSearcher) searchPreselectedLimit(ctx context.Context, query, rq st
 			if len(slots) > 0 {
 				dists, err := vd.VectorDistances(ctx, queryEmb, slots)
 				if err == nil && len(dists) == len(slots) {
+					hasNeg := false
+					for _, d := range dists {
+						if d < 0 {
+							hasNeg = true
+							break
+						}
+					}
+					if !norm.set || (!norm.isRange && (s.distanceMetric() == DistanceIP || hasNeg)) {
+						norm.set = false
+						norm.init(dists, s.distanceMetric())
+					}
 					rawDistances := make(map[int64]float32, len(slots))
 					vectorScores := make(map[int64]float32, len(slots))
 					for i, id := range slots {
 						rawDistances[id] = dists[i]
-						if normDist > 0 {
-							vectorScores[id] = 1.0 - dists[i]/normDist
-						} else {
-							vectorScores[id] = 1.0
-						}
+						vectorScores[id] = norm.score(dists[i])
 					}
 					finalScores := vectorScores
 					bm25Raw := map[int64]float32{}
@@ -2415,6 +2469,11 @@ func filterLexicalResults(results []SearchResult, opts SearchConfig) []SearchRes
 			}
 		}
 		out = append(out, r)
+	}
+	if !opts.IncludeTests {
+		sort.SliceStable(out, func(i, j int) bool {
+			return out[i].Score > out[j].Score
+		})
 	}
 	return out
 }

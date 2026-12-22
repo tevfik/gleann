@@ -55,6 +55,10 @@ func InstallPlugin(info PluginMeta, progress chan<- string) (string, error) {
 		return "", fmt.Errorf("create plugins dir: %w", err)
 	}
 
+	if err := ValidateName(info.Name); err != nil {
+		return "", fmt.Errorf("invalid plugin name %q: %w", info.Name, err)
+	}
+
 	pluginDir := filepath.Join(pluginsDir, info.Name)
 
 	if fi, err := os.Lstat(pluginDir); err == nil {
@@ -70,11 +74,18 @@ func InstallPlugin(info PluginMeta, progress chan<- string) (string, error) {
 	}
 
 	if _, err := os.Stat(pluginDir); os.IsNotExist(err) {
-		repoDir := filepath.Join(pluginsDir, "_repos", repoName(info.RepoURL))
+		repoBase := repoName(info.RepoURL)
+		if err := ValidateName(repoBase); err != nil {
+			return "", fmt.Errorf("invalid plugin repository name %q: %w", repoBase, err)
+		}
+		if strings.HasPrefix(strings.TrimSpace(info.RepoURL), "-") {
+			return "", fmt.Errorf("invalid plugin repository URL %q", info.RepoURL)
+		}
+		repoDir := filepath.Join(pluginsDir, "_repos", repoBase)
 		if _, err := os.Stat(repoDir); os.IsNotExist(err) {
 			progress <- fmt.Sprintf("📦 Cloning repository from %s...", info.RepoURL)
 			os.MkdirAll(filepath.Dir(repoDir), 0o755)
-			cmd := exec.Command("git", "clone", "--depth=1", info.RepoURL, repoDir)
+			cmd := exec.Command("git", "clone", "--depth=1", "--", info.RepoURL, repoDir)
 			output, cloneErr := cmd.CombinedOutput()
 			if cloneErr != nil {
 				progress <- "⚠️  Git clone failed, trying GitHub release..."
@@ -447,6 +458,13 @@ func extractTarballToDir(r io.Reader, destDir string) error {
 	var stripPrefix string
 	firstEntry := true
 
+	const maxExtractFileBytes = 512 << 20
+	absDest, err := filepath.Abs(destDir)
+	if err != nil {
+		return fmt.Errorf("abs dest: %w", err)
+	}
+	absDest = filepath.Clean(absDest)
+
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
@@ -465,11 +483,19 @@ func extractTarballToDir(r io.Reader, destDir string) error {
 		}
 
 		name := strings.TrimPrefix(header.Name, stripPrefix)
-		if name == "" {
+		if name == "" || name == "." {
 			continue
 		}
+		cleanName := filepath.Clean(filepath.FromSlash(name))
+		if filepath.IsAbs(cleanName) || cleanName == ".." || strings.HasPrefix(cleanName, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("tar entry escapes destination directory: %q", header.Name)
+		}
 
-		target := filepath.Join(destDir, name)
+		target := filepath.Join(absDest, cleanName)
+		rel, rerr := filepath.Rel(absDest, target)
+		if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("tar entry escapes destination directory: %q", header.Name)
+		}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
@@ -479,15 +505,27 @@ func extractTarballToDir(r io.Reader, destDir string) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return fmt.Errorf("mkdir parent %s: %w", filepath.Dir(target), err)
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY, os.FileMode(header.Mode))
+			mode := os.FileMode(0o644)
+			if header.Mode&0o111 != 0 {
+				mode = 0o755
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 			if err != nil {
 				return fmt.Errorf("create file %s: %w", target, err)
 			}
-			if _, err := io.Copy(f, tr); err != nil {
+			n, err := io.Copy(f, io.LimitReader(tr, maxExtractFileBytes+1))
+			if err != nil {
 				f.Close()
 				return fmt.Errorf("write file %s: %w", target, err)
 			}
+			if n > maxExtractFileBytes {
+				f.Close()
+				_ = os.Remove(target)
+				return fmt.Errorf("tar entry %q exceeds max size (%d bytes)", header.Name, maxExtractFileBytes)
+			}
 			f.Close()
+		case tar.TypeSymlink, tar.TypeLink:
+			return fmt.Errorf("refusing link entry in tarball: %q", header.Name)
 		}
 	}
 	return nil
@@ -705,9 +743,13 @@ func extractBinaryFromTarGz(r io.Reader, destPath, binaryName string) error {
 }
 
 func extractBinaryFromZip(r io.Reader, destPath, binaryName string) error {
-	data, err := io.ReadAll(r)
+	const maxZipBytes = 512 << 20
+	data, err := io.ReadAll(io.LimitReader(r, maxZipBytes+1))
 	if err != nil {
 		return fmt.Errorf("read zip data: %w", err)
+	}
+	if len(data) > maxZipBytes {
+		return fmt.Errorf("zip archive exceeds maximum size (%d bytes)", maxZipBytes)
 	}
 
 	readerAt := bytes.NewReader(data)
@@ -717,6 +759,9 @@ func extractBinaryFromZip(r io.Reader, destPath, binaryName string) error {
 	}
 
 	for _, file := range zipReader.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
 		baseName := filepath.Base(file.Name)
 		nameWithoutExt := strings.TrimSuffix(baseName, filepath.Ext(baseName))
 		targetWithoutExt := strings.TrimSuffix(binaryName, filepath.Ext(binaryName))
@@ -732,14 +777,19 @@ func extractBinaryFromZip(r io.Reader, destPath, binaryName string) error {
 			}
 			defer rc.Close()
 
-			out, err := os.Create(destPath)
+			out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 			if err != nil {
 				return fmt.Errorf("create file: %w", err)
 			}
 			defer out.Close()
 
-			if _, err := io.Copy(out, rc); err != nil {
+			n, err := io.Copy(out, io.LimitReader(rc, maxZipBytes+1))
+			if err != nil {
 				return fmt.Errorf("write file: %w", err)
+			}
+			if n > maxZipBytes {
+				_ = os.Remove(destPath)
+				return fmt.Errorf("zip binary %q exceeds maximum size (%d bytes)", file.Name, maxZipBytes)
 			}
 
 			if runtime.GOOS != "windows" {

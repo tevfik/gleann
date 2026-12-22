@@ -69,7 +69,10 @@ func (b *LeannBuilder) Reconcile(ctx context.Context, name, docsRoot string) (*R
 	// Check which sources still exist on disk.
 	var orphanSources []string
 	for src := range sourcePassageIDs {
-		fullPath := filepath.Join(docsRoot, src)
+		fullPath := src
+		if !filepath.IsAbs(src) {
+			fullPath = filepath.Join(docsRoot, src)
+		}
 		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 			orphanSources = append(orphanSources, src)
 		}
@@ -111,7 +114,10 @@ func ReconcilePassageManager(pm PassageStore, docsRoot string) (orphanSources []
 		if _, checked := seenSources[src]; checked {
 			return nil
 		}
-		fullPath := filepath.Join(docsRoot, src)
+		fullPath := src
+		if !filepath.IsAbs(src) {
+			fullPath = filepath.Join(docsRoot, src)
+		}
 		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 			seenSources[src] = false
 			orphanSources = append(orphanSources, src)

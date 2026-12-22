@@ -113,14 +113,17 @@ func maskSegment(text string, start, end int) string {
 // token level; segments keep the cost to MaxSegments+2 embeddings in one
 // batch). BM25 term contributions are added when the scorer supports them.
 func (s *LeannSearcher) ExplainResult(ctx context.Context, query string, result SearchResult, opts ExplainOptions) (*Explanation, error) {
-	if s.embedder == nil {
-		return nil, fmt.Errorf("explain needs an embedding model; the index is lexical-only")
-	}
-	segs := splitSegments(result.Text, opts.MaxSegments)
 	exp := &Explanation{ResultID: result.ID}
 	if te, ok := s.scorer.(TermExplainer); ok {
 		exp.Terms = te.ExplainTerms(query, result.ID)
 	}
+	if s.meta.LexicalOnly {
+		return exp, nil
+	}
+	if s.embedder == nil {
+		return nil, fmt.Errorf("explain needs an embedding model; the index is lexical-only")
+	}
+	segs := splitSegments(result.Text, opts.MaxSegments)
 	if len(segs) == 0 {
 		return exp, nil
 	}

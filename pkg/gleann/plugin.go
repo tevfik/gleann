@@ -660,12 +660,13 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 	cfgDir, _ := gleannConfigDir()
 	logDir := filepath.Join(cfgDir, "logs")
 	os.MkdirAll(logDir, 0755)
-	logFile, err := os.OpenFile(filepath.Join(logDir, p.Name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err == nil {
-		cmd.Stdout = logFile
-		cmd.Stderr = logFile
-	} else {
-		logFile = nil
+	var logFile *os.File
+	if ValidateName(p.Name) == nil {
+		if f, lerr := os.OpenFile(filepath.Join(logDir, p.Name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); lerr == nil {
+			logFile = f
+			cmd.Stdout = logFile
+			cmd.Stderr = logFile
+		}
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -1007,6 +1008,8 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 		}
 		retry.Body = body
 	}
+	// Re-authorize in case restarting the plugin rotated GLEANN_PLUGIN_TOKEN.
+	m.AuthorizeRequest(retry, p)
 	return client.Do(retry)
 }
 

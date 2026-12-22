@@ -85,7 +85,7 @@ func checkHealthFormat2(h *IndexHealth, meta *IndexMeta, basePath string) {
 		h.Problems = append(h.Problems, "the passage store is missing; rebuild the index from its source files")
 		return
 	}
-	st, err := store.Open(basePath+".db", store.Options{})
+	st, err := store.OpenReadOnly(basePath + ".db")
 	if err != nil {
 		h.Repairable = false
 		h.Problems = append(h.Problems, fmt.Sprintf("the passage store cannot be read (%v); rebuild the index from its source files", err))
@@ -94,7 +94,9 @@ func checkHealthFormat2(h *IndexHealth, meta *IndexMeta, basePath string) {
 	defer st.Close()
 	ctx := context.Background()
 	if f, err := st.Meta(ctx, "store_format"); err == nil && f != "2" {
-		h.Problems = append(h.Problems, fmt.Sprintf("the store's own meta table records format %q, expected 2", f))
+		h.Repairable = false
+		h.Problems = append(h.Problems, fmt.Sprintf("the passage store cannot be read: store meta records format %q, expected 2", f))
+		return
 	}
 	// An interrupted vector publication leaves pending keys behind. The next
 	// open for search or write rolls it forward (recoverVectorPublication);

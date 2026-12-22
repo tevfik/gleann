@@ -475,7 +475,7 @@ func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, r
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, readErr := io.ReadAll(resp.Body)
+		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if readErr != nil {
 			errBody = []byte("(body unreadable)")
 		}
@@ -489,7 +489,7 @@ func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, r
 
 	reranked := make([]SearchResult, 0, len(cohereResp.Results))
 	for _, cr := range cohereResp.Results {
-		if cr.Index < len(results) {
+		if cr.Index >= 0 && cr.Index < len(results) {
 			res := results[cr.Index]
 			res.Score = float32(cr.RelevanceScore)
 			reranked = append(reranked, res)
@@ -499,6 +499,9 @@ func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, r
 	sort.Slice(reranked, func(i, j int) bool {
 		return reranked[i].Score > reranked[j].Score
 	})
+	if topN > 0 && len(reranked) > topN {
+		reranked = reranked[:topN]
+	}
 
 	return reranked, nil
 }
@@ -553,7 +556,7 @@ func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, r
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, readErr := io.ReadAll(resp.Body)
+		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if readErr != nil {
 			errBody = []byte("(body unreadable)")
 		}
@@ -567,7 +570,7 @@ func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, r
 
 	reranked := make([]SearchResult, 0, len(voyageResp.Data))
 	for _, vr := range voyageResp.Data {
-		if vr.Index < len(results) {
+		if vr.Index >= 0 && vr.Index < len(results) {
 			res := results[vr.Index]
 			res.Score = float32(vr.RelevanceScore)
 			reranked = append(reranked, res)
@@ -577,6 +580,9 @@ func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, r
 	sort.Slice(reranked, func(i, j int) bool {
 		return reranked[i].Score > reranked[j].Score
 	})
+	if topN > 0 && len(reranked) > topN {
+		reranked = reranked[:topN]
+	}
 
 	return reranked, nil
 }

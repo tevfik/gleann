@@ -551,11 +551,11 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 		return nil, fmt.Errorf("passage store is read-only")
 	}
 	ctx := context.Background()
-	n, err := sp.st.Count(ctx)
+	maxSlot, err := sp.st.MaxVecSlot(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("counting passages: %w", err)
+		return nil, fmt.Errorf("reading max vec_slot: %w", err)
 	}
-	slot := int64(n)
+	slot := maxSlot + 1
 	ids := make([]int64, len(items))
 	// Group by source, preserving first-appearance order and chunk order.
 	order := []string{}
