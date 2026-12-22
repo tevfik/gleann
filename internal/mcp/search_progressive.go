@@ -134,6 +134,9 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(incTests))
 	}
 	if kind, ok := args["kind"].(string); ok && kind != "" {
+		if err := gleann.ValidateKind(kind); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		searchOpts = append(searchOpts, gleann.WithKind(kind))
 	}
 	if opf, ok := args["one_per_file"].(bool); ok && opf {

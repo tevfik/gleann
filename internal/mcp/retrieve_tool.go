@@ -199,6 +199,9 @@ func (s *Server) retrieveSearchOptions(args map[string]any) ([]gleann.SearchOpti
 		if !ok {
 			return nil, 0, errors.New("kind must be a string")
 		}
+		if err := gleann.ValidateKind(k); err != nil {
+			return nil, 0, err
+		}
 		if k != "" {
 			opts = append(opts, gleann.WithKind(k))
 		}

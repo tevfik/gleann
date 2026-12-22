@@ -386,7 +386,7 @@ func TestCLISearchVariants(t *testing.T) {
 	}
 
 	// Pure vector search and the other result shaping flags.
-	r = e.run("search", "demo", "authentication", "--no-hybrid", "--one-per-file", "--include-tests", "--kind", "doc", "--graph")
+	r = e.run("search", "demo", "authentication", "--no-hybrid", "--one-per-file", "--include-tests", "--kind", "docs", "--graph")
 	wantExit(t, r, 0)
 	mustContain(t, "flags", r.Out, `Results for "authentication"`)
 	r = e.run("search", "demo", "authentication", "--hybrid-alpha", "0.3", "--no-rerank")

@@ -78,6 +78,10 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := gleann.ValidateKind(req.Kind); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := gleann.ValidateMetadataFilters(req.Filters); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -161,6 +161,7 @@ func TestRetrieve_SkipsFailedIndexesAndValidatesArguments(t *testing.T) {
 		{"bad cover", map[string]any{"indexes": []any{"alpha"}, "query": "apple", "cover": "yes"}, mcpErrInvalidArgument},
 		{"bad max chars", map[string]any{"indexes": []any{"alpha"}, "query": "apple", "max_context_chars": -1.0}, mcpErrInvalidArgument},
 		{"bad top_k", map[string]any{"indexes": []any{"alpha"}, "query": "apple", "top_k": 0.0}, mcpErrInvalidArgument},
+		{"unknown kind", map[string]any{"indexes": []any{"alpha"}, "query": "apple", "kind": "audio"}, mcpErrInvalidArgument},
 	} {
 		r := callParityTool(t, srv, "gleann_retrieve", tc.args)
 		if !r.IsError {

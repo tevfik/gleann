@@ -242,6 +242,10 @@ func cmdSearch(args []string) {
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(true))
 	}
 	if kind := getFlag(args, "--kind"); kind != "" {
+		if err := gleann.ValidateKind(kind); err != nil {
+			fmt.Fprintf(os.Stderr, "error: --%v\n", err)
+			exitFunc(2)
+		}
 		searchOpts = append(searchOpts, gleann.WithKind(kind))
 	}
 	if len(filters) > 0 {

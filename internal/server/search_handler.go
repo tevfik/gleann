@@ -160,6 +160,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := gleann.ValidateKind(req.Kind); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := gleann.ValidateMetadataFilters(req.MetadataFilters); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

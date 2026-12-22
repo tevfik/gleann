@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -239,6 +240,16 @@ func WithIncludeTests(include bool) SearchOption {
 	return func(c *SearchConfig) {
 		c.IncludeTests = include
 	}
+}
+
+// ValidateKind refuses a kind WithKind does not know. The search would ignore it
+// and return everything, as if the filter had matched.
+func ValidateKind(kind string) error {
+	switch kind {
+	case "", "all", "code", "docs":
+		return nil
+	}
+	return fmt.Errorf("kind must be all, code or docs, got %q (to filter by file type use a metadata filter such as 'source endswith .mp3')", kind)
 }
 
 // WithKind sets the artifact kind filter ("code", "docs", or "all").

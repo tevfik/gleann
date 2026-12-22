@@ -68,6 +68,9 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		opts = append(opts, gleann.WithIncludeTests(incTests))
 	}
 	if kind, ok := args["kind"].(string); ok && kind != "" {
+		if err := gleann.ValidateKind(kind); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		opts = append(opts, gleann.WithKind(kind))
 	}
 	if opf, ok := args["one_per_file"].(bool); ok && opf {

@@ -89,7 +89,7 @@ func TestCLISearchEmptyQueryAndBadNumber(t *testing.T) {
 	r := e.run("search", "code", "token", "--hybrid", "abc")
 	wantExit(t, r, 2)
 	mustContain(t, "hybrid", r.Err, "--hybrid needs a number")
-	for _, a := range [][]string{{"--top-k", "x"}, {"--top-k", "10x"}, {"--top-k", "1.5"}, {"--hybrid", "0.5abc"}} {
+	for _, a := range [][]string{{"--top-k", "x"}, {"--top-k", "10x"}, {"--top-k", "1.5"}, {"--hybrid", "0.5abc"}, {"--kind", "audio"}} {
 		wantExit(t, e.run(append([]string{"search", "code", "token"}, a...)...), 2)
 	}
 

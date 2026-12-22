@@ -52,6 +52,7 @@ func TestMultiSearch_TargetResolutionErrors(t *testing.T) {
 		want       int
 	}{
 		{"invalid index name", `{"query":"q","target":"bad name!"}`, 400},
+		{"unknown kind", `{"query":"q","target":"*","kind":"audio"}`, 400},
 		{"unknown index", `{"query":"q","target":"ghost"}`, 404},
 		{"private index", `{"query":"q","target":"priv"}`, 403},
 		{"private among list", `{"query":"q","targets":["pub","priv"]}`, 403},
@@ -167,7 +168,7 @@ func TestMultiSearch_SearchFailureIsReported(t *testing.T) {
 	createMockIndexMeta(t, dir, "pub", true, nil)
 	body := `{"query":"q","target":"pub","top_k":3,"hybrid_alpha":0.5,"min_score":0.1,` +
 		`"metadata_filters":[{"field":"lang","operator":"eq","value":"go"}],"filter_logic":"and",` +
-		`"rerank":true,"include_tests":true,"kind":"function"}`
+		`"rerank":true,"include_tests":true,"kind":"docs"}`
 	w := postMultiSearch(s, "/api/search", body, nil)
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "multi-search failed") {
 		t.Errorf("got %d %s", w.Code, w.Body.String())
