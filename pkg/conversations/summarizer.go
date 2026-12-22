@@ -32,8 +32,8 @@ func (s *Summarizer) SummarizeTitle(ctx context.Context, conv *Conversation) str
 			continue
 		}
 		content := m.Content
-		if len(content) > 200 {
-			content = content[:200] + "..."
+		if len([]rune(content)) > 200 {
+			content = truncateRunes(content, 200) + "..."
 		}
 		msgPreview.WriteString(fmt.Sprintf("%s: %s\n", m.Role, content))
 		count++
@@ -64,8 +64,8 @@ func (s *Summarizer) SummarizeTitle(ctx context.Context, conv *Conversation) str
 	title = strings.TrimSpace(title)
 
 	// Enforce max length.
-	if len(title) > 60 {
-		title = title[:57] + "..."
+	if len([]rune(title)) > 60 {
+		title = truncateRunes(title, 57) + "..."
 	}
 
 	return title

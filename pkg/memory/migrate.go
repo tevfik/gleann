@@ -288,6 +288,7 @@ func migrateFromBbolt(legacyPath, sqlitePath string, notify func(int)) error {
 				// Legacy stores may hold padded/sentinel scopes; the
 				// copy is a scope write path (v3 repair, finding 1).
 				normalizeBlockScopes(&block)
+				canonicalizeGitRemoteScopes(&block)
 				seq, err := insertBlockTx(tx, &block)
 				if err != nil {
 					return err

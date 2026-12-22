@@ -91,11 +91,42 @@ func (s *Store) Save(conv *Conversation) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path(conv.ID), data, 0o644)
+	return writeFileAtomic(s.path(conv.ID), data, 0o644)
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".conv-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // Load reads a conversation by ID or title.
 func (s *Store) Load(idOrTitle string) (*Conversation, error) {
+	if strings.TrimSpace(idOrTitle) == "" {
+		return nil, fmt.Errorf("conversation id or title is required")
+	}
 	// Try direct ID first.
 	if conv, err := s.loadByID(idOrTitle); err == nil {
 		return conv, nil
@@ -163,6 +194,9 @@ func (s *Store) List() ([]Conversation, error) {
 
 // Delete removes a conversation by ID or title.
 func (s *Store) Delete(idOrTitle string) error {
+	if strings.TrimSpace(idOrTitle) == "" {
+		return fmt.Errorf("conversation id or title is required")
+	}
 	conv, err := s.Load(idOrTitle)
 	if err != nil {
 		return err
@@ -242,12 +276,20 @@ func generateID(conv *Conversation) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
+
 func autoTitle(conv *Conversation) string {
 	for _, m := range conv.Messages {
 		if m.Role == "user" {
 			title := m.Content
-			if len(title) > 60 {
-				title = title[:57] + "..."
+			if len([]rune(title)) > 60 {
+				title = truncateRunes(title, 57) + "..."
 			}
 			return title
 		}

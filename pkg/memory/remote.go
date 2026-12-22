@@ -473,10 +473,14 @@ func (r *RemoteClient) Clear(tier Tier) (int, error) {
 		return 0, decodeError(resp)
 	}
 	var env struct {
+		Cleared int `json:"cleared"`
 		Deleted int `json:"deleted"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
 		return 0, fmt.Errorf("decode clear: %w", err)
+	}
+	if env.Cleared > 0 {
+		return env.Cleared, nil
 	}
 	return env.Deleted, nil
 }

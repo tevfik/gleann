@@ -183,11 +183,35 @@ func gitOutput(dir string, args ...string) ([]byte, error) {
 // stored scopes stay valid.
 func NormalizeGitRemote(remote string) string {
 	s := strings.TrimSpace(remote)
-	s = strings.TrimPrefix(s, "git@")
-	s = strings.TrimPrefix(s, "https://")
-	s = strings.TrimPrefix(s, "http://")
-	s = strings.TrimPrefix(s, "ssh://")
-	s = strings.Replace(s, ":", "/", 1)
+	hadScheme := false
+	for _, scheme := range []string{"https://", "http://", "ssh://"} {
+		if strings.HasPrefix(s, scheme) {
+			s = strings.TrimPrefix(s, scheme)
+			hadScheme = true
+			break
+		}
+	}
+	// Strip optional userinfo (e.g. git@ or user:token@) before the first slash
+	// so credentials are never persisted into scopes and ssh://git@... matches
+	// SCP and HTTPS forms of the same repository.
+	if at := strings.IndexByte(s, '@'); at >= 0 {
+		slash := strings.IndexByte(s, '/')
+		if slash < 0 || at < slash {
+			s = s[at+1:]
+		}
+	}
+	if !hadScheme {
+		// SCP-like syntax: host:org/repo.git
+		s = strings.Replace(s, ":", "/", 1)
+	} else {
+		// Drop explicit port (host:2222/org/repo -> host/org/repo) if present.
+		if slash := strings.IndexByte(s, '/'); slash > 0 {
+			hostPart := s[:slash]
+			if colon := strings.LastIndexByte(hostPart, ':'); colon > 0 {
+				s = hostPart[:colon] + s[slash:]
+			}
+		}
+	}
 	s = strings.TrimSuffix(s, ".git")
 	s = strings.Trim(s, "/")
 	return s

@@ -297,6 +297,19 @@ func mergeDuplicate(existing, block *Block) {
 			existing.Symbols = append(existing.Symbols, sym)
 		}
 	}
+	if block.Metadata != nil {
+		if fix := strings.TrimSpace(block.Metadata[FailureMetaFix]); fix != "" {
+			if existing.Metadata == nil {
+				existing.Metadata = make(map[string]string)
+			}
+			if existing.Metadata[FailureMetaFix] != fix {
+				existing.Metadata[FailureMetaFix] = fix
+				if existing.Label == FailureLabel && block.Content != "" {
+					existing.Content = block.Content
+				}
+			}
+		}
+	}
 }
 
 // Get retrieves a block by ID. Checks short-term first, then SQLite.
@@ -606,6 +619,9 @@ func (s *Store) Confirm(id string) (*Block, error) {
 		b, seq, err := getBlockTx(tx, id)
 		if err != nil {
 			return err
+		}
+		if b == nil {
+			return fmt.Errorf("block not found: %s", id)
 		}
 		b.Confirm()
 		if err := updateBlockTx(tx, b); err != nil {

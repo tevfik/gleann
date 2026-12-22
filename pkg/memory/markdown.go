@@ -810,6 +810,7 @@ func (s *Store) ImportWithOptions(dir string, opts ImportOptions) (*ImportStats,
 		}
 		// Import is a scope write path: canonicalize front-matter scopes.
 		normalizeBlockScopes(b)
+		canonicalizeGitRemoteScopes(b) // exports of older releases
 		blocks = append(blocks, incoming{file: fpath, block: b})
 		stats.BlocksTotal++
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -28,7 +29,74 @@ const scopeNormalizeMigration = "migration:scope_normalize_v3"
 // timestamps are untouched, and the lexical index needs no refresh because
 // searchText does not include scope or repo.
 func (s *Store) migrateStoredScopes() error {
-	done, err := s.metaValue(scopeNormalizeMigration)
+	return s.rewriteScopesOnce(scopeNormalizeMigration, func(b *Block) { normalizeBlockScopes(b) })
+}
+
+// gitRemoteScopeMigration is the ledger key recording that scopes derived from
+// git remotes by releases up to v1.29.1 have been rewritten to the form
+// NormalizeGitRemote returns now.
+const gitRemoteScopeMigration = "migration:scope_git_remote_v1292"
+
+// migrateGitRemoteScopes keeps the memory of a repository readable after
+// NormalizeGitRemote started to drop user info and ports. Older releases stored
+// "git@host/org/repo" for ssh://git@host/org/repo, "host/8443/org/repo" for
+// https://host:8443/org/repo and "user/token@host/org/repo" for a URL with
+// credentials, so this also removes such credentials from the database.
+func (s *Store) migrateGitRemoteScopes() error {
+	return s.rewriteScopesOnce(gitRemoteScopeMigration, canonicalizeGitRemoteScopes)
+}
+
+func canonicalizeGitRemoteScopes(b *Block) {
+	b.Scope = canonicalGitRemoteScope(b.Scope)
+	b.Repo = canonicalGitRemoteScope(b.Repo)
+}
+
+// canonicalGitRemoteScope maps a scope written by an older NormalizeGitRemote
+// to the current form. Every other scope is returned unchanged. A numeric
+// second segment counts as a port only when an org and a repo follow it.
+func canonicalGitRemoteScope(scope string) string {
+	segs := strings.Split(scope, "/")
+	if len(segs) < 2 {
+		return scope
+	}
+	host, rest := segs[0], segs[1:]
+	if user, h, ok := cutUserInfo(host); ok && (user == "git" || isDottedHost(h)) {
+		host = h
+	} else if _, h, ok := cutUserInfo(rest[0]); ok && !strings.ContainsAny(host, ".@:") && isDottedHost(h) && len(rest) > 1 {
+		host, rest = h, rest[1:] // "user/token@host/org/repo"
+	}
+	if h, port, ok := strings.Cut(host, ":"); ok && isPort(port) {
+		host = h
+	} else if len(rest) >= 3 && isDottedHost(host) && isPort(rest[0]) {
+		rest = rest[1:]
+	}
+	return host + "/" + strings.Join(rest, "/")
+}
+
+func cutUserInfo(s string) (user, host string, ok bool) {
+	i := strings.LastIndexByte(s, '@')
+	if i <= 0 || i == len(s)-1 {
+		return "", "", false
+	}
+	return s[:i], s[i+1:], true
+}
+
+func isDottedHost(h string) bool {
+	if i := strings.IndexByte(h, ':'); i >= 0 {
+		h = h[:i]
+	}
+	return h == "localhost" || strings.Contains(strings.Trim(h, "."), ".")
+}
+
+func isPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n > 0 && n <= 65535 && s[0] != '+' && s[0] != '0'
+}
+
+// rewriteScopesOnce applies fix to the scope and repo of every stored block,
+// once per database, and records that under the ledger key.
+func (s *Store) rewriteScopesOnce(key string, fix func(*Block)) error {
+	done, err := s.metaValue(key)
 	if err != nil {
 		return err
 	}
@@ -39,7 +107,7 @@ func (s *Store) migrateStoredScopes() error {
 		// Re-check under the write lock: a concurrent opener may have
 		// finished the migration between our read and this transaction.
 		var v string
-		err := tx.QueryRow(`SELECT value FROM memory_meta WHERE key = ?`, scopeNormalizeMigration).Scan(&v)
+		err := tx.QueryRow(`SELECT value FROM memory_meta WHERE key = ?`, key).Scan(&v)
 		if err == nil && v == "1" {
 			return nil
 		}
@@ -60,7 +128,7 @@ func (s *Store) migrateStoredScopes() error {
 				return fmt.Errorf("scanning block scope row: %w", err)
 			}
 			b := Block{Scope: scope, Repo: repo}
-			normalizeBlockScopes(&b)
+			fix(&b)
 			if b.Scope != scope || b.Repo != repo {
 				fixes = append(fixes, scopeFix{id, b.Scope, b.Repo})
 			}
@@ -77,7 +145,7 @@ func (s *Store) migrateStoredScopes() error {
 			}
 		}
 		if _, err := tx.Exec(`INSERT INTO memory_meta (key, value) VALUES (?, '1')
-			ON CONFLICT(key) DO UPDATE SET value = '1'`, scopeNormalizeMigration); err != nil {
+			ON CONFLICT(key) DO UPDATE SET value = '1'`, key); err != nil {
 			return fmt.Errorf("recording scope migration: %w", err)
 		}
 		return nil

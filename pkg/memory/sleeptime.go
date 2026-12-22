@@ -262,32 +262,39 @@ func (e *SleepTimeEngine) Start(stopCh <-chan struct{}) {
 	if !e.config.Enabled || e.convStore == nil {
 		return
 	}
+	go e.Run(stopCh)
+}
+
+// Run executes the sleep-time engine loop synchronously until stopCh is closed,
+// allowing hosts to wait for shutdown via a WaitGroup.
+func (e *SleepTimeEngine) Run(stopCh <-chan struct{}) {
+	if !e.config.Enabled || e.convStore == nil {
+		return
+	}
 
 	log.Printf("sleep-time engine started (interval: %v, max_convs: %d)", e.config.Interval, e.config.MaxConvs)
 
-	go func() {
-		// Initial delay: wait before the first run (2 minutes by default).
+	// Initial delay: wait before the first run (2 minutes by default).
+	select {
+	case <-stopCh:
+		return
+	case <-time.After(e.initialDelay):
+	}
+
+	e.runCycle()
+
+	ticker := time.NewTicker(e.config.Interval)
+	defer ticker.Stop()
+
+	for {
 		select {
 		case <-stopCh:
+			log.Println("sleep-time engine stopped")
 			return
-		case <-time.After(e.initialDelay):
+		case <-ticker.C:
+			e.runCycle()
 		}
-
-		e.runCycle()
-
-		ticker := time.NewTicker(e.config.Interval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-stopCh:
-				log.Println("sleep-time engine stopped")
-				return
-			case <-ticker.C:
-				e.runCycle()
-			}
-		}
-	}()
+	}
 }
 
 // RunOnce executes a single sleep-time cycle synchronously. Useful for testing.
