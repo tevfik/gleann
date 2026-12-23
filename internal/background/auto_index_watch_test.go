@@ -7,6 +7,7 @@ package background
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -570,7 +571,56 @@ func TestEventLoop_SymlinkedRootSyncsNewFilesAndWatchesNewDirs(t *testing.T) {
 // mounted after the server started) is watched again, and its index is synced
 // as a whole.
 func TestWatch_ReturnsWithTheDirectory(t *testing.T) {
+	t.Run("plain path", func(t *testing.T) { testWatchReturns(t, t.TempDir()) })
+	// The path of a directory that does not exist yet cannot be resolved as a
+	// whole. Its events carry the resolved path once it is there (every
+	// temporary directory of macOS is such a path: /var is /private/var).
+	t.Run("below a symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		mkdirs(t, filepath.Join(dir, "real"))
+		link := filepath.Join(dir, "link")
+		if err := os.Symlink(filepath.Join(dir, "real"), link); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+		testWatchReturns(t, link)
+	})
+}
+
+// A watched directory can also come back as a symlink, or as one to another
+// place (a "current" link that is switched to a new release).
+func TestWatch_ReturnsAsAnotherSymlink(t *testing.T) {
 	base := t.TempDir()
+	one, two, link := filepath.Join(base, "one"), filepath.Join(base, "two"), filepath.Join(base, "current")
+	mkdirs(t, one, two)
+	ai := newTestIndexer(t, time.Hour)
+	if err := ai.Watch("idx", link); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ai.Start(ctx)
+	for i, target := range []string{one, two} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+		ai.rearmLost()
+		file := fmt.Sprintf("new%d.md", i)
+		writeFile(t, filepath.Join(target, file), "x")
+		want := filepath.Join(link, file)
+		for deadline := time.Now().Add(5 * time.Second); !slices.Contains(pendingFor(ai, "idx"), want); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: a new file is not seen: %v", filepath.Base(target), pendingFor(ai, "idx"))
+			}
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		ai.markLost(canonicalDir(target))
+	}
+}
+
+func testWatchReturns(t *testing.T, base string) {
+	t.Helper()
 	root, away := filepath.Join(base, "root"), filepath.Join(base, "away")
 	writeFile(t, filepath.Join(root, "sub", "a.md"), "x")
 	late := filepath.Join(base, "late")

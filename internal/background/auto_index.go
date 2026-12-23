@@ -133,7 +133,8 @@ func (s *ignoreSet) reset() {
 	s.mu.Unlock()
 }
 
-// canonicalDir returns an absolute, cleaned path with symlinks resolved.
+// canonicalDir returns an absolute, cleaned path with symlinks resolved. Of a
+// path that does not exist yet, the part that does is resolved.
 func canonicalDir(p string) string {
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -143,7 +144,7 @@ func canonicalDir(p string) string {
 	if r, err := filepath.EvalSymlinks(abs); err == nil {
 		return r
 	}
-	return abs
+	return canonicalLeaf(abs)
 }
 
 // canonicalLeaf is canonicalDir for an event path: only the directory part is
@@ -309,7 +310,14 @@ func (a *AutoIndexer) rearmLost() {
 	back := make(map[string]*watchEntry)
 	for name, e := range a.entries {
 		if e.lost {
-			if fi, err := os.Stat(e.realDir); err == nil && fi.IsDir() {
+			if fi, err := os.Stat(e.absDir); err == nil && fi.IsDir() {
+				if canonicalDir(e.absDir) != e.realDir {
+					// It came back as a symlink, or as one to another place.
+					old := e
+					e = a.newEntry(old.absDir)
+					a.entries[name] = e
+					a.removeUnusedWatchesLocked(old)
+				}
 				e.lost = false
 				e.ignore.reset()
 				back[name] = e
