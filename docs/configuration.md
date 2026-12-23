@@ -390,7 +390,7 @@ Some embedding models read 512 tokens or less (`multilingual-e5-*`, `bge-small/b
 
 - A `--chunk-size` flag, or a `rag.ingestion.chunk_size` other than the default 500, is used as given.
 - Models that read long texts (`bge-m3`, `embeddinggemma`, `nomic-embed-text`, OpenAI's) and models gleann does not know keep the default.
-- The size is recorded in the index (`gleann index info <name>`), and `index sync` cuts changed files the same way. Indexes built by v1.29.2 or earlier stay as they are until they are rebuilt.
+- The size is recorded in the index (`gleann index info <name>`), and `index sync` cuts changed files the same way. Indexes built by v1.29.1 or earlier stay as they are until they are rebuilt.
 
 On 187 questions over 60 research papers with `multilingual-e5-small`, hybrid search found 34% of the evidence in the first 6,000 characters of results, against 30% with 512 words. Chunks are shorter, so the same `--top-k` returns about a quarter less text (45% of the evidence in the first ten results, against 47%): raise it to get as much as before.
 

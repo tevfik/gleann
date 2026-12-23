@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.29.3] — 2026-12-23
+
 ### Security
 - **Dependency updates:** excelize 2.11.1, goldmark 1.7.17, `golang.org/x/net` 0.64.0 and Go 1.27.5 clear 20 known vulnerabilities in code gleann calls. Most were in the Excel reader, where a damaged `.xlsx` could crash the process or exhaust its memory during indexing. The web UI packages are updated too.
 - **Damaged GGUF language models are refused** by the in-process engine; a truncated file could crash the process or load and answer with garbage. Encoder models with missing or undersized tensors are refused as well.
@@ -120,6 +122,8 @@ All notable changes to this project will be documented in this file.
 - **`gleann search --no-hybrid` on a lexical-only index** says that the index has no vectors.
 
 ## [v1.29.2] — 2026-12-22
+
+Tagged but not published; its changes are part of v1.29.3.
 
 ### Security
 - **Index and memory isolation on A2A and `/mcp`:** A2A skills honour the caller's `X-Gleann-Target` / `?target=` pin for index access and scope memory to it; HTTP `/mcp` ignores client-supplied workspace roots, `gleann_storage` needs an admin token, and query tokens no longer trigger stale-block writes through `memory_context`.
