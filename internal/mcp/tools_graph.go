@@ -253,6 +253,13 @@ func (s *Server) registerGraphTools() {
 
 // ── Communities Tool ─────────────────────────────────────────────────────
 
+// The answer of gleann_communities goes into an agent's context: the JSON names
+// every symbol of the graph, which is about 900 KB at 12,000 functions.
+const (
+	maxCommunityLines = 100
+	maxCommunityJSON  = 48 << 10
+)
+
 func (s *Server) buildCommunitiesTool() mcpsdk.Tool {
 	return mcpsdk.Tool{
 		Name:        "gleann_communities",
@@ -305,7 +312,11 @@ func (s *Server) handleCommunities(ctx context.Context, request mcpsdk.CallToolR
 	sb.WriteString(fmt.Sprintf("Nodes: %d | Edges: %d | Communities: %d | Modularity: %.4f\n\n",
 		result.NodeCount, result.EdgeCount, len(result.Communities), result.Modularity))
 
-	for _, c := range result.Communities {
+	for i, c := range result.Communities {
+		if i == maxCommunityLines {
+			fmt.Fprintf(&sb, "… and %d more communities\n", len(result.Communities)-i)
+			break
+		}
 		sb.WriteString(fmt.Sprintf("Community %d: %s (%d nodes, cohesion=%.3f)\n",
 			c.ID, c.Label, c.NodeCount, c.Cohesion))
 	}
@@ -325,6 +336,10 @@ func (s *Server) handleCommunities(ctx context.Context, request mcpsdk.CallToolR
 		}
 	}
 
+	if len(data) > maxCommunityJSON {
+		fmt.Fprintf(&sb, "\nRaw JSON with every member left out (%d KB); `gleann graph report --index %s` writes the communities to a file.\n", len(data)/1024, indexName)
+		return mcpsdk.NewToolResultText(sb.String()), nil
+	}
 	sb.WriteString("\n--- Raw JSON ---\n")
 	sb.Write(data)
 

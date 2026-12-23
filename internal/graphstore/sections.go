@@ -145,7 +145,7 @@ func (g *SQLite) loadSectionTree(doc DocNode) (*sectionNode, map[string]*section
 	// parents not in byID (legacy direct document chunks) are ignored.
 	crow, err := g.reader.QueryContext(readCtx(), docChunksCTE+`
 SELECT id, parent, text, start_char, end_char FROM doc_nodes
-WHERE type = 'chunk' AND id IN (SELECT id FROM chunks)
+WHERE +type = 'chunk' AND id IN (SELECT id FROM chunks)
 ORDER BY start_char, id`, doc.ID, maxDocTreeDepth, doc.ID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading section chunks: %w", err)

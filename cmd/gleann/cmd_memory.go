@@ -131,7 +131,7 @@ Options:
   --tag <tags>            Comma-separated tags (e.g. "preference,project")
   --label <label>         Semantic label (default: "note" or "user_memory")
   --age <duration>        Duration for prune (e.g. 30d, 90d, 2w, 24h)
-  --scope <scope>         Block/failure/context/list scope ("repo" or "." = the detected repository scope). remember: default global; failure/context/list: default detected repo + global. --scope all = global on remember, every scope on list/context/export
+  --scope <scope>         Block/failure/context/list scope ("repo" or "." = the detected repository scope). remember: default global ("global" also names it); failure/context/list: default detected repo + global. --scope all = global on remember, every scope on list/context/export
   --include-short         Also export the session-scoped short-term blocks (memory export)
   --include-expired       Also export blocks already past their expiry (memory export)
   --json                  Output as JSON (memory context includes the budget report)
@@ -258,8 +258,8 @@ func cmdMemoryRemember(args []string) {
 	// strips leading slashes; a sentinel means global, never a literal "all"
 	// block. Without --scope, remember stays global (v3 repair, finding 1).
 	scope := memory.NormalizeScope(resolveRepoScopeAlias(rawScope))
-	if memory.IsAllScopesSentinel(scope) {
-		scope = ""
+	if memory.IsGlobalScope(scope) {
+		scope = "" // a scope named "global" would be seen from nowhere else
 	}
 
 	// Prefer running server (avoids a lock collision with `gleann serve`).
@@ -1184,8 +1184,8 @@ func cmdMemoryFailureAdd(args []string) {
 	}
 
 	scope = memory.NormalizeScope(scope)
-	if memory.IsAllScopesSentinel(scope) {
-		scope = "" // --scope all records a global failure, never a literal "all" scope
+	if memory.IsGlobalScope(scope) {
+		scope = "" // records a global failure, never a scope named "all" or "global"
 	} else if scope == "" {
 		scope = memory.DetectRepoScope()
 	}

@@ -715,7 +715,7 @@ Options:
 	releaseLlamaSignals()
 
 	// Initialize Vault Tracker & Watcher
-	tracker, err := vault.NewTracker(vault.DefaultDBPath())
+	tracker, err := vault.NewOnDemandTracker(vault.DefaultDBPath())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error initializing vault tracker: %v\n", err)
 		exitFunc(1)
@@ -921,7 +921,8 @@ are read and embedded again; deleted files leave the index.
 
 Options:
   --docs <dir>            Source directory (default: the one the index records)
-  --files <f1,f2>         Sync only these files (comma-separated)
+  --files <f1,f2>         Sync only these files or directories (comma-separated,
+                          relative to the source directory)
   --graph                 Also update the code graph
   --instant               Lexical BM25 index only, no embeddings (alias: --lexical-only)
   --mode <code|docs|all>  Index mode (default: all); --code-only (--code) and

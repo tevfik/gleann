@@ -130,7 +130,7 @@ func (s *Server) buildMemoryRememberTool() mcpsdk.Tool {
 				},
 				"scope": map[string]interface{}{
 					"type":        "string",
-					"description": "Isolate this block to a specific scope (e.g. conversation ID). Empty = auto repo scope.",
+					"description": "Isolate this block to a specific scope (e.g. conversation ID). Empty = auto repo scope; 'global', 'all' or '*' = visible to every scope.",
 				},
 				"repo": map[string]interface{}{
 					"type":        "string",
@@ -209,7 +209,7 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 	if scope == "" {
 		scope = repo
 	}
-	if memory.IsAllScopesSentinel(scope) {
+	if memory.IsGlobalScope(scope) {
 		scope = ""
 	} else if scope == "" {
 		scope = memory.DetectRepoScope()
@@ -217,7 +217,7 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 	if repo == "" {
 		repo = scope
 	}
-	if memory.IsAllScopesSentinel(repo) {
+	if memory.IsGlobalScope(repo) {
 		repo = ""
 	}
 
@@ -754,7 +754,7 @@ func (s *Server) buildMemoryFailureAddTool() mcpsdk.Tool {
 				},
 				"scope": map[string]interface{}{
 					"type":        "string",
-					"description": "Isolate this failure to a specific scope (e.g. conversation ID). Empty = auto repo scope; 'all' or '*' = global (visible to every scope).",
+					"description": "Isolate this failure to a specific scope (e.g. conversation ID). Empty = auto repo scope; 'global', 'all' or '*' = global (visible to every scope).",
 				},
 			},
 			Required: []string{"command", "error"},
@@ -779,8 +779,8 @@ func (s *Server) handleMemoryFailureAdd(ctx context.Context, req mcpsdk.CallTool
 	symbols := stringSliceArg(args, "symbols")
 	scope, _ := args["scope"].(string)
 	scope = memory.NormalizeScope(scope)
-	if memory.IsAllScopesSentinel(scope) {
-		scope = "" // "all"/"*" records a global failure, never a literal "all" scope
+	if memory.IsGlobalScope(scope) {
+		scope = "" // "all"/"*"/"global" records a global failure, never a scope of that name
 	} else if scope == "" {
 		scope = memory.DetectRepoScope()
 	}

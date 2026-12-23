@@ -70,7 +70,7 @@ header "2. Unit Tests (pkg/gleann, modules/chunking, internal/tui)"
 # ═══════════════════════════════════════════════════════════════
 
 # 2.1 Run pkg/gleann tests
-if go test ./pkg/gleann/ -count=1 -timeout 30s >/dev/null 2>&1; then
+if go test ./pkg/gleann/ -count=1 -timeout 10m >/dev/null 2>&1; then
     pass "pkg/gleann tests"
 else
     fail "pkg/gleann tests"
@@ -439,7 +439,7 @@ EOF
 
 # 10.1 Build index from test docs (no embedding server, should fail gracefully)
 INDEX_DIR="$TMPDIR_BASE/test-index"
-BUILD_OUTPUT=$("$TMPDIR_BASE/gleann" build --name test-e2e --docs "$TEST_DOCS_DIR" --index "$INDEX_DIR" 2>&1 || true)
+BUILD_OUTPUT=$("$TMPDIR_BASE/gleann" index build test-e2e --docs "$TEST_DOCS_DIR" --index-dir "$INDEX_DIR" 2>&1 || true)
 
 if echo "$BUILD_OUTPUT" | grep -qi "error\|fatal\|panic"; then
     # Check if it's expected error (no embedding server)

@@ -85,6 +85,10 @@ type ReadStats struct {
 	NoText []SkippedFile
 }
 
+// hugeSourceItems is the number of passages from which a build names a file: it
+// takes most of the embedding time and crowds the search results.
+const hugeSourceItems = 5000
+
 // reportFallbacks prints how many files fell back to the native reader (the
 // build/sync summary) and records the count in stats.
 func reportFallbacks(p *printer, n int, stats *ReadStats) {
@@ -475,8 +479,12 @@ func readFileBatch(
 							} else {
 								nt.unavailable = true
 							}
-							nativeFallbacks.Add(1)
-							p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
+							if readableWithoutPlugin(nativeExtractor, fe.Path) {
+								nativeFallbacks.Add(1)
+								p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
+							} else {
+								p.Warnf("Warning: skipping %s: %s\n", filepath.Base(fe.Path), shortReason(perr))
+							}
 							// Fall through to native extractor
 						} else {
 							pluginSucceeded = true
@@ -764,6 +772,9 @@ func readFileBatch(
 			readErrs = append(readErrs, r.err)
 		}
 		allItems = append(allItems, r.items...)
+		if len(r.items) >= hugeSourceItems {
+			p.Printf("ℹ️  %s alone gives %d passages; if it is a log or a data dump, exclude it with a line in .gleannignore\n", sourceRel(dir, files[i].Path), len(r.items))
+		}
 		if nt := notes[i]; ro.Stats != nil && len(r.items) == 0 && r.err == nil && !nt.unavailable {
 			switch path := files[i].Path; {
 			case nt.empty:
@@ -914,6 +925,13 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 	mdChunker := chunking.NewMarkdownChunker(ro.ChunkSize, ro.ChunkOverlap)
 	mdChunker.SetMaxTokens(ro.MaxTokens)
 
+	eligibility := CollectOptions{
+		Mode:            mode,
+		PluginManager:   pluginManager,
+		NativeExtractor: nativeExtractor,
+		Multimodal:      mmProcessor,
+	}
+
 	var allItems []gleann.Item
 	var pluginDocs []*PluginDoc
 	var records []vault.FileRecord
@@ -973,22 +991,11 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 
 		ext := strings.ToLower(filepath.Ext(filePath))
 
-		// Apply mode filtering
-		switch mode {
-		case ModeCode:
-			if IsOfficeDocExtension(ext) || binaryExts[ext] {
-				addRecord(filePath, info, nil)
-				continue
-			}
-			if !IsCodeExtension(ext) && !IsDocumentationExtension(ext) {
-				addRecord(filePath, info, nil)
-				continue
-			}
-		case ModeDocs:
-			if !IsOfficeDocExtension(ext) && !IsDocumentationExtension(ext) {
-				addRecord(filePath, info, nil)
-				continue
-			}
+		// The rule of a build: a file that grew too large, or became binary or
+		// minified, leaves the index.
+		if !fileEligible(filePath, info, eligibility) {
+			addRecord(filePath, info, nil)
+			continue
 		}
 
 		if info.Size() == 0 {
@@ -1029,8 +1036,12 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					continue
 				}
 				if !strict || ro.SkipDamaged {
-					nativeFallbacks++
-					p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(filePath), perr)
+					if readableWithoutPlugin(nativeExtractor, filePath) {
+						nativeFallbacks++
+						p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(filePath), perr)
+					} else {
+						p.Warnf("Warning: skipping %s: %s\n", filepath.Base(filePath), shortReason(perr))
+					}
 				}
 			}
 		}
@@ -1182,7 +1193,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		var rawChunks []chunking.Chunk
 		isCode := chunking.IsCodeFile(filePath)
 		if !isCode {
-			sn := walker.SniffBytes(filePath, data)
+			sn := walker.SniffBytes(filePath, []byte(text))
 			if sn.Category == walker.CategoryCode || sn.Category == walker.CategoryConfig {
 				isCode = true
 			}
@@ -1232,6 +1243,16 @@ func fileInMode(mode Mode, path string) bool {
 		return IsOfficeDocExtension(ext) || IsDocumentationExtension(ext)
 	}
 	return true
+}
+
+// sniffedCode reports whether path is a file that a code index knows by its
+// content only (a script without an extension, a Dockerfile). A sync in code
+// mode that finds it no longer eligible removes it; the files of other modes
+// that it leaves alone never look like this one.
+func sniffedCode(indexMode string, mode Mode, path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return mode == ModeCode && indexMode == string(ModeCode) &&
+		!IsCodeExtension(ext) && !IsDocumentationExtension(ext) && !IsOfficeDocExtension(ext) && !binaryExts[ext]
 }
 
 // setPluginProvenance records in a chunk's metadata which document plugin

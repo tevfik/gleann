@@ -249,10 +249,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Convert to gleann ChatMessage slice.
-	gcMessages := make([]gleann.ChatMessage, len(messages))
-	for i, m := range messages {
-		gcMessages[i] = gleann.ChatMessage{Role: m.Role, Content: m.Content}
+	// The conversation goes to the LLM as the client sent it. Asking through
+	// the chat's history would keep only its last 20 messages, which drops the
+	// context and the client's own system prompt, and would ask to answer from
+	// a context even when there is none.
+	gcMessages := make([]gleann.ChatMessage, 0, len(messages)+1)
+	if s.cfg().SystemPrompt != "" { // a prompt the operator chose, not the default
+		gcMessages = append(gcMessages, gleann.ChatMessage{Role: "system", Content: chatCfg.SystemPrompt})
+	}
+	for _, m := range messages {
+		gcMessages = append(gcMessages, gleann.ChatMessage{Role: m.Role, Content: m.Content})
 	}
 
 	reqID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
@@ -274,14 +280,7 @@ func (s *Server) syncChatCompletions(
 	chatCfg gleann.ChatConfig, messages []gleann.ChatMessage,
 	model, reqID string, created int64,
 ) {
-	chat := gleann.NewChat(gleann.NullSearcher{}, chatCfg)
-	// Pre-load all messages as history except the last user message.
-	for _, m := range messages[:len(messages)-1] {
-		chat.AppendHistory(m)
-	}
-	lastMsg := messages[len(messages)-1]
-
-	answer, err := chat.Ask(r.Context(), lastMsg.Content)
+	answer, err := gleann.NewChat(gleann.NullSearcher{}, chatCfg).Complete(r.Context(), messages)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "LLM error: "+err.Error())
 		return
@@ -355,12 +354,7 @@ func (s *Server) streamChatCompletions(
 
 	// Stream tokens.
 	chat := gleann.NewChat(gleann.NullSearcher{}, chatCfg)
-	for _, m := range messages[:len(messages)-1] {
-		chat.AppendHistory(m)
-	}
-	lastMsg := messages[len(messages)-1]
-
-	_, err := chat.AskStream(r.Context(), lastMsg.Content, func(token string) {
+	err := chat.CompleteStream(r.Context(), messages, func(token string) {
 		sendChunk(token, nil)
 	})
 

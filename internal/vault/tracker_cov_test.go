@@ -53,7 +53,7 @@ func TestGetRecordByPath_FilesBucketMissing(t *testing.T) {
 	if err := tr.UpsertRecord(ctx, "h", "/m/a.md", 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.db.Update(func(tx *bbolt.Tx) error { return tx.DeleteBucket(bucketFiles) }); err != nil {
+	if err := tr.update(func(tx *bbolt.Tx) error { return tx.DeleteBucket(bucketFiles) }); err != nil {
 		t.Fatal(err)
 	}
 	if rec, err := tr.GetRecordByPath(ctx, "/m/a.md"); err != nil || rec != nil {

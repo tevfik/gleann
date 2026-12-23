@@ -158,6 +158,14 @@ func TestFullDocument(t *testing.T) {
 	if err != nil || got != "on disk" {
 		t.Fatalf("FullDocument = %q, %v; want the disk content", got, err)
 	}
+	for _, raw := range []string{"\xfd\xfe\xfdk", "\xff\xfe1\x01_\x011\x01k\x00"} { // Windows-1254, UTF-16
+		if err := os.WriteFile(rpath, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err = g.FullDocument(rpath); err != nil || got != "ışık" {
+			t.Errorf("FullDocument = %q, %v; want the text in UTF-8", got, err)
+		}
+	}
 
 	if _, err := g.FullDocument("missing.md"); err == nil {
 		t.Fatal("FullDocument(missing) succeeded, want error")
@@ -284,6 +292,50 @@ func TestDocumentLookupUsesRPathIndex(t *testing.T) {
 WHERE type = 'document' AND (rpath = ? OR id = ?) LIMIT 1`, "docs/guide.md", "docs/guide.md")
 	if strings.Contains(docPlan, "SCAN doc_nodes") || !strings.Contains(docPlan, "USING INDEX") {
 		t.Fatalf("document lookup is not index-driven:\n%s", docPlan)
+	}
+}
+
+// The document tree queries must follow doc_nodes(parent). On the type index
+// each step of the walk reads every heading of the index, which took about two
+// seconds per section in an index of 1,500 headings.
+func TestDocTreeQueriesAvoidTypeIndex(t *testing.T) {
+	g, _ := openTestGraph(t)
+	seedDocs(t, g, "docs/a.md")
+	chunkRows := docChunksCTE + ` SELECT id FROM doc_nodes WHERE +type = 'chunk' AND id IN (SELECT id FROM chunks)`
+	for _, c := range []struct {
+		name, query string
+		args        []any
+		// allowed is the one plan step that may use the type index: listing
+		// the documents themselves.
+		allowed string
+	}{
+		{"toc", tocTreeSQL, []any{"d", maxDocTreeDepth}, ""},
+		{"chunks", chunkRows, []any{"d", maxDocTreeDepth, "d"}, ""},
+		{"list", listDocsSQL, []any{maxDocTreeDepth}, "SEARCH d "},
+	} {
+		rows, err := g.reader.Query("EXPLAIN QUERY PLAN "+c.query, c.args...)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		parent := false
+		for rows.Next() {
+			var id, up, unused int
+			var detail string
+			if err := rows.Scan(&id, &up, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			parent = parent || strings.Contains(detail, "doc_nodes_parent (parent=?)")
+			if strings.Contains(detail, "doc_nodes_type") && (c.allowed == "" || !strings.HasPrefix(detail, c.allowed)) {
+				t.Errorf("%s reads the type index: %s", c.name, detail)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if !parent {
+			t.Errorf("%s does not use the parent index", c.name)
+		}
 	}
 }
 

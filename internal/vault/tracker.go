@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"go.etcd.io/bbolt"
@@ -35,8 +37,19 @@ type FileRecord struct {
 }
 
 // Tracker handles bbolt database mapping hash -> file path.
+//
+// The file is guarded by an exclusive lock between processes. A tracker from
+// NewTracker holds it until Close; one from NewOnDemandTracker only while an
+// operation (or a Hold) runs, so that a build that embeds for half an hour or a
+// watcher that runs for days does not keep every other gleann process out.
 type Tracker struct {
-	db *bbolt.DB
+	path string
+
+	mu     sync.Mutex
+	db     *bbolt.DB // nil while nobody uses it
+	refs   int       // running operations, plus one for a NewTracker
+	pinned bool      // NewTracker: Close drops its reference
+	closed bool
 }
 
 // DefaultDBPath returns the standard vault database location, honouring
@@ -52,36 +65,129 @@ func DefaultDBPath() string {
 	return filepath.Join(dir, "vault.db")
 }
 
-// NewTracker initializes a new bbolt hash tracker.
+const lockTimeout = 5 * time.Second
+
+// NewTracker opens the hash tracker and keeps it open until Close.
 func NewTracker(dbPath string) (*Tracker, error) {
-	db, err := bbolt.Open(dbPath, 0644, &bbolt.Options{Timeout: 5 * time.Second})
+	db, err := openDB(dbPath)
 	if err != nil {
-		if errors.Is(err, bolterrors.ErrTimeout) || os.IsPermission(err) {
+		return nil, err
+	}
+	return &Tracker{path: dbPath, db: db, refs: 1, pinned: true}, nil
+}
+
+// NewOnDemandTracker returns a tracker that opens the database for each
+// operation and closes it afterwards. It opens it once here, so that a
+// database that cannot be used is reported now.
+func NewOnDemandTracker(dbPath string) (*Tracker, error) {
+	db, err := openDB(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Close(); err != nil {
+		return nil, err
+	}
+	return &Tracker{path: dbPath}, nil
+}
+
+// openDB opens the database and creates its buckets. A file that is not a
+// usable bbolt database (an old SQLite one, a damaged one) is replaced.
+func openDB(dbPath string) (*bbolt.DB, error) {
+	db, err := bbolt.Open(dbPath, 0644, &bbolt.Options{Timeout: lockTimeout})
+	if err != nil {
+		// A held lock or an error of the system (no permission, too many open
+		// files, a full disk) says nothing about the content: keep the file.
+		var errno syscall.Errno
+		if errors.Is(err, bolterrors.ErrTimeout) || os.IsPermission(err) || errors.As(err, &errno) {
 			return nil, fmt.Errorf("open bbolt: %w", err)
 		}
-		// If it's an old SQLite database or corrupted, remove it and try again.
 		os.Remove(dbPath)
-		db, err = bbolt.Open(dbPath, 0644, &bbolt.Options{Timeout: 5 * time.Second})
+		db, err = bbolt.Open(dbPath, 0644, &bbolt.Options{Timeout: lockTimeout})
 		if err != nil {
 			return nil, fmt.Errorf("open bbolt after recreate: %w", err)
 		}
 	}
-
+	ready := false
+	if err := db.View(func(tx *bbolt.Tx) error {
+		ready = tx.Bucket(bucketFiles) != nil && tx.Bucket(bucketPaths) != nil
+		return nil
+	}); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if ready {
+		return db, nil
+	}
 	err = db.Update(func(tx *bbolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists(bucketFiles); err != nil {
 			return err
 		}
-		if _, err := tx.CreateBucketIfNotExists(bucketPaths); err != nil {
-			return err
-		}
-		return nil
+		_, err := tx.CreateBucketIfNotExists(bucketPaths)
+		return err
 	})
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
+	return db, nil
+}
 
-	return &Tracker{db: db}, nil
+// acquire returns the open database; every successful call needs a release.
+func (t *Tracker) acquire() (*bbolt.DB, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, bolterrors.ErrDatabaseNotOpen
+	}
+	if t.db == nil {
+		db, err := openDB(t.path)
+		if err != nil {
+			return nil, err
+		}
+		t.db = db
+	}
+	t.refs++
+	return t.db, nil
+}
+
+func (t *Tracker) release() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.refs--
+	if t.refs > 0 || t.db == nil {
+		return nil
+	}
+	db := t.db
+	t.db = nil
+	return db.Close()
+}
+
+// Hold keeps the database open until the returned func is called: for a run of
+// many small operations, which would otherwise open it once each.
+func (t *Tracker) Hold() (func(), error) {
+	if _, err := t.acquire(); err != nil {
+		return func() {}, err
+	}
+	var once sync.Once
+	return func() { once.Do(func() { _ = t.release() }) }, nil
+}
+
+func (t *Tracker) view(fn func(*bbolt.Tx) error) error {
+	db, err := t.acquire()
+	if err != nil {
+		return err
+	}
+	defer t.release()
+	return db.View(fn)
+}
+
+func (t *Tracker) update(fn func(*bbolt.Tx) error) error {
+	db, err := t.acquire()
+	if err != nil {
+		return err
+	}
+	defer t.release()
+	return db.Update(fn)
 }
 
 // ComputeHash computes the SHA-256 hash of a file's content.
@@ -130,7 +236,7 @@ func (t *Tracker) UpsertRecord(ctx context.Context, hash, path string, modTime, 
 		return err
 	}
 
-	return t.db.Update(func(tx *bbolt.Tx) error {
+	return t.update(func(tx *bbolt.Tx) error {
 		filesBucket := tx.Bucket(bucketFiles)
 		pathsBucket := tx.Bucket(bucketPaths)
 
@@ -151,7 +257,7 @@ func (t *Tracker) BatchUpsertRecords(ctx context.Context, records []FileRecord) 
 	if len(records) == 0 {
 		return nil
 	}
-	return t.db.Update(func(tx *bbolt.Tx) error {
+	return t.update(func(tx *bbolt.Tx) error {
 		filesBucket := tx.Bucket(bucketFiles)
 		pathsBucket := tx.Bucket(bucketPaths)
 
@@ -204,7 +310,7 @@ func (t *Tracker) GetRecordByPath(ctx context.Context, path string) (*FileRecord
 		absPath = filepath.Clean(path)
 	}
 	var record *FileRecord
-	err = t.db.View(func(tx *bbolt.Tx) error {
+	err = t.view(func(tx *bbolt.Tx) error {
 		pathsBucket := tx.Bucket(bucketPaths)
 		if pathsBucket == nil {
 			return nil
@@ -241,7 +347,7 @@ func (t *Tracker) ListPathsInDir(ctx context.Context, dir string) ([]string, err
 		absDir = filepath.Clean(dir)
 	}
 	var paths []string
-	err = t.db.View(func(tx *bbolt.Tx) error {
+	err = t.view(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(bucketPaths)
 		if b == nil {
 			return nil
@@ -267,7 +373,7 @@ func (t *Tracker) RemovePath(ctx context.Context, path string) error {
 	if err != nil {
 		absPath = filepath.Clean(path)
 	}
-	return t.db.Update(func(tx *bbolt.Tx) error {
+	return t.update(func(tx *bbolt.Tx) error {
 		pathsBucket := tx.Bucket(bucketPaths)
 		if pathsBucket == nil {
 			return nil
@@ -328,7 +434,7 @@ func (t *Tracker) RemovePathsWithPrefix(ctx context.Context, prefix string) (int
 		return false
 	}
 	removed := 0
-	err := t.db.Update(func(tx *bbolt.Tx) error {
+	err := t.update(func(tx *bbolt.Tx) error {
 		paths := tx.Bucket(bucketPaths)
 		files := tx.Bucket(bucketFiles)
 		if paths == nil || files == nil {
@@ -373,6 +479,11 @@ func (t *Tracker) RemovePathsWithPrefix(ctx context.Context, prefix string) (int
 // - deleted: files previously tracked under dir that are no longer present in currentFiles.
 // It uses fast mtime and file size heuristics to skip SHA-256 computation for untouched files.
 func (t *Tracker) DetectChangedFiles(ctx context.Context, dir string, currentFiles []string) (changed []string, deleted []string, err error) {
+	release, err := t.Hold()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
 	currentMap := make(map[string]bool, len(currentFiles))
 	for _, f := range currentFiles {
 		absF, err := filepath.Abs(f)
@@ -435,6 +546,18 @@ func (t *Tracker) DetectChangedFiles(ctx context.Context, dir string, currentFil
 	return changed, deleted, nil
 }
 
+// Close ends the use of the tracker; operations that still run finish first.
 func (t *Tracker) Close() error {
-	return t.db.Close()
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil
+	}
+	t.closed = true
+	pinned := t.pinned
+	t.mu.Unlock()
+	if pinned {
+		return t.release()
+	}
+	return nil
 }

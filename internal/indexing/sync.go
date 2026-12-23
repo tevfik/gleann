@@ -45,6 +45,10 @@ type SyncOptions struct {
 	// InstantOnly re-builds only the lexical index (implied for indexes
 	// created with InstantOnly).
 	InstantOnly bool
+
+	// watched marks Files as events of a watcher, which name temporary files
+	// that are gone again: not worth a message.
+	watched bool
 }
 
 // SyncResult describes a completed sync.
@@ -226,16 +230,20 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	if len(opts.Files) > 0 {
 		followExternal := walker.FollowExternalSymlinks()
 		var externalLinks []string
-		for _, f := range opts.Files {
-			f = strings.TrimSpace(f)
-			if f == "" {
-				continue
+		named, outside := namedFiles(absDocsDir, opts.Files)
+		if len(outside) > 0 {
+			if len(named) == 0 && !opts.watched {
+				return nil, fmt.Errorf("not in the source directory %s of index %q: %s", absDocsDir, name, strings.Join(outside, ", "))
 			}
-			absF := f
-			if !filepath.IsAbs(absF) {
-				absF = filepath.Join(absDocsDir, f)
+			if !opts.watched {
+				p.Warnf("warning: left out, not in the source directory %s: %s\n", absDocsDir, strings.Join(outside, ", "))
 			}
-			if fi, err := os.Stat(absF); err == nil && !fi.IsDir() && !fi.Mode().IsRegular() {
+		}
+		var dirs []string
+		for _, absF := range named {
+			if fi, err := os.Stat(absF); err == nil && fi.IsDir() {
+				dirs = append(dirs, absF)
+			} else if err == nil && !fi.Mode().IsRegular() {
 				continue // a pipe, socket or device: reading it can block forever, as in the full walk
 			} else if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
@@ -255,6 +263,17 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			}
 		}
 		p.warnExternalLinks(externalLinks)
+		if !opts.watched {
+			reportUnknown(p, cfg.IndexDir, name, absDocsDir, deletedFiles)
+		}
+		if len(dirs) > 0 {
+			below, err := changedBelow(ctx, opts, absDocsDir, dirs)
+			if err != nil {
+				return nil, err
+			}
+			changedFiles = appendNew(changedFiles, below.changed)
+			deletedFiles = appendNew(deletedFiles, below.deleted)
+		}
 		// A directory that was renamed or removed vanishes as one path, but
 		// every file indexed under it is gone too.
 		deletedFiles = expandVanishedDirs(cfg.IndexDir, name, absDocsDir, deletedFiles)
@@ -346,7 +365,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 				if mode == ModeDocs && (IsCodeExtension(ext) || !IsOfficeDocExtension(ext)) {
 					continue // Preserve code files when syncing docs
 				}
-				if mode == ModeCode && (IsOfficeDocExtension(ext) || !IsCodeExtension(ext)) {
+				if mode == ModeCode && (IsOfficeDocExtension(ext) || !IsCodeExtension(ext)) && !sniffedCode(meta.Mode, mode, df) {
 					continue // Preserve office documents when syncing code
 				}
 			}
@@ -444,6 +463,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		}
 		defer cleanup()
 		env.lexical = lexical
+		env.indexMode = meta.Mode
 		kind := "Vector"
 		if lexical {
 			kind = "Lexical"
@@ -562,6 +582,11 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 // This prevents existing large indexes from being treated as completely
 // unindexed when tracker state is missing or out of sync.
 func bootstrapTrackerFromIndex(ctx context.Context, tracker *vault.Tracker, docsDir, basePath string, eligiblePaths []string, indexTime time.Time, p *printer) {
+	hold, err := tracker.Hold()
+	if err != nil {
+		return
+	}
+	defer hold()
 	sources := make(map[string]bool)
 
 	// Step 1: Collect sources from the passage store (bbolt for format 1, the
@@ -760,7 +785,7 @@ func SyncChanged(ctx context.Context, opts SyncOptions, files []string) (*SyncRe
 	if len(abs) == 0 {
 		return &SyncResult{Name: opts.Name, UpToDate: true}, nil
 	}
-	opts.Files = abs
+	opts.Files, opts.watched = abs, true
 	return Sync(ctx, opts)
 }
 

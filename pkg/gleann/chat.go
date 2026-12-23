@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/netutil"
+	"github.com/tevfik/gleann/internal/openaichat"
 	"github.com/tevfik/gleann/pkg/retry"
 )
 
@@ -53,7 +54,7 @@ type ChatConfig struct {
 	MaxTokens               int           `json:"max_tokens,omitempty"`
 	SystemPrompt            string        `json:"system_prompt,omitempty"`
 	Timeout                 time.Duration `json:"timeout,omitempty"`              // HTTP client timeout; 0 uses DefaultChatTimeout
-	Think                   *bool         `json:"think,omitempty"`                // Ollama: nil=model default, false=disable thinking
+	Think                   *bool         `json:"think,omitempty"`                // Ollama and OpenAI-compatible servers: nil=model default, false=disable thinking
 	Format                  any           `json:"format,omitempty"`               // Native structured output (JSON schema/format)
 	CompressContext         bool          `json:"compress_context,omitempty"`     // Smart AST-guided context compression
 	ContextBudget           int           `json:"context_budget,omitempty"`       // Optional token budget for submodular CELF context selection (0 = default expansion)
@@ -192,7 +193,7 @@ type ChatMessage struct {
 	Content string   `json:"content"`
 	Images  []string `json:"images,omitempty"` // base64-encoded media (images/audio) — native Ollama format
 
-	// Thinking carries reasoning tokens streamed by Ollama thinking models.
+	// Thinking carries reasoning tokens of Ollama thinking models.
 	// It is only read from responses and never sent back or stored in history.
 	Thinking string `json:"thinking,omitempty"`
 }
@@ -213,7 +214,7 @@ type LeannChat struct {
 	// so the LLM retains context from earlier in the conversation.
 	sessionSummary string
 
-	// thinkingHandler, when set, receives streamed reasoning tokens (Ollama).
+	// thinkingHandler, when set, receives streamed reasoning tokens.
 	thinkingHandler StreamCallback
 
 	// resultsHandler, when set, receives the retrieved passages as soon as the
@@ -980,7 +981,8 @@ type ollamaChatRequest struct {
 }
 
 type ollamaChatResponse struct {
-	Message ChatMessage `json:"message"`
+	Message    ChatMessage `json:"message"`
+	DoneReason string      `json:"done_reason"`
 }
 
 func (c *LeannChat) chatOllama(ctx context.Context, messages []ChatMessage) (string, error) {
@@ -1045,6 +1047,9 @@ func (c *LeannChat) chatOllama(ctx context.Context, messages []ChatMessage) (str
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 
+	if err := openaichat.CheckAnswer(result.Message.Content, result.DoneReason, result.Message.Thinking != ""); err != nil {
+		return "", err
+	}
 	return result.Message.Content, nil
 }
 
@@ -1089,29 +1094,13 @@ type openAIMultimodalMessage struct {
 	Content []openAIContentPart `json:"content"`
 }
 
-type openAIChatRequest struct {
-	Model          string        `json:"model"`
-	Messages       []ChatMessage `json:"messages"`
-	Temperature    float64       `json:"temperature,omitempty"`
-	RepeatPenalty  float64       `json:"repeat_penalty,omitempty"`
-	MaxTokens      int           `json:"max_tokens,omitempty"`
-	ResponseFormat any           `json:"response_format,omitempty"`
-}
-
-// openAIMultimodalRequest uses interface{} messages to support mixed content.
-type openAIMultimodalRequest struct {
-	Model          string        `json:"model"`
-	Messages       []interface{} `json:"messages"`
-	Temperature    float64       `json:"temperature,omitempty"`
-	RepeatPenalty  float64       `json:"repeat_penalty,omitempty"`
-	MaxTokens      int           `json:"max_tokens,omitempty"`
-	ResponseFormat any           `json:"response_format,omitempty"`
+type openAIChoice struct {
+	Message      openaichat.Message `json:"message"`
+	FinishReason string             `json:"finish_reason"`
 }
 
 type openAIChatResponse struct {
-	Choices []struct {
-		Message ChatMessage `json:"message"`
-	} `json:"choices"`
+	Choices []openAIChoice `json:"choices"`
 }
 
 // hasImages checks if any message contains image data.
@@ -1147,51 +1136,59 @@ func toOpenAIMultimodalMessages(messages []ChatMessage) []interface{} {
 	return out
 }
 
+// splitSystem joins the text of all system messages, in order, and returns the
+// other messages. The prompt, memories and the summary of earlier turns are
+// separate system messages here, but Anthropic takes one text and the chat
+// templates of some models (Qwen 3.5 and its derivatives) refuse a request
+// with a system message anywhere but at the start.
+func splitSystem(messages []ChatMessage) (system string, rest []ChatMessage) {
+	var parts []string
+	rest = make([]ChatMessage, 0, len(messages))
+	for _, m := range messages {
+		if m.Role != "system" {
+			rest = append(rest, m)
+		} else if m.Content != "" {
+			parts = append(parts, m.Content)
+		}
+	}
+	return strings.Join(parts, "\n\n"), rest
+}
+
+// openAIBody builds the chat request for an OpenAI-compatible server.
+func (c *LeannChat) openAIBody(messages []ChatMessage) map[string]any {
+	if system, rest := splitSystem(messages); system != "" {
+		messages = append([]ChatMessage{{Role: "system", Content: system}}, rest...)
+	}
+	var msgs any = messages
+	if hasImages(messages) {
+		msgs = toOpenAIMultimodalMessages(messages)
+	}
+	body := map[string]any{
+		"model":       c.config.Model,
+		"messages":    msgs,
+		"temperature": c.config.Temperature,
+	}
+	if c.config.RepeatPenalty > 0 {
+		body["repeat_penalty"] = c.config.RepeatPenalty
+	}
+	if c.config.MaxTokens > 0 { // -1 (no limit) is Ollama's; others refuse it
+		body["max_tokens"] = c.config.MaxTokens
+	}
+	return body
+}
+
 func (c *LeannChat) chatOpenAI(ctx context.Context, messages []ChatMessage) (string, error) {
 	if c.config.BaseURL == "" {
 		return "", ErrOpenAIEndpointUnset
 	}
-	var body []byte
-	var err error
-
-	if hasImages(messages) {
-		reqBody := openAIMultimodalRequest{
-			Model:          c.config.Model,
-			Messages:       toOpenAIMultimodalMessages(messages),
-			Temperature:    c.config.Temperature,
-			RepeatPenalty:  c.config.RepeatPenalty,
-			MaxTokens:      c.config.MaxTokens,
-			ResponseFormat: c.config.Format,
-		}
-		body, err = json.Marshal(reqBody)
-	} else {
-		reqBody := openAIChatRequest{
-			Model:          c.config.Model,
-			Messages:       messages,
-			Temperature:    c.config.Temperature,
-			RepeatPenalty:  c.config.RepeatPenalty,
-			MaxTokens:      c.config.MaxTokens,
-			ResponseFormat: c.config.Format,
-		}
-		body, err = json.Marshal(reqBody)
+	reqBody := c.openAIBody(messages)
+	if c.config.Format != nil {
+		reqBody["response_format"] = c.config.Format
 	}
-	if err != nil {
-		return "", fmt.Errorf("marshal openai request: %w", err)
-	}
-
 	url := c.config.BaseURL + "/v1/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	resp, err := openaichat.Post(ctx, c.client, c.config.BaseURL, c.config.APIKey, reqBody, c.config.Think)
 	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.config.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("POST %s: %w", url, err)
+		return "", err
 	}
 	defer resp.Body.Close()
 
@@ -1211,7 +1208,11 @@ func (c *LeannChat) chatOpenAI(ctx context.Context, messages []ChatMessage) (str
 	if len(result.Choices) == 0 {
 		return "", fmt.Errorf("no choices in response")
 	}
-	return result.Choices[0].Message.Content, nil
+	choice := result.Choices[0]
+	if err := openaichat.CheckAnswer(choice.Message.Content, choice.FinishReason, choice.Message.Thinking() != ""); err != nil {
+		return "", err
+	}
+	return choice.Message.Content, nil
 }
 
 // --- Anthropic Chat ---
@@ -1373,8 +1374,10 @@ func (c *LeannChat) chatAnthropic(ctx context.Context, messages []ChatMessage) (
 
 // ollamaStreamChunk is a single NDJSON line from Ollama streaming response.
 type ollamaStreamChunk struct {
-	Message ChatMessage `json:"message"`
-	Done    bool        `json:"done"`
+	Message    ChatMessage `json:"message"`
+	Done       bool        `json:"done"`
+	DoneReason string      `json:"done_reason"`
+	Error      string      `json:"error,omitempty"` // the server failed after it began to answer
 }
 
 func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
@@ -1450,6 +1453,8 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 	// Increase buffer for large JSON lines.
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
+	var answered, thought bool
+	var finish string
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
@@ -1461,72 +1466,59 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 			continue // Skip malformed lines.
 		}
 
-		if chunk.Message.Thinking != "" && c.thinkingHandler != nil {
-			c.thinkingHandler(chunk.Message.Thinking)
+		if chunk.Error != "" {
+			return fmt.Errorf("POST %s: the server stopped with an error: %s", url, chunk.Error)
+		}
+		if chunk.Message.Thinking != "" {
+			thought = true
+			if c.thinkingHandler != nil {
+				c.thinkingHandler(chunk.Message.Thinking)
+			}
 		}
 		if chunk.Message.Content != "" {
+			answered = answered || strings.TrimSpace(chunk.Message.Content) != ""
 			callback(chunk.Message.Content)
 		}
 
 		if chunk.Done {
+			finish = chunk.DoneReason
 			break
 		}
 	}
-
-	return scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if answered {
+		return nil
+	}
+	return openaichat.CheckAnswer("", finish, thought)
 }
 
 // --- OpenAI Streaming ---
 
+type openAIDelta struct {
+	Delta        openaichat.Message `json:"delta"`
+	FinishReason *string            `json:"finish_reason"`
+}
+
 // openAIStreamChunk is a single SSE data line from OpenAI streaming response.
 type openAIStreamChunk struct {
-	Choices []struct {
-		Delta struct {
-			Content string `json:"content"`
-		} `json:"delta"`
-		FinishReason *string `json:"finish_reason"`
-	} `json:"choices"`
+	Choices []openAIDelta `json:"choices"`
+	// Error is sent instead of choices when the server fails after it has
+	// begun to answer; the HTTP status is 200 by then.
+	Error json.RawMessage `json:"error,omitempty"`
 }
 
 func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
 	if c.config.BaseURL == "" {
 		return ErrOpenAIEndpointUnset
 	}
-	var msgs interface{} = messages
-	if hasImages(messages) {
-		msgs = toOpenAIMultimodalMessages(messages)
-	}
-	reqBody := map[string]any{
-		"model":       c.config.Model,
-		"messages":    msgs,
-		"temperature": c.config.Temperature,
-		"stream":      true,
-	}
-	if c.config.RepeatPenalty > 0 {
-		reqBody["repeat_penalty"] = c.config.RepeatPenalty
-	}
-	if c.config.MaxTokens > 0 {
-		reqBody["max_tokens"] = c.config.MaxTokens
-	}
-
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return fmt.Errorf("marshal request: %w", err)
-	}
-
+	reqBody := c.openAIBody(messages)
+	reqBody["stream"] = true
 	url := c.config.BaseURL + "/v1/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	resp, err := openaichat.Post(ctx, c.getStreamClient(), c.config.BaseURL, c.config.APIKey, reqBody, c.config.Think)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.config.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
-	}
-
-	resp, err := c.getStreamClient().Do(req)
-	if err != nil {
-		return fmt.Errorf("POST %s: %w", url, err)
+		return err
 	}
 	defer resp.Body.Close()
 
@@ -1540,17 +1532,14 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "application/json") && !strings.Contains(contentType, "text/event-stream") {
-		var response struct {
-			Choices []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		}
+		var response openAIChatResponse
 		if err := json.NewDecoder(resp.Body).Decode(&response); err == nil {
 			for _, choice := range response.Choices {
 				if choice.Message.Content != "" {
 					callback(choice.Message.Content)
+				}
+				if err := openaichat.CheckAnswer(choice.Message.Content, choice.FinishReason, choice.Message.Thinking() != ""); err != nil {
+					return err
 				}
 			}
 			return nil
@@ -1561,6 +1550,8 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
+	var answered, thought bool
+	var finish string
 	for scanner.Scan() {
 		line := scanner.Text()
 
@@ -1578,14 +1569,32 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 			continue
 		}
 
+		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
+			return fmt.Errorf("POST %s: the server stopped with an error: %s", url, chunk.Error)
+		}
 		for _, choice := range chunk.Choices {
+			if t := choice.Delta.Thinking(); t != "" {
+				thought = true
+				if c.thinkingHandler != nil {
+					c.thinkingHandler(t)
+				}
+			}
 			if choice.Delta.Content != "" {
+				answered = answered || strings.TrimSpace(choice.Delta.Content) != ""
 				callback(choice.Delta.Content)
+			}
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				finish = *choice.FinishReason
 			}
 		}
 	}
-
-	return scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if answered {
+		return nil
+	}
+	return openaichat.CheckAnswer("", finish, thought)
 }
 
 // --- Anthropic Streaming ---
@@ -1600,15 +1609,7 @@ type anthropicStreamEvent struct {
 }
 
 func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
-	var system string
-	var userMessages []ChatMessage
-	for _, m := range messages {
-		if m.Role == "system" {
-			system = m.Content
-		} else {
-			userMessages = append(userMessages, m)
-		}
-	}
+	system, userMessages := splitSystem(messages)
 
 	maxTokens := c.config.MaxTokens
 	if maxTokens <= 0 {
@@ -1855,4 +1856,9 @@ func (c *LeannChat) AskStreamWithImages(ctx context.Context, question string, im
 // extraction) that must not see search context.
 func (c *LeannChat) Complete(ctx context.Context, messages []ChatMessage) (string, error) {
 	return c.chat(ctx, messages)
+}
+
+// CompleteStream is Complete that delivers the reply piece by piece.
+func (c *LeannChat) CompleteStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
+	return c.chatStream(ctx, messages, callback)
 }

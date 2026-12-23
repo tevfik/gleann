@@ -190,7 +190,7 @@ func TestTracker_RelativeAndPrefixPaths(t *testing.T) {
 func TestTracker_DamagedRecordJSON(t *testing.T) {
 	tr := newTestTracker(t)
 	ctx := context.Background()
-	if err := tr.db.Update(func(tx *bbolt.Tx) error {
+	if err := tr.update(func(tx *bbolt.Tx) error {
 		if err := tx.Bucket(bucketFiles).Put([]byte("hbad"), []byte("{not json")); err != nil {
 			return err
 		}
@@ -392,7 +392,7 @@ func TestUpsertRecord_PathChangesHash(t *testing.T) {
 // interrupted older writer) reads as untracked, not as an error.
 func TestGetRecordByPath_DanglingHash(t *testing.T) {
 	tr := newTestTracker(t)
-	if err := tr.db.Update(func(tx *bbolt.Tx) error {
+	if err := tr.update(func(tx *bbolt.Tx) error {
 		return tx.Bucket(bucketPaths).Put([]byte("/d/x.md"), []byte("nohash"))
 	}); err != nil {
 		t.Fatal(err)
@@ -411,7 +411,7 @@ func TestTracker_MissingBucketsReadAsEmpty(t *testing.T) {
 	if err := tr.UpsertRecord(ctx, "h", "/m/a.md", 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.db.Update(func(tx *bbolt.Tx) error {
+	if err := tr.update(func(tx *bbolt.Tx) error {
 		if err := tx.DeleteBucket(bucketPaths); err != nil {
 			return err
 		}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/cfgfile"
+	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/tui"
 	"github.com/tevfik/gleann/modules/settings"
 	"github.com/tevfik/gleann/pkg/configpath"
@@ -246,17 +247,10 @@ func cmdConfigValidate() {
 		}
 	}
 
-	// Verify EIF model file if configured (checking ModelsDir as well as path).
+	// Verify the EIF model file if configured, found as the engine finds it.
 	if (cfg.EmbeddingProvider == "eif" || cfg.EmbeddingProvider == "bitllm") && cfg.EmbeddingModel != "" {
-		found := false
-		for _, cand := range []string{cfg.EmbeddingModel, filepath.Join(configpath.ModelsDir(), cfg.EmbeddingModel)} {
-			if _, err := os.Stat(cand); err == nil {
-				found = true
-				break
-			}
-		}
-		if !found {
-			fmt.Printf("\n⚠️  EIF model file not found at: %s\n   Hint: Place a valid BERT model (.gguf or .eifm) in %s\n", cfg.EmbeddingModel, configpath.ModelsDir())
+		if path, found := localModelFile(cfg.EmbeddingProvider, cfg.EmbeddingModel, embedding.ResolveEIFModelPath); !found {
+			fmt.Printf("\n⚠️  EIF model file not found at: %s\n   Hint: Place a valid BERT model (.gguf or .eifm) in %s\n", path, configpath.ModelsDir())
 		}
 	}
 }

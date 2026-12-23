@@ -646,8 +646,10 @@ type pipelineEnv struct {
 	cfg      gleann.Config
 	embedder gleann.EmbeddingComputer
 	tracker  *vault.Tracker
-	opts     *Options
-	p        *printer
+	// indexMode is the mode the index was built in ("" for all or unknown).
+	indexMode string
+	opts      *Options
+	p         *printer
 
 	// lastUpdate is what the most recent vector update did and cost.
 	lastUpdate gleann.UpdateStats
@@ -848,9 +850,12 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 	// Classify changes: existing files need re-chunking, missing files are deletions.
 	var existingFiles []string
 	var removeSources []string
+	pluginManager, closePlugins := openPluginManager(e.opts.NoPlugins, e.opts.Mode, e.cfg.PluginStartTimeout)
+	defer closePlugins()
+	eligibility := CollectOptions{Mode: e.opts.Mode, PluginManager: pluginManager, NativeExtractor: gleann.NewNativeExtractor()}
 	for _, f := range changedFiles {
 		relPath := sourceRel(docsDir, f)
-		if _, err := os.Stat(f); err != nil {
+		if info, err := os.Stat(f); err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				// A stat error that is not "gone" (a transiently unreadable
 				// parent directory, EACCES) is not a deletion: removing the
@@ -859,7 +864,7 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 				return nil, fmt.Errorf("incremental: checking %s: %w", f, err)
 			}
 			removeSources = append(removeSources, relPath)
-		} else if !fileInMode(e.opts.Mode, f) {
+		} else if !fileInMode(e.opts.Mode, f) && !fileEligible(f, info, eligibility) && !sniffedCode(e.indexMode, e.opts.Mode, f) {
 			// Outside the index mode (e.g. a .json/.pdf in a code-mode sync):
 			// readDocumentsForFiles would skip it, so removing its passages here
 			// would silently delete it from the index. Leave it untouched.

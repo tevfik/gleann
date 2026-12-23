@@ -239,6 +239,14 @@ func IsAllScopesSentinel(scope string) bool {
 	}
 }
 
+// IsGlobalScope reports whether a scope given for a new memory means a global
+// one: an all-scopes sentinel, or "global", the name the documentation and
+// listings use for it. Stored literally, "global" would be a scope of its own
+// that no repository sees. Reads must not use it: there "" means every scope.
+func IsGlobalScope(scope string) bool {
+	return IsAllScopesSentinel(scope) || strings.EqualFold(NormalizeScope(scope), "global")
+}
+
 // normalizeBlockScopes canonicalizes a block's scope/repo identifiers before
 // persistence: slash/whitespace padding is stripped and the all-scopes
 // sentinel is never recordable — it becomes the global scope "". Every write

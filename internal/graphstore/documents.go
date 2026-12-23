@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/tevfik/gleann/internal/textenc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -242,6 +243,12 @@ func (g *SQLite) DocumentContext(path string) (*DocumentContext, error) {
 	}, nil
 }
 
+// The document tree queries write +type instead of type: the unary plus keeps
+// SQLite off the doc_nodes_type index. An index has no statistics, so SQLite
+// takes type = 'heading' to be as selective as parent = ?, and reading every
+// heading of the index at each step made the time grow with the square of the
+// heading count.
+
 // tocTreeSQL collects every heading under a document, at any nesting depth,
 // with one recursive parent walk. UNION deduplicates rows so a bad parent
 // cycle terminates instead of looping, and the depth cap (second argument,
@@ -249,11 +256,11 @@ func (g *SQLite) DocumentContext(path string) (*DocumentContext, error) {
 // sits at depth 0, like callersSQL, so the cap keeps depths 0..maxDocTreeDepth.
 const tocTreeSQL = `
 WITH RECURSIVE tree(id, parent, name, level, summary, start_char, end_char, depth) AS (
-  SELECT id, parent, name, level, summary, start_char, end_char, 0 FROM doc_nodes WHERE parent = ? AND type = 'heading'
+  SELECT id, parent, name, level, summary, start_char, end_char, 0 FROM doc_nodes WHERE parent = ? AND +type = 'heading'
   UNION
   SELECT n.id, n.parent, n.name, n.level, n.summary, n.start_char, n.end_char, t.depth + 1
   FROM doc_nodes n JOIN tree t ON n.parent = t.id
-  WHERE n.type = 'heading' AND t.depth < ?
+  WHERE +n.type = 'heading' AND t.depth < ?
 )
 SELECT id, parent, name, level, summary, start_char, end_char FROM tree`
 
@@ -365,12 +372,12 @@ func (g *SQLite) DocumentTOC(path string) (*DocumentTOC, error) {
 const listDocsSQL = `
 WITH RECURSIVE subtree(root, id, depth) AS (
   SELECT d.id, h.id, 0
-  FROM doc_nodes d JOIN doc_nodes h ON h.parent = d.id AND h.type = 'heading'
+  FROM doc_nodes d JOIN doc_nodes h ON h.parent = d.id AND +h.type = 'heading'
   WHERE d.type = 'document'
   UNION
   SELECT s.root, n.id, s.depth + 1
   FROM doc_nodes n JOIN subtree s ON n.parent = s.id
-  WHERE n.type = 'heading' AND s.depth < ?
+  WHERE +n.type = 'heading' AND s.depth < ?
 )
 SELECT d.rpath, d.name, d.summary, coalesce(f.name, ''), count(s.id)
 FROM doc_nodes d
@@ -416,17 +423,17 @@ func (g *SQLite) ListDocuments() ([]DocumentInfo, error) {
 // the depth cap, so a bad parent cycle terminates.
 const docChunksCTE = `
 WITH RECURSIVE heads(id, depth) AS (
-  SELECT id, 0 FROM doc_nodes WHERE parent = ? AND type = 'heading'
+  SELECT id, 0 FROM doc_nodes WHERE parent = ? AND +type = 'heading'
   UNION
   SELECT n.id, h.depth + 1
   FROM doc_nodes n JOIN heads h ON n.parent = h.id
-  WHERE n.type = 'heading' AND h.depth < ?
+  WHERE +n.type = 'heading' AND h.depth < ?
 ),
 chunks(id) AS (
-  SELECT id FROM doc_nodes WHERE type = 'chunk' AND parent = ?
+  SELECT id FROM doc_nodes WHERE +type = 'chunk' AND parent = ?
   UNION
   SELECT c.id FROM doc_nodes c
-  WHERE c.type = 'chunk' AND c.parent IN (SELECT id FROM heads)
+  WHERE +c.type = 'chunk' AND c.parent IN (SELECT id FROM heads)
 )`
 
 // FullDocument returns the complete text of a document (the port of
@@ -442,13 +449,13 @@ func (g *SQLite) FullDocument(path string) (string, error) {
 		return "", fmt.Errorf("full document %q: %w", path, docErr)
 	}
 	if file, ok := g.sourceFile(doc.RPath); ok && !isLikelyBinaryPath(file) {
-		if data, err := os.ReadFile(file); err == nil && len(data) > 0 && !containsNUL(data) {
-			return string(data), nil
+		if data, err := os.ReadFile(file); err == nil && len(data) > 0 && (textenc.HasUTF16BOM(data) || !containsNUL(data)) {
+			return textenc.Decode(data), nil
 		}
 	}
 	rows, err := g.reader.QueryContext(readCtx(), docChunksCTE+`
 SELECT text FROM doc_nodes
-WHERE type = 'chunk' AND id IN (SELECT id FROM chunks)
+WHERE +type = 'chunk' AND id IN (SELECT id FROM chunks)
 ORDER BY start_char, id`, doc.ID, maxDocTreeDepth, doc.ID)
 	if err != nil {
 		return "", fmt.Errorf("full document %q: listing chunks: %w", path, err)

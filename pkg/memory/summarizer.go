@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tevfik/gleann/internal/openaichat"
 	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"net/http"
@@ -180,6 +181,7 @@ func (s *Summarizer) callOllama(ctx context.Context, client *http.Client, prompt
 		"model":  s.config.Model,
 		"prompt": prompt,
 		"stream": false,
+		"think":  false, // thinking would use up num_predict
 		"options": map[string]any{
 			"temperature": 0.3,
 			"num_predict": 300,
@@ -230,21 +232,9 @@ func (s *Summarizer) callOpenAI(ctx context.Context, client *http.Client, prompt
 		"max_tokens":  300,
 	}
 
-	data, err := json.Marshal(body)
-	if err != nil {
-		return "", err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", baseURL+"/v1/chat/completions", bytes.NewReader(data))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if s.config.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+s.config.APIKey)
-	}
-
-	resp, err := client.Do(req)
+	// Thinking would use up max_tokens.
+	think := false
+	resp, err := openaichat.Post(ctx, client, baseURL, s.config.APIKey, body, &think)
 	if err != nil {
 		return "", err
 	}

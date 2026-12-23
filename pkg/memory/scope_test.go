@@ -317,3 +317,14 @@ func wantPrefixedScope(prefix, dir string) string {
 	}
 	return prefix + filepath.Base(dir) + "-" + keyHash(key)
 }
+
+func TestIsGlobalScope(t *testing.T) {
+	for scope, want := range map[string]bool{
+		"global": true, " Global/": true, "all": true, "*": true,
+		"": false, "github.com/a/global": false, "globals": false,
+	} {
+		if IsGlobalScope(scope) != want {
+			t.Errorf("IsGlobalScope(%q) != %v", scope, want)
+		}
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -274,9 +273,7 @@ func cmdAsk(args []string) {
 	// Stdin/pipe support: if stdin is piped, read it and prepend to question.
 	// Interactive mode reads its questions from stdin line by line instead.
 	if !hasFlag(args, "--interactive") && !isatty.IsTerminal(os.Stdin.Fd()) && !isatty.IsCygwinTerminal(os.Stdin.Fd()) {
-		piped, err := io.ReadAll(os.Stdin)
-		if err == nil && len(piped) > 0 {
-			pipeText := strings.TrimSpace(string(piped))
+		if pipeText := strings.TrimSpace(readPiped(os.Stdin, pipedWait(os.Stdin, question != ""))); pipeText != "" {
 			if question == "" {
 				question = pipeText
 			} else {
@@ -369,8 +366,8 @@ func cmdAsk(args []string) {
 	// Save conversation helper.
 	indexNames := strings.Split(name, ",")
 	saveConversation := func() {
-		if noCache {
-			return // skip saving when --no-cache
+		if noCache || len(chat.History()) == 0 {
+			return // --no-cache, or nothing was asked
 		}
 		if activeConv == nil {
 			activeConv = &conversations.Conversation{
@@ -452,14 +449,16 @@ func cmdAsk(args []string) {
 		scanner := bufio.NewScanner(os.Stdin)
 		for {
 			fmt.Print("You: ")
-			if !scanner.Scan() {
+			if !scanner.Scan() { // Ctrl-D
+				fmt.Println()
+				saveConversation()
 				break
 			}
 			input := strings.TrimSpace(scanner.Text())
 			if input == "" {
 				continue
 			}
-			if input == "quit" || input == "exit" {
+			if cmd := strings.TrimPrefix(input, "/"); cmd == "quit" || cmd == "exit" { // gleann chat uses /quit
 				saveConversation()
 				fmt.Println("Goodbye!")
 				break

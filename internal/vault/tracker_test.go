@@ -210,7 +210,7 @@ func TestTracker_LockDoesNotDeleteDB(t *testing.T) {
 // GetPathByHash finds the path the file with the given hash was last seen at.
 func (t *Tracker) GetPathByHash(ctx context.Context, hash string) (string, error) {
 	var path string
-	err := t.db.View(func(tx *bbolt.Tx) error {
+	err := t.view(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(bucketFiles)
 		val := b.Get([]byte(hash))
 		if val == nil {
@@ -229,7 +229,7 @@ func (t *Tracker) GetPathByHash(ctx context.Context, hash string) (string, error
 // GetHashByPath finds the hash mapped to a path (if tracking).
 func (t *Tracker) GetHashByPath(ctx context.Context, path string) (string, error) {
 	var hash string
-	err := t.db.View(func(tx *bbolt.Tx) error {
+	err := t.view(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(bucketPaths)
 		val := b.Get([]byte(path))
 		if val == nil {

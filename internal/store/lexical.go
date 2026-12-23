@@ -76,8 +76,10 @@ var _ Lexical = (*Store)(nil)
 // cut * N, where N is the total row count of the lexical index; it keeps them
 // all when N < minRows. It queries
 // the fts5vocab table lex_vocab for term document frequencies. It never
-// drops all terms: if every term exceeds the cut, it keeps the rarest term
-// (RFC 003 section 4.2 step 3).
+// drops all terms the index holds: if each of them exceeds the cut, it keeps
+// the rarest one (RFC 003 section 4.2 step 3). A term that is in no passage
+// does not count as that term: "what is document 5" would otherwise search
+// for "what" alone and find nothing where every passage says "document".
 func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float64, minRows int64) ([][]string, error) {
 	if cut <= 0 || len(groups) == 0 {
 		return groups, nil
@@ -104,10 +106,11 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 	defer stmt.Close()
 
 	var kept [][]string
-	var minDF int64 = -1
-	var rarestGroup []string
+	var minDF int64
+	rarest, found := -1, false // index of the rarest group the index holds; found: one was kept
 
-	for _, group := range groups {
+	keep := make([]bool, len(groups))
+	for i, group := range groups {
 		var maxDoc int64
 		for _, form := range group {
 			if form == "" {
@@ -122,22 +125,22 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 				maxDoc = doc
 			}
 		}
-		if minDF == -1 || maxDoc < minDF {
-			minDF = maxDoc
-			rarestGroup = group
+		if maxDoc > 0 && (rarest < 0 || maxDoc < minDF) {
+			minDF, rarest = maxDoc, i
 		}
-		if float64(maxDoc) <= threshold {
+		keep[i] = float64(maxDoc) <= threshold
+		found = found || (keep[i] && maxDoc > 0)
+	}
+	if !found && rarest >= 0 {
+		keep[rarest] = true
+	}
+
+	for i, group := range groups {
+		if keep[i] {
 			kept = append(kept, group)
 		}
 	}
-
-	if len(kept) > 0 {
-		return kept, nil
-	}
-	if rarestGroup != nil {
-		return [][]string{rarestGroup}, nil
-	}
-	return nil, nil
+	return kept, nil
 }
 
 // searchExpr executes a single FTS5 MATCH query and returns the scored hits.

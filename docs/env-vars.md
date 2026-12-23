@@ -38,7 +38,7 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 |----------|-----------|---------|-------------|
 | `GLEANN_LLM_PROVIDER` | `llm_provider` | `ollama` | LLM provider: `ollama`, `openai`, `anthropic`, `eif` (requires a `-tags eif` build) (read only by MCP server) |
 | `GLEANN_LLM_MODEL` | `llm_model` | `llama3.2:3b` | LLM model for ask/chat (read only by MCP server) |
-| `GLEANN_THINK` | — | off | `1` or `true` asks reasoning models to think; unset or anything else keeps thinking off |
+| `GLEANN_THINK` | — | off | `1` or `true` asks reasoning models to think; unset or anything else keeps thinking off. Sent to Ollama and to OpenAI-compatible servers that can switch it per request (llama.cpp, vLLM, SGLang); not sent to OpenAI's own API |
 | `GLEANN_REPEAT_PENALTY` | — | `1.1` | Repetition penalty of the chat (a positive number). With the embedded EIF runtime it defaults to `1.0` unless this or `GLEANN_REPETITION_PENALTY` is set |
 | `GLEANN_REPETITION_PENALTY` | — | `1.1` | Alias for `GLEANN_REPEAT_PENALTY` (used when that one is unset) |
 | `GLEANN_CONTEXT_TOKENS` | — | asked from the provider | Token window of the chat model, when gleann cannot learn it from Ollama or the OpenAI-compatible server; takes precedence over what the provider reports |

@@ -37,7 +37,19 @@ func NewWatcher(tracker *Tracker) (*Watcher, error) {
 // AddDirectory recursively adds directories to be watched, skipping ignored directories (vendor, node_modules, gitignored, etc.).
 func (w *Watcher) AddDirectory(dir string) error {
 	matcher := walker.NewMatcher(dir, false, nil)
-	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+	// Walk does not enter a directory that is given as a symlink.
+	root := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			root = real
+		}
+	}
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if root != dir {
+			if rel, relErr := filepath.Rel(root, path); relErr == nil {
+				path = filepath.Join(dir, rel)
+			}
+		}
 		if err != nil {
 			return err
 		}

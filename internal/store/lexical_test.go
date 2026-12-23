@@ -351,6 +351,44 @@ func TestLexicalSearchANDFirstScoresKeepOrder(t *testing.T) {
 	}
 }
 
+// A query word that is in no passage must not stand in for "the rarest term":
+// with "common" cut, "what common" searched for "what" alone and found nothing.
+func TestLexicalSearchDocFreqCutIgnoresAbsentTerms(t *testing.T) {
+	s := openTestStore(t)
+	ids := applyTexts(t, s, "df.txt", []string{
+		"common alpha", "common beta", "common gamma frequent", "common frequent", "delta",
+	})
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"unseenword common", 4},
+		{"common unseenword", 4},
+		{"unseenword common frequent", 2}, // the rarest word the index holds
+		{"unseenword common alpha", 1},    // a kept word: the cut works as before
+		{"unseenword otherword", 0},
+	} {
+		for _, andFirst := range []bool{false, true} {
+			q := LexQuery{Text: tc.query, Analyzer: analysis.New(""),
+				Options: LexQueryOptions{ANDFirst: andFirst, DocFreqCut: 0.3}}
+			hits, err := s.Search(context.Background(), q, 10)
+			if err != nil {
+				t.Fatalf("%q: %v", tc.query, err)
+			}
+			if len(hits) != tc.want {
+				t.Errorf("%q (AND first %v): %d hits, want %d", tc.query, andFirst, len(hits), tc.want)
+			}
+			scores, err := s.ScoreIDs(context.Background(), q, ids)
+			if err != nil {
+				t.Fatalf("scoring %q: %v", tc.query, err)
+			}
+			if len(scores) != tc.want {
+				t.Errorf("%q: %d passages scored, want %d", tc.query, len(scores), tc.want)
+			}
+		}
+	}
+}
+
 func TestLexicalSearchDocFreqCut(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

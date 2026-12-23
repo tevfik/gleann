@@ -511,8 +511,10 @@ func (m *PluginManager) requestTimeout(p *Plugin) int {
 }
 
 // FindDocumentExtractor returns the highest-priority plugin capable of extracting the given extension.
+// A file without an extension (Makefile, LICENSE, a binary) has none: to
+// FindByCapability "" means any extension.
 func (m *PluginManager) FindDocumentExtractor(ext string) *Plugin {
-	if deprecatedMediaExts[strings.ToLower(ext)] {
+	if ext == "" || deprecatedMediaExts[strings.ToLower(ext)] {
 		return nil
 	}
 	return m.FindByCapability(CapDocumentExtraction, ext)

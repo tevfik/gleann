@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/openaichat"
 )
 
 func TestAskStream_OllamaCollectsFullAnswer(t *testing.T) {
@@ -99,16 +101,7 @@ func TestChatOpenAIStream_ParsesSSE(t *testing.T) {
 
 		for _, tok := range tokens {
 			chunk := openAIStreamChunk{
-				Choices: []struct {
-					Delta struct {
-						Content string `json:"content"`
-					} `json:"delta"`
-					FinishReason *string `json:"finish_reason"`
-				}{
-					{Delta: struct {
-						Content string `json:"content"`
-					}{Content: tok}},
-				},
+				Choices: []openAIDelta{{Delta: openaichat.Message{Content: tok}}},
 			}
 			data, _ := json.Marshal(chunk)
 			fmt.Fprintf(w, "data: %s\n\n", data)
@@ -253,16 +246,7 @@ func TestOpenAIStream_EmptyDataLines(t *testing.T) {
 		flusher.Flush()
 
 		chunk := openAIStreamChunk{
-			Choices: []struct {
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-				FinishReason *string `json:"finish_reason"`
-			}{
-				{Delta: struct {
-					Content string `json:"content"`
-				}{Content: "ok"}},
-			},
+			Choices: []openAIDelta{{Delta: openaichat.Message{Content: "ok"}}},
 		}
 		data, _ := json.Marshal(chunk)
 		fmt.Fprintf(w, "data: %s\n\n", data)

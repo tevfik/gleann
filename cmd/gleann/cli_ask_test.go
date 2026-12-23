@@ -129,6 +129,21 @@ func TestCLIAskModes(t *testing.T) {
 	if !found {
 		t.Error("interactive session was not saved on quit")
 	}
+
+	// The end of input (Ctrl-D) saves too, and /quit works as in gleann chat.
+	before = len(askConversations(t))
+	r = e.runIn("question before the end\n", "ask", "demo", "--interactive", "--title", "Ended")
+	wantExit(t, r, 0)
+	calls := e.Ollama.count("/api/chat")
+	r = e.runIn("/quit\n", "ask", "demo", "--interactive")
+	wantExit(t, r, 0)
+	mustContain(t, "/quit", r.Out, "Goodbye!")
+	if e.Ollama.count("/api/chat") != calls {
+		t.Error("/quit was sent to the model")
+	}
+	if n := len(askConversations(t)) - before; n != 1 {
+		t.Errorf("%d conversations saved, want 1 (the ended one, not the empty one)", n)
+	}
 }
 
 func TestCLIAskIndexResolution(t *testing.T) {

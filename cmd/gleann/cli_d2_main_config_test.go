@@ -298,6 +298,20 @@ func TestCLID2ConfigValidate(t *testing.T) {
 		wantExit(t, r, 0)
 		mustContain(t, c.name, r.Out, "Config is valid", c.want)
 	}
+
+	// The engine finds a model by its short name, so validate must too.
+	models := filepath.Join(e.Home, ".gleann", "models")
+	if err := os.MkdirAll(models, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(models, "multilingual-e5-small-q8_0.gguf"), []byte("GGUF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg["embedding_provider"], cfg["embedding_model"], cfg["llm_provider"] = "eif", "multilingual-e5-small", "openai"
+	write(cfg)
+	r = e.run("config", "validate")
+	wantExit(t, r, 0)
+	mustNotContain(t, "eif model by short name", r.Out, "EIF model file not found")
 }
 
 func TestCLID2ConfigEdit(t *testing.T) {

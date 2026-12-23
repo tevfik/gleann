@@ -42,3 +42,19 @@ func TestMemorySearchFloorAndNearDuplicateRemember(t *testing.T) {
 		t.Fatalf("real match lost: %s", textOf(res))
 	}
 }
+
+// "global" is how the documentation and the listings name the scope that every
+// repository sees; it must not become a scope of its own.
+func TestMemoryRememberGlobalScopeIsVisibleEverywhere(t *testing.T) {
+	s := newTestServerWithBlockMem(t)
+	defer s.Close()
+	ctx := context.Background()
+	res, _ := s.handleMemoryRemember(ctx, mkCallArgs(map[string]any{"content": "Releases happen on Tuesdays", "scope": "Global"}))
+	if res.IsError {
+		t.Fatalf("remember: %s", textOf(res))
+	}
+	res, _ = s.handleMemorySearch(ctx, mkCallArgs(map[string]any{"query": "releases happen on Tuesdays", "scope": "some/repo"}))
+	if !strings.Contains(textOf(res), "Found 1 memory block") {
+		t.Errorf("global memory not found from a repository: %s", textOf(res))
+	}
+}

@@ -169,7 +169,7 @@ var openDefaultTracker = func() (*vault.Tracker, func(), error) {
 	sharedTracker.mu.Lock()
 	defer sharedTracker.mu.Unlock()
 	if sharedTracker.t == nil {
-		t, err := vault.NewTracker(vault.DefaultDBPath())
+		t, err := vault.NewOnDemandTracker(vault.DefaultDBPath())
 		if err != nil {
 			return nil, func() {}, err
 		}

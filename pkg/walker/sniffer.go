@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/tevfik/gleann/internal/textenc"
 )
 
 // FileCategory classifies the nature of file content for semantic pipelines.
@@ -136,6 +138,9 @@ func IsBinaryData(data []byte) bool {
 
 // SniffBytes determines content type, language, and classification from filename and initial bytes.
 func SniffBytes(filename string, data []byte) SniffResult {
+	if textenc.HasUTF16BOM(data) {
+		data = []byte(textenc.Decode(data[:len(data)&^1])) // full of NUL bytes, but text
+	}
 	res := sniffBytes(filename, data)
 	// The long-first-line heuristic targets bundled code. Prose and tabular
 	// data legitimately have very long first lines (soft-wrapped Markdown

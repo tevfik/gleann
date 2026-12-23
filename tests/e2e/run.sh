@@ -186,6 +186,18 @@ assert_exit_ok() {
   fi
 }
 
+# True when the config answers questions with an OpenAI-compatible server that
+# is up. Its key, if any, is not sent: an answer of any kind is enough.
+openai_llm_available() {
+  local url
+  url=$(python3 -c "
+import json, os
+d = json.load(open(os.path.expanduser('~/.gleann/config.json')))
+print(d.get('openai_base_url', '') if d.get('llm_provider') == 'openai' else '')" 2>/dev/null)
+  url="${url%/}"
+  [[ -n "$url" ]] && curl -s -m 5 -o /dev/null "${url%/v1}/v1/models"
+}
+
 ollama_available() {
   local host
   host=$(cat ~/.gleann/config.json 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('ollama_host','http://localhost:11434'))" 2>/dev/null || echo "http://localhost:11434")
@@ -230,6 +242,9 @@ fi
 llm_provider=$(cat ~/.gleann/config.json 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('provider','ollama'))" 2>/dev/null || echo "ollama")
 if [[ "$llm_provider" == "mock" ]]; then
   pass "Mock LLM provider is configured"
+  HAS_LLM=true
+elif openai_llm_available; then
+  pass "OpenAI-compatible LLM server is reachable"
   HAS_LLM=true
 elif ollama_available; then
   pass "Ollama is reachable"
@@ -674,20 +689,20 @@ else
 fi
 
 # Scoped memory
-OUT=$("$BINARY" memory add long "e2e scoped fact for project-alpha" --scope "project-alpha" 2>&1)
-if echo "$OUT" | grep -qiE "stored|saved|added|Long-term|OK"; then
+OUT=$("$BINARY" memory remember "e2e scoped fact for project-alpha" --scope "project-alpha" 2>&1)
+if echo "$OUT" | grep -qiE "stored|saved|added|remembered|Long-term|OK"; then
   pass "memory scope: scoped fact added"
 else
   warn "memory scope: unclear response for scoped add"
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 8: ASK (LLM RAG) — Requires Ollama
+# SECTION 8: ASK (LLM RAG) — Requires an LLM
 # ══════════════════════════════════════════════════════════════════════════════
-header "§8  RAG Ask (requires Ollama)  $(ts)"
+header "§8  RAG Ask (requires an LLM)  $(ts)"
 
 if [[ "$HAS_LLM" == "false" || "$QUICK" == "true" ]]; then
-  skip "§8 ask tests (Ollama not available or --quick mode)"
+  skip "§8 ask tests (no LLM available or --quick mode)"
 else
   # precision queries — the answer must come from a specific fixture doc
   declare -A ASK_CASES=(
@@ -1305,11 +1320,11 @@ header "§18 REST API Server  $(ts)"
 
 # Start the server on a random free port for isolation
 E2E_PORT=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()" 2>/dev/null || echo 18199)
-E2E_ADDR=":${E2E_PORT}"
-E2E_BASE="http://localhost:${E2E_PORT}"
+E2E_ADDR="127.0.0.1:${E2E_PORT}" # loopback only: the tests run without a token
+E2E_BASE="http://127.0.0.1:${E2E_PORT}"
 
 sub "Starting gleann serve on ${E2E_ADDR}..."
-"$BINARY" serve --addr "$E2E_ADDR" > /dev/null 2>&1 &
+GLEANN_AUTH=off "$BINARY" serve --addr "$E2E_ADDR" > /dev/null 2>&1 &
 SERVER_PID=$!
 sleep 2
 

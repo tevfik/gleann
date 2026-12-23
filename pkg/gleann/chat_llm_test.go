@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/openaichat"
 )
 
 // chatMockSearcher returns canned search results for testing.
@@ -180,10 +182,8 @@ func TestChatOpenAI_Success(t *testing.T) {
 			t.Errorf("expected Authorization header, got: %s", auth)
 		}
 		resp := openAIChatResponse{
-			Choices: []struct {
-				Message ChatMessage `json:"message"`
-			}{
-				{Message: ChatMessage{Role: "assistant", Content: "OpenAI answer"}},
+			Choices: []openAIChoice{
+				{Message: openaichat.Message{Content: "OpenAI answer"}},
 			},
 		}
 		json.NewEncoder(w).Encode(resp)
@@ -230,10 +230,8 @@ func TestChatOpenAI_NoChoices(t *testing.T) {
 func TestChatOpenAI_WithImages(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := openAIChatResponse{
-			Choices: []struct {
-				Message ChatMessage `json:"message"`
-			}{
-				{Message: ChatMessage{Content: "I see an image"}},
+			Choices: []openAIChoice{
+				{Message: openaichat.Message{Content: "I see an image"}},
 			},
 		}
 		json.NewEncoder(w).Encode(resp)
@@ -463,10 +461,8 @@ func TestAsk_OllamaIntegration(t *testing.T) {
 func TestAsk_OpenAIIntegration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := openAIChatResponse{
-			Choices: []struct {
-				Message ChatMessage `json:"message"`
-			}{
-				{Message: ChatMessage{Content: "OpenAI RAG answer"}},
+			Choices: []openAIChoice{
+				{Message: openaichat.Message{Content: "OpenAI RAG answer"}},
 			},
 		}
 		json.NewEncoder(w).Encode(resp)

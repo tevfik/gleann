@@ -78,9 +78,16 @@ func goEIFChatTokenCallback(piece *C.char, tokenID C.int, handleVal C.uintptr_t)
 }
 
 type eifLLMInstance struct {
-	path string
-	llm  *C.eif_llm_t
-	mu   sync.Mutex
+	path   string
+	llm    *C.eif_llm_t
+	format chatFormat
+	mu     sync.Mutex
+}
+
+func (inst *eifLLMInstance) countTokens(text string) int {
+	cp := C.CString(text)
+	defer C.free(unsafe.Pointer(cp))
+	return int(C.c_eif_count_tokens(inst.llm, cp))
 }
 
 // CloseEIFLLMInstances frees all cached in-process EIF LLM models.
@@ -133,6 +140,7 @@ func getOrLoadEIFLLM(modelPath string) (*eifLLMInstance, error) {
 	}
 
 	inst := &eifLLMInstance{path: modelPath, llm: llmPtr}
+	inst.format = detectChatFormat(func(token string) bool { return inst.countTokens(token) == 1 })
 	eifLLMInstances[modelPath] = inst
 	return inst, nil
 }
@@ -183,11 +191,7 @@ func shrinkRunes(s string, keepRatio float64) string {
 // history turns go first, then the retrieved context ("Context: ... Question: ...") is cut
 // from its end so the system prompt and the question always survive.
 func fitEIFMessages(inst *eifLLMInstance, messages []ChatMessage) []ChatMessage {
-	count := func(ms []ChatMessage) int {
-		cp := C.CString(formatEIFPrompt(ms))
-		defer C.free(unsafe.Pointer(cp))
-		return int(C.c_eif_count_tokens(inst.llm, cp))
-	}
+	count := func(ms []ChatMessage) int { return inst.countTokens(inst.format.prompt(ms)) }
 	msgs := append([]ChatMessage(nil), messages...)
 	for count(msgs) > eifPromptTokenBudget && len(msgs) > 2 {
 		msgs = append(msgs[:1], msgs[2:]...)
@@ -205,22 +209,6 @@ func fitEIFMessages(inst *eifLLMInstance, messages []ChatMessage) []ChatMessage 
 		last.Content = shrinkRunes(head, 0.85) + "\n[...truncated...]" + tail
 	}
 	return msgs
-}
-
-func formatEIFPrompt(messages []ChatMessage) string {
-	var sb strings.Builder
-	for _, m := range messages {
-		if m.Content == "" {
-			continue
-		}
-		role := m.Role
-		if role == "" {
-			role = "user"
-		}
-		sb.WriteString("<|im_start|>" + role + "\n" + m.Content + "<|im_end|>\n")
-	}
-	sb.WriteString("<|im_start|>assistant\n")
-	return sb.String()
 }
 
 func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
@@ -256,7 +244,7 @@ func (c *LeannChat) chatEIFStream(ctx context.Context, messages []ChatMessage, c
 	}
 	C.eif_llm_reset(inst.llm)
 
-	prompt := formatEIFPrompt(fitEIFMessages(inst, messages))
+	prompt := inst.format.prompt(fitEIFMessages(inst, messages))
 	cPrompt := C.CString(prompt)
 	defer C.free(unsafe.Pointer(cPrompt))
 

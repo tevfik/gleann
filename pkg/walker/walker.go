@@ -94,7 +94,19 @@ func Walk(root string, opts Options, walkFn func(path string, d fs.DirEntry, err
 
 	matcher := NewMatcher(absRoot, opts.IncludeSubmodules, opts.ExtraIgnores)
 
-	return filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, err error) error {
+	// WalkDir does not enter a root that is a symlink: walk its target and
+	// report the paths under the name that was asked for.
+	walkRoot := absRoot
+	if fi, err := os.Lstat(absRoot); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		walkRoot = realRoot
+	}
+
+	return filepath.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
+		if walkRoot != absRoot {
+			if rel, relErr := filepath.Rel(walkRoot, path); relErr == nil {
+				path = filepath.Join(absRoot, rel)
+			}
+		}
 		if err != nil {
 			return walkFn(path, d, err)
 		}

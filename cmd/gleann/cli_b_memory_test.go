@@ -60,6 +60,14 @@ func TestCLIBMemoryRememberListSearchForget(t *testing.T) {
 	mustContain(t, "remember", r.Out, "✅ Remembered [", "Project uses hexagonal architecture")
 	mustNotContain(t, "remember", r.Out, "via running server")
 
+	// "global" is the default scope by name, not a scope of its own.
+	r = e.run("memory", "remember", "Releases happen on Tuesdays", "--scope", "global")
+	wantExit(t, r, 0)
+	r = e.run("memory", "context")
+	mustContain(t, "global scope", r.Out, "Releases happen on Tuesdays")
+	r = e.run("memory", "forget", "Releases happen on Tuesdays")
+	wantExit(t, r, 0)
+
 	// "--" ends flag parsing: the rest is content even when it looks like a flag.
 	r = e.run("memory", "remember", "--", "--tag", "is", "literal")
 	wantExit(t, r, 0)

@@ -16,6 +16,7 @@ type h2Graph struct {
 	call, full                                 *community.Graph
 	callErr, fullErr, commErr, countErr, inErr error
 	declErr                                    error
+	comm                                       *community.Result
 	count                                      int
 	in                                         []graphstore.InDegree
 	decls                                      []graphstore.Symbol
@@ -37,6 +38,9 @@ func (g *h2Graph) FullGraph() (*community.Graph, error) {
 	return g.full, g.fullErr
 }
 func (g *h2Graph) Communities(int, int) (*community.Result, error) {
+	if g.comm != nil {
+		return g.comm, g.commErr
+	}
 	return &community.Result{}, g.commErr
 }
 func (g *h2Graph) SymbolCount() (int, error) { return g.count, g.countErr }
@@ -298,5 +302,37 @@ func TestH2StoreGraphDeclarations(t *testing.T) {
 	n, err := ag.SymbolCount()
 	if err != nil || n < len(all) {
 		t.Errorf("SymbolCount = %d, %v", n, err)
+	}
+}
+
+// The answer goes into an agent's context, so a large graph must not send the
+// name of every symbol it holds.
+func TestH2Communities_LargeGraphIsBounded(t *testing.T) {
+	comm := func(n int) *community.Result {
+		r := &community.Result{NodeCount: n * 20}
+		for i := 0; i < n; i++ {
+			c := community.Community{ID: i, Label: fmt.Sprintf("pkg%d", i), NodeCount: 20}
+			for k := 0; k < 20; k++ {
+				c.Nodes = append(c.Nodes, fmt.Sprintf("example.com/module/pkg%d.Function%d", i, k))
+			}
+			r.Communities = append(r.Communities, c)
+		}
+		return r
+	}
+	call := func(n int) string {
+		srv := h2GraphServer(t, &h2Graph{comm: comm(n)})
+		return extractText(h2Call(t, srv.handleCommunities, map[string]any{"index": "fake"}))
+	}
+	if small := call(3); !strings.Contains(small, "--- Raw JSON ---") || !strings.Contains(small, "pkg2.Function19") {
+		t.Errorf("a small graph must keep its JSON: %q", small)
+	}
+	large := call(600)
+	if len(large) > 16<<10 {
+		t.Errorf("600 communities give %d bytes", len(large))
+	}
+	for _, want := range []string{"Communities: 600", "and 500 more communities", "gleann graph report --index fake"} {
+		if !strings.Contains(large, want) {
+			t.Errorf("missing %q in %q", want, large)
+		}
 	}
 }

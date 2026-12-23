@@ -2,8 +2,10 @@ package indexing
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -40,6 +42,22 @@ func pluginRejectsFile(err error) bool {
 func nativeRejectsFile(err error) bool {
 	var pe *fs.PathError
 	return err != nil && !errors.As(err, &pe)
+}
+
+// readableWithoutPlugin reports whether a file that the document plugin did not
+// convert still yields text: through the native reader or as a text file.
+func readableWithoutPlugin(native *gleann.NativeExtractor, path string) bool {
+	if native.CanHandle(strings.ToLower(filepath.Ext(path))) {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	return n > 0 && !looksBinary(head[:n])
 }
 
 // shortReason is the part of err worth a warning line: a plugin's own message
