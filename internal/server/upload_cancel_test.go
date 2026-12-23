@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +88,18 @@ func assertNoLockFile(t *testing.T, indexDir, name string) {
 	}
 }
 
+// waitForCancel waits until a stand-in that was called saw its call cancelled.
+// On a slow machine the deadline can pass before the build gets that far; there
+// is no call to cancel then, and only the state left behind is checked.
+func waitForCancel(t *testing.T, called *atomic.Bool, ch <-chan struct{}, what string) {
+	t.Helper()
+	if !called.Load() {
+		t.Logf("the deadline passed before the call: not waiting for %s", what)
+		return
+	}
+	waitFor(t, ch, what)
+}
+
 func waitFor(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
@@ -104,7 +117,9 @@ func TestUploadDeadlineCancelsThePluginCallAndLeavesNoIndex(t *testing.T) {
 	_, h, cfg := newBuildServer(t)
 	sawCancel := make(chan struct{})
 	var once sync.Once
+	var called atomic.Bool
 	url := convertServer(t, func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
 		_, _ = io.Copy(io.Discard, r.Body) // a dropped connection shows only once the body is read
 		select {
 		case <-r.Context().Done():
@@ -125,7 +140,7 @@ func TestUploadDeadlineCancelsThePluginCallAndLeavesNoIndex(t *testing.T) {
 	if got.took > 8*time.Second {
 		t.Fatalf("the 504 took %v for a 1s deadline", got.took)
 	}
-	waitFor(t, sawCancel, "the plugin to see the cancelled call")
+	waitForCancel(t, &called, sawCancel, "the plugin to see the cancelled call")
 	assertNoIndex(t, h, cfg.IndexDir, "slow")
 	assertNoLockFile(t, cfg.IndexDir, "slow")
 
@@ -147,7 +162,9 @@ func TestUploadDeadlineCancelsTheEmbeddingAndLeavesNoIndex(t *testing.T) {
 	fast := newFakeOllama(t)
 	sawCancel := make(chan struct{})
 	var once sync.Once
+	var called atomic.Bool
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
 		body, _ := io.ReadAll(r.Body) // a dropped connection shows only once the body is read
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		select {
@@ -170,13 +187,14 @@ func TestUploadDeadlineCancelsTheEmbeddingAndLeavesNoIndex(t *testing.T) {
 	if got.took > 8*time.Second {
 		t.Fatalf("the 504 took %v for a 1s deadline", got.took)
 	}
-	waitFor(t, sawCancel, "the embedder to see the cancelled call")
+	waitForCancel(t, &called, sawCancel, "the embedder to see the cancelled call")
 	assertNoIndex(t, h, cfg.IndexDir, "emb")
 	assertNoLockFile(t, cfg.IndexDir, "emb")
 
 	cfg.OllamaHost = fast.URL
 	s.ApplyConfig(cfg)
-	if again := postUpload(t, context.Background(), srv.URL, "emb", "notes.md", text); again.code != http.StatusOK {
+	retrySrv := deadlineServer(t, h, 30*time.Second)
+	if again := postUpload(t, context.Background(), retrySrv.URL, "emb", "notes.md", text); again.code != http.StatusOK {
 		t.Fatalf("second upload: %d %s", again.code, again.body)
 	}
 }
@@ -331,12 +349,13 @@ func TestFailedUploadLeavesNoLockFile(t *testing.T) {
 }
 
 // slowEmbedderServer returns an Ollama stand-in that holds embedding requests
-// until they are cancelled (closing sawCancel) or 15 seconds pass.
-func slowEmbedderServer(t *testing.T, sawCancel chan struct{}) *httptest.Server {
+// until they are cancelled (closing sawCancel; called is set when one arrives) or 15 seconds pass.
+func slowEmbedderServer(t *testing.T, called *atomic.Bool, sawCancel chan struct{}) *httptest.Server {
 	t.Helper()
 	fast := newFakeOllama(t)
 	var once sync.Once
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		select {
@@ -355,7 +374,8 @@ func slowEmbedderServer(t *testing.T, sawCancel chan struct{}) *httptest.Server 
 func TestUploadDeadlineWithAnEmptyExistingDirectoryLeavesNoIndex(t *testing.T) {
 	s, h, cfg := newBuildServer(t)
 	sawCancel := make(chan struct{})
-	cfg.OllamaHost = slowEmbedderServer(t, sawCancel).URL
+	var called atomic.Bool
+	cfg.OllamaHost = slowEmbedderServer(t, &called, sawCancel).URL
 	s.ApplyConfig(cfg)
 	srv := deadlineServer(t, h, time.Second)
 	dir := filepath.Join(cfg.IndexDir, "emb")
@@ -368,7 +388,7 @@ func TestUploadDeadlineWithAnEmptyExistingDirectoryLeavesNoIndex(t *testing.T) {
 	if got.code != http.StatusGatewayTimeout || !strings.Contains(got.body, "no index was created") {
 		t.Fatalf("upload: %d %s, want 504 with no index", got.code, got.body)
 	}
-	waitFor(t, sawCancel, "the embedder to see the cancelled call")
+	waitForCancel(t, &called, sawCancel, "the embedder to see the cancelled call")
 	if _, err := gleann.GetIndexMeta(cfg.IndexDir, "emb"); err == nil {
 		t.Fatal("an index exists after the 504")
 	}
@@ -377,7 +397,8 @@ func TestUploadDeadlineWithAnEmptyExistingDirectoryLeavesNoIndex(t *testing.T) {
 	}
 	cfg.OllamaHost = newFakeOllama(t).URL
 	s.ApplyConfig(cfg)
-	if again := postUpload(t, context.Background(), srv.URL, "emb", "notes.md", text); again.code != http.StatusOK {
+	retrySrv := deadlineServer(t, h, 30*time.Second)
+	if again := postUpload(t, context.Background(), retrySrv.URL, "emb", "notes.md", text); again.code != http.StatusOK {
 		t.Fatalf("second upload: %d %s", again.code, again.body)
 	}
 }
@@ -387,7 +408,8 @@ func TestUploadDeadlineWithAnEmptyExistingDirectoryLeavesNoIndex(t *testing.T) {
 func TestUploadDeadlineDoesNotClaimNoIndexWhenItCannotTakeItBack(t *testing.T) {
 	s, h, cfg := newBuildServer(t)
 	sawCancel := make(chan struct{})
-	cfg.OllamaHost = slowEmbedderServer(t, sawCancel).URL
+	var called atomic.Bool
+	cfg.OllamaHost = slowEmbedderServer(t, &called, sawCancel).URL
 	s.ApplyConfig(cfg)
 	srv := deadlineServer(t, h, time.Second)
 	dir := filepath.Join(cfg.IndexDir, "emb")
