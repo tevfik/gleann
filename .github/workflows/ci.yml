@@ -48,8 +48,9 @@ env:
 
 jobs:
   # ── Fast Path Filter for Docs / Changelog Commits ────────────
-  # Skips the 30-minute Go test suite when a branch push or PR touches only
-  # Markdown documentation or CHANGELOG.md, while always running Doc Drift.
+  # Skips the 30-minute Go test suite when a branch or PR (compared with main)
+  # or a push to main touches only Markdown documentation or CHANGELOG.md, while
+  # always running Doc Drift.
   changes:
     name: Classify Changed Files
     runs-on: ubuntu-latest
@@ -59,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 20
+          fetch-depth: 0 # the merge base with main must be there
 
       - name: Check whether code or build files changed
         id: filter
@@ -70,9 +71,13 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-            CHANGED="$(git diff --name-only FETCH_HEAD...HEAD || true)"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            # Everything the branch adds to its base, not only the last push: a
+            # push cancels the run before it, so a docs push right after a code
+            # push would otherwise skip tests that never finished.
+            BASE="${{ github.base_ref || 'main' }}"
+            git fetch --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+            CHANGED="$(git diff --name-only "refs/remotes/origin/$BASE...HEAD" || true)"
           else
             BEFORE="${{ github.event.before }}"
             if [ -z "$BEFORE" ] || [[ "$BEFORE" =~ ^0+$ ]]; then
