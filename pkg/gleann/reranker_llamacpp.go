@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tevfik/gleann/internal/textcut"
 )
 
 // RerankReport says how a reranker call went when it did not score every
@@ -186,9 +188,7 @@ func (r *CrossEncoderReranker) rerankOneByOne(ctx context.Context, query string,
 
 func shortDetail(he *rerankHTTPError) string {
 	msg := strings.Join(strings.Fields(he.Error()), " ")
-	if len(msg) > 200 {
-		msg = msg[:200] + "..."
-	}
+	msg = textcut.Clip(msg, 200)
 	return msg
 }
 

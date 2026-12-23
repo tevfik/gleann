@@ -2,6 +2,7 @@ package gleann
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/tevfik/gleann/internal/graphstore"
 )
@@ -430,6 +431,48 @@ func (d *sqliteGraphDB) SymbolSearch(pattern string) ([]Callee, error) {
 	out := make([]Callee, 0, len(syms))
 	for _, s := range syms {
 		out = append(out, symbolToCallee(s))
+	}
+	return out, nil
+}
+
+// SymbolsNamed returns the declared symbols a name stands for.
+func (d *sqliteGraphDB) SymbolsNamed(name string) ([]Callee, error) {
+	syms, err := d.g.SymbolsNamed(name)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Callee, 0, len(syms))
+	for _, s := range syms {
+		out = append(out, symbolToCallee(s))
+	}
+	return out, nil
+}
+
+// SymbolsNamed returns the declared symbols of db that name stands for: the
+// one with that FQN, else those whose FQN ends in the name (a function, or a
+// method with or without its type). SymbolSearch matches any substring.
+func SymbolsNamed(db GraphDB, name string) ([]Callee, error) {
+	if w, ok := db.(interface{ Unwrap() GraphDB }); ok {
+		db = w.Unwrap()
+	}
+	if n, ok := db.(interface {
+		SymbolsNamed(string) ([]Callee, error)
+	}); ok {
+		return n.SymbolsNamed(name)
+	}
+	found, err := db.SymbolSearch(name)
+	if err != nil {
+		return nil, err
+	}
+	var out []Callee
+	for _, c := range found {
+		rest, ok := strings.CutSuffix(c.FQN, name)
+		if ok && rest == "" {
+			return []Callee{c}, nil
+		}
+		if ok && strings.ContainsAny(rest[len(rest)-1:], ".:/") {
+			out = append(out, c)
+		}
 	}
 	return out, nil
 }

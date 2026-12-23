@@ -185,7 +185,7 @@ func TestSyncMissingSourceTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Sync(context.Background(), SyncOptions{Options: env.options(nil), Name: "gone"})
-	mustContain(t, err, "scanning workspace")
+	mustContain(t, err, "nothing was changed")
 }
 
 // A vault whose change detection fails is not fatal: every eligible file is

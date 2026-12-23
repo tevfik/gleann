@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -99,12 +101,15 @@ func (s *Server) indexBusyError(indexName string, err error) *mcp.CallToolResult
 	if err == nil {
 		return nil
 	}
-	errMsg := err.Error()
-	isTimeoutOrLock := strings.Contains(errMsg, "timeout") ||
+	// The index's name and directory are not part of the reason: "clock" is
+	// not locked.
+	errMsg := strings.NewReplacer(filepath.ToSlash(filepath.Join(s.config.IndexDir, indexName)), "", strconv.Quote(indexName), "").
+		Replace(filepath.ToSlash(err.Error()))
+	isTimeoutOrLock := !errors.Is(err, gleann.ErrIndexNotFound) && (strings.Contains(errMsg, "timeout") ||
 		strings.Contains(errMsg, "lock") ||
 		strings.Contains(errMsg, "bbolt") ||
 		strings.Contains(errMsg, "resource temporarily unavailable") ||
-		strings.Contains(errMsg, "status 1")
+		strings.Contains(errMsg, "status 1"))
 
 	if s.isSyncRunning(indexName) || isTimeoutOrLock {
 		s.syncMu.Lock()
@@ -119,6 +124,9 @@ func (s *Server) indexBusyError(indexName string, err error) *mcp.CallToolResult
 			t.mu.RUnlock()
 		}
 		return mcp.NewToolResultError(fmt.Sprintf("Index %q is currently being built or synced in the background%s. Please wait a moment and retry shortly.", indexName, progressInfo))
+	}
+	if errors.Is(err, gleann.ErrIndexNotFound) {
+		return mcp.NewToolResultError(fmt.Sprintf("index %q not found (%s)", indexName, s.listIndexHint()))
 	}
 	return mcp.NewToolResultError(fmt.Sprintf("Error loading index %q: %v", indexName, err))
 }
@@ -180,6 +188,11 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 	}
 	// Fall back to current working directory if docs_dir is not provided
 	if docsDir == "" && cwd != "" && cwd != "/" {
+		// Desktop clients start their servers in the home directory: that is
+		// not a workspace to index without being asked to.
+		if home, err := os.UserHomeDir(); isNew && (filepath.Dir(cwd) == cwd || (err == nil && sameDir(cwd, home))) {
+			return mcp.NewToolResultError(fmt.Sprintf("the working directory is %s, not a project: pass 'docs_dir' to build index %q", cwd, indexName)), nil
+		}
 		docsDir = cwd
 	}
 	if docsDir == "" {

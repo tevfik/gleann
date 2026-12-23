@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/glamour"
 	"github.com/mattn/go-isatty"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/internal/tui"
 	"github.com/tevfik/gleann/pkg/conversations"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -785,9 +786,7 @@ func autoTitleFallback(conv *conversations.Conversation) string {
 	for _, m := range conv.Messages {
 		if m.Role == "user" {
 			t := m.Content
-			if len(t) > 60 {
-				t = t[:57] + "..."
-			}
+			t = textcut.Fit(t, 60)
 			return t
 		}
 	}

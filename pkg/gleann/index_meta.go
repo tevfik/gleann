@@ -60,7 +60,7 @@ func GetIndexMeta(indexDir, name string) (*IndexMeta, error) {
 	metaPath := filepath.Join(indexDir, name, name+".meta.json")
 	data, err := fsretry.ReadFile(metaPath)
 	if err != nil {
-		return nil, fmt.Errorf("read index metadata: %w", err)
+		return nil, metaReadError(name, err)
 	}
 	var meta IndexMeta
 	if err := json.Unmarshal(data, &meta); err != nil {
@@ -251,7 +251,7 @@ func UpdateIndexMetaIf(indexDir, name string, updateFn func(*IndexMeta) error) (
 	// A missing index must not leave a lock file behind: check before locking
 	// (GetIndexMeta below checks again under the lock).
 	if _, err := os.Stat(filepath.Dir(metaPath)); err != nil {
-		return nil, fmt.Errorf("read index metadata: %w", err)
+		return nil, metaReadError(name, err)
 	}
 	unlock, err := lockMeta(metaPath)
 	if err != nil {

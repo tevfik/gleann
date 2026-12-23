@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/conversations"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -127,9 +128,7 @@ func (m ChatModel) viewHistory() string {
 				shortID = shortID[:8]
 			}
 			title := conv.Title
-			if len(title) > 40 {
-				title = title[:37] + "..."
-			}
+			title = textcut.Fit(title, 40)
 
 			idStyle := lipgloss.NewStyle().Foreground(ColorMuted)
 			titleStyle := lipgloss.NewStyle().Foreground(ColorPrimary)

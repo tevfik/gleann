@@ -51,6 +51,9 @@ func (s *Server) startAutoIndexer() {
 				log.Printf("auto-indexer: watch env %q→%q failed: %v", parts[0], parts[1], err)
 			} else {
 				log.Printf("auto-indexer: watching env %q → %s", parts[0], parts[1])
+				if _, err := gleann.GetIndexMeta(s.cfg().IndexDir, parts[0]); err == nil {
+					ai.Resync(parts[0])
+				}
 			}
 		}
 	}
@@ -68,6 +71,8 @@ func (s *Server) startAutoIndexer() {
 					log.Printf("auto-indexer: persistent watch %q→%q failed: %v", idx.Name, idx.SourceDir, err)
 				} else {
 					log.Printf("auto-indexer: watching persistent %q → %s", idx.Name, dir)
+					// What changed while the server was not running.
+					ai.Resync(idx.Name)
 				}
 			}
 		}
@@ -320,6 +325,7 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		ai.Resync(name) // what changed since the last sync
 		if err := s.updateAccessibleMeta(name, func(meta *gleann.IndexMeta) {
 			meta.AutoWatch = true
 			meta.SourceDir = dirToWatch

@@ -163,7 +163,7 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 	}
 
 	content, _ := args["content"].(string)
-	if content == "" {
+	if strings.TrimSpace(content) == "" {
 		return mcpsdk.NewToolResultError("content is required"), nil
 	}
 

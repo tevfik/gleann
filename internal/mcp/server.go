@@ -7,9 +7,11 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -236,6 +238,9 @@ func NewServer(cfg Config) *Server {
 	// initialize instructions must describe the tools this server actually
 	// registers, including when the profile comes from GLEANN_TOOLS.
 	toolsProfile := effectiveToolsProfile(cfg.ToolsProfile)
+	if unknown := unknownProfileTools(toolsProfile); len(unknown) > 0 {
+		log.Printf("warning: unknown tools in the tool list: %s (use core, full or tool names such as gleann_search)", strings.Join(unknown, ", "))
+	}
 
 	s := server.NewMCPServer("gleann-mcp", version,
 		server.WithRoots(),
@@ -415,8 +420,14 @@ func (s *Server) addTool(tool mcp.Tool, handler server.ToolHandlerFunc) {
 
 func (s *Server) Run() {
 	log.Println("gleann MCP server starting with SDK (stdio)...")
-	// Start stdio transport
-	if err := server.ServeStdio(s.mcpServer); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	// Stdout belongs to the protocol: one stray line of a library ends the
+	// session in some clients, so everything else goes to stderr.
+	out := os.Stdout
+	os.Stdout = os.Stderr
+	defer func() { os.Stdout = out }()
+	if err := server.NewStdioServer(s.mcpServer).Listen(ctx, os.Stdin, out); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
 			log.Println("gleann MCP server stopped cleanly")
 			return

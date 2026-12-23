@@ -46,6 +46,14 @@ type IndexHealth struct {
 // NeedsRepair reports whether anything is wrong with the index.
 func (h *IndexHealth) NeedsRepair() bool { return len(h.Problems) > 0 }
 
+// VectorsUnfinished reports whether the index should have vectors and has
+// none: its build stopped (or is still running) between storing the passages
+// and publishing the vectors. Until then only keyword search works. An index
+// built without vectors on purpose records no embedding model.
+func (m *IndexMeta) VectorsUnfinished() bool {
+	return m.LexicalOnly && !m.VectorReady && m.EmbeddingModel != "" && m.NumPassages > 0
+}
+
 // CheckIndexHealth inspects the index called name under indexDir. It only reads.
 func CheckIndexHealth(indexDir, name string) (*IndexHealth, error) {
 	if err := checkPathName(name); err != nil {
@@ -53,7 +61,7 @@ func CheckIndexHealth(indexDir, name string) (*IndexHealth, error) {
 	}
 	meta, err := GetIndexMeta(indexDir, name)
 	if err != nil {
-		return nil, fmt.Errorf("read metadata: %w", err)
+		return nil, err
 	}
 	h := &IndexHealth{Name: name, MetaPassages: meta.NumPassages, Repairable: true}
 	basePath := filepath.Join(indexDir, name, name)
@@ -125,6 +133,10 @@ func checkHealthFormat2(h *IndexHealth, meta *IndexMeta, basePath string) {
 		return
 	}
 	h.Passages, h.MaxID = count, maxSlot
+	if meta.VectorsUnfinished() && count > 0 {
+		h.Problems = append(h.Problems, fmt.Sprintf(
+			"it has no vectors, only keyword search works: a build with %s stopped before they were computed, or is still running", meta.EmbeddingModel))
+	}
 	// Slots are never reused (RFC 005), so after an incremental update they
 	// are sparse: the rule is that every passage has a slot below the
 	// high-water mark. An index that never recorded the mark (built before

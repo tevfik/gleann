@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/internal/textcut"
 )
 
 // Tier represents a memory storage tier.
@@ -108,7 +110,7 @@ func (b *Block) TruncateToLimit() {
 	if cutoff < 0 {
 		cutoff = 0
 	}
-	b.Content = b.Content[:cutoff] + "... [truncated]"
+	b.Content = textcut.Bytes(b.Content, cutoff) + "... [truncated]"
 	b.UpdatedAt = time.Now()
 }
 

@@ -267,7 +267,7 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 	var processedItems atomic.Int64
 
 	if len(processedTexts) > 50 {
-		fmt.Printf("🚀 Starting embedding computation for %d items over %d batches (concurrency: %d)\n", len(processedTexts), numBatches, c.concurrency)
+		fmt.Fprintf(os.Stderr, "🚀 Starting embedding computation for %d items over %d batches (concurrency: %d)\n", len(processedTexts), numBatches, c.concurrency)
 	}
 
 	for i := 0; i < numBatches; i++ {
@@ -369,7 +369,7 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 				cb(doneCount, len(processedTexts))
 			} else if len(processedTexts) > 50 {
 				if current%10 == 0 || current == int32(numBatches) {
-					fmt.Printf("⏳ Embeddings progress: %d / %d batches (%d/%d items) complete...\n", current, numBatches, doneCount, len(processedTexts))
+					fmt.Fprintf(os.Stderr, "⏳ Embeddings progress: %d / %d batches (%d/%d items) complete...\n", current, numBatches, doneCount, len(processedTexts))
 				}
 			}
 		}(start, end, processedTexts[start:end])

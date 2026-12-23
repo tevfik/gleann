@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/textenc"
+	"github.com/tevfik/gleann/modules/chunking"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -106,12 +108,32 @@ func buildGraphIndexStandalone(opts GraphOptions, p *printer) error {
 				continue
 			}
 			rel := relToRoot(absRoot, cf)
-			if pRes := gleann.MarkdownToPluginResult(string(data), rel); pRes != nil && (len(pRes.Nodes) > 0 || pRes.Markdown != "") {
+			if pRes := gleann.MarkdownToPluginResult(textenc.Decode(data), rel); pRes != nil && (len(pRes.Nodes) > 0 || pRes.Markdown != "") {
 				opts.PluginDocs = append(opts.PluginDocs, &PluginDoc{Result: pRes, SourcePath: rel})
 			}
 		}
 	}
 	return buildGraphIndex(opts, p)
+}
+
+// addMissingGraph builds the whole graph of an index that has none, for a sync
+// that was asked for a graph. The documents are read again for it: a sync hands
+// over only the ones that changed. The caller holds the index lock.
+func addMissingGraph(ctx context.Context, opts GraphOptions, ro ReadOptions, p *printer) error {
+	ro.Tracker = nil
+	_, docs, err := readDocuments(ctx, opts.DocsDir, ro, p)
+	if err != nil {
+		return fmt.Errorf("reading documents: %w", err)
+	}
+	opts.ChangedFiles, opts.PluginDocs = nil, docs
+	return buildGraphIndex(opts, p)
+}
+
+// givesGraph reports whether a file can add something to a graph: source code
+// or a document with sections.
+func givesGraph(path string) bool {
+	ext := filepath.Ext(path)
+	return chunking.IsMarkdownFile(path) || IsOfficeDocExtension(ext) || chunking.DetectLanguage(path) != chunking.LangUnknown
 }
 
 // buildGraphIndex writes graphstore.FileDelta rows into <name>/<name>.db

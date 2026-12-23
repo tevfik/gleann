@@ -100,38 +100,17 @@ func TestResolveComparePairKnownPlusUnknown(t *testing.T) {
 	}
 }
 
-// TestCLICBenchHybridNonFiniteAlpha: a saved or flagged NaN/Inf weight must be
-// treated like any other out-of-range weight and fall back to the shipped
-// default 0.7. Otherwise the label claims a hybrid measurement while the
-// searcher silently skips the BM25 branch.
+// TestCLICBenchHybridNonFiniteAlpha: a NaN/Inf weight is refused like any other
+// out-of-range weight. Otherwise the label claims a hybrid measurement while
+// the searcher silently skips the BM25 branch.
 func TestCLICBenchHybridNonFiniteAlpha(t *testing.T) {
 	e := newCLIEnv(t)
-	e.sampleDocs()
-	e.build("demo")
-
-	tasks := cWriteTasks(t, filepath.Join(e.Home, "tasks.json"), cBenchTasks)
-
 	for _, alpha := range []string{"NaN", "nan", "+Inf", "Inf", "-Inf"} {
-		t.Run(alpha, func(t *testing.T) {
-			r := e.run("bench", "--index", "demo", "--tasks", tasks, "--top-k", "3", "--json", "--hybrid", alpha)
-			wantExit(t, r, 0)
-			var summaries map[string]benchmark.SummaryResult
-			if err := json.Unmarshal([]byte(r.Out), &summaries); err != nil {
-				t.Fatalf("bench --json --hybrid %s: %v\n%s", alpha, err, r.Out)
-			}
-			if _, ok := summaries["Hybrid (default, α=0.7)"]; !ok {
-				names := make([]string, 0, len(summaries))
-				for name := range summaries {
-					names = append(names, name)
-				}
-				t.Fatalf("--hybrid %s must fall back to the default α=0.7 row, got strategies %v", alpha, names)
-			}
-			for name := range summaries {
-				if strings.Contains(name, "α=NaN") || strings.Contains(name, "α=+Inf") || strings.Contains(name, "α=-Inf") {
-					t.Errorf("--hybrid %s registered a non-finite weight row %q", alpha, name)
-				}
-			}
-		})
+		r := e.run("bench", "--index", "demo", "--json", "--hybrid", alpha)
+		wantExit(t, r, 2)
+		if !strings.Contains(r.Err, "from 0 to 1") {
+			t.Errorf("--hybrid %s: stderr %q does not name the range", alpha, r.Err)
+		}
 	}
 }
 

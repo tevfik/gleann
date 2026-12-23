@@ -73,7 +73,7 @@ func Repair(ctx context.Context, opts RepairOptions) (*RepairResult, error) {
 	start := time.Now()
 	meta, err := gleann.GetIndexMeta(cfg.IndexDir, name)
 	if err != nil {
-		return nil, fmt.Errorf("index %q not found in %s: %w", name, cfg.IndexDir, err)
+		return nil, fmt.Errorf("%w (index directory %s)", err, cfg.IndexDir)
 	}
 	health, err := gleann.CheckIndexHealth(cfg.IndexDir, name)
 	if err != nil {
@@ -92,7 +92,7 @@ func Repair(ctx context.Context, opts RepairOptions) (*RepairResult, error) {
 
 	// A lexical-only index has no vectors to rebuild; only its recorded count
 	// can be stale.
-	if !meta.VectorReady {
+	if !meta.VectorReady && !meta.VectorsUnfinished() {
 		if err := gleann.UpdateIndexMeta(cfg.IndexDir, name, func(m *gleann.IndexMeta) {
 			m.NumPassages = health.Passages
 			m.UpdatedAt = time.Now()

@@ -87,7 +87,7 @@ func TestCLIEGraphDamagedDatabase(t *testing.T) {
 		{[]string{"map"}, "error loading graph"},
 		{[]string{"risk"}, "error loading graph"},
 		{[]string{"risk", "--by-file"}, "error loading graph"},
-		{[]string{"explain", cSvcLoad}, "not found"},
+		{[]string{"explain", cSvcLoad}, "no such table: graph_edges"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {

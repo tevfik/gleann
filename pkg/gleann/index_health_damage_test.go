@@ -32,7 +32,7 @@ func TestIndexHealthReportsDamage(t *testing.T) {
 	if _, err := CheckIndexHealth(dir, "../x"); err == nil {
 		t.Fatal("a path name was accepted")
 	}
-	if _, err := CheckIndexHealth(dir, "absent"); err == nil || !strings.Contains(err.Error(), "read metadata") {
+	if _, err := CheckIndexHealth(dir, "absent"); err == nil || !strings.Contains(err.Error(), `index "absent" not found`) {
 		t.Fatalf("missing index: %v", err)
 	}
 

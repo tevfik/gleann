@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/conversations"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -369,9 +370,7 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 						label = label[:12]
 					}
 					content := b.Content
-					if len(content) > 60 {
-						content = content[:57] + "..."
-					}
+					content = textcut.Fit(content, 60)
 					sb.WriteString(fmt.Sprintf("  [%s] %-8s %-12s %s\n", b.ID[:8], b.Tier, label, content))
 				}
 				m.messages = append(m.messages, chatMsg{role: "system", content: sb.String()})

@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tevfik/gleann/internal/indexing"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -171,6 +173,9 @@ func runGraphSymbolCommand(subCmd string, args []string, symbol string, db glean
 		if notice := indexing.NonGoSymbolNotice(symbol, db, gleann.DirectionCallees); notice != "" {
 			fmt.Printf("  %s\n", notice)
 		}
+		if len(callees) == 0 {
+			printSymbolHint(symbol, db)
+		}
 	case "callers":
 		callers, err := db.Callers(symbol)
 		if err != nil {
@@ -183,6 +188,9 @@ func runGraphSymbolCommand(subCmd string, args []string, symbol string, db glean
 		}
 		if notice := indexing.NonGoSymbolNotice(symbol, db, gleann.DirectionCallers); notice != "" {
 			fmt.Printf("  %s\n", notice)
+		}
+		if len(callers) == 0 {
+			printSymbolHint(symbol, db)
 		}
 	case "explain":
 		cmdGraphExplain(symbol, db)
@@ -204,6 +212,13 @@ func runGraphSymbolCommand(subCmd string, args []string, symbol string, db glean
 		fmt.Fprintf(os.Stderr, "unknown graph command: %s\n", subCmd)
 		printGraphUsage()
 		exitFunc(1)
+	}
+}
+
+// printSymbolHint says why nothing was found when the name is the reason.
+func printSymbolHint(symbol string, db gleann.GraphDB) {
+	if hint := indexing.SymbolHint(symbol, db); hint != "" {
+		fmt.Printf("  %s\n", strings.ReplaceAll(hint, "\n", "\n  "))
 	}
 }
 
@@ -243,14 +258,31 @@ func cmdGraphBuild(args []string, config gleann.Config) {
 	})
 }
 
+// explainNeighbors reads the callees and callers of a symbol. A graph that
+// cannot be read ends the command: "Called by (0)" would be a wrong answer.
+func explainNeighbors(fqn string, db gleann.GraphDB) (callees, callers []gleann.Callee) {
+	callees, err := db.Callees(fqn)
+	if err == nil {
+		callers, err = db.Callers(fqn)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+	}
+	return callees, callers
+}
+
 // cmdGraphExplain shows full context for a symbol: edges, community, impact.
 func cmdGraphExplain(fqn string, db gleann.GraphDB) {
 	// Search for exact or partial match
-	results, err := db.SymbolSearch(fqn)
+	named, err := gleann.SymbolsNamed(db, fqn)
+	results := named
+	if err == nil && len(named) == 0 {
+		results, err = db.SymbolSearch(fqn)
+	}
 	if err != nil || len(results) == 0 {
 		// Try exact match
-		callees, _ := db.Callees(fqn)
-		callers, _ := db.Callers(fqn)
+		callees, callers := explainNeighbors(fqn, db)
 		if len(callees) == 0 && len(callers) == 0 {
 			fmt.Fprintf(os.Stderr, "Symbol %q not found. Try 'gleann graph query %q --index <name>' to search.\n", fqn, fqn)
 			exitFunc(1)
@@ -272,35 +304,35 @@ func cmdGraphExplain(fqn string, db gleann.GraphDB) {
 			fmt.Printf("\n  🧠 Linked Memory & Architectural Context (%d):\n", len(memories))
 			for _, m := range memories {
 				content := strings.ReplaceAll(m.Content, "\n", " ")
-				if len(content) > 100 {
-					content = content[:97] + "..."
-				}
+				content = textcut.Fit(content, 100)
 				fmt.Printf("    • [%s] %s\n", m.Tier, content)
 			}
 		}
 		return
 	}
 
-	// Use first exact match or closest
+	// The symbol of that name, else the closest
 	target := results[0]
-	for _, r := range results {
-		if r.FQN == fqn {
-			target = r
-			break
-		}
-	}
 	fmt.Printf("🔍 Explain: %s\n", target.FQN)
 	fmt.Printf("   Kind: %s\n", target.Kind)
+	if len(results) > 1 {
+		fmt.Printf("   Also matches %q:", fqn)
+		for i, r := range results[1:] {
+			if i == 5 {
+				fmt.Print(" ...")
+				break
+			}
+			fmt.Printf(" %s", r.FQN)
+		}
+		fmt.Println()
+	}
 
-	// Callees
-	callees, _ := db.Callees(target.FQN)
+	callees, callers := explainNeighbors(target.FQN, db)
 	fmt.Printf("\n  Calls (%d):\n", len(callees))
 	for _, c := range callees {
 		fmt.Printf("    → [%s] %s\n", c.Kind, c.FQN)
 	}
 
-	// Callers
-	callers, _ := db.Callers(target.FQN)
 	fmt.Println()
 	printExplainCallers(callers)
 	if notice := indexing.NonGoFileNotice(target.File, db); notice != "" {
@@ -342,9 +374,7 @@ func cmdGraphExplain(fqn string, db gleann.GraphDB) {
 		fmt.Printf("\n  🧠 Linked Memory & Architectural Context (%d):\n", len(memories))
 		for _, m := range memories {
 			content := strings.ReplaceAll(m.Content, "\n", " ")
-			if len(content) > 100 {
-				content = content[:97] + "..."
-			}
+			content = textcut.Fit(content, 100)
 			fmt.Printf("    • [%s] %s\n", m.Tier, content)
 		}
 	}
@@ -536,10 +566,10 @@ func lastIndex(s string, b byte) int {
 }
 
 func truncStr(s string, max int) string {
-	if len(s) <= max {
+	if utf8.RuneCountInString(s) <= max {
 		return s
 	}
-	return s[:max-1] + "…"
+	return string([]rune(s)[:max-1]) + "…"
 }
 
 // cmdGraphTOC inspects hierarchical Table of Contents (TOC) or lists indexed documents.

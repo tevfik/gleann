@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -118,7 +119,11 @@ func (s *Server) checkIndexForMCP(index string) (*gleann.IndexMeta, *mcp.CallToo
 	}
 	meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index)
 	if err != nil {
-		return nil, structuredError(err, fmt.Sprintf("index %q", index))
+		what := fmt.Sprintf("index %q", index)
+		if errors.Is(err, gleann.ErrIndexNotFound) {
+			what = "" // the error names the index
+		}
+		return nil, structuredError(err, what)
 	}
 	if err := docIndexAllowed(meta); err != nil {
 		return nil, newStructuredError(mcpErrUnauthorized, err.Error(), 0)

@@ -130,3 +130,16 @@ func filesWithoutItems(dir string, files []string, items []gleann.Item, stats Re
 	}
 	return out
 }
+
+// recordWithoutItems remembers the files a build read without finding anything
+// to index. Without it the first sync after a build reads them all again.
+func recordWithoutItems(ctx context.Context, name, docsDir string, opts *Options, stats ReadStats, p *printer) {
+	dir := absSourceDir(docsDir)
+	if err := gleann.RecordEmptySources(ctx, opts.Config.IndexDir, name, dir, stats.Empty); err != nil {
+		p.Warnf("warning: %v\n", err)
+	}
+	skips := loadSkipMemory(ctx, name, dir, opts)
+	if err := skips.update(ctx, opts.Config.IndexDir, name, nil, slices.Concat(stats.Skipped, stats.NoText)); err != nil {
+		p.Warnf("warning: %v\n", err)
+	}
+}

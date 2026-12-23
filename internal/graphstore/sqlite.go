@@ -132,7 +132,9 @@ func baseName(q string) string {
 //  1. exact FQN match on fqn;
 //  2. when q contains '.', ':' or '/', an fqn suffix match for "::"+q,
 //     "."+q and "/"+q;
-//  3. the base name matched on name, plus an exact fqn match on q.
+//  3. the base name matched on name, plus an exact fqn match on q;
+//  4. a bare method name ("Close" for "File.Close"), when it names exactly one
+//     symbol: the union over unrelated types would answer another question.
 //
 // A step only accepts a match when the symbol has at least one CALLS edge on
 // the side dir selects: kuzu's MATCH (a:Symbol)-[:CALLS]->(b:Symbol) is empty
@@ -181,10 +183,38 @@ func (g *SQLite) ResolveSymbols(q string, dir Direction) ([]string, error) {
 
 	// Step 3: base name on name, plus the original query on fqn (kuzu's third
 	// query matches a.name = baseName OR a.fqn = clean).
-	return g.resolveSeedRows(`SELECT s.fqn FROM symbols s
+	if seeds, err := g.resolveSeedRows(`SELECT s.fqn FROM symbols s
  WHERE (s.name = ? OR s.fqn = ?)
    AND EXISTS (SELECT 1 FROM graph_edges e WHERE e.kind = `+labelCalls+` AND `+edgePred+`)
- ORDER BY s.fqn`, baseName(q), q)
+ ORDER BY s.fqn`, baseName(q), q); err != nil || len(seeds) > 0 {
+		return seeds, err
+	}
+
+	// Step 4: a method name without its type.
+	named, err := g.resolveSeedRows(`SELECT fqn FROM symbols WHERE substr(fqn, -length(?)) = ? LIMIT 2`, "."+q, "."+q)
+	if err != nil || len(named) != 1 {
+		return nil, err
+	}
+	return g.resolveSeedRows(`SELECT s.fqn FROM symbols s
+ WHERE s.fqn = ?
+   AND EXISTS (SELECT 1 FROM graph_edges e WHERE e.kind = `+labelCalls+` AND `+edgePred+`)`, named[0])
+}
+
+// SymbolsNamed returns the declared symbols q names: the one whose FQN is q,
+// else those whose FQN ends in q after a separator (a function, a method with
+// or without its type), ordered by FQN and capped like Symbols.
+func (g *SQLite) SymbolsNamed(q string) ([]Symbol, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil, nil
+	}
+	exact, err := g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols WHERE fqn = ? LIMIT 1`, q)
+	if err != nil || len(exact) > 0 {
+		return exact, err
+	}
+	return g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols
+WHERE substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ?
+ORDER BY fqn LIMIT ?`, "::"+q, "::"+q, "."+q, "."+q, "/"+q, "/"+q, symbolSearchLimit)
 }
 
 // resolveSeedRows runs one resolution step and returns the matched FQNs.

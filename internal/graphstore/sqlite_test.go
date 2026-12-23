@@ -570,6 +570,11 @@ func resolveFixture(t *testing.T) *SQLite {
 		"mod/util/search.go": {syms: []Symbol{sym("mod/util.Search", "Search", "mod/util/search.go", 5)}},
 		"mod/pkg/lookup.go": {syms: []Symbol{sym("mod/pkg.Lookup", "Lookup", "mod/pkg/lookup.go", 12)},
 			edges: []Edge{{Src: "mod/pkg.Lookup", Dst: "mod/util.Search"}}},
+		// The names the Go extractor stores: a method carries its type.
+		"go/x.go": {syms: []Symbol{
+			sym("go/x.T.Only", "T.Only", "go/x.go", 1), sym("go/x.T.Twice", "T.Twice", "go/x.go", 3),
+			sym("go/x.U.Twice", "U.Twice", "go/x.go", 5), sym("go/x.F", "F", "go/x.go", 7),
+		}, edges: []Edge{{Src: "go/x.F", Dst: "go/x.T.Only"}, {Src: "go/x.F", Dst: "go/x.T.Twice"}}},
 		"crate/mod.rs": {syms: []Symbol{
 			sym("crate::mod::Thing", "Thing", "crate/mod.rs", 3),
 			sym("crate::mod::Caller", "Caller", "crate/mod.rs", 9),
@@ -593,7 +598,8 @@ func resolveFixture(t *testing.T) *SQLite {
 // TestResolveSymbols covers the three-step lookup kuzu.Callees/Callers apply
 // to their argument, which ResolveSymbols ports to SQL: exact FQN, a
 // qualified suffix ('.', '/' and '::'), then the base name (the union when it
-// matches several symbols), with the first non-empty step winning.
+// matches several symbols), with the first non-empty step winning. A method
+// name without its type counts when it is the only one.
 func TestResolveSymbols(t *testing.T) {
 	g := resolveFixture(t)
 
@@ -613,6 +619,9 @@ func TestResolveSymbols(t *testing.T) {
 		{"exact FQN preferred over suffix", "StoreA.Close", DirectionCallers, []string{"StoreA.Close"}},
 		{"callee-side ambiguous union", "Run", DirectionCallees,
 			[]string{"pkg/a.WorkerA.Run", "pkg/b.WorkerB.Run"}},
+		{"method without its type", "Only", DirectionCallers, []string{"go/x.T.Only"}},
+		{"method of several types", "Twice", DirectionCallers, nil},
+		{"method without callees", "Only", DirectionCallees, nil},
 		{"no match", "NoSuchSymbol", DirectionCallers, nil},
 	}
 	for _, tc := range cases {

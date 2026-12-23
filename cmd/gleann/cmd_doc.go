@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -48,8 +49,8 @@ Options:
   --offset <n>         list: skip the first n documents
   --json               list, info: JSON output
   --mode <m>           read: full (default), auto, lines, task, map, entropy, aggressive
-  --lines <a:b[,c:d]>  read: line ranges of the extracted text (with --mode lines)
-  --query <text>       read: what to look for (with --mode task)
+  --lines <a:b[,c:d]>  read: line ranges of the text, such as 10:50 or 12
+  --query <text>       read: print only the parts about this
   --section <id|title> read: extract one TOC section by ID (e.g. s0.1) or heading title
   --max-lines <n>      read: at most n lines
   --max-tokens <n>     read: cut the output at about n tokens (default: no cut)
@@ -303,6 +304,7 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 	ctx := context.Background()
 	mode := gleann.ReadMode(getFlag(args, "--mode"))
 	lines, query := getFlag(args, "--lines"), getFlag(args, "--query")
+	mode = gleann.ModeFor(mode, lines, query)
 	section := getFlag(args, "--section")
 	maxLines, maxTokens := docIntFlag(args, "--max-lines"), docIntFlag(args, "--max-tokens")
 
@@ -379,7 +381,7 @@ func cmdDocRead(config gleann.Config, indexName string, args []string) {
 				docFail("%v", rErr)
 				return
 			}
-			sec, sErr := gleann.ExtractMarkdownSection(string(raw), section)
+			sec, sErr := gleann.ExtractMarkdownSection(textenc.Decode(raw), section)
 			if sErr != nil {
 				docFail("%v", sErr)
 				return

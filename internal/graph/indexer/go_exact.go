@@ -851,6 +851,27 @@ func (ef *exactFile) calleeOfExpr(fun ast.Expr) string {
 // declared symbols (a chunker-split function is one logical symbol).
 func collectGoCallQueriesExact(module, relPath, source string, chunks []chunking.CodeChunk, ef *exactFile) (nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls) {
 	localFQN, pkgPrefix := buildGoFQNMaps(module, relPath, chunks)
+	return collectTypedCalls(ef, localFQN, pkgPrefix, "exact", ef.calleeOfExpr)
+}
+
+// collectGoCallQueriesLocal is collectGoCallQueriesExact over the partial type
+// information of LocalTypes: a call it does not know goes to the syntactic
+// resolver.
+func collectGoCallQueriesLocal(module, relPath string, chunks []chunking.CodeChunk, ef *exactFile) (nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls) {
+	localFQN, pkgPrefix := buildGoFQNMaps(module, relPath, chunks)
+	imports := goImportMap(ef.file)
+	return collectTypedCalls(ef, localFQN, pkgPrefix, "extracted", func(fun ast.Expr) string {
+		if ef.known(fun) {
+			return ef.calleeOfExpr(fun)
+		}
+		return resolveCallFQN(fun, imports, localFQN, pkgPrefix)
+	})
+}
+
+// collectTypedCalls walks the functions of a type-checked file and records an
+// edge to every function or method they call or use as a value: a handler that
+// is only registered or started in a goroutine has a caller too.
+func collectTypedCalls(ef *exactFile, localFQN map[string]string, pkgPrefix, confidence string, callee func(ast.Expr) string) (nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls) {
 	seen := make(map[string]bool)
 	for _, decl := range ef.file.Decls {
 		funcDecl, ok := decl.(*ast.FuncDecl)
@@ -862,15 +883,13 @@ func collectGoCallQueriesExact(module, relPath, source string, chunks []chunking
 			var calleeFQN string
 			switch e := n.(type) {
 			case *ast.CallExpr:
-				calleeFQN = ef.calleeOfExpr(e.Fun)
-			case *ast.SelectorExpr:
-				// A method value (x.M) or method expression (T.M) references a
-				// method even without a call; resolve it too. Duplicates with
-				// the CallExpr case collapse via seen.
-				if sel, ok := ef.info.Selections[e]; ok {
-					if fn, ok := sel.Obj().(*types.Func); ok {
-						calleeFQN = ef.r.funcFQN(fn)
-					}
+				calleeFQN = callee(e.Fun)
+			case *ast.Ident:
+				// A function or method named without a call: f, pkg.F, x.M or
+				// T.M passed on as a value. Duplicates with the CallExpr case
+				// collapse via seen.
+				if fn, ok := ef.info.Uses[e].(*types.Func); ok {
+					calleeFQN = ef.r.funcFQN(fn)
 				}
 			}
 			if calleeFQN == "" || calleeFQN == callerFQN {
@@ -882,7 +901,7 @@ func collectGoCallQueriesExact(module, relPath, source string, chunks []chunking
 			}
 			seen[edgeKey] = true
 			nodes = append(nodes, calleeStub(calleeFQN))
-			edges = append(edges, gtypes.EdgeCalls{CallerFQN: callerFQN, CalleeFQN: calleeFQN, Confidence: "exact"})
+			edges = append(edges, gtypes.EdgeCalls{CallerFQN: callerFQN, CalleeFQN: calleeFQN, Confidence: confidence})
 			return true
 		})
 	}

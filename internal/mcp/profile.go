@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +47,23 @@ func effectiveToolsProfile(profile string) string {
 		return env
 	}
 	return "core"
+}
+
+// unknownProfileTools lists the entries of a custom tool list that name no
+// tool, so a misspelled one is not simply absent.
+func unknownProfileTools(profile string) []string {
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	if slices.Contains([]string{"", "core", "full", "all"}, profile) {
+		return nil
+	}
+	var unknown []string
+	for _, p := range strings.Split(profile, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" && !slices.ContainsFunc(allToolNames(), func(name string) bool { return toolEnabledForProfile(p, name) }) {
+			unknown = append(unknown, p)
+		}
+	}
+	return unknown
 }
 
 // toolEnabledForProfile reports whether name is registered for profile. An

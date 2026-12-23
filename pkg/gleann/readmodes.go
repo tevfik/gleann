@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/internal/textenc"
 )
 
 // ReadMode defines how a file is read and presented to the LLM.
@@ -49,6 +51,28 @@ func AllReadModes() []ReadMode {
 	}
 }
 
+func joinReadModes() string {
+	var names []string
+	for _, m := range AllReadModes() {
+		names = append(names, string(m))
+	}
+	return strings.Join(names, ", ")
+}
+
+// ModeFor completes a mode the caller left out (empty or auto) from the other
+// arguments: line ranges ask for lines, a query asks for the parts about it.
+func ModeFor(mode ReadMode, lineRanges, query string) ReadMode {
+	if mode == "" || mode == ReadModeAuto {
+		switch {
+		case strings.TrimSpace(lineRanges) != "":
+			return ReadModeLines
+		case strings.TrimSpace(query) != "":
+			return ReadModeTask
+		}
+	}
+	return mode
+}
+
 // ReadModeOptions configures mode-specific parameters.
 type ReadModeOptions struct {
 	// Mode selects the read mode.
@@ -67,7 +91,7 @@ func ReadFileWithMode(filePath string, opts ReadModeOptions) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read file: %w", err)
 	}
-	return readContentWithMode(filePath, string(data), opts)
+	return readContentWithMode(filePath, textenc.Decode(data), opts)
 }
 
 // ReadContentWithMode applies a read mode to text that is not a file on disk,
@@ -113,8 +137,10 @@ func readContentWithMode(filePath, content string, opts ReadModeOptions) (string
 		result = extractReferences(filePath, content)
 	case ReadModeAggressive:
 		result = extractAggressive(content)
-	default:
+	case "":
 		result = content
+	default:
+		return "", fmt.Errorf("unknown read mode %q (use %s)", mode, joinReadModes())
 	}
 
 	if opts.MaxLines > 0 {
@@ -518,6 +544,9 @@ func extractLineRanges(content, ranges string) (string, error) {
 		}
 	}
 
+	if len(result) == 0 {
+		return "", fmt.Errorf("line range %q selects nothing: the text has %d lines", ranges, len(lines))
+	}
 	return strings.Join(result, "\n"), nil
 }
 

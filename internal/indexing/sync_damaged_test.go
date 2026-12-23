@@ -188,16 +188,13 @@ func TestSyncRemembersDamagedFiles(t *testing.T) {
 		}
 		return res
 	}
-	if res := sync(); len(res.Skipped) != 2 {
-		t.Fatalf("first sync skipped %v; changed %v\n%s", res.Skipped, res.Changed, out.String())
-	}
 	settled := func(when string) {
 		t.Helper()
 		if res := sync(); !res.UpToDate || len(res.Skipped) != 0 || !strings.Contains(out.String(), "2 file(s) still not indexed") {
 			t.Errorf("%s: the damaged files were read again (%v):\n%s", when, res.Changed, out.String())
 		}
 	}
-	settled("second sync")
+	settled("first sync")
 
 	// Another change does not bring them back.
 	writeFile(t, filepath.Join(docs, "b.md"), "# B\n\nmore\n")
@@ -279,12 +276,12 @@ func TestSyncRemembersFilesWithoutText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if i > 0 && !res.UpToDate {
+		if !res.UpToDate {
 			t.Errorf("sync %d still sees changes: %v", i, res.Changed)
 		}
 	}
-	if n := reads.Load() - after; n != 1 {
-		t.Errorf("the photo was read %d times by three syncs", n)
+	if n := reads.Load() - after; n != 0 {
+		t.Errorf("the photo was read %d times by three syncs after the build", n)
 	}
 }
 

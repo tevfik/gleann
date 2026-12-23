@@ -71,7 +71,7 @@ func TestGetAndUpdateIndexMetaErrors(t *testing.T) {
 	if _, err := GetIndexMeta(dir, "bad"); err == nil || !strings.Contains(err.Error(), "unmarshal index metadata") {
 		t.Errorf("GetIndexMeta on bad json: %v", err)
 	}
-	if err := UpdateIndexMeta(dir, "absent", func(*IndexMeta) {}); err == nil || !strings.Contains(err.Error(), "read index metadata") {
+	if err := UpdateIndexMeta(dir, "absent", func(*IndexMeta) {}); err == nil || !strings.Contains(err.Error(), `index "absent" not found`) {
 		t.Errorf("UpdateIndexMeta on a missing index: %v", err)
 	}
 	if err := UpdateIndexMeta(dir, "../escape", func(*IndexMeta) {}); err == nil {

@@ -148,15 +148,8 @@ func (s *Server) handleGraphNeighbors(ctx context.Context, request mcp.CallToolR
 	}
 
 	if len(callers) == 0 && len(callees) == 0 {
-		if matches, err := db.SymbolSearch(nodeFqn); err == nil && len(matches) > 0 {
-			sb.WriteString("\nTip: No direct relationships found for this exact name. Did you mean one of these symbols?\n")
-			limit := len(matches)
-			if limit > 5 {
-				limit = 5
-			}
-			for _, m := range matches[:limit] {
-				sb.WriteString(fmt.Sprintf("  - %s (%s)\n", m.FQN, m.Kind))
-			}
+		if hint := indexing.SymbolHint(nodeFqn, db); hint != "" {
+			sb.WriteString("\nNote: " + hint + "\n")
 		}
 	}
 
@@ -311,15 +304,8 @@ func (s *Server) handleImpact(ctx context.Context, request mcp.CallToolRequest) 
 	}
 
 	if total == 0 && len(impact.TestCallers) == 0 {
-		if matches, err := db.SymbolSearch(symbol); err == nil && len(matches) > 0 {
-			sb.WriteString("\nTip: No callers found for this exact name. Did you mean one of these symbols in the graph?\n")
-			limit := len(matches)
-			if limit > 5 {
-				limit = 5
-			}
-			for _, m := range matches[:limit] {
-				sb.WriteString(fmt.Sprintf("  - %s (%s)\n", m.FQN, m.Kind))
-			}
+		if hint := indexing.SymbolHint(symbol, db); hint != "" {
+			sb.WriteString("\nNote: " + hint + "\n")
 		}
 	}
 

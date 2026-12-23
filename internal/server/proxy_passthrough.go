@@ -221,7 +221,7 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "RAG retrieval failed: "+err.Error())
+			writeError(w, retrievalStatus(err), "RAG retrieval failed: "+err.Error())
 			return
 		}
 		if len(skipped) > 0 {

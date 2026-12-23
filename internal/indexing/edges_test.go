@@ -59,32 +59,39 @@ func TestRepairEmbedderFailure(t *testing.T) {
 	}
 }
 
-// A sync of a lexical-only index over a damaged database recreates it and
-// rebuilds the graph from the sources.
-func TestLexicalSyncOverDamagedDatabase(t *testing.T) {
-	env := newEnv(t)
-	docs := goFixture(t)
-	if _, err := Build(context.Background(), BuildOptions{Options: env.options(nil), Name: "g", DocsDir: docs, InstantOnly: true, Graph: true}); err != nil {
-		t.Fatal(err)
-	}
-	dbPath := filepath.Join(env.cfg.IndexDir, "g", "g.db")
-	for _, suffix := range []string{"-wal", "-shm"} {
-		_ = os.Remove(dbPath + suffix)
-	}
-	if err := os.WriteFile(dbPath, bytes.Repeat([]byte("damaged!"), 512), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(docs, "b.go"), "package fx\n\nfunc Other() int { return Helper(2) }\n")
-	var out bytes.Buffer
-	if _, err := Sync(context.Background(), SyncOptions{Options: env.options(&out), Name: "g", Graph: true}); err != nil {
-		t.Fatalf("Sync over a damaged database: %v\n%s", err, out.String())
-	}
-	if !strings.Contains(out.String(), "database was recreated") {
-		t.Errorf("recreation not announced:\n%s", out.String())
-	}
-	db := openGraphDB(t, env)
-	if n := countRows(t, db, `SELECT count(*) FROM symbols WHERE name IN ('Helper', 'Other')`); n != 2 {
-		t.Errorf("%d of the 2 symbols in the rebuilt graph", n)
+// A sync over a damaged database recreates it and rebuilds the graph it held
+// from the sources, with or without vectors and without being asked for it.
+func TestSyncOverDamagedDatabase(t *testing.T) {
+	for _, instant := range []bool{true, false} {
+		t.Run(map[bool]string{false: "vectors", true: "instant"}[instant], func(t *testing.T) {
+			env := newEnv(t)
+			docs := goFixture(t)
+			if _, err := Build(context.Background(), BuildOptions{Options: env.options(nil), Name: "g", DocsDir: docs, InstantOnly: instant, Graph: true}); err != nil {
+				t.Fatal(err)
+			}
+			dbPath := filepath.Join(env.cfg.IndexDir, "g", "g.db")
+			for _, suffix := range []string{"-wal", "-shm"} {
+				_ = os.Remove(dbPath + suffix)
+			}
+			if err := os.WriteFile(dbPath, bytes.Repeat([]byte("damaged!"), 512), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(docs, "b.go"), "package fx\n\nfunc Other() int { return Helper(2) }\n")
+			var out bytes.Buffer
+			if _, err := Sync(context.Background(), SyncOptions{Options: env.options(&out), Name: "g"}); err != nil {
+				t.Fatalf("Sync over a damaged database: %v\n%s", err, out.String())
+			}
+			if !strings.Contains(out.String(), "the code graph is rebuilt from the sources") {
+				t.Errorf("recreation not announced:\n%s", out.String())
+			}
+			db := openGraphDB(t, env)
+			if n := countRows(t, db, `SELECT count(*) FROM symbols WHERE name IN ('Helper', 'Other')`); n != 2 {
+				t.Errorf("%d of the 2 symbols in the rebuilt graph", n)
+			}
+			if meta, err := gleann.GetIndexMeta(env.cfg.IndexDir, "g"); err != nil || meta.VectorReady == instant {
+				t.Errorf("meta after the rebuild: %+v, %v", meta, err)
+			}
+		})
 	}
 }
 

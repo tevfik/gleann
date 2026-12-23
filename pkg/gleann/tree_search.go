@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tevfik/gleann/internal/textenc"
 )
 
 // TreeSearchConfig configures two-stage hybrid + TOC tree-search retrieval.
@@ -610,7 +612,7 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 	}
 	// 2. Check direct file on disk (e.g. absolute path or relative to cwd).
 	if data, err := os.ReadFile(source); err == nil && len(data) > 0 {
-		return string(data), true
+		return textenc.Decode(data), true
 	}
 	// 3. Check relative to each index's recorded SourceDir.
 	for _, idx := range cfg.IndexNames {
@@ -634,7 +636,7 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 			if json.Unmarshal(raw, &meta) == nil && meta.SourceDir != "" {
 				candidate := filepath.Join(meta.SourceDir, source)
 				if data, err := os.ReadFile(candidate); err == nil && len(data) > 0 {
-					return string(data), true
+					return textenc.Decode(data), true
 				}
 			}
 		}

@@ -214,5 +214,8 @@ func NoCodeGraphError(indexDir, name string) error {
 	if err := CheckStoreFormat(indexDir, name); err != nil {
 		return err
 	}
+	if _, err := GetIndexMeta(indexDir, name); errors.Is(err, ErrIndexNotFound) {
+		return err
+	}
 	return fmt.Errorf("index %q has no code graph yet; build it with: gleann index build %s --docs <dir> --graph", name, name)
 }

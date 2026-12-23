@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/memsync"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/internal/tui"
 	"github.com/tevfik/gleann/pkg/conversations"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -248,7 +248,7 @@ func cmdMemoryRemember(args []string) {
 		}
 	}
 
-	content := strings.Join(contentParts, " ")
+	content := strings.TrimSpace(strings.Join(contentParts, " "))
 	if content == "" {
 		fmt.Fprintln(os.Stderr, "error: no content provided")
 		exitFunc(1)
@@ -634,7 +634,7 @@ func cmdMemoryAdd(args []string) {
 		}
 	}
 
-	content := strings.Join(contentParts, " ")
+	content := strings.TrimSpace(strings.Join(contentParts, " "))
 	if content == "" {
 		fmt.Fprintln(os.Stderr, "error: no content provided")
 		exitFunc(1)
@@ -1131,11 +1131,7 @@ func truncateOnRune(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	cut := max
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
+	return textcut.Bytes(s, max)
 }
 
 // resolveRepoScopeAlias maps the scope words "repo" and "." to the detected
@@ -1277,11 +1273,7 @@ func cmdMemoryMaintain() {
 // ── Helpers ───────────────────────────────────────────────────────
 
 func truncateStr(s string, max int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > max {
-		return s[:max-3] + "..."
-	}
-	return s
+	return textcut.Fit(strings.ReplaceAll(s, "\n", " "), max)
 }
 
 func formatMemAge(d time.Duration) string {

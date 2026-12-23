@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/tevfik/gleann/modules/bm25"
 )
 
@@ -25,6 +27,31 @@ func searchText(b *Block) string {
 		}
 	}
 	return sb.String()
+}
+
+// letterFold writes the Turkish letters as ASCII look-alikes and keeps the case,
+// which the tokenizer splits words at.
+var letterFold = strings.NewReplacer(
+	"ç", "c", "Ç", "C", "ğ", "g", "Ğ", "G", "ı", "i", "İ", "I",
+	"ö", "o", "Ö", "O", "ş", "s", "Ş", "S", "ü", "u", "Ü", "U",
+)
+
+// foldLetters makes "KADIKÖY", "Kadıköy" and "kadikoy" one word once they are
+// lowercased.
+func foldLetters(s string) string { return letterFold.Replace(norm.NFC.String(s)) }
+
+func foldedForSearch(b *Block) Block {
+	all := func(in []string) []string {
+		out := make([]string, len(in))
+		for i, s := range in {
+			out[i] = foldLetters(s)
+		}
+		return out
+	}
+	return Block{
+		Label: foldLetters(b.Label), Content: foldLetters(b.Content),
+		Tags: all(b.Tags), Paths: all(b.Paths), Symbols: all(b.Symbols),
+	}
 }
 
 // matchesPhrase reports whether the lowercased phrase occurs verbatim in the
@@ -170,6 +197,7 @@ func coverageTokens(text string, query bool) map[string]struct{} {
 //     their previous top hit.
 //   - Within each group blocks are ordered by BM25 score (computed over the
 //     candidate set), ties broken by recency (input order).
+//   - Turkish letters count as their ASCII look-alikes on both sides.
 //   - An empty query returns every candidate, as before. A query with no
 //     indexable tokens (e.g. only stop words) falls back to phrase matching.
 //
@@ -208,9 +236,14 @@ func coverage(qTokens map[string]struct{}, b *Block) int {
 	return n
 }
 
-func rankBlocksWith(candidates []Block, query string, floor floorOptions) []Block {
+func rankBlocksWith(blocks []Block, query string, floor floorOptions) []Block {
 	if query == "" {
-		return candidates
+		return blocks
+	}
+	query = foldLetters(query)
+	candidates := make([]Block, len(blocks)) // the searched fields, folded
+	for i := range blocks {
+		candidates[i] = foldedForSearch(&blocks[i])
 	}
 	phrase := strings.ToLower(query)
 
@@ -269,7 +302,7 @@ func rankBlocksWith(candidates []Block, query string, floor floorOptions) []Bloc
 
 	var out []Block
 	for _, h := range hits {
-		out = append(out, candidates[h.idx])
+		out = append(out, blocks[h.idx])
 	}
 	return out
 }

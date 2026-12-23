@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -500,6 +502,10 @@ Options:
 	args = rebuildArgs(args, config.IndexDir, name)
 	docsDir := getFlag(args, "--docs")
 	if docsDir == "" {
+		if _, err := gleann.GetIndexMeta(config.IndexDir, name); errors.Is(err, gleann.ErrIndexNotFound) {
+			fmt.Fprintf(os.Stderr, "error: %v; to build it, pass --docs <dir>\n", err)
+			exitFunc(1)
+		}
 		fmt.Fprintf(os.Stderr, "error: index %q records no source directory; pass --docs <dir>\n", name)
 		exitFunc(1)
 		return
@@ -628,12 +634,12 @@ func applyRoleEmbeddingConfig(config *gleann.Config, args []string, mode IndexMo
 func cmdWatch(args []string) {
 	if len(args) < 1 || wantsHelpIn(args, indexFlagSets["watch"]) {
 		if wantsHelpIn(args, indexFlagSets["watch"]) {
-			fmt.Println(`Usage: gleann index watch <name> --docs <dir> [options]
+			fmt.Println(`Usage: gleann index watch <name> [--docs <dir>] [options]
 
 Watch a source directory and automatically re-index on file changes.
 
 Options:
-  --docs <dir>            Source directory to watch (required)
+  --docs <dir>            Source directory to watch (default: the one the index was built from)
   --graph                 Also update AST call graph
   --storage <store|recompute>  Keep vectors in the index (default, fast search) or recompute them per search (small index, slow search; HNSW only)
   --mode <code|docs|all>  Index mode: code, docs, all (default: all)
@@ -646,20 +652,16 @@ Options:
   -h, --help              Show this help message`)
 			return
 		}
-		fmt.Fprintln(os.Stderr, "usage: gleann index watch <name> --docs <dir> [--graph] [--interval 5] [--quiet]")
+		fmt.Fprintln(os.Stderr, "usage: gleann index watch <name> [--docs <dir>] [--graph] [--interval 5] [--quiet]")
 		exitFunc(1)
 	}
 
 	name := args[0]
 	if strings.HasPrefix(name, "-") {
-		fmt.Fprintf(os.Stderr, "error: index name %q looks like a flag\nusage: gleann index watch <name> --docs <dir>\n", name)
+		fmt.Fprintf(os.Stderr, "error: index name %q looks like a flag\nusage: gleann index watch <name> [--docs <dir>]\n", name)
 		exitFunc(1)
 	}
 	docsDir := getFlag(args, "--docs")
-	if docsDir == "" {
-		fmt.Fprintln(os.Stderr, "error: --docs flag required")
-		exitFunc(1)
-	}
 
 	buildGraph := hasFlag(args, "--graph")
 
@@ -677,6 +679,16 @@ Options:
 	args = withModeModel(args, mode)
 	config := getConfig(args)
 	applySavedConfig(&config, args)
+	if docsDir == "" {
+		// An existing index knows its source directory.
+		if meta, err := gleann.GetIndexMeta(config.IndexDir, name); err == nil {
+			docsDir = meta.SourceDir
+		}
+	}
+	if docsDir == "" {
+		fmt.Fprintf(os.Stderr, "error: --docs flag required (index %q does not exist or has no recorded source directory)\n", name)
+		exitFunc(1)
+	}
 	applyRoleEmbeddingConfig(&config, args, mode)
 	applyRAGIngestionEnv(config)
 
@@ -783,6 +795,22 @@ Options:
 	watcher.Start(ctx)
 	watchReady()
 
+	// The directory's own watch ends when it is moved or deleted. While it is
+	// gone nothing is synced; when it is back it is watched again and synced as
+	// a whole.
+	rootLost := false
+	requeue := func(files []string) {
+		changedMu.Lock()
+		for _, f := range files {
+			changedFiles[f] = true
+		}
+		changedMu.Unlock()
+		select {
+		case buildRequested <- struct{}{}:
+		default:
+		}
+	}
+
 	// Rate-limited rebuilder loop
 	for {
 		select {
@@ -817,6 +845,21 @@ Options:
 			if len(files) == 0 {
 				continue
 			}
+			if _, err := os.Stat(docsDir); errors.Is(err, fs.ErrNotExist) {
+				if !rootLost {
+					fmt.Fprintf(out, "⚠️  %s is gone; the index stays as it is until the directory is back.\n", docsDir)
+				}
+				rootLost = true
+				requeue(files)
+				continue
+			}
+			if rootLost || slices.ContainsFunc(files, func(f string) bool { return filepath.Clean(f) == filepath.Clean(docsDir) }) {
+				rootLost = false
+				if err := watcher.AddDirectory(docsDir); err != nil {
+					fmt.Fprintf(os.Stderr, "error adding watch dir: %v\n", err)
+				}
+				files = append(files, docsDir)
+			}
 
 			fmt.Fprintf(out, "🔄 %d file(s) changed, updating index %q...\n", len(files), name)
 			start := time.Now()
@@ -827,15 +870,7 @@ Options:
 					// Another gleann process is building/syncing this index.
 					// Keep the pending changes and schedule a retry.
 					fmt.Fprintf(os.Stderr, "index %q is busy: %v; retrying shortly\n", name, err)
-					changedMu.Lock()
-					for _, f := range files {
-						changedFiles[f] = true
-					}
-					changedMu.Unlock()
-					select {
-					case buildRequested <- struct{}{}:
-					default:
-					}
+					requeue(files)
 				} else {
 					fmt.Fprintf(os.Stderr, "error: %v\n", err)
 				}

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // TokenString returns the document-side tokens of text joined by single
@@ -26,6 +28,7 @@ func (a Analyzer) TokenString(text string, kind Kind) string {
 		// ASCII-folded variants apply to ASCII words too.
 		return strings.Join(a.Tokens(text, kind), " ")
 	}
+	text = norm.NFC.String(text)
 	w := tokenWriter{buf: make([]byte, 0, len(text))}
 	n := len(text)
 	for i := 0; i < n; {

@@ -210,7 +210,11 @@ func (p *graphDBPool) borrow(name string) (graphDBHandle, func(), error) {
 		if err := gleann.CheckStoreFormat(p.dir, name); err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", errNoCodeGraph, err)
 		}
-		return nil, nil, fmt.Errorf("%w: %v (or POST /api/graph/%s/index)", errNoCodeGraph, gleann.NoCodeGraphError(p.dir, name), name)
+		err := gleann.NoCodeGraphError(p.dir, name)
+		if errors.Is(err, gleann.ErrIndexNotFound) {
+			return nil, nil, fmt.Errorf("%w: %v", errNoCodeGraph, err)
+		}
+		return nil, nil, fmt.Errorf("%w: %v (or POST /api/graph/%s/index)", errNoCodeGraph, err, name)
 	}
 	e := &graphDBEntry{db: h, modTime: mt, refs: 1}
 	p.dbs[name] = h

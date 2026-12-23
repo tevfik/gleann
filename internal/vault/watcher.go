@@ -76,7 +76,7 @@ func (w *Watcher) Start(ctx context.Context) {
 				// We also watch Rename and Chmod just in case.
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Chmod) {
 					info, err := os.Stat(event.Name)
-					if err == nil && !info.IsDir() {
+					if err == nil && info.Mode().IsRegular() {
 						_, err = w.tracker.UpsertFile(ctx, event.Name)
 						if err != nil {
 							log.Printf("vault watcher: error upserting %s: %v", event.Name, err)

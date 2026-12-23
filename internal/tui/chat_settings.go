@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/roles"
 )
@@ -474,9 +475,7 @@ func (m ChatModel) viewSettings() string {
 		}
 		b.WriteString("\n")
 		preview := m.systemPrompt
-		if len(preview) > 80 {
-			preview = preview[:77] + "..."
-		}
+		preview = textcut.Fit(preview, 80)
 		promptStyle := lipgloss.NewStyle().
 			Foreground(ColorDimFg).
 			Italic(true).

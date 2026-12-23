@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// A file synced while its package had type errors is resolved syntactically;
-// once the package type-checks again the file must be re-resolved exactly
+// A file synced while its package had type errors is resolved from the
+// sources alone; once the package type-checks again the file must be re-resolved exactly
 // even when it was not edited itself (reviews Q4, G5). Files excluded by
 // build tags are NOT such a case: their package type-checks, they are simply
 // not part of it, and an index holding them must still report "already up to
@@ -17,7 +17,7 @@ func TestSyncTypeErrorConvergence(t *testing.T) {
 	docs := t.TempDir()
 	writeFile(t, filepath.Join(docs, "go.mod"), "module example.com/zzte\n\ngo 1.21\n")
 	const aBase = "package zzte\n\n// T is a type with a method.\ntype T struct{}\n\n// M does the work.\nfunc (t T) M() int { return 1 }\n"
-	const aAdded = aBase + "\n// Added calls through the receiver; only go/types follows it.\nfunc (t T) Added() int { return t.M() }\n"
+	const aAdded = aBase + "\n// Added calls through the receiver.\nfunc (t T) Added() int { return t.M() }\n"
 	writeFile(t, filepath.Join(docs, "a.go"), aBase)
 	writeFile(t, filepath.Join(docs, "b.go"), "package zzte\n\n// B is fine.\nfunc B() int { return 0 }\n")
 	env := newEnv(t)
@@ -31,8 +31,8 @@ func TestSyncTypeErrorConvergence(t *testing.T) {
 		t.Fatalf("no warning naming the package's type error: %s", out)
 	}
 	db := openGraphDB(t, env)
-	if conf := edgeConfidence(t, db, "CALLS", "example.com/zzte.T.Added", "example.com/zzte.T.M"); conf != "" {
-		t.Fatalf("the broken package resolved exactly (%q): the fixture does not reproduce the fallback", conf)
+	if conf := edgeConfidence(t, db, "CALLS", "example.com/zzte.T.Added", "example.com/zzte.T.M"); conf != "extracted" {
+		t.Fatalf("CALLS T.Added -> T.M = %q in the broken package, want extracted (resolved from the sources alone)", conf)
 	}
 
 	// Fix ONLY the sibling. a.go is unchanged; the next sync must still

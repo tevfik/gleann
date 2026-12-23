@@ -178,7 +178,7 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 	metaPath := basePath + ".meta.json"
 	metaData, err := os.ReadFile(metaPath)
 	if err != nil {
-		return fmt.Errorf("read metadata: %w", err)
+		return metaReadError(name, err)
 	}
 	// A fresh value, not the previous index's: omitempty fields absent from
 	// this JSON would otherwise keep the values of an earlier Load.

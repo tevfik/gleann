@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/tevfik/gleann/internal/textcut"
 )
 
 // ReActTool represents a tool the agent can use.
@@ -140,9 +142,7 @@ func NewSearchTool(searcher Searcher) ReActTool {
 					source = fmt.Sprintf(" [%v]", s)
 				}
 				text := r.Text
-				if len(text) > 300 {
-					text = text[:300] + "..."
-				}
+				text = textcut.Clip(text, 300)
 				parts = append(parts, fmt.Sprintf("[%d]%s (score: %.3f) %s", i+1, source, r.Score, text))
 			}
 			if len(parts) == 0 {

@@ -245,7 +245,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Build messages with RAG context injected.
 	messages, err := s.buildProxyMessages(r.Context(), req.Messages, indexNames, searchOpts)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "RAG retrieval failed: "+err.Error())
+		writeError(w, retrievalStatus(err), "RAG retrieval failed: "+err.Error())
 		return
 	}
 
@@ -969,4 +969,13 @@ func validateProxyHost(host string) error {
 		return fmt.Errorf("invalid host: query, fragment and credentials are not allowed")
 	}
 	return nil
+}
+
+// retrievalStatus is the status of a chat request whose retrieval failed: an
+// index that does not exist is the client's mistake.
+func retrievalStatus(err error) int {
+	if errors.Is(err, fs.ErrNotExist) {
+		return http.StatusNotFound
+	}
+	return http.StatusInternalServerError
 }

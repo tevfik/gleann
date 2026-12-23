@@ -173,7 +173,7 @@ func TestGraphNeighbors_NoRelationshipsSuggestsSimilarSymbols(t *testing.T) {
 	if !strings.Contains(out, "No production callers found.") || !strings.Contains(out, "None found.") {
 		t.Errorf("expected empty sections:\n%s", out)
 	}
-	if !strings.Contains(out, "Did you mean one of these symbols?") || !strings.Contains(out, "pkg.Lonely (function)") {
+	if !strings.Contains(out, `"Lonely" is pkg.Lonely (function)`) {
 		t.Errorf("expected a suggestion for pkg.Lonely:\n%s", out)
 	}
 }
@@ -253,13 +253,30 @@ func TestImpact_OrdersNoiseLastAndTruncates(t *testing.T) {
 	}
 }
 
+// "Nothing calls it" and "there is no such symbol" are different answers.
+func TestGraphTools_UnknownSymbol(t *testing.T) {
+	s := newGraphQueryServer(t)
+	impact := callTool(t, s.handleImpact, map[string]interface{}{"index": graphToolsIndex, "symbol": "NoSuchThing"})
+	neighbors := callTool(t, s.handleGraphNeighbors, map[string]interface{}{"index": graphToolsIndex, "node_fqn": "Lonel"})
+	full := callTool(t, s.handleImpact, map[string]interface{}{"index": graphToolsIndex, "symbol": "pkg.Lonely"})
+	if !strings.Contains(impact, `No symbol named "NoSuchThing" is declared in this graph.`) {
+		t.Errorf("impact of an unknown symbol:\n%s", impact)
+	}
+	if !strings.Contains(neighbors, `No symbol named "Lonel"`) || !strings.Contains(neighbors, "pkg.Lonely (function)") {
+		t.Errorf("neighbors of a misspelled symbol:\n%s", neighbors)
+	}
+	if strings.Contains(full, "Note:") {
+		t.Errorf("a known symbol needs no note:\n%s", full)
+	}
+}
+
 func TestImpact_NoCallersSuggestsSymbols(t *testing.T) {
 	s := newGraphQueryServer(t)
 	out := callTool(t, s.handleImpact, map[string]interface{}{"index": graphToolsIndex, "symbol": "Lonely"})
 	if !strings.Contains(out, "Total blast radius: 0 affected symbols across 0 files") {
 		t.Errorf("unexpected totals:\n%s", out)
 	}
-	if !strings.Contains(out, "Tip:") || !strings.Contains(out, "pkg.Lonely (function)") {
+	if !strings.Contains(out, `"Lonely" is pkg.Lonely (function)`) {
 		t.Errorf("expected a tip naming pkg.Lonely:\n%s", out)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 
 	"charm.land/bubbles/v2/textinput"
@@ -233,9 +234,7 @@ func (m OnboardModel) renderSettingsMenu() string {
 		}
 		// Sanitize: no newlines, truncate long values.
 		val = strings.ReplaceAll(val, "\n", " ")
-		if len(val) > maxValW {
-			val = val[:maxValW-3] + "..."
-		}
+		val = textcut.Fit(val, maxValW)
 
 		label := lipgloss.NewStyle().Width(labelW).Render(item.label)
 		valStyle := lipgloss.NewStyle().Foreground(ColorMuted)

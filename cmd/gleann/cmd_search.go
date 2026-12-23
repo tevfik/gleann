@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -312,9 +313,7 @@ func cmdSearch(args []string) {
 		fmt.Printf("🔍 Multi-index results for %q (%d results in %s):\n\n", query, len(multiResults), elapsed.Round(time.Millisecond))
 		for i, result := range multiResults {
 			text := result.Text
-			if len(text) > 200 {
-				text = text[:200] + "..."
-			}
+			text = textcut.Clip(text, 200)
 			fmt.Printf("[%d] Score: %s  Index: %s\n", i+1, gleann.FormatScore(result.Score), result.Index)
 			fmt.Printf("    %s\n\n", strings.ReplaceAll(text, "\n", "\n    "))
 		}
@@ -389,9 +388,7 @@ func cmdSearch(args []string) {
 			continue
 		}
 		text := result.Text
-		if len(text) > 200 {
-			text = text[:200] + "..."
-		}
+		text = textcut.Clip(text, 200)
 		fmt.Printf("    %s\n\n", strings.ReplaceAll(text, "\n", "\n    "))
 
 		// Show graph context if available.
@@ -428,9 +425,7 @@ func printExplanation(r gleann.SearchResult, e *gleann.Explanation) {
 		// only the importance is printed here.
 		fmt.Printf("    ▸ Δ%+.3f\n", sg.Delta)
 		text := sg.Text
-		if len(text) > 300 {
-			text = text[:300] + "..."
-		}
+		text = textcut.Clip(text, 300)
 		fmt.Printf("      %s\n", strings.ReplaceAll(text, "\n", "\n      "))
 	}
 	var hit, miss []string

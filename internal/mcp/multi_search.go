@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -91,14 +93,26 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 
 	var results []gleann.MultiSearchResult
 	var flat []gleann.SearchResult
+	// An index that cannot be searched is named in the answer: leaving it out
+	// silently reads as "nothing about this in there".
+	var failed []string
+	skip := func(name string, err error) {
+		if errors.Is(err, gleann.ErrIndexNotFound) {
+			failed = append(failed, err.Error())
+			return
+		}
+		failed = append(failed, fmt.Sprintf("index %q: %v", name, err))
+	}
 	for _, name := range names {
 		searcher, release, err := s.acquireSearcherCtx(ctx, name)
 		if err != nil {
+			skip(name, err)
 			continue
 		}
 		res, err := searcher.Search(ctx, query, opts...)
 		release()
 		if err != nil {
+			skip(name, err)
 			continue
 		}
 		for _, r := range res {
@@ -120,8 +134,15 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		results = results[:topK]
 	}
 
+	note := ""
+	if len(failed) > 0 {
+		note = "\nNot searched: " + strings.Join(failed, "; ") + "\n"
+	}
+	if len(names) > 0 && len(failed) == len(names) {
+		return mcp.NewToolResultError("multi-search failed: " + strings.Join(failed, "; ")), nil
+	}
 	if len(results) == 0 {
-		return mcp.NewToolResultText("No results found across indexes."), nil
+		return mcp.NewToolResultText("No results found across indexes." + note), nil
 	}
 
 	maxTokens := 0
@@ -144,15 +165,13 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			IncludeTip:   s.isToolEnabled("gleann_read"),
 			ReadToolName: s.toolDisplayName("gleann_read"),
 		})
-		return mcp.NewToolResultText(output), nil
+		return mcp.NewToolResultText(output + note), nil
 	}
 
 	var sb strings.Builder
 	for i, r := range results {
 		text := r.Text
-		if len(text) > 300 {
-			text = text[:300] + "..."
-		}
+		text = textcut.Clip(text, 300)
 		source, _ := r.Metadata["source"].(string)
 		fmt.Fprintf(&sb, "[%d] (index: %s, score: %s", i+1, r.Index, gleann.FormatScore(r.Score))
 		if source != "" {
@@ -161,5 +180,5 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		fmt.Fprintf(&sb, ")\n%s\n\n", text)
 	}
 
-	return mcp.NewToolResultText(sb.String()), nil
+	return mcp.NewToolResultText(sb.String() + note), nil
 }

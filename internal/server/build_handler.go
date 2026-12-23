@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,6 +111,10 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		writeError(w, http.StatusBadRequest, "texts or items required")
+		return
+	}
+	if !slices.ContainsFunc(items, func(it gleann.Item) bool { return strings.TrimSpace(it.Text) != "" }) {
+		writeError(w, http.StatusBadRequest, "every text is empty")
 		return
 	}
 

@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/tevfik/gleann/internal/textenc"
 )
 
 // DefinitionResult represents the definition location, signature, and documentation of a symbol.
@@ -85,7 +89,7 @@ func ExtractSignatureFromFile(filePath string, targetLine int) (string, string) 
 	if err != nil {
 		return "", ""
 	}
-	return ExtractSignature(string(data), targetLine)
+	return ExtractSignature(textenc.Decode(data), targetLine)
 }
 
 // FindDefinitions locates where a symbol is defined in the codebase.
@@ -155,14 +159,21 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 			seenDefs := make(map[string]bool)
 			for _, sr := range searchResults {
 				source, _ := sr.Metadata["source"].(string)
-				foundDef := scanPassageForSymbol(sr.Text, query, source)
+				text, first := unnumberPassage(sr.Text)
+				foundDef := scanPassageForSymbol(text, query, source)
+				if foundDef == nil {
+					foundDef = definitionFromMetadata(sr.Metadata, text, query, source)
+				}
 				if foundDef != nil {
 					if opts.Kind != "" && !strings.EqualFold(foundDef.Kind, opts.Kind) {
 						continue
 					}
 					// scanPassageForSymbol reports a passage-relative line; shift
 					// it by the chunk's start line so it points into the file.
-					if start := metaInt(sr.Metadata["start_line"]); start > 1 {
+					// Code passages carry their line numbers in the text.
+					if first != 0 {
+						foundDef.Line += int64(first - 1)
+					} else if start := metaInt(sr.Metadata["start_line"]); start > 1 {
 						foundDef.Line += int64(start - 1)
 					}
 					key := fmt.Sprintf("%s:%d", foundDef.File, foundDef.Line)
@@ -186,6 +197,64 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 	}
 
 	return results, nil
+}
+
+// numberedLine is a line of a code passage: the code chunker writes the line
+// number of the file in front of every line.
+var numberedLine = regexp.MustCompile(`^ *(\d+)\|`)
+
+// unnumberPassage returns the source text of a passage of the code chunker,
+// without its "// file: ..." line and line numbers, and the file line it starts
+// at. Any other text comes back as it is, with 0.
+func unnumberPassage(text string) (string, int) {
+	lines := strings.Split(text, "\n")
+	if len(lines) > 1 && strings.Contains(lines[0], "file: ") {
+		lines = lines[1:]
+	}
+	first := 0
+	for i, l := range lines {
+		m := numberedLine.FindStringSubmatch(l)
+		if m == nil {
+			return text, 0
+		}
+		if i == 0 {
+			first, _ = strconv.Atoi(m[1])
+		}
+		lines[i] = l[len(m[0]):]
+	}
+	return strings.Join(lines, "\n"), first
+}
+
+// chunkPart is the suffix the code chunker gives the pieces of a declaration
+// that is too long for one passage. The declaration itself is in part 1.
+var chunkPart = regexp.MustCompile(`_part(\d+)$`)
+
+// definitionFromMetadata recognises a declaration by the name the code chunker
+// recorded for the passage. It covers the languages whose declarations
+// scanPassageForSymbol does not know (Rust, Java, JavaScript, ...).
+func definitionFromMetadata(md map[string]any, text, query, source string) *DefinitionResult {
+	name, _ := md["name"].(string)
+	kind, _ := md["node_type"].(string)
+	if m := chunkPart.FindStringSubmatch(name); m != nil && m[1] == "1" {
+		name = strings.TrimSuffix(name, m[0])
+	}
+	if name == "" || kind == "" || !strings.EqualFold(name, query) {
+		return nil
+	}
+	for i, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "*") ||
+			!containsIdent(strings.ToLower(trimmed), strings.ToLower(query)) {
+			continue
+		}
+		sig, doc := ExtractSignature(text, i+1)
+		fqn, _ := md["fqn"].(string)
+		return &DefinitionResult{
+			Name: name, FQN: chunkPart.ReplaceAllString(fqn, ""), Kind: kind, File: source,
+			Line: int64(i + 1), Signature: sig, Doc: doc, Score: 0.80,
+		}
+	}
+	return nil
 }
 
 // scanPassageForSymbol scans lines of passage text for common declaration patterns

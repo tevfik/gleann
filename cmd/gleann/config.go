@@ -261,6 +261,20 @@ func scanNumberFlag[T int | float32 | float64](flag, val string, dst *T) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %s needs a number, got %q\n", flag, val)
 		exitFunc(2)
+		return
+	}
+	switch flag {
+	case "--hybrid":
+		if !(*dst >= 0 && *dst <= 1) { // NaN too
+			fmt.Fprintf(os.Stderr, "error: --hybrid is a weight from 0 to 1, got %s\n", val)
+			exitFunc(2)
+		}
+	case "--top-k", "--ef-search", "--chunk-size", "--chunk-overlap", "--batch-size", "--concurrency":
+		// A negative count was passed over in favour of the default.
+		if *dst < 0 {
+			fmt.Fprintf(os.Stderr, "error: %s cannot be negative, got %s\n", flag, val)
+			exitFunc(2)
+		}
 	}
 }
 

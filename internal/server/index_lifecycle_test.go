@@ -181,3 +181,13 @@ func TestPatchMissingIndexLeavesNoLockFile(t *testing.T) {
 		t.Fatalf("lock files left behind: %v", left)
 	}
 }
+
+func TestBuild_OnlyEmptyTextsIsRefused(t *testing.T) {
+	_, h, dir := newWatchServer(t)
+	if w := postJSON(h, "/api/indexes/blank/build", `{"texts":["", " \n"]}`); w.Code != http.StatusBadRequest {
+		t.Errorf("status %d %s, want 400", w.Code, w.Body.String())
+	}
+	if _, err := gleann.GetIndexMeta(dir, "blank"); err == nil {
+		t.Error("an index of blank passages was built")
+	}
+}

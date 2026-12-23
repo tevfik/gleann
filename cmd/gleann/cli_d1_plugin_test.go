@@ -109,6 +109,7 @@ func TestCLID1PluginUsageAndArgumentErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"plugin", "install"}, "usage: gleann plugin install <name>"},
+		{[]string{"plugin", "install", "nope"}, `Unknown plugin "nope"`},
 		{[]string{"plugin", "info"}, "usage: gleann plugin info <name>"},
 		{[]string{"plugin", "models"}, "usage: gleann plugin models <name>"},
 		{[]string{"plugin", "frobnicate"}, "unknown plugin subcommand: frobnicate"},
@@ -188,7 +189,7 @@ func TestCLID1PluginInstall(t *testing.T) {
 
 	// Catalog plugins go through the release installer.
 	r := e.run("plugin", "install", "docs", "gleann-plugin-broken", "nonsense")
-	wantExit(t, r, 0)
+	wantExit(t, r, 1)
 	mustContain(t, "install out", r.Out, "[install] fetching gleann-plugin-docs", "✓ gleann-plugin-docs installed")
 	mustContain(t, "install err", r.Err, "failed to install gleann-plugin-broken: no release for this platform",
 		`Unknown plugin "nonsense"`)

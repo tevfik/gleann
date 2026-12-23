@@ -172,8 +172,9 @@ func cmdInstall(args []string) {
 	}
 }
 
-// positionalPlatform returns the first bare argument that names a platform,
-// skipping flag values such as `--dir <path>`.
+// positionalPlatform returns the first bare argument, the platform's name,
+// skipping flag values such as `--dir <path>`. A name that is no platform is
+// returned as well, for the caller to refuse.
 func positionalPlatform(args []string) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -184,7 +185,7 @@ func positionalPlatform(args []string) string {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		if platformByName(a) != nil {
+		if a != "uninstall" {
 			return a
 		}
 	}

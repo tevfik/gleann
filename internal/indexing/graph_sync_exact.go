@@ -38,6 +38,7 @@ type syncExact struct {
 	loaded       map[string]bool // package directories a load was attempted for
 	failedFiles  map[string]bool // files of packages that did not type-check (retry when fixed)
 	resolvers    []*indexer.ExactResolver
+	local        *indexer.LocalTypes // for the files no resolver has; nil with GLEANN_GRAPH_EXACT off
 }
 
 func newSyncExact(g *graphstore.SQLite, module, root string, p *printer) *syncExact {
@@ -47,6 +48,9 @@ func newSyncExact(g *graphstore.SQLite, module, root string, p *printer) *syncEx
 		p.Warnf("warning: discovering Go modules: %v\n", err)
 	}
 	s.modules = mods
+	if s.enabled {
+		s.local = indexer.NewLocalTypes(mods, module, root)
+	}
 	return s
 }
 
@@ -114,7 +118,7 @@ func (s *syncExact) load(ctx context.Context, relFiles []string) error {
 		// write never hides the warning.
 		first, err := s.g.MarkMetaOnce(ctx, store.MetaGraphNoGoWarned)
 		if err != nil || first {
-			s.p.Warnf("warning: found Go file(s) but no Go module (no go.mod or go.work) under %s, so calls through a receiver, variable or interface are missing from the synced files\n", s.root)
+			s.p.Warnf("warning: found Go file(s) but no Go module (no go.mod or go.work) under %s, so calls through a receiver, variable or interface of another package are missing from the synced files\n", s.root)
 		}
 		s.enabled = false
 		return nil
@@ -136,16 +140,16 @@ func (s *syncExact) load(ctx context.Context, relFiles []string) error {
 		}
 		if r == nil {
 			s.enabled = false
-			s.p.Warnf("warning: exact Go call resolution is unavailable for this sync, so calls through a receiver, variable or interface are missing from the synced files: %v\n", err)
+			s.p.Warnf("warning: exact Go call resolution is unavailable for this sync, so Go calls are resolved from the sources of the tree alone and calls through types of other modules are missing from the synced files: %v\n", err)
 			return nil
 		}
-		s.p.Warnf("warning: exact Go call resolution is unavailable for some Go modules of this sync; their files keep the syntactic resolver: %v\n", err)
+		s.p.Warnf("warning: exact Go call resolution is unavailable for some Go modules of this sync; the calls of their files are resolved from the sources of the tree alone: %v\n", err)
 	}
 	if r == nil {
 		return nil // no module holds a loaded directory
 	}
 	if n, first := r.Skipped(); n > 0 {
-		s.p.Warnf("warning: %d Go package(s) of this sync did not type-check, so calls through a receiver, variable or interface are missing from their synced files: %s\n", n, first)
+		s.p.Warnf("warning: %d Go package(s) of this sync did not type-check; calls the errors leave unclear are missing from their synced files: %s\n", n, first)
 	}
 	for _, f := range r.FailedFiles() {
 		s.failedFiles[f] = true

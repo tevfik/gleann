@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -138,7 +139,7 @@ func (s *Server) handleReadFullDocument(ctx context.Context, request mcp.CallToo
 		}
 		if full, ok := containedSourcePath(meta.SourceDir, vpath); ok && !isBinaryOnDisk(full) {
 			if data, err := os.ReadFile(full); err == nil && len(data) > 0 {
-				return mcp.NewToolResultText(string(data)), nil
+				return mcp.NewToolResultText(textenc.Decode(data)), nil
 			}
 		}
 	}

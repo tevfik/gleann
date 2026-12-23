@@ -382,7 +382,7 @@ func (s *Server) a2aCodeHandler(ctx a2a.SkillContext) (string, error) {
 
 	db, releaseDB, err := s.graphPool.borrow(indexName)
 	if err != nil {
-		return "", fmt.Errorf("graph index %q not found: %v", indexName, err)
+		return "", fmt.Errorf("opening the graph of index %q: %w", indexName, err)
 	}
 	defer releaseDB()
 

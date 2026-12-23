@@ -14,6 +14,7 @@ import (
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/internal/graph/community"
 	"github.com/tevfik/gleann/internal/graphstore"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -720,10 +721,7 @@ func (s *Server) handleRepoMap(ctx context.Context, request mcpsdk.CallToolReque
 
 // truncPath truncates a string for display in tabular output.
 func truncPath(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
+	return textcut.Fit(s, maxLen)
 }
 
 // ── Navigate Symbol Tool ─────────────────────────────────────────────────

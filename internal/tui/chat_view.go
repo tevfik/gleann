@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/glamour"
+	"github.com/tevfik/gleann/internal/textcut"
 )
 
 // ── Layout ─────────────────────────────────────────────────────
@@ -280,11 +281,5 @@ func renderMarkdownContent(content string, width int) string {
 
 // truncStr truncates a string to maxLen characters, appending "..." if truncated.
 func truncStr(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	if maxLen <= 3 {
-		return "..."
-	}
-	return s[:maxLen-3] + "..."
+	return textcut.Fit(s, maxLen)
 }

@@ -17,6 +17,8 @@ package analysis
 import (
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // ID identifies the analyzer version of the base rules. Analyzer.Identity
@@ -70,6 +72,7 @@ func New(language string) Analyzer {
 // the language is "tr" and kind is prose; CJK runs become unigrams and
 // bigrams in every language and kind.
 func (a Analyzer) Tokens(text string, kind Kind) []string {
+	text = norm.NFC.String(text) // "C" plus a cedilla is one letter
 	turkish := a.Language == "tr" && kind == KindProse
 	if turkish {
 		text = dropApostropheSuffixes(text)
@@ -100,6 +103,7 @@ func (a Analyzer) Tokens(text string, kind Kind) []string {
 // single character by its unigram): OR-ing the unigrams of a query would
 // match every passage that contains any common character of it.
 func (a Analyzer) QueryTokens(text string) [][]string {
+	text = norm.NFC.String(text)
 	turkish := a.Language == "tr"
 	if turkish {
 		text = dropApostropheSuffixes(text)

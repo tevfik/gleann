@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -146,15 +146,8 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 
 	// Promote default/auto mode when the caller explicitly passes lines or query
 	// so `gleann_read({ path, lines: "10-50" })` never silently returns signatures.
-	if modeStr == "" || modeStr == "auto" {
-		if strings.TrimSpace(lineRanges) != "" {
-			modeStr = string(gleann.ReadModeLines)
-		} else if strings.TrimSpace(query) != "" {
-			modeStr = string(gleann.ReadModeTask)
-		}
-	}
-
-	mode := gleann.ReadMode(modeStr)
+	mode := gleann.ModeFor(gleann.ReadMode(modeStr), lineRanges, query)
+	modeStr = string(mode)
 
 	opts := gleann.ReadModeOptions{
 		Mode:       mode,
@@ -206,11 +199,14 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 		if section != "" {
 			if raw, rErr := os.ReadFile(full); rErr == nil {
-				resolvedFull, content, err = full, string(raw), nil
+				resolvedFull, content, err = full, textenc.Decode(raw), nil
 				break
 			}
 		} else if c, rErr := gleann.ReadFileWithMode(full, opts); rErr == nil {
 			content, err, path = c, nil, full
+			break
+		} else if _, statErr := os.Stat(full); statErr == nil {
+			err = rErr // the file is there: the mode or the range is wrong
 			break
 		}
 	}

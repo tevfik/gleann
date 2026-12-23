@@ -106,7 +106,7 @@ func TestPassthroughUnknownIndexFails(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.handleChatCompletions(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
 		strings.NewReader(`{"model":"gleann/missing","messages":[{"role":"user","content":"Hi"}]}`)))
-	if w.Code != http.StatusInternalServerError || len(up.paths) != 0 {
+	if w.Code != http.StatusNotFound || len(up.paths) != 0 {
 		t.Fatalf("status %d, upstream calls %d", w.Code, len(up.paths))
 	}
 }

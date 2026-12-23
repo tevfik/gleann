@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 
 	"github.com/tevfik/gleann/internal/multimodal"
+	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/modules/chunking"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -72,11 +73,16 @@ type ReadStats struct {
 	// on the first plugin failure). The native reader may get less text, for
 	// example only the title of a scanned PDF.
 	NativeFallbacks int
-	// Skipped lists the files left out by ReadOptions.SkipDamaged.
+	// Skipped lists the files left out because their content cannot be
+	// converted (in a read of named files: only with ReadOptions.SkipDamaged).
 	Skipped []SkippedFile
 	// Empty lists the sources (relative paths) of text files without any
-	// text, from a read of named files.
+	// text.
 	Empty []string
+	// NoText lists the other files that a read of a directory got through
+	// and found nothing to index in. A file whose reader was unavailable is
+	// in none of these lists.
+	NoText []SkippedFile
 }
 
 // reportFallbacks prints how many files fell back to the native reader (the
@@ -375,11 +381,18 @@ func readFileBatch(
 		record *vault.FileRecord
 		err    error
 	}
+	// notes says why a file gave no items; one slot per file, like out.
+	type note struct {
+		empty       bool  // a text file without text
+		damaged     error // its content cannot be converted
+		unavailable bool  // something that could have read it failed: try again
+	}
 
 	jobCh := make(chan indexedFile, len(files))
 	// Each file's result lands in its own slot, so the merge below is in file
 	// order whatever order the workers finish in (stable passage order and IDs).
 	out := make([]result, len(files))
+	notes := make([]note, len(files))
 	var workers sync.WaitGroup
 
 	// Collected plugin results for deferred graph indexing.
@@ -407,10 +420,15 @@ func readFileBatch(
 			mdChunker.SetMaxTokens(ro.MaxTokens)
 
 			for job := range jobCh {
-				fe := job.FileEntry
+				fe, nt := job.FileEntry, &notes[job.idx]
 				// Cancelled: drain remaining jobs without doing work.
 				if ctx.Err() != nil {
 					out[job.idx] = result{}
+					continue
+				}
+				if fe.Info.Size() == 0 && !ro.PluginErrorsFatal {
+					nt.empty = true
+					out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, nil)}
 					continue
 				}
 				ext := strings.ToLower(filepath.Ext(fe.Path))
@@ -452,6 +470,11 @@ func readFileBatch(
 								continue
 							}
 							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
+							if pluginRejectsFile(perr) {
+								nt.damaged = perr
+							} else {
+								nt.unavailable = true
+							}
 							nativeFallbacks.Add(1)
 							p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
 							// Fall through to native extractor
@@ -519,6 +542,7 @@ func readFileBatch(
 						continue
 					}
 					// Fallback to native if AnalyzePDF fails
+					nt.unavailable = true
 					p.Warnf("Warning: vision extraction failed for %s, falling back to native text: %v\n", filepath.Base(fe.Path), perr)
 				}
 
@@ -528,6 +552,11 @@ func readFileBatch(
 					md, nerr := nativeExtractor.Extract(fe.Path)
 					if nerr != nil {
 						p.Warnf("Warning: native extraction failed for %s: %v\n", filepath.Base(fe.Path), nerr)
+						if nativeRejectsFile(nerr) {
+							nt.damaged = nerr
+						} else {
+							nt.unavailable = true
+						}
 						if !nativeRejectsFile(nerr) || ro.PluginErrorsFatal {
 							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, nerr))
 						}
@@ -535,6 +564,9 @@ func readFileBatch(
 						continue
 					}
 					if md = strings.TrimSpace(md); md == "" {
+						// Other formats may hold a scan that a plugin or model
+						// installed later can read: see skipMemory.
+						nt.empty = ext == ".md" || ext == ".txt"
 						out[job.idx] = result{}
 						continue
 					}
@@ -596,6 +628,11 @@ func readFileBatch(
 					mr := mmProcessor.ProcessFile(fe.Path)
 					if mr.Error != nil {
 						p.Warnf("Warning: multimodal processing failed for %s: %v\n", filepath.Base(fe.Path), mr.Error)
+						if pluginRejectsFile(mr.Error) {
+							nt.damaged = mr.Error
+						} else {
+							nt.unavailable = true
+						}
 						recordErr(fmt.Errorf("processing %s: %w", fe.Path, mr.Error))
 						out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data), err: readErr}
 						continue
@@ -614,6 +651,7 @@ func readFileBatch(
 				if data == nil {
 					data, err = os.ReadFile(fe.Path)
 					if err != nil {
+						nt.unavailable = true
 						recordErr(fmt.Errorf("reading %s: %w", fe.Path, err))
 						out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, nil), err: readErr} // skip unreadable
 						continue
@@ -626,8 +664,9 @@ func readFileBatch(
 					continue
 				}
 
-				text := string(data)
+				text := textenc.Decode(data)
 				if len(strings.TrimSpace(text)) == 0 {
+					nt.empty = true
 					out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data)}
 					continue
 				}
@@ -674,7 +713,7 @@ func readFileBatch(
 
 				isCode := chunking.IsCodeFile(fe.Path)
 				if !isCode {
-					s := walker.SniffBytes(fe.Path, data)
+					s := walker.SniffBytes(fe.Path, []byte(text))
 					if s.Category == walker.CategoryCode || s.Category == walker.CategoryConfig {
 						isCode = true
 					}
@@ -725,6 +764,16 @@ func readFileBatch(
 			readErrs = append(readErrs, r.err)
 		}
 		allItems = append(allItems, r.items...)
+		if nt := notes[i]; ro.Stats != nil && len(r.items) == 0 && r.err == nil && !nt.unavailable {
+			switch path := files[i].Path; {
+			case nt.empty:
+				ro.Stats.Empty = append(ro.Stats.Empty, sourceRel(dir, path))
+			case nt.damaged != nil:
+				ro.Stats.Skipped = append(ro.Stats.Skipped, SkippedFile{Path: path, Err: nt.damaged})
+			default:
+				ro.Stats.NoText = append(ro.Stats.NoText, SkippedFile{Path: path, Err: errNoText})
+			}
+		}
 		if r.record != nil && r.record.Hash != "" {
 			records = append(records, *r.record)
 		}
@@ -750,7 +799,7 @@ func readFileBatch(
 	return allItems, pluginDocs, nil
 }
 
-// looksBinary reports whether the first 512 bytes contain a NUL byte.
+// looksBinary reports whether the first 512 bytes contain a NUL character.
 func looksBinary(data []byte) bool {
 	check := data
 	if len(check) > 512 {
@@ -758,6 +807,9 @@ func looksBinary(data []byte) bool {
 	}
 	if bytes.HasPrefix(check, []byte("%PDF-")) {
 		return true
+	}
+	if textenc.HasUTF16BOM(check) {
+		return strings.ContainsRune(textenc.Decode(check), 0)
 	}
 	return bytes.ContainsRune(check, 0)
 }
@@ -901,7 +953,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			return nil, nil, nil, err
 		}
 		info, err := os.Stat(filePath)
-		if err != nil || info.IsDir() {
+		if err != nil || !info.Mode().IsRegular() {
 			recordReadErr(filePath, "reading", err)
 			continue
 		}
@@ -1088,7 +1140,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			continue
 		}
 
-		text := string(data)
+		text := textenc.Decode(data)
 		if len(strings.TrimSpace(text)) == 0 {
 			addRecord(filePath, info, data)
 			markEmpty(relPath)

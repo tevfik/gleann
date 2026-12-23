@@ -444,3 +444,22 @@ func TestAnalyzerIdentity(t *testing.T) {
 		t.Error("the Turkish rules changed; their identity must differ from the base")
 	}
 }
+
+// Decomposed text (macOS, some PDFs) has the tokens of the composed text.
+func TestDecomposedLetters(t *testing.T) {
+	const composed, decomposed = "Çanakkale Şehitliği café", "C\u0327anakkale S\u0327ehitlig\u0306i cafe\u0301"
+	for _, lang := range []string{"", "tr"} {
+		a := New(lang)
+		for _, kind := range []Kind{KindProse, KindCode} {
+			if got, want := a.TokenString(decomposed, kind), a.TokenString(composed, kind); got != want {
+				t.Errorf("%q %s: TokenString = %q, want %q", lang, kind, got, want)
+			}
+			if got, want := a.Tokens(decomposed, kind), a.Tokens(composed, kind); !reflect.DeepEqual(got, want) {
+				t.Errorf("%q %s: Tokens = %q, want %q", lang, kind, got, want)
+			}
+		}
+		if got, want := a.QueryTokens(decomposed), a.QueryTokens(composed); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: QueryTokens = %q, want %q", lang, got, want)
+		}
+	}
+}

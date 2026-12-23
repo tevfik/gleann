@@ -143,6 +143,30 @@ func TestWatch_AutoSyncMakesNewFileSearchable(t *testing.T) {
 	t.Fatal("the watcher never synced the new file into the index (search finds no quokkaflux)")
 }
 
+// A file written while no server was running is found when the next one starts.
+func TestWatch_StartCatchesUp(t *testing.T) {
+	first, _, cfg, docs := watchTestServer(t)
+	if err := first.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "offline.md"), []byte("# Offline\n\nThe quokkaflux came while nobody looked.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(cfg, ":0", "test")
+	defer func() { _ = s.Stop(context.Background()) }()
+	h := s.buildMux()
+	s.startAutoIndexer()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		res, _ := watchSearchAllowBusy(t, h, "quokkaflux")
+		for _, r := range res {
+			if strings.Contains(r.Text, "quokkaflux") {
+				return
+			}
+		}
+	}
+	t.Fatal("the change made before the start was never synced")
+}
+
 // While another process holds <name>.lock the watch batch is re-queued with a
 // "busy, will retry" progress note; once the lock is free the next tick syncs.
 func TestWatch_BusyLockRetriesUntilSynced(t *testing.T) {

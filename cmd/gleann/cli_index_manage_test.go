@@ -36,7 +36,7 @@ func TestCLIIndexUsageErrors(t *testing.T) {
 		{"remove only flags", []string{"index", "remove", "--index-dir", e.IndexDir}, 1, "no index name or pattern provided"},
 		{"rebuild without name", []string{"index", "rebuild"}, 1, "usage: gleann index rebuild"},
 		{"rebuild flag as name", []string{"index", "rebuild", "--graph"}, 1, "looks like a flag"},
-		{"rebuild without docs", []string{"index", "rebuild", "nope"}, 1, "records no source directory"},
+		{"rebuild without docs", []string{"index", "rebuild", "nope"}, 1, `index "nope" not found; to build it, pass --docs`},
 		{"sync without name", []string{"index", "sync"}, 1, "usage: gleann index sync"},
 		{"sync flag as name", []string{"index", "sync", "--graph"}, 1, "looks like a flag"},
 		{"watch without name", []string{"index", "watch"}, 1, "usage: gleann index watch"},
@@ -184,6 +184,9 @@ func TestCLIIndexRemovePatterns(t *testing.T) {
 	}
 
 	// "*" asks for confirmation; anything but y aborts.
+	r = e.run("index", "remove", "proj-a", "--index-dir", e.IndexDir)
+	wantExit(t, r, 0)
+	mustContain(t, "already gone", r.Err, `Index "proj-a" not found, nothing to remove.`)
 	r = e.runIn("n\n", "index", "remove", "*")
 	wantExit(t, r, 0)
 	mustContain(t, "abort", r.Out, "Are you sure", "Aborted.")

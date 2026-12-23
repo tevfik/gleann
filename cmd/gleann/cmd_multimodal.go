@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/internal/multimodal"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -101,9 +102,7 @@ func cmdMultimodalAnalyze(args []string) {
 		fmt.Printf("\n✅ Processed %d multimodal files\n", len(items))
 		for _, item := range items {
 			desc := item.Description
-			if len(desc) > 200 {
-				desc = desc[:200] + "..."
-			}
+			desc = textcut.Clip(desc, 200)
 			fmt.Printf("  📄 %s: %s\n", item.Source, desc)
 		}
 	} else {
@@ -127,9 +126,7 @@ func cmdMultimodalAnalyze(args []string) {
 				if page.MarkerText != "" {
 					desc = page.MarkerText
 				}
-				if len(desc) > 300 {
-					desc = desc[:300] + "..."
-				}
+				desc = textcut.Clip(desc, 300)
 				fmt.Printf("  Page %d: %s\n", page.PageNum, desc)
 			}
 

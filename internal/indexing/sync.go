@@ -79,7 +79,7 @@ type SyncResult struct {
 // failure — embedder unreachable, plugin extraction, source read error — is
 // returned with the index untouched, because a rebuild would repeat it (and
 // re-embed the whole corpus); the next sync retries the delta.
-func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
+func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -108,7 +108,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 
 	meta, err := gleann.GetIndexMeta(cfg.IndexDir, name)
 	if err != nil {
-		return nil, fmt.Errorf("index %q not found in %s: %w", name, cfg.IndexDir, err)
+		return nil, fmt.Errorf("%w (index directory %s)", err, cfg.IndexDir)
 	}
 	if opts.Mode == "" && meta.Mode != "" {
 		// No mode was asked for (the server's watcher has none to give): keep
@@ -141,6 +141,14 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		return nil, fmt.Errorf("%w: %q", ErrNoSourceDir, name)
 	}
 	absDocsDir := absSourceDir(docsDir)
+	// Without this a watcher's batch would take a source directory that was
+	// moved or unmounted for the deletion of every file in it.
+	if _, err := os.Stat(absDocsDir); err != nil {
+		return nil, fmt.Errorf("the source directory of index %q cannot be read, nothing was changed: %w", name, err)
+	}
+	if slices.ContainsFunc(opts.Files, func(f string) bool { return filepath.Clean(f) == absDocsDir }) {
+		opts.Files = nil // the directory itself changed (it is back after a move): look at everything
+	}
 
 	unlock, err := lockIndex(ctx, cfg.IndexDir, name)
 	if err != nil {
@@ -181,7 +189,28 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		buildGraph = meta.HasGraph
 	}
 
+	// missingGraph reports whether this sync was asked for a graph that the
+	// index does not have yet and that these files would give it.
+	missingGraph := func(files []string) bool {
+		return opts.Graph && !hasGraph && !storeMissing && len(opts.Files) == 0 && slices.ContainsFunc(files, givesGraph)
+	}
+	// settleGraph is the graph work of a sync that found no changed file.
+	settleGraph := func(files []string) error {
+		gOpts := GraphOptions{Name: name, DocsDir: absDocsDir, IndexDir: cfg.IndexDir, IncludeSubmodules: opts.IncludeSubmodules}
+		if missingGraph(files) {
+			return addMissingGraph(ctx, gOpts, readOptionsFor(cfg, &opts.Options, nil, newMultimodalProcessorFor(cfg, &opts.Options, p.Printf)), p)
+		}
+		return convergeDirtyFormat2Graph(cfg.IndexDir, name, absDocsDir, gOpts, p)
+	}
+
 	res := &SyncResult{Name: name, DocsDir: absDocsDir}
+	if meta.VectorsUnfinished() && !opts.InstantOnly {
+		defer func() {
+			if syncErr == nil {
+				p.Printf("⚠️  Index %q has no vectors, only keyword search works: an earlier build stopped before they were computed. Finish it with: gleann index repair %s\n", name, name)
+			}
+		}()
+	}
 	start := time.Now()
 	finish := func() *SyncResult {
 		res.Elapsed = time.Since(start)
@@ -206,7 +235,9 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 			if !filepath.IsAbs(absF) {
 				absF = filepath.Join(absDocsDir, f)
 			}
-			if _, err := os.Stat(absF); err != nil {
+			if fi, err := os.Stat(absF); err == nil && !fi.IsDir() && !fi.Mode().IsRegular() {
+				continue // a pipe, socket or device: reading it can block forever, as in the full walk
+			} else if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
 					// Only a vanished file is a deletion. A stat error (an
 					// unreadable parent directory, EACCES) must fail the sync:
@@ -258,8 +289,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 					if buildGraph {
 						// A format-2 graph can hold dirty files even when no
 						// passage changed; converge them before "up to date".
-						gOpts := GraphOptions{Name: name, DocsDir: absDocsDir, IndexDir: cfg.IndexDir, IncludeSubmodules: opts.IncludeSubmodules}
-						if gErr := convergeDirtyFormat2Graph(cfg.IndexDir, name, absDocsDir, gOpts, p); gErr != nil {
+						if gErr := settleGraph(eligiblePaths); gErr != nil {
 							return finish(), fmt.Errorf("%w: %v", ErrGraphUpdate, gErr)
 						}
 					}
@@ -340,8 +370,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 			// A format-2 graph can hold dirty files even when no passage
 			// changed (a failed graph write); converge them before
 			// reporting the index up to date (RFC 003 section 6.5).
-			gOpts := GraphOptions{Name: name, DocsDir: absDocsDir, IndexDir: cfg.IndexDir, IncludeSubmodules: opts.IncludeSubmodules}
-			if gErr := convergeDirtyFormat2Graph(cfg.IndexDir, name, absDocsDir, gOpts, p); gErr != nil {
+			if gErr := settleGraph(eligiblePaths); gErr != nil {
 				return finish(), fmt.Errorf("%w: %v", ErrGraphUpdate, gErr)
 			}
 		}
@@ -369,17 +398,25 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	var emptySources []string
 	var noText []SkippedFile
 	var graphErr error // set when the vector index was updated but the graph was not
-	if meta.LexicalOnly || opts.InstantOnly {
+	// An index that lost its last file is lexical-only until files come back;
+	// the model it still records says that they get vectors again.
+	emptied := meta.NumPassages == 0 && meta.EmbeddingModel != ""
+	lexical := meta.LexicalOnly && !emptied
+	if opts.InstantOnly && !lexical {
+		// Asked to drop the vectors: replace the index with a lexical-only one.
 		builder, err := gleann.NewBuilder(cfg, nil)
 		if err != nil {
 			return nil, fmt.Errorf("creating builder: %w", err)
 		}
 		builder.SetSourceDir(absDocsDir)
 		ro := readOptionsFor(cfg, &opts.Options, tracker, newMultimodalProcessorFor(cfg, &opts.Options, p.Printf))
+		var stats ReadStats
+		ro.Stats = &stats
 		items, pDocs, err := readDocuments(ctx, absDocsDir, ro, p)
 		if err != nil {
 			return nil, fmt.Errorf("reading documents: %w", err)
 		}
+		emptySources, noText = stats.Empty, slices.Concat(stats.Skipped, stats.NoText)
 		if err := builder.BuildLexicalOnly(name, items); err != nil {
 			return nil, fmt.Errorf("updating lexical index: %w", err)
 		}
@@ -401,11 +438,16 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 		envOpts := opts.Options
 		envOpts.Tracker = tracker
 		envOpts.NoTracker = tracker == nil
-		env, cleanup, err := newPipelineEnv(ctx, &envOpts, true)
+		env, cleanup, err := newPipelineEnv(ctx, &envOpts, !lexical)
 		if err != nil {
 			return nil, err
 		}
 		defer cleanup()
+		env.lexical = lexical
+		kind := "Vector"
+		if lexical {
+			kind = "Lexical"
+		}
 
 		var pDocs []*PluginDoc
 		var incErr error
@@ -433,7 +475,7 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 				return nil, incErr
 			}
 			p.Warnf("%v, falling back to full rebuild\n", incErr)
-			p.Printf("⚠️  Incremental vector update not supported or failed, running full rebuild...\n")
+			p.Printf("⚠️  Incremental %s update not supported or failed, running full rebuild...\n", strings.ToLower(kind))
 			res.FullRebuild = true
 			// A failed rebuild (e.g. the embedder is still down) must not
 			// leave a degraded index behind: roll back to the previous one.
@@ -449,8 +491,11 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 			if err != nil {
 				return nil, fmt.Errorf("full rebuild (previous index restored): %w", err)
 			}
-			graphRebuilt := buildGraph || env.dbRecreated
-			if (env.dbRecreated || storeMissing) && !opts.Graph {
+			emptySources, noText = env.empty, env.noText
+			// meta.json still knows of the graph that a damaged database held.
+			lostGraph := meta.HasGraph && !hasGraph
+			graphRebuilt := buildGraph || env.dbRecreated || lostGraph
+			if (env.dbRecreated || storeMissing || lostGraph) && !opts.Graph {
 				if graphRebuilt {
 					p.Printf("⚠️  The index database was recreated, so the code graph is rebuilt from the sources.\n")
 				} else {
@@ -468,13 +513,16 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 			res.Skipped, emptySources, noText = env.skipped, env.empty, env.noText
 			allChanged = withoutSkipped(allChanged, env.skipped)
 			graphOpts.ChangedFiles = allChanged
-			p.Printf("⚡ Vector index updated in %s\n", time.Since(start).Round(time.Millisecond))
+			p.Printf("⚡ %s index updated in %s\n", kind, time.Since(start).Round(time.Millisecond))
 			if tracker != nil && len(deletedFiles) > 0 {
 				for _, f := range deletedFiles {
 					_ = tracker.RemovePath(ctx, f)
 				}
 			}
-			if buildGraph {
+			switch {
+			case missingGraph(eligiblePaths):
+				graphErr = addMissingGraph(ctx, graphOpts, env.readOptions(), p)
+			case buildGraph:
 				graphOpts.PluginDocs = pDocs
 				graphErr = buildGraphIndex(graphOpts, p)
 			}
@@ -482,6 +530,9 @@ func Sync(ctx context.Context, opts SyncOptions) (*SyncResult, error) {
 	}
 
 	updateMetaLogged(cfg.IndexDir, name, func(m *gleann.IndexMeta) {
+		if m.LexicalOnly && m.EmbeddingModel == "" && !opts.InstantOnly {
+			m.EmbeddingModel = meta.EmbeddingModel // see VectorsUnfinished
+		}
 		m.SourceDir = absDocsDir
 		m.GleannVersion = gleann.GetGleannVersion()
 		m.PluginVersions = gleann.GetInstalledPluginVersions()
@@ -694,7 +745,7 @@ func needsFullRebuild(incErr error) bool {
 // mixing vectors), the index is locked, a failed full rebuild is rolled back,
 // the graph is updated and the manifest advances. Paths may be relative to
 // the process directory, as fsnotify reports them; a path that no longer
-// exists is a deletion.
+// exists is a deletion. The source directory itself stands for all its files.
 func SyncChanged(ctx context.Context, opts SyncOptions, files []string) (*SyncResult, error) {
 	abs := make([]string, 0, len(files))
 	for _, f := range files {

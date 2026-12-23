@@ -547,6 +547,7 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 		meta.PluginVersions = gleann.GetInstalledPluginVersions()
 		opts.setGovernance(meta)
 	})
+	recordWithoutItems(ctx, name, docsDir, &opts.Options, readStats, p)
 
 	res := &BuildResult{
 		Name:       name,
@@ -558,7 +559,11 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 
 		NativeFallbacks: readStats.NativeFallbacks,
 	}
-	p.Printf("✅ Vector Index %q built: %d passages in %s\n", name, totalChunks, res.Elapsed.Round(time.Millisecond))
+	kind := "Vector Index"
+	if opts.InstantOnly {
+		kind = "Index" // no vectors: said above
+	}
+	p.Printf("✅ "+kind+" %q built: %d passages in %s\n", name, totalChunks, res.Elapsed.Round(time.Millisecond))
 
 	// Report embedding cache stats.
 	if cached != nil {
@@ -647,6 +652,10 @@ type pipelineEnv struct {
 	// lastUpdate is what the most recent vector update did and cost.
 	lastUpdate gleann.UpdateStats
 
+	// lexical makes incremental update an index without vectors; the
+	// environment then has no embedder.
+	lexical bool
+
 	// skipDamaged lets incremental leave out files whose content cannot be
 	// converted; skipped lists the ones it left out.
 	skipDamaged bool
@@ -704,6 +713,7 @@ func RebuildIndex(ctx context.Context, name, docsDir string, opts Options) ([]*P
 	if err != nil {
 		return pDocs, err
 	}
+	recordWithoutItems(ctx, name, docsDir, &opts, ReadStats{Empty: env.empty, NoText: env.noText}, env.p)
 	// Like Build and Sync, a rebuild that had to recreate the database lost
 	// its graph with it: rebuild the graph even though no graph option exists
 	// on this path (watch mode).
@@ -771,14 +781,18 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 		pluginDocs []*PluginDoc
 		err        error
 	)
+	var stats ReadStats
+	ro := e.readOptions()
+	ro.Stats = &stats
 	if strictReads {
-		items, pluginDocs, err = readDocumentsStrict(ctx, docsDir, e.readOptions(), e.p)
+		items, pluginDocs, err = readDocumentsStrict(ctx, docsDir, ro, e.p)
 	} else {
-		items, pluginDocs, err = readDocuments(ctx, docsDir, e.readOptions(), e.p)
+		items, pluginDocs, err = readDocuments(ctx, docsDir, ro, e.p)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("reading documents: %w", err)
 	}
+	e.skipped, e.empty, e.noText = nil, stats.Empty, slices.Concat(stats.Skipped, stats.NoText)
 	if len(items) == 0 {
 		if requireItems {
 			// Nothing to build. Reporting success would let the caller drop
@@ -803,7 +817,11 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 	}
 
 	start := time.Now()
-	if err := builder.Build(ctx, name, items); err != nil {
+	build := func() error { return builder.Build(ctx, name, items) }
+	if e.lexical {
+		build = func() error { return builder.BuildLexicalOnly(name, items) }
+	}
+	if err := build(); err != nil {
 		return nil, fmt.Errorf("building: %w", err)
 	}
 	e.dbRecreated = builder.DatabaseRecreated()
@@ -894,12 +912,16 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 	builder.SetSourceDir(docsDir)
 	builder.SetProgressCallback(e.progressCallback())
 
-	st, err := builder.UpdateIndexWithStats(ctx, name, items, removeSources)
+	update, what := builder.UpdateIndexWithStats, "vector"
+	if e.lexical {
+		update, what = builder.UpdateLexicalWithStats, "lexical"
+	}
+	st, err := update(ctx, name, items, removeSources)
 	e.lastUpdate = st
 	if err != nil {
 		return nil, fmt.Errorf("incremental update failed: %w", err)
 	}
-	e.p.Printf("   ↳ vector index %s\n", describeUpdate(st))
+	e.p.Printf("   ↳ %s index %s\n", what, describeUpdate(st))
 
 	if e.tracker != nil && len(records) > 0 {
 		_ = e.tracker.BatchUpsertRecords(ctx, records)
@@ -912,6 +934,8 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 // compaction re-embeds every remaining passage.
 func describeUpdate(st gleann.UpdateStats) string {
 	switch st.Mode {
+	case gleann.UpdateLexical:
+		return fmt.Sprintf("updated in place: -%d +%d passages (now %d) in %s", st.Removed, st.Added, st.Passages, fmtDur(st.Elapsed))
 	case gleann.UpdateInPlace:
 		return fmt.Sprintf("updated in place: +%d passages, %d text(s) embedded in %s (total %s)",
 			st.Added, st.Embedded, fmtDur(st.EmbedTime), fmtDur(st.Elapsed))

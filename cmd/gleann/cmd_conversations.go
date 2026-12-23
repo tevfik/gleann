@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/conversations"
 )
 
@@ -243,11 +244,7 @@ func getDeleteArgs(args []string) []string {
 }
 
 func truncate(s string, max int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > max {
-		return s[:max-3] + "..."
-	}
-	return s
+	return textcut.Fit(strings.ReplaceAll(s, "\n", " "), max)
 }
 
 func formatAge(d time.Duration) string {

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/internal/store"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // LexicalQueryOptions returns the query options of the FTS5 lexical leg:
@@ -48,12 +50,15 @@ func NoticeRemovedEnv(w io.Writer) {
 }
 
 // passageKind selects the analyzer kind from the source file type: prose for
-// documents (including those a plugin converts to text), code for everything
-// else (RFC 003 section 4.1 item 3).
+// documents (including spreadsheets and the transcripts of recordings), code
+// for everything else (RFC 003 section 4.1 item 3).
 func passageKind(source string) string {
+	if IsConvertibleDocument(source) {
+		return "prose"
+	}
 	switch strings.ToLower(filepath.Ext(source)) {
 	case ".md", ".mdx", ".txt", ".rst", ".adoc", ".org",
-		".pdf", ".docx", ".doc", ".odt", ".rtf", ".html", ".htm", ".epub", ".pptx":
+		".html", ".htm", ".csv", ".tsv":
 		return "prose"
 	default:
 		return "code"
@@ -75,7 +80,7 @@ func guessLanguage(n int, at func(i int) (source, text string)) string {
 			continue
 		}
 		prose++
-		if strings.ContainsAny(text, "ıİşğŞĞ") {
+		if strings.ContainsAny(norm.NFC.String(text), "ıİşğŞĞ") {
 			tr++
 		}
 	}

@@ -86,8 +86,8 @@ func TestBuildRejectsBadEmbeddings(t *testing.T) {
 			if m.VectorReady || !m.LexicalOnly {
 				t.Fatalf("meta after a failed vector phase: ready %v lexical-only %v", m.VectorReady, m.LexicalOnly)
 			}
-			if h, err := CheckIndexHealth(dir, "bad"); err != nil || h.NeedsRepair() {
-				t.Fatalf("a lexical-only index after a failed embed must be healthy: %+v, %v", h, err)
+			if h, err := CheckIndexHealth(dir, "bad"); err != nil || !h.Repairable || len(h.Problems) != 1 || !strings.Contains(h.Problems[0], "no vectors") {
+				t.Fatalf("the missing vectors must be the one problem, and repairable: %+v, %v", h, err)
 			}
 		})
 	}

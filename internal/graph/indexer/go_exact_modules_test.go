@@ -403,7 +403,7 @@ func TestLoadExactGoWorkExcludesUnlistedSubmodule(t *testing.T) {
 		}
 	}
 
-	a := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "a", "a.go"), workspaceWithStandaloneFixture["a/a.go"], r)
+	a := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "a", "a.go"), workspaceWithStandaloneFixture["a/a.go"], r, nil)
 	if calls := callsOf(a, "example.com/a.Use"); calls["example.com/b.Value"] != "exact" {
 		t.Errorf("workspace cross-module call a.Use -> b.Value = %v, want exact", calls)
 	}
@@ -411,7 +411,7 @@ func TestLoadExactGoWorkExcludesUnlistedSubmodule(t *testing.T) {
 		t.Errorf("workspace interface call a.Via -> b.Doer.Do = %v, want exact", calls)
 	}
 
-	b := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "b", "b.go"), workspaceWithStandaloneFixture["b/b.go"], r)
+	b := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "b", "b.go"), workspaceWithStandaloneFixture["b/b.go"], r, nil)
 	if calls := callsOf(b, "example.com/b.Worker.Do"); calls["example.com/b.helper"] != "exact" {
 		t.Errorf("workspace receiver call b.Worker.Do -> helper = %v, want exact", calls)
 	}
@@ -420,7 +420,7 @@ func TestLoadExactGoWorkExcludesUnlistedSubmodule(t *testing.T) {
 		t.Errorf("missing method-set IMPLEMENTS %q in %v", wantImpl, got)
 	}
 
-	c := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "tools", "c", "c.go"), workspaceWithStandaloneFixture["tools/c/c.go"], r)
+	c := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "tools", "c", "c.go"), workspaceWithStandaloneFixture["tools/c/c.go"], r, nil)
 	if calls := callsOf(c, "example.com/c.Execute"); calls["example.com/c.Runner.Run"] != "exact" {
 		t.Errorf("standalone module interface call c.Execute -> c.Runner.Run = %v, want exact", calls)
 	}
@@ -496,7 +496,7 @@ func Run(d Doer) int { return d.Do() }
 			if r == nil || !r.HasFile("a/solo.go") {
 				t.Fatalf("module a was not type-checked with a %s go.work (resolver %v)", name, r)
 			}
-			fg := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "a", "solo.go"), goFiles["a/solo.go"], r)
+			fg := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "a", "solo.go"), goFiles["a/solo.go"], r, nil)
 			if calls := callsOf(fg, "example.com/solo.Run"); calls["example.com/solo.Doer.Do"] != "exact" {
 				t.Errorf("interface dispatch solo.Run -> solo.Doer.Do = %v, want exact", calls)
 			}
@@ -568,7 +568,7 @@ func TestLoadExactGoWorkOutsideModuleDir(t *testing.T) {
 			t.Errorf("HasFile(%q) = false; the module was not type-checked", rel)
 		}
 	}
-	fg := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "a", "a.go"), workspaceOutsideModuleFixture["a/a.go"], r)
+	fg := ExtractFileExactInModules(mods, "fallback", root, filepath.Join(root, "a", "a.go"), workspaceOutsideModuleFixture["a/a.go"], r, nil)
 	if calls := callsOf(fg, "example.com/a.Use"); calls["example.com/b.Value"] != "exact" {
 		t.Errorf("workspace call a.Use -> b.Value = %v, want exact (GOWORK=%s)", calls, wantWork)
 	}

@@ -133,3 +133,34 @@ func TestSearchResponseWarnsAboutADamagedIndex(t *testing.T) {
 		t.Errorf("want a warning naming the repair command, got %v", resp.Warnings)
 	}
 }
+
+// Items that name no source are added next to each other; each one used to
+// replace all earlier ones.
+func TestUpdateKeepsOtherItemsWithoutASource(t *testing.T) {
+	_, h, _ := newIndexedServer(t)
+	update := func(want int, texts ...string) {
+		t.Helper()
+		items := make([]gleann.Item, len(texts))
+		for i, text := range texts {
+			items[i] = gleann.Item{Text: text, Metadata: map[string]any{"title": text}}
+		}
+		resp := postUpdate(t, h, updateIndexRequest{Items: items})
+		if resp["passages"] != float64(want) || resp["embedded_texts"] != float64(len(texts)) && resp["embedded_texts"] != float64(0) {
+			t.Fatalf("after %v: %v, want %d passages", texts, resp, want)
+		}
+	}
+	update(21, "first loose note")
+	update(22, "second loose note")
+	update(22, "first loose note") // the same item again
+	update(24, "third loose note", "fourth loose note")
+	w := doJSON(h, "GET", "/api/indexes/idx/passages?limit=100", "", nil)
+	for _, text := range []string{"first", "second", "third", "fourth"} {
+		if !strings.Contains(w.Body.String(), `"title":"`+text+` loose note"`) {
+			t.Errorf("the %s item or its metadata is gone", text)
+		}
+	}
+	// Removing the source "" removes them all, as asked (the fixture's too).
+	if resp := postUpdate(t, h, updateIndexRequest{Sources: []string{""}, Items: []gleann.Item{{Text: "only this"}}}); resp["passages"] != float64(1) {
+		t.Errorf("after removing the source \"\": %v, want 1 passage", resp)
+	}
+}

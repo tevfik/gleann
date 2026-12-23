@@ -347,6 +347,9 @@ const (
 	UpdateMerge UpdateMode = "merge"
 	// UpdateCompact: the index was rebuilt from its remaining passages.
 	UpdateCompact UpdateMode = "compact"
+	// UpdateLexical: the passages of the changed sources were replaced in an
+	// index without vectors.
+	UpdateLexical UpdateMode = "lexical"
 	// UpdateEmptied: the last passages were removed; the vector index is gone.
 	UpdateEmptied UpdateMode = "emptied"
 )

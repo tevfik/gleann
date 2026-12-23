@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -292,8 +293,8 @@ func (s *Server) handleGet(ctx context.Context, request mcp.CallToolRequest) (*m
 	}
 
 	indexName := ref[:sep]
-	var passageID int64
-	if _, err := fmt.Sscanf(ref[sep+1:], "%d", &passageID); err != nil {
+	passageID, err := strconv.ParseInt(strings.TrimSpace(ref[sep+1:]), 10, 64)
+	if err != nil || passageID < 0 {
 		return mcp.NewToolResultError("invalid passage ID in ref: " + ref), nil
 	}
 

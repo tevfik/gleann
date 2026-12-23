@@ -272,7 +272,8 @@ func gitOutput(dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// pluginInstall clones and registers a plugin via CLI.
+// pluginInstall clones and registers plugins via CLI. It tries every name and
+// exits with 1 when one of them failed.
 func pluginInstall(names []string) {
 	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
@@ -285,6 +286,12 @@ func pluginInstall(names []string) {
 	knownRepos := knownPluginRepos
 
 	catalog := pluginCatalog()
+	failed := false
+	defer func() {
+		if failed {
+			exitFunc(1)
+		}
+	}()
 	for _, name := range names {
 		fullName := name
 		if !strings.HasPrefix(fullName, "gleann-plugin-") {
@@ -295,7 +302,7 @@ func pluginInstall(names []string) {
 		// (Cloning the repo and running its main.py is only right for a Python plugin,
 		// and gleann-plugin-docs still ships a legacy main.py next to its Go code.)
 		if meta, ok := catalogPluginFor(name, catalog); ok {
-			installCatalogPlugin(meta)
+			failed = !installCatalogPlugin(meta) || failed
 			continue
 		}
 		repoURL, ok := knownRepos[name]
@@ -309,6 +316,7 @@ func pluginInstall(names []string) {
 				fullName = strings.TrimSuffix(parts[len(parts)-1], ".git")
 			} else {
 				fmt.Fprintf(os.Stderr, "Unknown plugin %q. Known plugins: gleann-plugin-docs, gleann-plugin-sound, gleann-plugin-marker (archived) or a git URL.\n", name)
+				failed = true
 				continue
 			}
 		}
@@ -328,6 +336,7 @@ func pluginInstall(names []string) {
 				fmt.Printf("[install] Cloning %s into %s...\n", repoURL, targetDir)
 				if err := exec.Command("git", "clone", repoURL, targetDir).Run(); err != nil {
 					fmt.Fprintf(os.Stderr, "failed to clone %s: %v\n", repoURL, err)
+					failed = true
 					continue
 				}
 			}
@@ -348,6 +357,7 @@ func pluginInstall(names []string) {
 			cmd.Stderr = os.Stderr
 			if err := cmd.Run(); err != nil {
 				fmt.Fprintf(os.Stderr, "failed to register plugin %s: %v\n", fullName, err)
+				failed = true
 			} else {
 				fmt.Printf("✓ Plugin %s registered successfully!\n", fullName)
 			}
@@ -382,8 +392,9 @@ func catalogPluginFor(name string, catalog []gleann.PluginMeta) (gleann.PluginMe
 	return gleann.PluginMeta{}, false
 }
 
-// installCatalogPlugin runs gleann.InstallPlugin and prints its progress.
-func installCatalogPlugin(meta gleann.PluginMeta) {
+// installCatalogPlugin runs gleann.InstallPlugin, prints its progress and
+// reports whether it worked.
+func installCatalogPlugin(meta gleann.PluginMeta) bool {
 	progress := make(chan string, 16)
 	done := make(chan struct{})
 	go func() {
@@ -397,10 +408,11 @@ func installCatalogPlugin(meta gleann.PluginMeta) {
 	<-done
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to install %s: %v\n", meta.Name, err)
-		return
+		return false
 	}
 	fmt.Printf("✓ %s\n", out)
 	offerPluginTools(meta.Name)
+	return true
 }
 
 // pluginModels executes the `models` subcommand of a target plugin binary.

@@ -7,6 +7,7 @@ package background
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -563,4 +564,123 @@ func TestEventLoop_SymlinkedRootSyncsNewFilesAndWatchesNewDirs(t *testing.T) {
 	if !slices.Contains(pendingFor(ai, "l"), gone) {
 		t.Errorf("event under a removed directory not mapped: %v", pendingFor(ai, "l"))
 	}
+}
+
+// A watched directory that is moved away and comes back (or is replaced, or
+// mounted after the server started) is watched again, and its index is synced
+// as a whole.
+func TestWatch_ReturnsWithTheDirectory(t *testing.T) {
+	base := t.TempDir()
+	root, away := filepath.Join(base, "root"), filepath.Join(base, "away")
+	writeFile(t, filepath.Join(root, "sub", "a.md"), "x")
+	late := filepath.Join(base, "late")
+	ai := newTestIndexer(t, time.Hour)
+	for name, dir := range map[string]string{"idx": root, "late": late} {
+		if err := ai.Watch(name, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ai.Start(ctx)
+	lost := func() bool {
+		ai.mu.Lock()
+		defer ai.mu.Unlock()
+		return ai.entries["idx"].lost
+	}
+	wait := func(cond func() bool) bool {
+		for deadline := time.Now().Add(5 * time.Second); !cond() && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		return cond()
+	}
+	if err := os.Rename(root, away); err != nil {
+		t.Skipf("a watched directory cannot be moved here: %v", err)
+	}
+	if !wait(lost) {
+		t.Skip("this platform reports no event for a moved root")
+	}
+	ai.rearmLost()
+	if got := pendingFor(ai, "idx"); len(got) != 0 || !lost() {
+		t.Errorf("while the directory is gone: pending %v, lost %v", got, lost())
+	}
+
+	if err := os.Rename(away, root); err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, late)
+	ai.rearmLost()
+	for name, dir := range map[string]string{"idx": root, "late": late} {
+		if got := pendingFor(ai, name); !slices.Equal(got, []string{dir}) {
+			t.Errorf("%s: pending after the return = %v, want the directory itself", name, got)
+		}
+		file := filepath.Join(dir, "new.md")
+		writeFile(t, file, "y")
+		if !wait(func() bool { return slices.Contains(pendingFor(ai, name), file) }) {
+			t.Errorf("%s: a new file is not seen after the return: %v", name, pendingFor(ai, name))
+		}
+	}
+}
+
+// The files of a failed sync are tried again: nothing else reports them until
+// they change once more. A failure that repeats is logged once.
+func TestFailedSyncIsRetried(t *testing.T) {
+	manager := NewManager(1)
+	defer manager.Stop()
+	dir := t.TempDir()
+	var calls atomic.Int32
+	got := make(chan []string, 1)
+	ai, err := NewAutoIndexer(manager, AutoIndexConfig{
+		Debounce:    time.Hour,
+		BusyBackoff: 5 * time.Millisecond, BusyBackoffMax: 20 * time.Millisecond,
+		OnChange: func(_ context.Context, _ string, files []string) error {
+			if calls.Add(1) < 4 {
+				return errors.New("connection refused")
+			}
+			got <- files
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ai.Stop()
+	if err := ai.Watch("idx", dir); err != nil {
+		t.Fatal(err)
+	}
+	var logged lockedBuffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	ai.Start(context.Background())
+	file := filepath.Join(dir, "a.md")
+	ai.recordChange(file)
+	ai.flushPending()
+	select {
+	case files := <-got:
+		if !slices.Equal(files, []string{file}) {
+			t.Errorf("retried files = %v", files)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no retry after %d call(s)", calls.Load())
+	}
+	if n := strings.Count(logged.String(), "connection refused"); n != 1 {
+		t.Errorf("the failure is logged %d times, want once:\n%s", n, logged.String())
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

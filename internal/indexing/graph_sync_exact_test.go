@@ -500,8 +500,8 @@ func TestSyncFallsBackWhenExactResolutionFails(t *testing.T) {
 		}
 		db := openGraphDB(t, env)
 		wantExact(t, db, "CALLS", [][2]string{{".Runner.New", "/store.Store.Put"}})
-		if conf := edgeConfidence(t, db, "CALLS", syncExactPkg+"/cli.Run", syncExactPkg+"/store.Store.Get"); conf != "" {
-			t.Errorf("CALLS cli.Run -> Store.Get = %q in a package that does not type-check, want none", conf)
+		if conf := edgeConfidence(t, db, "CALLS", syncExactPkg+"/cli.Run", syncExactPkg+"/store.Store.Get"); conf != "extracted" {
+			t.Errorf("CALLS cli.Run -> Store.Get = %q in a package that does not type-check, want extracted", conf)
 		}
 		assertNoOrphans(t, db)
 	})

@@ -55,5 +55,5 @@ func TestSyncLexicalOnlyWriteFailure(t *testing.T) {
 	writeFile(t, filepath.Join(docs, "extra.txt"), "An extra note about narwhals.")
 	execDB(t, filepath.Join(env.cfg.IndexDir, "lx", "lx.db"), abortOn("INSERT", "passages"))
 	_, err = Sync(context.Background(), SyncOptions{Options: env.options(nil), Name: "lx"})
-	mustContain(t, err, "updating lexical index")
+	mustContain(t, err, "applying source \"extra.txt\"")
 }

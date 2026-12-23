@@ -26,20 +26,7 @@ func collectGoCallQueriesOf(syn *goSyntax, module, relPath string, chunks []chun
 
 	localFQN, pkgPrefix := buildGoFQNMaps(module, relPath, chunks)
 
-	importMap := make(map[string]string)
-	for _, imp := range file.Imports {
-		impPath := strings.Trim(imp.Path.Value, `"`)
-		alias := ""
-		if imp.Name != nil {
-			alias = imp.Name.Name
-		} else {
-			parts := strings.Split(impPath, "/")
-			alias = parts[len(parts)-1]
-		}
-		if alias != "_" && alias != "." {
-			importMap[alias] = impPath
-		}
-	}
+	importMap := goImportMap(file)
 
 	seen := make(map[string]bool) // avoid duplicate edges in same file
 
@@ -72,6 +59,27 @@ func collectGoCallQueriesOf(syn *goSyntax, module, relPath string, chunks []chun
 		})
 	}
 	return nodes, edges, nil
+}
+
+// goImportMap maps the names a file uses for its imports to their paths. An
+// import without an alias gets the last element of its path.
+func goImportMap(file *ast.File) map[string]string {
+	importMap := make(map[string]string)
+	for _, imp := range file.Imports {
+		impPath := strings.Trim(imp.Path.Value, `"`)
+		alias := ""
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		} else {
+			parts := strings.Split(impPath, "/")
+			alias = parts[len(parts)-1]
+		}
+		if alias != "_" && alias != "." {
+			importMap[alias] = impPath
+		}
+	}
+
+	return importMap
 }
 
 // resolveCallFQN attempts to convert a call expression function node into a FQN.

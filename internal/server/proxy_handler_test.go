@@ -266,8 +266,8 @@ func TestHandleChatCompletions_UnknownIndex(t *testing.T) {
 
 	s.handleChatCompletions(w, req)
 
-	if w.Code != http.StatusInternalServerError {
-		t.Errorf("expected 500 for unknown index, got %d", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 for unknown index, got %d", w.Code)
 	}
 
 	var errResp map[string]string
@@ -292,9 +292,9 @@ func TestHandleChatCompletions_StreamUnknownIndex(t *testing.T) {
 
 	s.handleChatCompletions(w, req)
 
-	// RAG retrieval fails → 500 before streaming starts.
-	if w.Code != http.StatusInternalServerError {
-		t.Errorf("expected 500 for stream with unknown index, got %d", w.Code)
+	// RAG retrieval fails → 404 before streaming starts.
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 for stream with unknown index, got %d", w.Code)
 	}
 }
 

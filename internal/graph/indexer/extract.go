@@ -42,14 +42,14 @@ type FileGraph struct {
 // from the AST; symbols without an AST anchor keep the chunker's line range
 // with zero column/offset.
 func ExtractFile(module, root, absPath, source string) FileGraph {
-	return extractFileWithModules(module, root, absPath, source, nil, nil)
+	return extractFileWithModules(module, root, absPath, source, nil, nil, nil)
 }
 
 // ExtractFileInModules is ExtractFile with the Go modules discovered under
 // root: a file of a nested submodule or go.work workspace is prefixed with its
 // own module path, not with the fallback module plus the nested directory.
 func ExtractFileInModules(modules *ModuleIndex, module, root, absPath, source string) FileGraph {
-	return extractFileWithModules(module, root, absPath, source, nil, modules)
+	return extractFileWithModules(module, root, absPath, source, nil, modules, nil)
 }
 
 // ExtractFileExact is ExtractFile with exact go/types resolution for files the
@@ -58,22 +58,23 @@ func ExtractFileInModules(modules *ModuleIndex, module, root, absPath, source st
 // the syntactic resolver, so the result is always a complete FileGraph. A nil
 // resolver is equivalent to ExtractFile.
 func ExtractFileExact(module, root, absPath, source string, r *ExactResolver) FileGraph {
-	return extractFileWithModules(module, root, absPath, source, r, r.Modules())
+	return extractFileWithModules(module, root, absPath, source, r, r.Modules(), nil)
 }
 
 // ExtractFileExactInModules is ExtractFileExact with the module index passed
 // explicitly, for a caller that resolves modules even when no exact resolver is
-// available (GLEANN_GRAPH_EXACT=0).
-func ExtractFileExactInModules(modules *ModuleIndex, module, root, absPath, source string, r *ExactResolver) FileGraph {
-	return extractFileWithModules(module, root, absPath, source, r, modules)
+// available (GLEANN_GRAPH_EXACT=0). local resolves the calls of the Go files r
+// does not have; nil leaves them to the syntactic resolver alone.
+func ExtractFileExactInModules(modules *ModuleIndex, module, root, absPath, source string, r *ExactResolver, local *LocalTypes) FileGraph {
+	return extractFileWithModules(module, root, absPath, source, r, modules, local)
 }
 
 // extractFile keeps the historical entry point for a single-module tree.
 func extractFile(module, root, absPath, source string, r *ExactResolver) FileGraph {
-	return extractFileWithModules(module, root, absPath, source, r, nil)
+	return extractFileWithModules(module, root, absPath, source, r, nil, nil)
 }
 
-func extractFileWithModules(module, root, absPath, source string, r *ExactResolver, modules *ModuleIndex) FileGraph {
+func extractFileWithModules(module, root, absPath, source string, r *ExactResolver, modules *ModuleIndex, local *LocalTypes) FileGraph {
 	module = strings.TrimSuffix(module, "/")
 	root = filepath.Clean(root)
 	langEnum := chunking.DetectLanguage(absPath)
@@ -162,12 +163,16 @@ func extractFileWithModules(module, root, absPath, source string, r *ExactResolv
 
 	// Collect CALLS / IMPLEMENTS / REFERENCES (Go only in the pure-Go path).
 	if langEnum == chunking.LangGo {
-		if r.HasFile(relPath) {
-			// Exact go/types resolution for this type-checked file.
-			nodes, edges := collectGoCallQueriesExact(fqnModule, fqnRel, source, chunks, r.files[relPath])
+		resolved := func(nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls) {
 			fg.Symbols = append(fg.Symbols, nodes...)
 			fg.Calls = append(fg.Calls, edges...)
-		} else {
+		}
+		if r.HasFile(relPath) {
+			// Exact go/types resolution for this type-checked file.
+			resolved(collectGoCallQueriesExact(fqnModule, fqnRel, source, chunks, r.files[relPath]))
+		} else if syn.err != nil || !local.withFile(relPath, func(ef *exactFile) {
+			resolved(collectGoCallQueriesLocal(fqnModule, fqnRel, chunks, ef))
+		}) {
 			nodes, edges, nodeErr := collectGoCallQueriesOf(syn, fqnModule, fqnRel, chunks)
 			if nodeErr != nil {
 				fmt.Fprintf(os.Stderr, "warn: call extraction failed for %s: %v\n", relPath, nodeErr)
@@ -233,7 +238,10 @@ type goSyntax struct {
 // reports no error in this mode, so the tree and the error are the ones the
 // separate parses produced.
 func parseGoSyntax(relPath, source string) *goSyntax {
-	fset := token.NewFileSet()
+	return parseGoSyntaxIn(token.NewFileSet(), relPath, source)
+}
+
+func parseGoSyntaxIn(fset *token.FileSet, relPath, source string) *goSyntax {
 	file, err := parser.ParseFile(fset, relPath, source, parser.ParseComments|parser.SkipObjectResolution)
 	return &goSyntax{fset: fset, file: file, err: err}
 }

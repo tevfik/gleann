@@ -98,9 +98,12 @@ Options:
 	successCount := 0
 	failCount := 0
 	for name := range toBeRemoved {
+		found := hasIndexFiles(config.IndexDir, name)
 		if err := gleann.RemoveIndex(config.IndexDir, name); err != nil {
 			fmt.Fprintf(os.Stderr, "error removing %q: %v\n", name, err)
 			failCount++
+		} else if !found {
+			fmt.Fprintf(os.Stderr, "Index %q not found, nothing to remove.\n", name)
 		} else {
 			fmt.Printf("🗑️  Index %q removed.\n", name)
 			successCount++
@@ -292,4 +295,21 @@ func cmdSet(args []string) {
 		descOut = "(none)"
 	}
 	fmt.Printf("✅ Index %q updated:\n   Access Status: %s\n   Description:   %s\n", name, status, descOut)
+}
+
+// hasIndexFiles reports whether anything of index name is on disk: its
+// directory, or a companion file of an index that is only partly there. A lock
+// file alone is not an index.
+func hasIndexFiles(indexDir, name string) bool {
+	entries, err := os.ReadDir(indexDir)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if n == name || !strings.HasSuffix(n, ".lock") && (strings.HasPrefix(n, name+".") || strings.HasPrefix(n, name+"_graph")) {
+			return true
+		}
+	}
+	return false
 }

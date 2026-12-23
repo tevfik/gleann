@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"net/http"
 	"strings"
@@ -42,9 +43,7 @@ func (s *Summarizer) SummarizeConversation(ctx context.Context, conv *conversati
 			continue
 		}
 		content := m.Content
-		if len(content) > 500 {
-			content = content[:500] + "..."
-		}
+		content = textcut.Clip(content, 500)
 		transcript.WriteString(fmt.Sprintf("%s: %s\n\n", m.Role, content))
 		msgCount++
 	}
@@ -95,9 +94,7 @@ func (s *Summarizer) ExtractMemories(ctx context.Context, conv *conversations.Co
 			continue
 		}
 		content := m.Content
-		if len(content) > 500 {
-			content = content[:500] + "..."
-		}
+		content = textcut.Clip(content, 500)
 		transcript.WriteString(fmt.Sprintf("%s: %s\n\n", m.Role, content))
 	}
 
@@ -322,9 +319,7 @@ func fallbackSummary(conv *conversations.Conversation) string {
 	for _, m := range conv.Messages {
 		if m.Role == "user" {
 			text := m.Content
-			if len(text) > 200 {
-				text = text[:197] + "..."
-			}
+			text = textcut.Fit(text, 200)
 			return text
 		}
 	}

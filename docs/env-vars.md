@@ -149,6 +149,7 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_MULTIMODAL_CACHE_DIR` | `~/.gleann/cache/multimodal` | Directory of that cache |
 | `GLEANN_EXIFTOOL` | off | Set to `1` to add `exiftool` output to a file's metadata (needs `exiftool` on `PATH`) |
 | `GLEANN_PDF_MARKER_ONLY` | off | Set to `1` to extract PDF text with the marker plugin only, without the page-by-page vision pass |
+| `GLEANN_TEXT_ENCODING` | `windows-1254` | Encoding of text files that are neither UTF-8 nor marked with a byte order mark (a label such as `windows-1251`, `iso-8859-2` or `shift_jis`). The default also reads Western European files. HTML files that declare an encoding use it |
 | `GLEANN_AUDIO_PLUGIN_URL` | registered plugin | Base URL of the audio transcription plugin; `off` or `none` disables it. When unset, gleann takes the URL of a registered audio plugin and sets this variable for the process |
 | `GLEANN_AUDIO_LANGUAGE` | config `audio_language`, else auto-detect | Language code (`tr`, `en`, ...) or comma list of candidates (`tr,en`) sent to the audio transcription plugin with every file; `auto` forces detection. The variable beats the config key; an invalid value is ignored. See `audio_language` in [configuration](configuration.md) |
 | `GLEANN_VISION_PLUGIN_URL` | registered plugin | Base URL of the vision plugin; `off` disables it. When unset, gleann takes the URL of a registered vision plugin |

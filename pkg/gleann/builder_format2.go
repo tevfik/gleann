@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -693,6 +694,34 @@ func syncPublishedMeta(ctx context.Context, st *store.Store, basePath string, ge
 	return nil
 }
 
+// withSourceless returns items together with the stored passages that name no
+// source, when items has some without a source too. New items replace the
+// passages of their source; "no source" is not one, and without this every item
+// added without a source would delete all others. A stored passage with the text
+// of a new item is replaced, so adding the same item again does not double it.
+func withSourceless(ctx context.Context, storeDB *store.Store, items []Item, removeSources []string) ([]Item, error) {
+	added := make(map[string]bool)
+	for _, it := range items {
+		if itemSource(it.Metadata) == "" {
+			added[it.Text] = true
+		}
+	}
+	if len(added) == 0 || slices.Contains(removeSources, "") {
+		return items, nil
+	}
+	stored, err := storeDB.SourcePassages(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	all := make([]Item, 0, len(stored)+len(items))
+	for _, p := range stored {
+		if !added[p.Text] {
+			all = append(all, Item{Text: p.Text, Metadata: storePassageToGleann(p).Metadata})
+		}
+	}
+	return append(all, items...), nil
+}
+
 // updateIndexFormat2 applies an update to a format-2 index. There is no
 // in-place append: the vector file is rebuilt from the remaining passages plus
 // newItems and republished in the RFC 3.4 crash-safe order (one transaction
@@ -714,6 +743,12 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 	// passages, so this update starts from a published, consistent state.
 	if err := recoverVectorPublication(ctx, storeDB, basePath); err != nil {
 		return requiresRebuild(fmt.Errorf("recovering interrupted vector publication: %w", err))
+	}
+
+	if !force {
+		if newItems, err = withSourceless(ctx, storeDB, newItems, removeSources); err != nil {
+			return err
+		}
 	}
 
 	analyzer := analysis.New("")
@@ -1066,4 +1101,81 @@ func (b *LeannBuilder) emptyFormat2(ctx context.Context, name, basePath string, 
 		return requiresRebuild(fmt.Errorf("updating index metadata: %w", err))
 	}
 	return nil
+}
+
+// UpdateLexicalWithStats is UpdateIndexWithStats for an index without vectors:
+// it drops the passages of removeSources and adds newItems, whose sources they
+// replace, without touching the others. It needs no embedder. One transaction
+// holds the whole update.
+func (b *LeannBuilder) UpdateLexicalWithStats(ctx context.Context, name string, newItems []Item, removeSources []string) (UpdateStats, error) {
+	start := time.Now()
+	st := UpdateStats{Mode: UpdateNoop}
+	err := b.updateLexical(ctx, name, newItems, removeSources, &st)
+	st.Elapsed = time.Since(start)
+	return st, err
+}
+
+func (b *LeannBuilder) updateLexical(ctx context.Context, name string, newItems []Item, removeSources []string, stats *UpdateStats) error {
+	if err := CheckStoreFormat(b.config.IndexDir, name); err != nil {
+		return requiresRebuild(err)
+	}
+	meta, err := GetIndexMeta(b.config.IndexDir, name)
+	if err != nil {
+		return err
+	}
+	if meta.VectorReady {
+		return fmt.Errorf("index %q has vectors: a lexical update would leave them stale", name)
+	}
+	basePath := filepath.Join(b.config.IndexDir, name, name)
+	storeDB, err := openFormat2Store(basePath)
+	if err != nil {
+		return requiresRebuild(err)
+	}
+	defer storeDB.Close()
+	if err := recoverVectorPublication(ctx, storeDB, basePath); err != nil {
+		return requiresRebuild(fmt.Errorf("recovering interrupted vector publication: %w", err))
+	}
+	if newItems, err = withSourceless(ctx, storeDB, newItems, removeSources); err != nil {
+		return err
+	}
+	language, _ := storeDB.Meta(ctx, "language")
+	deltas, _ := sourceDeltas(analysis.New(language), newItems, nil, b.sourceDir)
+	nextGen := currentVectorGeneration(ctx, storeDB) + 1
+
+	tx, err := storeDB.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning lexical update: %w", err)
+	}
+	defer tx.Rollback()
+	for _, src := range removeSources {
+		n, err := storeDB.RemoveSourceTx(ctx, tx, src)
+		if err != nil {
+			return fmt.Errorf("removing source %q: %w", src, err)
+		}
+		stats.Removed += n
+	}
+	for _, d := range deltas {
+		if _, err := storeDB.ApplySourceTx(ctx, tx, d); err != nil {
+			return fmt.Errorf("applying source %q: %w", d.Source, err)
+		}
+	}
+	// A searcher sees the change by the generation, as after a full replacement.
+	for _, key := range []string{"vector_generation", metaVectorMainGeneration} {
+		if err := storeDB.SetMetaTx(ctx, tx, key, strconv.Itoa(nextGen)); err != nil {
+			return fmt.Errorf("setting store meta %q: %w", key, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing lexical update: %w", err)
+	}
+	count, _, _, err := storeDB.SlotSpan(ctx)
+	if err != nil {
+		return fmt.Errorf("counting passages: %w", err)
+	}
+	stats.Mode, stats.Added, stats.Passages = UpdateLexical, len(newItems), count
+	return UpdateIndexMeta(b.config.IndexDir, name, func(m *IndexMeta) {
+		m.NumPassages = count
+		m.VectorGeneration, m.VectorMainGeneration, m.VectorSlots = nextGen, nextGen, 0
+		m.UpdatedAt = time.Now()
+	})
 }

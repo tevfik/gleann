@@ -37,6 +37,8 @@ import (
 
 	gopdf "github.com/ledongthuc/pdf"
 	"github.com/xuri/excelize/v2"
+
+	"github.com/tevfik/gleann/internal/textenc"
 )
 
 // maxNativePDFTextBytes caps the extracted plain text from a single PDF in the
@@ -145,13 +147,14 @@ func (n *NativeExtractor) SupportedExtensions() []string {
 // ── CSV ────────────────────────────────────────────────────────
 
 func (n *NativeExtractor) extractCSV(filePath string) (string, error) {
-	f, err := os.Open(filePath)
+	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	text, comma := csvDelimiter(textenc.Decode(data))
 
-	reader := csv.NewReader(f)
+	reader := csv.NewReader(strings.NewReader(text))
+	reader.Comma = comma
 	reader.LazyQuotes = true
 	reader.FieldsPerRecord = -1 // variable columns
 
@@ -163,28 +166,59 @@ func (n *NativeExtractor) extractCSV(filePath string) (string, error) {
 	if len(records) == 0 {
 		return "", nil
 	}
+	// A row can have more cells than the header; none is dropped.
+	width := 0
+	for _, row := range records {
+		width = max(width, len(row))
+	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# %s\n\n", filepath.Base(filePath)))
-
-	// Header row → markdown table header.
-	header := records[0]
-	b.WriteString("| " + strings.Join(header, " | ") + " |\n")
-	b.WriteString("|" + strings.Repeat(" --- |", len(header)) + "\n")
-
-	// Data rows.
-	for _, row := range records[1:] {
-		// Pad or trim to match header width.
-		cells := make([]string, len(header))
-		for i := range cells {
-			if i < len(row) {
-				cells[i] = row[i]
-			}
+	fmt.Fprintf(&b, "# %s\n\n", filepath.Base(filePath))
+	cells := make([]string, width)
+	for r, row := range records {
+		clear(cells)
+		for i, cell := range row {
+			cells[i] = csvCell.Replace(cell)
 		}
 		b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+		if r == 0 {
+			b.WriteString("|" + strings.Repeat(" --- |", width) + "\n")
+		}
 	}
 
 	return b.String(), nil
+}
+
+// csvCell keeps the text of a cell inside its table row.
+var csvCell = strings.NewReplacer("\r\n", " ", "\n", " ", "|", "\\|")
+
+// csvDelimiter finds the separator of a CSV text: the one Excel names in a
+// leading "sep=" line, which is removed, or the most frequent of comma,
+// semicolon (Excel where the comma is the decimal sign) and tab in the first
+// line, quoted parts left out.
+func csvDelimiter(text string) (string, rune) {
+	first, rest, _ := strings.Cut(text, "\n")
+	if sep, ok := strings.CutPrefix(strings.TrimRight(first, "\r"), "sep="); ok && len(sep) == 1 && strings.Contains(",;\t|", sep) {
+		return rest, rune(sep[0])
+	}
+	counts, quoted := map[rune]int{}, false
+	for _, r := range strings.TrimLeft(text, "\r\n") {
+		if r == '"' {
+			quoted = !quoted
+		} else if !quoted {
+			if r == '\n' {
+				break
+			}
+			counts[r]++
+		}
+	}
+	best := ','
+	for _, r := range ";\t" {
+		if counts[r] > counts[best] {
+			best = r
+		}
+	}
+	return text, best
 }
 
 // ── DOCX ───────────────────────────────────────────────────────
@@ -718,7 +752,7 @@ func (n *NativeExtractor) extractText(filePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	return textenc.Decode(data), nil
 }
 
 // ── HTML ───────────────────────────────────────────────────────
@@ -730,7 +764,7 @@ func (n *NativeExtractor) extractHTML(filePath string) (string, error) {
 		return "", err
 	}
 
-	return htmlToMarkdown(string(data), filePath), nil
+	return htmlToMarkdown(textenc.DecodeAs(data, textenc.HTMLCharset(data)), filePath), nil
 }
 
 // htmlToMarkdown does a simple HTML → Markdown conversion.

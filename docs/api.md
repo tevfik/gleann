@@ -886,7 +886,8 @@ Markdown and plain text files, and any file whose extension no plugin handles, a
 ### Update Index
 
 Remove the passages that came from some sources and/or add new items. With `docs_root` and no `items`, each source is
-read from disk (relative to `docs_root`) and added again as one passage; without `docs_root` it is only removed:
+read from disk (relative to `docs_root`) and added again as one passage; without `docs_root` it is only removed.
+Items replace the passages of the `source` in their metadata; items without one are added to the others:
 
 ```bash
 curl -X POST http://localhost:8080/api/indexes/test-index/update \

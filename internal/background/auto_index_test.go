@@ -292,12 +292,12 @@ func TestAutoIndexer_OnChangeErrorPropagates(t *testing.T) {
 	if tasks[0].Status != StatusFailed || !strings.Contains(tasks[0].Error, "disk on fire") {
 		t.Fatalf("task = %+v, want failed with the OnChange error", tasks[0])
 	}
-	// A failed (non-busy) batch is not re-queued.
+	// Its files wait for the next try.
 	ai.mu.Lock()
 	n := len(ai.pending["idx"])
 	ai.mu.Unlock()
-	if n != 0 {
-		t.Errorf("a real error must not re-queue files (pending=%d)", n)
+	if n != 1 {
+		t.Errorf("a failed batch must be re-queued (pending=%d)", n)
 	}
 }
 

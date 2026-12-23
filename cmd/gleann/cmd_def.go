@@ -130,8 +130,19 @@ func cmdDef(args []string) {
 
 	if len(defs) == 0 {
 		fmt.Printf("No definition found for symbol %q in index %q.\n", symbol, indexName)
+		if searcher.GraphDB() == nil {
+			fmt.Fprintf(os.Stderr, "Index %q has no code graph, so only its text was searched. Add the graph with: gleann index sync %s --graph\n", indexName, hintArg(indexName))
+		}
 		return
 	}
 
 	fmt.Print(gleann.FormatDefinitions(defs))
+}
+
+// hintArg writes a name into a suggested command, quoted if it has spaces.
+func hintArg(name string) string {
+	if strings.ContainsAny(name, " \t") {
+		return strconv.Quote(name)
+	}
+	return name
 }

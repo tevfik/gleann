@@ -18,8 +18,10 @@ import (
 //
 // "2": methods of generic Go types carry the receiver name (Stack.Push), an
 // exported TypeScript class is one symbol (Square, not Square::Square), and
-// calls in split declarations are charged to the declaration.
-const GraphExtractorVersion = "2"
+// calls in split declarations are charged to the declaration. 3: a Go function
+// used as a value (a registered handler, a goroutine) has a caller, and files
+// without exact resolution are resolved from the sources of the tree.
+const GraphExtractorVersion = "3"
 
 // Resolver modes recorded in store.MetaGraphResolver.
 const (
@@ -27,8 +29,9 @@ const (
 	// go/types: calls through a receiver, a variable or an interface are
 	// bound to their declaration.
 	ResolverExact = "exact"
-	// ResolverSyntactic means the Go files were resolved by name matching
-	// only: such calls are missing from the graph. store.MetaGraphResolverReason
+	// ResolverSyntactic means the Go files were resolved from the sources of
+	// the tree alone: calls through types of other modules are missing from the
+	// graph (with GLEANN_GRAPH_EXACT=0 every call through a type is). store.MetaGraphResolverReason
 	// says why (no go.mod, GLEANN_GRAPH_EXACT=0, …).
 	ResolverSyntactic = "syntactic"
 )

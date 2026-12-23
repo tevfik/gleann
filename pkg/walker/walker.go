@@ -116,14 +116,20 @@ func Walk(root string, opts Options, walkFn func(path string, d fs.DirEntry, err
 			return nil
 		}
 
+		// Opening a named pipe waits for a writer, possibly forever; sockets
+		// and devices have no content to index either.
+		if t := d.Type(); t&os.ModeSymlink == 0 && !t.IsRegular() {
+			return nil
+		}
+
 		// Handle symlinks
 		if d.Type()&os.ModeSymlink != 0 {
 			if !opts.FollowSymlinks {
 				return nil
 			}
 			target, statErr := os.Stat(path)
-			if statErr != nil || target.IsDir() {
-				return nil // Skip dangling symlinks and directory symlinks
+			if statErr != nil || !target.Mode().IsRegular() {
+				return nil // Skip dangling symlinks and links to directories, pipes and devices
 			}
 			realTarget, evalErr := filepath.EvalSymlinks(path)
 			if evalErr != nil {

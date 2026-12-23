@@ -75,6 +75,7 @@ type watchEntry struct {
 	exclude []string        // canonical dirs strictly inside realDir that are ignored
 	ignore  *ignoreSet      // .gitignore / .gleannignore / walker defaults of realDir
 	dirs    map[string]bool // directories registered with fsnotify for this index
+	lost    bool            // realDir was missing, moved or deleted: its watch is gone
 }
 
 // flight is the single sync task of one index. While it exists no second task
@@ -87,13 +88,14 @@ type flight struct {
 	started bool          // the task body began (guarded by AutoIndexer.mu)
 }
 
-// busyState is the retry state of an index whose last sync found it locked.
-// The batch itself waits in pending; this only says when to try again.
+// busyState is the retry state of an index whose last sync found it locked or
+// failed. The batch itself waits in pending; this only says when to try again.
 type busyState struct {
 	until     time.Time     // flushPending skips the index before this instant
 	next      time.Duration // the delay after the next busy result
 	needTimer bool          // the flight just ended: arm the retry timer
 	timer     *time.Timer
+	lastErr   string // the failure that was logged last
 }
 
 // ignoreSet evaluates the CLI's ignore rules (the same walker.Matcher the
@@ -279,9 +281,53 @@ func (a *AutoIndexer) Watch(indexName, docsDir string) error {
 	}
 	a.config.Indexes[indexName] = docsDir
 	a.entries[indexName] = e
+	if _, err := os.Stat(e.realDir); os.IsNotExist(err) {
+		e.lost = true // not mounted yet: rearmLost watches it when it appears
+	}
 	a.mu.Unlock()
 
 	return a.addDirRecursive(e, e.realDir, false)
+}
+
+// markLost notes that a watched root was moved or deleted. Its watch ended with
+// it, also when a directory with the same name is back a moment later.
+func (a *AutoIndexer) markLost(path string) {
+	canon := canonicalLeaf(path)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, e := range a.entries {
+		if e.realDir == canon {
+			e.lost = true
+		}
+	}
+}
+
+// rearmLost watches the lost roots that exist again and has their indexes
+// synced as a whole: what changed in the meantime sent no events.
+func (a *AutoIndexer) rearmLost() {
+	a.mu.Lock()
+	back := make(map[string]*watchEntry)
+	for name, e := range a.entries {
+		if e.lost {
+			if fi, err := os.Stat(e.realDir); err == nil && fi.IsDir() {
+				e.lost = false
+				e.ignore.reset()
+				back[name] = e
+			}
+		}
+	}
+	a.mu.Unlock()
+	for name, e := range back {
+		if err := a.addDirRecursive(e, e.realDir, false); err != nil {
+			log.Printf("auto-index: watching %s: %v", e.realDir, err)
+		}
+		a.mu.Lock()
+		if a.entries[name] == e {
+			a.clearBusyLocked(name) // it may have failed while it was gone
+			a.queueLocked(name, e.absDir)
+		}
+		a.mu.Unlock()
+	}
 }
 
 // Unwatch removes a directory from the auto-index watcher for the given index
@@ -428,6 +474,9 @@ func (a *AutoIndexer) eventLoop(ctx context.Context) {
 						continue
 					}
 				}
+				if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
+					a.markLost(event.Name)
+				}
 				a.recordChange(event.Name)
 			}
 		case err, ok := <-a.watcher.Errors:
@@ -508,6 +557,7 @@ func (a *AutoIndexer) debounceLoop(ctx context.Context) {
 		case <-a.stopCh:
 			return
 		case <-ticker.C:
+			a.rearmLost()
 			a.flushPending()
 		}
 	}
@@ -625,7 +675,8 @@ func nextBackoff(cur, max time.Duration) time.Duration {
 // pending and ends the task: it must not sleep on a background worker, because
 // model downloads and the syncs of other indexes share the same few workers.
 // A timer resubmits the batch after BusyBackoff, doubling up to BusyBackoffMax
-// on every further busy result; any other outcome starts the delay over.
+// on every further busy result; a sync that works starts the delay over. A
+// failed sync is retried in the same way, and its task reports the failure.
 // Cancellation (Unwatch, delete, Stop) ends the task without failing it.
 func (a *AutoIndexer) runFlight(name string, f *flight, progress func(float64, string)) error {
 	if !a.begin(name, f) {
@@ -672,9 +723,50 @@ func (a *AutoIndexer) runFlight(name string, f *flight, progress func(float64, s
 		progress(1.0, fmt.Sprintf("Auto-index %q busy, will retry in %s (%d file(s))", name, delay, len(files)))
 		return nil
 	default:
-		a.clearBusy(name)
-		return fmt.Errorf("auto-sync index %q: %w", name, err)
+		// An embedding server that restarts, a plugin that is down: the batch
+		// is kept, or these files would stay stale until they change again.
+		err = fmt.Errorf("auto-sync index %q: %w", name, err)
+		delay, ok := a.requeueBusy(name, files)
+		if !ok {
+			return err
+		}
+		a.logFailure(name, delay, err)
+		return fmt.Errorf("%w (will retry in %s)", err, delay)
 	}
+}
+
+// logFailure logs a failed sync that is retried, once per reason: the retries
+// of a server that stays down would fill the log.
+func (a *AutoIndexer) logFailure(name string, delay time.Duration, err error) {
+	a.mu.Lock()
+	st := a.busy[name]
+	known := st == nil || st.lastErr == err.Error()
+	if st != nil {
+		st.lastErr = err.Error()
+	}
+	a.mu.Unlock()
+	if !known {
+		log.Printf("%v; will retry in %s", err, delay)
+	}
+}
+
+// Resync has the whole index synced with its watched directory, for the
+// changes no event was seen for (made before the watch began).
+func (a *AutoIndexer) Resync(name string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e := a.entries[name]
+	if e == nil || e.lost {
+		return // a lost directory is synced as a whole when it is back
+	}
+	a.queueLocked(name, e.absDir)
+}
+
+func (a *AutoIndexer) queueLocked(name, path string) {
+	if a.pending[name] == nil {
+		a.pending[name] = make(map[string]bool)
+	}
+	a.pending[name][path] = true
 }
 
 // clearBusy forgets the retry state of an index (its sync ended in anything
@@ -694,8 +786,8 @@ func (a *AutoIndexer) clearBusyLocked(name string) {
 	}
 }
 
-// requeueBusy puts a busy batch back into pending, merging with changes that
-// arrived since it was taken so nothing is lost or duplicated, and schedules
+// requeueBusy puts a busy or failed batch back into pending, merging with
+// changes that arrived since it was taken so nothing is lost or duplicated, and schedules
 // the retry. It returns the delay before the retry; ok is false (and the batch
 // is dropped) when the index is no longer watched.
 func (a *AutoIndexer) requeueBusy(name string, files []string) (time.Duration, bool) {

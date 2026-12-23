@@ -19,6 +19,7 @@ import (
 	gtypes "github.com/tevfik/gleann/internal/graph/types"
 	"github.com/tevfik/gleann/internal/graphstore"
 	"github.com/tevfik/gleann/internal/store"
+	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/modules/chunking"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/walker"
@@ -182,11 +183,10 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 
 	// Exact go/types resolution (WP-G3): load and type-check every module
 	// once. A nil resolver (no module, load failure, nothing type-checked)
-	// means every file keeps the syntactic resolver; per-package type errors
-	// leave just those files syntactic. No failure here aborts the build, but
-	// a failed load is reported: the syntactic resolver cannot follow a call
-	// made through a receiver, a variable or an interface, so the graph of a
-	// Go module then lacks nearly all of its method calls.
+	// means every file is resolved from the sources alone (LocalTypes); so are
+	// the files of a package with type errors. No failure here aborts the
+	// build, but a failed load is reported: calls through types of other
+	// modules are then missing.
 	var resolver *indexer.ExactResolver
 	// How this build resolved the Go calls, for the graph health record
 	// (v1.22 T3): the mode plus the reason a syntactic build was not exact.
@@ -197,11 +197,11 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 		resolver, err = indexer.LoadExactModules(modules, module)
 		switch {
 		case err != nil && resolver == nil:
-			p.Warnf("warning: exact Go call resolution is unavailable, so calls through a receiver, variable or interface are missing from the graph: %v\n", err)
+			p.Warnf("warning: exact Go call resolution is unavailable, so Go calls are resolved from the sources of the tree alone and calls through types of other modules are missing from the graph: %v\n", err)
 		case err != nil:
-			p.Warnf("warning: exact Go call resolution is incomplete for some Go modules; their files keep the syntactic resolver: %v\n", err)
+			p.Warnf("warning: exact Go call resolution is incomplete for some Go modules; the calls of their files are resolved from the sources of the tree alone: %v\n", err)
 		case resolver == nil && hasGoSource(root, files):
-			p.Warnf("warning: found %d Go file(s) under %s but no Go module (no go.mod or go.work) was loaded; the graph uses the syntactic resolver, so calls through a receiver, variable or interface are missing\n", countGoSource(root, files), root)
+			p.Warnf("warning: found %d Go file(s) under %s but no Go module (no go.mod or go.work) was loaded, so calls through a receiver, variable or interface of another package are missing from the graph\n", countGoSource(root, files), root)
 		}
 		switch {
 		case resolver != nil:
@@ -225,6 +225,10 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 	// workers. Each result lands at its file's index, so everything after
 	// this block sees the sorted-path order and the first-declaration-wins
 	// dedupe stays deterministic; the reported error is the lowest index's.
+	var local *indexer.LocalTypes
+	if graphExactEnabled() {
+		local = indexer.NewLocalTypes(modules, module, root)
+	}
 	graphs := make([]indexer.FileGraph, len(files))
 	hashes := make([]string, len(files))
 	readErrs := make([]error, len(files))
@@ -237,7 +241,7 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 				readErrs[i] = fmt.Errorf("read %s: %w", path, err)
 				return nil
 			}
-			graphs[i] = indexer.ExtractFileExactInModules(modules, module, root, path, string(src), resolver)
+			graphs[i] = indexer.ExtractFileExactInModules(modules, module, root, path, textenc.Decode(src), resolver, local)
 			hashes[i] = contentHash(src)
 			return nil
 		})
@@ -411,7 +415,7 @@ func incrementalGraphSQLite(ctx context.Context, g *graphstore.SQLite, changedFi
 			_ = g.MarkFileDirty(ctx, rel) // best-effort, as for a failed write
 			return
 		}
-		if err := applyFileGraphModules(ctx, g, exact.modules, module, root, absPath, string(src), batch, exact.resolverFor(rel)); err != nil {
+		if err := applyFileGraphModules(ctx, g, exact.modules, module, root, absPath, textenc.Decode(src), batch, exact.resolverFor(rel), exact.local); err != nil {
 			errs = append(errs, err)
 			failed[rel] = true
 			// Best-effort: the next sync must re-extract this file even
@@ -508,13 +512,13 @@ func updateTreeSitterMeta(ctx context.Context, g *graphstore.SQLite) error {
 // module name prefixes every file). Kept for callers that only have a
 // single-module tree.
 func applyFileGraph(ctx context.Context, g *graphstore.SQLite, module, root, absPath, source string, batch map[string]string, resolver *indexer.ExactResolver) error {
-	return applyFileGraphModules(ctx, g, nil, module, root, absPath, source, batch, resolver)
+	return applyFileGraphModules(ctx, g, nil, module, root, absPath, source, batch, resolver, nil)
 }
 
 // applyFileGraphModules extracts one file and applies its delta, prefixing the
 // file with the path of the module that owns it.
-func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *indexer.ModuleIndex, module, root, absPath, source string, batch map[string]string, resolver *indexer.ExactResolver) error {
-	fg := indexer.ExtractFileExactInModules(modules, module, root, absPath, source, resolver)
+func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *indexer.ModuleIndex, module, root, absPath, source string, batch map[string]string, resolver *indexer.ExactResolver, local *indexer.LocalTypes) error {
+	fg := indexer.ExtractFileExactInModules(modules, module, root, absPath, source, resolver, local)
 	rel := fg.File.Path
 	carried, err := carryImplements(g, rel, resolver)
 	if err != nil {
@@ -816,7 +820,7 @@ func batchDeclarations(modules *indexer.ModuleIndex, module, root string, files 
 		if err != nil {
 			continue
 		}
-		for _, s := range indexer.ExtractFileInModules(modules, module, root, f, string(src)).Symbols {
+		for _, s := range indexer.ExtractFileInModules(modules, module, root, f, textenc.Decode(src)).Symbols {
 			if s.File != "" {
 				out[s.FQN] = s.Name
 			}

@@ -86,6 +86,22 @@ const (
 // there is none. It wraps fs.ErrNotExist.
 var ErrIndexNotFound = fmt.Errorf("index not found: %w", fs.ErrNotExist)
 
+// missingIndexError is ErrIndexNotFound for a named index: people see it when
+// they mistype a name, so it reads "index "x" not found" and no file path.
+type missingIndexError struct{ name string }
+
+func (e *missingIndexError) Error() string { return fmt.Sprintf("index %q not found", e.name) }
+func (e *missingIndexError) Unwrap() error { return ErrIndexNotFound }
+
+// metaReadError is the error for a metadata file of index name that could not
+// be read.
+func metaReadError(name string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return &missingIndexError{name: name}
+	}
+	return fmt.Errorf("read index metadata: %w", err)
+}
+
 // ErrOldStoreFormat matches (errors.Is) the refusal of every operation on an
 // index in the old store format (RFC 004 B2).
 var ErrOldStoreFormat = errors.New("old store format")
