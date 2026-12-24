@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -183,6 +184,10 @@ func runOnboard() error {
 		// Save config to ~/.gleann/config.json
 		if err := SaveConfig(r); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
+		}
+		if p := SetupProblem(r); p != "" && !m.menuMode {
+			fmt.Printf("⚠ %s\n\nPress Enter to return to main menu...\n", strings.TrimSpace(p))
+			fmt.Scanln()
 		}
 		// "(Download) …" choices: fetch them now, in the terminal.
 		if downloadChosenModels(context.Background(), r, os.Stdout) && r.InstallPath == "" {

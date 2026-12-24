@@ -109,6 +109,7 @@ func cmdSetup(args []string) {
 			fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
 		}
 		fmt.Println("✅ Configuration saved to ~/.gleann/config.json")
+		tui.PrintSetupResult(os.Stdout, *result)
 		tui.RunInstall(result)
 		offerPlugins(true)
 		return

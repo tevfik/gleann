@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - **Releases contain `THIRD_PARTY_NOTICES.txt`** with the licences of everything built into the program and the web UI.
 
 ### Fixed
+- **The setup wizard says what is missing.** "Quick Setup" saved an Ollama configuration without a word when Ollama was not running. It now shows the chosen models, which of them are missing and what to do next.
 - **Web UI: an answer stays in its conversation.** Opening another chat while an answer was written put the rest of it there. The open chat is kept when you visit another page or reload, and so is the light theme.
 - **Web UI: an uploaded file can be asked about at once.** It gets an index of its own, but the message named the selected index, and the new one was not in the list. It is now named and selected.
 - **Web UI: "Index a Directory" shows its progress** and the finished index, or why it failed. The AST Graph page can build a missing graph.

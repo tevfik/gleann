@@ -3,9 +3,12 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/tevfik/gleann/internal/autosetup"
@@ -265,6 +268,47 @@ func applyBootstrapOverrides(result *OnboardResult, opts BootstrapOptions) {
 	}
 }
 
+// SetupProblem says what keeps the chosen Ollama models from working: Ollama is
+// not there, or it lacks one of them. It is empty when all is well.
+func SetupProblem(r OnboardResult) string {
+	var models []string
+	if r.EmbeddingProvider == "" || r.EmbeddingProvider == "ollama" {
+		models = append(models, r.EmbeddingModel)
+	}
+	if r.LLMProvider == "" || r.LLMProvider == "ollama" {
+		models = append(models, r.LLMModel)
+	}
+	if len(models) == 0 {
+		return ""
+	}
+	host := gleann.ResolveOllamaHost("", r.OllamaHost)
+	if !ollamaReachable(host, r.OllamaAPIKey) {
+		return autosetup.NoOllamaNotice(host)
+	}
+	available, err := fetchModels("ollama", host, r.OllamaAPIKey)
+	if err != nil {
+		return ""
+	}
+	var missing []string
+	for _, m := range models {
+		if m != "" && !slices.ContainsFunc(available, func(a ModelInfo) bool { return a.Name == m || a.Name == m+":latest" }) {
+			missing = append(missing, m)
+		}
+	}
+	return autosetup.MissingModelsNotice(host, missing)
+}
+
+// PrintSetupResult shows what the wizard chose, what is missing for it to work
+// and what to do next.
+func PrintSetupResult(w io.Writer, r OnboardResult) {
+	fmt.Fprintf(w, "  Embedding: %s (%s)\n", r.EmbeddingModel, r.EmbeddingProvider)
+	fmt.Fprintf(w, "  LLM:       %s (%s)\n", r.LLMModel, r.LLMProvider)
+	if p := SetupProblem(r); p != "" {
+		fmt.Fprintf(w, "\n⚠ %s\n", strings.TrimSpace(p))
+	}
+	fmt.Fprintf(w, "\nNext: gleann index build myindex --docs /path/to/docs, then: gleann chat myindex\n\n")
+}
+
 // CheckSetup verifies that gleann is configured and optionally checks Ollama availability.
 func CheckSetup() bool {
 	cfg := LoadSavedConfig()
@@ -320,7 +364,6 @@ func pickBestModels(result *OnboardResult, models []ModelInfo) {
 			result.EmbeddingModel = pickPreferred(embModels, []string{
 				"bge-m3", "snowflake-arctic-embed", "nomic-embed-text",
 			})
-			fmt.Printf("  → Embedding model: %s\n", result.EmbeddingModel)
 		}
 	}
 
@@ -331,7 +374,6 @@ func pickBestModels(result *OnboardResult, models []ModelInfo) {
 			result.LLMModel = pickPreferred(llmModels, []string{
 				"gemma3", "qwen2.5", "llama3", "phi-4", "mistral",
 			})
-			fmt.Printf("  → LLM model: %s\n", result.LLMModel)
 		}
 	}
 
