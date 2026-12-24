@@ -42,9 +42,11 @@ Later, update gleann and its plugins from the latest GitHub release:
 
 ```bash
 gleann update --check   # is a newer release available?
-gleann update           # replace this binary (checksum-verified when the release has SHA256SUMS)
+gleann update           # replace this binary (refused when the release has no matching SHA-256 checksum)
 gleann plugin update    # update installed plugins (e.g. docs) the same way
 ```
+
+The macOS arm64 build of `bitllm` is added to a release after the others, sometimes hours later; until then `gleann update --check` says that it is not there yet. The release tests run on Linux: the macOS files are only started once, and the Intel Mac build is cross-compiled and never run.
 
 ### 2. Guided Onboarding & Local Models (Zero-Daemon Option)
 

@@ -86,7 +86,7 @@ func TestCLID1UpdateFlagsAndChecks(t *testing.T) {
 	wantExit(t, r, 1)
 	mustContain(t, "fetch error", r.Err, "cannot check for updates: rate limit exceeded")
 
-	calls := d1StubRelease(t, &gleann.Release{Tag: "v1.9.0"}, nil)
+	calls := d1StubRelease(t, releaseForThisSystem("v1.9.0"), nil)
 	d1SetVersion(t, "dev")
 	r = e.run("update")
 	wantExit(t, r, 0)

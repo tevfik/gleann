@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ReleaseAsset is one downloadable file of a GitHub release.
@@ -102,7 +104,16 @@ func SelectGleannAsset(names []string, variant, tag, goos, goarch string) (int, 
 			}
 		}
 	}
-	return -1, fmt.Errorf("release %s has no %s build for %s", tag, variant, pattern)
+	return -1, fmt.Errorf("release %s has no %s build for %s%s", tag, variant, pattern, lateBuildHint(goos))
+}
+
+// lateBuildHint ends the error for a release without a build for goos. The
+// files built on macOS runners are added to a release after the others.
+func lateBuildHint(goos string) string {
+	if goos == "darwin" {
+		return " (macOS builds can be added some hours after a release: try again later)"
+	}
+	return ""
 }
 
 // ReplaceBinary puts newPath at dest. The old file is renamed away first, so a
@@ -132,7 +143,7 @@ func ReplaceBinary(dest, newPath string) error {
 
 // checksumFor looks for a checksum of asset in the release (a SHA256SUMS /
 // checksums.txt file or "<asset>.sha256") and returns it, or "" when the
-// release publishes none.
+// release names none for it.
 func checksumFor(ctx context.Context, rel *Release, asset string) (string, error) {
 	for _, a := range rel.Assets {
 		lower := strings.ToLower(a.Name)
@@ -155,7 +166,7 @@ func checksumFor(ctx context.Context, rel *Release, asset string) (string, error
 				sum = f[0]
 				break
 			}
-			if len(f) >= 2 && strings.TrimPrefix(f[1], "*") == asset {
+			if len(f) >= 2 && strings.TrimPrefix(strings.TrimPrefix(f[1], "*"), "./") == asset {
 				sum = f[0]
 				break
 			}
@@ -166,6 +177,36 @@ func checksumFor(ctx context.Context, rel *Release, asset string) (string, error
 		}
 	}
 	return "", nil
+}
+
+// skipChecksumEnv, set to 1, accepts a release file without a published
+// checksum. scripts/install.sh reads the same variable.
+const skipChecksumEnv = "GLEANN_SKIP_CHECKSUM"
+
+// verifyChecksum compares file, the downloaded asset of rel, with the checksum
+// the release publishes for it. A release that names none is refused unless
+// GLEANN_SKIP_CHECKSUM=1 is set (verified is then false); a checksum that does
+// not match is always an error.
+func verifyChecksum(ctx context.Context, rel *Release, asset, file string) (verified bool, err error) {
+	skip := os.Getenv(skipChecksumEnv) == "1"
+	want, err := checksumFor(ctx, rel, asset)
+	if err != nil && !skip {
+		return false, fmt.Errorf("checksum file: %w", err)
+	}
+	if want == "" {
+		if skip {
+			return false, nil
+		}
+		return false, fmt.Errorf("release %s publishes no SHA-256 checksum for %s, so it is not installed (set %s=1 to install it unverified)", rel.Tag, asset, skipChecksumEnv)
+	}
+	got, err := fileSHA256(file)
+	if err != nil {
+		return false, err
+	}
+	if got != want {
+		return false, fmt.Errorf("checksum mismatch for %s: got %s, want %s", asset, got, want)
+	}
+	return true, nil
 }
 
 func fileSHA256(path string) (string, error) {
@@ -182,38 +223,37 @@ func fileSHA256(path string) (string, error) {
 }
 
 // DownloadReleaseBinary downloads the asset at index idx of rel, verifies its
-// checksum when the release publishes one, extracts binaryName from the
-// archive and returns the path of the extracted executable (next to dest, so
-// the final rename stays on one filesystem). verified reports whether a
-// checksum was available and matched.
+// checksum (see verifyChecksum), extracts binaryName when the asset is an
+// archive (.tar.gz, .tgz, .zip; anything else is the executable itself) and
+// returns the path of the new executable (next to dest, so the final rename
+// stays on one filesystem). verified is false only when GLEANN_SKIP_CHECKSUM=1
+// let a file without a checksum through.
 func DownloadReleaseBinary(ctx context.Context, rel *Release, idx int, binaryName, dest string) (path string, verified bool, err error) {
 	asset := rel.Assets[idx]
-	archive, err := fetchToTemp(ctx, asset.URL)
+	file, err := fetchToTemp(ctx, asset.URL)
 	if err != nil {
 		return "", false, fmt.Errorf("download %s: %w", asset.Name, err)
 	}
-	defer os.Remove(archive)
+	defer os.Remove(file)
 
-	if want, err := checksumFor(ctx, rel, asset.Name); err != nil {
-		return "", false, fmt.Errorf("checksum file: %w", err)
-	} else if want != "" {
-		got, err := fileSHA256(archive)
-		if err != nil {
-			return "", false, err
-		}
-		if got != want {
-			return "", false, fmt.Errorf("checksum mismatch for %s: got %s, want %s", asset.Name, got, want)
-		}
-		verified = true
+	verified, err = verifyChecksum(ctx, rel, asset.Name, file)
+	if err != nil {
+		return "", false, err
 	}
 
 	tmp := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")
+	if runtime.GOOS == "windows" {
+		tmp += ".exe" // it is run once before it replaces the old one
+	}
 	_ = os.Remove(tmp)
-	extract := func(r io.Reader) error { return extractBinaryFromTarGz(r, tmp, binaryName) }
-	if strings.HasSuffix(asset.Name, ".zip") {
+	extract := func(r io.Reader) error { return writeFileFrom(r, tmp) }
+	switch {
+	case isTarGz(asset.Name):
+		extract = func(r io.Reader) error { return extractBinaryFromTarGz(r, tmp, binaryName) }
+	case strings.HasSuffix(asset.Name, ".zip"):
 		extract = func(r io.Reader) error { return extractBinaryFromZip(r, tmp, binaryName) }
 	}
-	if err := extractFileWith(archive, extract); err != nil {
+	if err := extractFileWith(file, extract); err != nil {
 		_ = os.Remove(tmp)
 		return "", false, fmt.Errorf("extract %s: %w", asset.Name, err)
 	}
@@ -224,4 +264,40 @@ func DownloadReleaseBinary(ctx context.Context, rel *Release, idx int, binaryNam
 		}
 	}
 	return tmp, verified, nil
+}
+
+func isTarGz(name string) bool {
+	return strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz")
+}
+
+func writeFileFrom(r io.Reader, dest string) error {
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, r); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// RunBinaryVersion runs `<path> <versionArg>` and returns its output. The
+// updaters call it on a downloaded executable before it replaces the installed
+// one: a file that is no program, is built for another CPU or needs a newer
+// libc fails here.
+func RunBinaryVersion(ctx context.Context, path, versionArg string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, versionArg)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		if line, _, _ := strings.Cut(text, "\n"); line != "" {
+			return text, fmt.Errorf("%w: %s", err, line)
+		}
+		return text, err
+	}
+	return text, nil
 }

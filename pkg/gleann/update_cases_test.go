@@ -18,7 +18,7 @@ import (
 
 // releaseServer serves GET /repos/*/releases/latest with the given tag and
 // assets (name -> body). Names mapped to a nil body are listed but 404 on
-// download. Extra files can be added to files without being listed.
+// download. SHA256SUMS is made up when it is not in assets. Extra files can be added to files without being listed.
 func releaseServer(t *testing.T, tag string, assets map[string][]byte) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
@@ -32,11 +32,20 @@ func releaseServer(t *testing.T, tag string, assets map[string][]byte) *httptest
 			for n := range assets {
 				list = append(list, asset{n, srv.URL + "/dl/" + n})
 			}
+			if _, ok := assets["SHA256SUMS"]; !ok {
+				list = append(list, asset{"SHA256SUMS", srv.URL + "/dl/SHA256SUMS"})
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "assets": list})
 			return
 		}
 		if body, ok := assets[strings.TrimPrefix(r.URL.Path, "/dl/")]; ok && body != nil {
 			_, _ = w.Write(body)
+			return
+		}
+		if _, listed := assets["SHA256SUMS"]; !listed && r.URL.Path == "/dl/SHA256SUMS" {
+			for n, body := range assets {
+				fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(body), n)
+			}
 			return
 		}
 		http.NotFound(w, r)
@@ -204,7 +213,10 @@ func TestDownloadReleaseBinaryFailures(t *testing.T) {
 	t.Run("archive without the binary", func(t *testing.T) {
 		other := fxTarGz(t, false, tarEntry{name: "README", body: "x"})
 		srv := releaseServer(t, "v1", map[string][]byte{"a.tar.gz": other})
-		rel := &Release{Tag: "v1", Assets: []ReleaseAsset{{Name: "a.tar.gz", URL: srv.URL + "/dl/a.tar.gz"}}}
+		rel := &Release{Tag: "v1", Assets: []ReleaseAsset{
+			{Name: "a.tar.gz", URL: srv.URL + "/dl/a.tar.gz"},
+			{Name: "SHA256SUMS", URL: srv.URL + "/dl/SHA256SUMS"},
+		}}
 		dest := filepath.Join(t.TempDir(), "tool")
 		if _, _, err := DownloadReleaseBinary(ctx, rel, 0, "tool", dest); err == nil || !strings.Contains(err.Error(), "extract a.tar.gz") {
 			t.Fatalf("err = %v", err)

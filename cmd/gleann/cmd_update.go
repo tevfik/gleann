@@ -15,13 +15,15 @@ import (
 const gleannRepoOwner, gleannRepoName = "tevfik", "gleann"
 
 // Network seams, replaced by tests: the GitHub release lookup and the plugin
-// catalog, check, update and install calls.
+// catalog, check, update and install calls. gleannUpdateTarget is the file
+// `gleann update` replaces.
 var (
 	fetchLatestRelease = gleann.FetchLatestRelease
 	pluginCatalog      = gleann.FetchPluginCatalog
 	checkPluginUpdate  = gleann.CheckPluginUpdate
 	updatePlugin       = gleann.UpdatePlugin
 	installPlugin      = gleann.InstallPlugin
+	gleannUpdateTarget = updateTarget
 )
 
 // cmdUpdate implements `gleann update [--check] [--force]`: it replaces the
@@ -46,6 +48,10 @@ func cmdUpdate(args []string) {
   gleann update --check   only report whether a newer release exists
   gleann update --force   reinstall even when already up to date (or a dev build)
 
+The download is checked against the checksum of the release and started once
+before it replaces this binary. A release without a checksum for the file is
+refused; GLEANN_SKIP_CHECKSUM=1 accepts it.
+
 Installed plugins are updated with: gleann plugin update`)
 			return
 		default:
@@ -64,27 +70,31 @@ Installed plugins are updated with: gleann plugin update`)
 	newer, comparable := gleann.IsNewer(version, rel.Tag)
 	fmt.Printf("installed %s, latest %s\n", version, rel.Tag)
 	switch {
-	case !comparable && !force:
+	case !comparable && (check || !force):
 		fmt.Println("This is a development build; use --force to replace it with the release.")
 		return
-	case comparable && !newer && !force:
+	case comparable && !newer && (check || !force):
 		fmt.Println("gleann is up to date.")
-		return
-	case check:
-		fmt.Println("A newer release is available: run `gleann update`.")
 		return
 	}
 
-	dest, variant, err := updateTarget()
+	dest, variant, err := gleannUpdateTarget()
+	if check {
+		if err == nil {
+			_, err = selectGleannAsset(rel, variant)
+		}
+		if err != nil {
+			fmt.Printf("A newer release is available, but it cannot be installed here: %v\n", err)
+			return
+		}
+		fmt.Println("A newer release is available: run `gleann update`.")
+		return
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cannot update: %v\n", err)
 		exitFunc(1)
 	}
-	names := make([]string, len(rel.Assets))
-	for i, a := range rel.Assets {
-		names[i] = a.Name
-	}
-	idx, err := gleann.SelectGleannAsset(names, variant, rel.Tag, runtime.GOOS, runtime.GOARCH)
+	idx, err := selectGleannAsset(rel, variant)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cannot update: %v\n", err)
 		exitFunc(1)
@@ -95,6 +105,11 @@ Installed plugins are updated with: gleann plugin update`)
 		fmt.Fprintf(os.Stderr, "update failed: %v\n", err)
 		exitFunc(1)
 	}
+	if err := checkNewGleann(ctx, newPath, rel.Tag); err != nil {
+		_ = os.Remove(newPath)
+		fmt.Fprintf(os.Stderr, "update failed: %v\n%s was not changed.\n", err, dest)
+		exitFunc(1)
+	}
 	if err := gleann.ReplaceBinary(dest, newPath); err != nil {
 		_ = os.Remove(newPath)
 		fmt.Fprintf(os.Stderr, "update failed: %v\n", err)
@@ -103,10 +118,35 @@ Installed plugins are updated with: gleann plugin update`)
 	if verified {
 		fmt.Println("Checksum verified.")
 	} else {
-		fmt.Println("Note: the release publishes no checksum file, so only HTTPS protected the download.")
+		fmt.Println("Warning: installed without a checksum (GLEANN_SKIP_CHECKSUM=1).")
 	}
 	fmt.Printf("Updated %s to %s.\n", dest, rel.Tag)
 	fmt.Println("Restart running `gleann serve` / MCP processes to use the new version.")
+}
+
+// selectGleannAsset returns the index of the release file for this system.
+func selectGleannAsset(rel *gleann.Release, variant string) (int, error) {
+	names := make([]string, len(rel.Assets))
+	for i, a := range rel.Assets {
+		names[i] = a.Name
+	}
+	return gleann.SelectGleannAsset(names, variant, rel.Tag, runtime.GOOS, runtime.GOARCH)
+}
+
+// checkNewGleann starts the downloaded binary once and compares its version
+// with the release, so that a file that does not run here never replaces the
+// installed one.
+func checkNewGleann(ctx context.Context, path, tag string) error {
+	out, err := gleann.RunBinaryVersion(ctx, path, "version")
+	if err != nil {
+		return fmt.Errorf("the downloaded binary does not run on this system: %w", err)
+	}
+	got, okGot := gleann.ParseVersion(out)
+	want, okWant := gleann.ParseVersion(tag)
+	if !okGot || okWant && got != want {
+		return fmt.Errorf("the downloaded binary reports %q instead of %s", out, tag)
+	}
+	return nil
 }
 
 // updateTarget returns the file to replace and the release variant to fetch.
@@ -134,9 +174,9 @@ func updateTarget() (dest, variant string, err error) {
 
 // updateReleasePlugins updates (or with check, reports on) every installed
 // binary plugin of the catalog that matches names (all when empty). It returns
-// the repository directory names it took care of.
-func updateReleasePlugins(names []string, check, force bool) map[string]bool {
-	handled := map[string]bool{}
+// the plugin names it took care of and those it failed on.
+func updateReleasePlugins(names []string, check, force bool) (handled, failed map[string]bool) {
+	handled, failed = map[string]bool{}, map[string]bool{}
 	catalog := pluginCatalog()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -157,6 +197,7 @@ func updateReleasePlugins(names []string, check, force bool) map[string]bool {
 			if err != nil {
 				if !strings.Contains(err.Error(), "not installed") {
 					fmt.Printf("[check]  %s: %v\n", meta.Name, err)
+					failed[meta.Name] = true
 				}
 				continue
 			}
@@ -182,6 +223,7 @@ func updateReleasePlugins(names []string, check, force bool) map[string]bool {
 		if err != nil {
 			if !strings.Contains(err.Error(), "not installed") {
 				fmt.Fprintf(os.Stderr, "[update] %s failed: %v\n", meta.Name, err)
+				failed[meta.Name] = true
 			}
 			continue
 		}
@@ -190,7 +232,7 @@ func updateReleasePlugins(names []string, check, force bool) map[string]bool {
 			fmt.Printf("[update] %s updated to %s. Restart gleann (or the plugin) to use it.\n", meta.Name, res.Latest)
 		}
 	}
-	return handled
+	return handled, failed
 }
 
 func orUnknown(v string) string {

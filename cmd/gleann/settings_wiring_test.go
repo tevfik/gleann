@@ -175,12 +175,12 @@ func TestRerankURLFlagForcesLlamacppWithoutKey(t *testing.T) {
 	if rc.Provider != gleann.RerankerJina || rc.APIKey != "sk-saved" {
 		t.Errorf("an explicit provider must stay: %+v", rc)
 	}
-	// A bad --rerank-chars is ignored, not applied.
+	// A bad --rerank-chars ends the command.
 	cfg = gleann.DefaultConfig()
 	cfg.SearchConfig.RerankerConfig.Provider = gleann.RerankerEIF
 	for _, bad := range []string{"abc", "-5", "1.5"} {
-		if rc := rerankerConfigFromFlags(cfg, []string{"--rerank-chars", bad}); rc.MaxDocChars != gleann.DefaultEIFRerankChars {
-			t.Errorf("--rerank-chars %q: MaxDocChars %d, want the default", bad, rc.MaxDocChars)
+		if code := runExit(t, func() { rerankerConfigFromFlags(cfg, []string{"--rerank-chars", bad}) }); code != 2 {
+			t.Errorf("--rerank-chars %q: exit %d, want 2", bad, code)
 		}
 	}
 }

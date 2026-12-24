@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -46,9 +48,9 @@ func TestSelectReleaseAsset(t *testing.T) {
 		},
 		{
 			name:   "tie keeps first listed",
-			assets: []string{"a-v1-darwin-arm64.zip", "b-v1-darwin-arm64.zip"},
+			assets: []string{"p-v1-darwin-arm64.zip", "p-v2-darwin-arm64.zip"},
 			goos:   "darwin", goarch: "arm64",
-			want: "a-v1-darwin-arm64.zip",
+			want: "p-v1-darwin-arm64.zip",
 		},
 		{
 			name:   "stub when nothing better",
@@ -78,7 +80,7 @@ func TestSelectReleaseAsset(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			idx, err := selectReleaseAsset(tt.assets, tt.goos, tt.goarch)
+			idx, err := selectReleaseAsset(tt.assets, "p", tt.goos, tt.goarch)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got %q", tt.assets[idx])
@@ -102,6 +104,7 @@ type fakeRelease struct {
 	assets  map[string]http.HandlerFunc
 	order   []string
 	apiCode int
+	noSums  bool // publish no SHA256SUMS
 }
 
 func newFakeGitHub(t *testing.T, fr *fakeRelease) *httptest.Server {
@@ -124,7 +127,18 @@ func newFakeGitHub(t *testing.T, fr *fakeRelease) *httptest.Server {
 			for _, n := range fr.order {
 				as = append(as, asset{Name: n, URL: srv.URL + "/dl/" + n})
 			}
+			if len(as) > 0 && !fr.noSums {
+				as = append(as, asset{Name: "SHA256SUMS", URL: srv.URL + "/dl/SHA256SUMS"})
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v9.9.9", "assets": as})
+			return
+		}
+		if r.URL.Path == "/dl/SHA256SUMS" && !fr.noSums {
+			for n, h := range fr.assets {
+				rec := httptest.NewRecorder()
+				h(rec, httptest.NewRequest(http.MethodGet, "/dl/"+n, nil))
+				fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(rec.Body.Bytes()), n)
+			}
 			return
 		}
 		if h, ok := fr.assets[strings.TrimPrefix(r.URL.Path, "/dl/")]; ok {
@@ -198,15 +212,17 @@ func tarGz(t *testing.T, name string, content []byte) []byte {
 	return buf.Bytes()
 }
 
-func TestDownloadBinaryFromGitHub_TarGzAndChecksumSkipped(t *testing.T) {
+func TestDownloadBinaryFromGitHub_TarGz(t *testing.T) {
 	plat := platformOrSkip(t)
 	bin := []byte("#!/bin/sh\necho plugin\n")
+	body := tarGz(t, "gleann-plugin-x", bin)
+	sum := sha256.Sum256(body)
 	archive := "gleann-plugin-x-v1-" + plat + ".tar.gz"
 	fr := &fakeRelease{
 		order: []string{archive + ".sha256", archive},
 		assets: map[string]http.HandlerFunc{
-			archive + ".sha256": serveBytes([]byte("deadbeef  " + archive)),
-			archive:             serveBytes(tarGz(t, "gleann-plugin-x", bin)),
+			archive + ".sha256": serveBytes([]byte(hex.EncodeToString(sum[:]) + "  " + archive)),
+			archive:             serveBytes(body),
 		},
 	}
 	newFakeGitHub(t, fr)
@@ -222,7 +238,7 @@ func TestDownloadBinaryFromGitHub_TarGzAndChecksumSkipped(t *testing.T) {
 	if !bytes.Equal(got, bin) {
 		t.Fatalf("installed binary = %q, want %q", got, bin)
 	}
-	if _, err := os.Stat(dest + ".part"); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")); !os.IsNotExist(err) {
 		t.Fatalf("temporary file left behind")
 	}
 }
@@ -248,7 +264,7 @@ func TestDownloadBinaryFromGitHub_PartialDownloadLeavesNoBinary(t *testing.T) {
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
 		t.Fatalf("partial binary must not be installed at %s", dest)
 	}
-	if _, err := os.Stat(dest + ".part"); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")); !os.IsNotExist(err) {
 		t.Fatalf("temporary file left behind")
 	}
 }

@@ -3,8 +3,6 @@ package main
 import (
 	"runtime/debug"
 	"testing"
-
-	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 func TestResolveVersion(t *testing.T) {
@@ -44,7 +42,7 @@ func TestResolveVersion(t *testing.T) {
 
 func TestCLIUpdatePseudoVersion(t *testing.T) {
 	e := newCLIEnv(t)
-	d1StubRelease(t, &gleann.Release{Tag: "v1.9.0"}, nil)
+	d1StubRelease(t, releaseForThisSystem("v1.9.0"), nil)
 	d1SetVersion(t, "v0.0.0-20261120000000-abcdef123456")
 	r := e.run("update")
 	wantExit(t, r, 0)
@@ -53,7 +51,7 @@ func TestCLIUpdatePseudoVersion(t *testing.T) {
 
 func TestCLIUpdateGoInstallRelease(t *testing.T) {
 	e := newCLIEnv(t)
-	d1StubRelease(t, &gleann.Release{Tag: "v1.9.0"}, nil)
+	d1StubRelease(t, releaseForThisSystem("v1.9.0"), nil)
 
 	// Simulate go install tagged version resolved and up to date
 	d1SetVersion(t, "v1.9.0")

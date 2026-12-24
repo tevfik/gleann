@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -19,17 +22,15 @@ import (
 // Subcommands:
 //
 //	list                       Show registered plugins with version + status
-//	update [name]              git pull + (rebuild) for a single plugin
-//	                           or all repo-installed plugins when omitted
+//	update [name]              Update one plugin, or all when omitted
 //	info <name>                Fetch /info from the plugin's HTTP endpoint
 //
 // Plugins installed via `gleann tui` live under
 //
 //	~/.gleann/plugins/_repos/<repo-name>
 //
-// and `update` runs `git fetch --tags && git reset --hard origin/<branch>`
-// followed by the plugin-specific build/install command discovered from
-// the registry (the Command field's first entry, typically the binary).
+// `update` replaces the binary of a catalog plugin with the one of its latest
+// release; other checkouts move to their newest version tag (see pluginUpdate).
 func cmdPlugin(args []string) {
 	if len(args) == 0 {
 		pluginUsage()
@@ -103,15 +104,11 @@ func pluginList() {
 	rows := make([]string, 0, len(mgr.Registry.Plugins))
 	for i := range mgr.Registry.Plugins {
 		p := &mgr.Registry.Plugins[i]
-		status := "stopped"
 		schema := p.SchemaVersion
 		ver := p.Version
-		if h, err := mgr.PingPlugin(p); err == nil && h != nil {
-			if h.Ready {
-				status = "ready"
-			} else {
-				status = "loading"
-			}
+		h, err := mgr.PingPlugin(p)
+		status := pluginStatus(h, err)
+		if err == nil && h != nil {
 			if h.SchemaVersion > 0 {
 				schema = h.SchemaVersion
 			}
@@ -127,14 +124,36 @@ func pluginList() {
 			schemaStr = fmt.Sprintf("v%d", schema)
 		}
 		caps := strings.Join(p.Capabilities, ",")
-		rows = append(rows, fmt.Sprintf("%-26s  %-8s  schema=%-3s  version=%-10s  %s",
-			p.Name, status, schemaStr, ver, caps))
+		rows = append(rows, fmt.Sprintf(pluginRowFormat, p.Name, status, "schema="+schemaStr, "version="+ver, caps))
 	}
 	sort.Strings(rows)
-	fmt.Println("NAME                          STATUS    SCHEMA      VERSION        CAPABILITIES")
+	fmt.Printf(pluginRowFormat+"\n", "NAME", "STATUS", "SCHEMA", "VERSION", "CAPABILITIES")
 	for _, r := range rows {
 		fmt.Println(r)
 	}
+}
+
+const pluginRowFormat = "%-26s  %-12s  %-10s  %-18s  %s"
+
+// pluginStatus is the STATUS column of `gleann plugin list` for the answer to a
+// health request.
+func pluginStatus(h *gleann.PluginHealth, err error) string {
+	var ue *url.Error
+	switch {
+	case err == nil && h != nil && h.Ready:
+		return "ready"
+	case err == nil && h != nil && h.Status == "unavailable":
+		return "unhealthy" // /health answered with an error status
+	case err == nil && h != nil:
+		return "loading"
+	case errors.As(err, &ue) && ue.Timeout():
+		return "unresponsive" // it accepts connections and does not answer in time
+	case errors.As(err, &ue) || h == nil && err == nil:
+		return "stopped"
+	case strings.Contains(err.Error(), "/health returned"):
+		return "unhealthy"
+	}
+	return "stopped"
 }
 
 func pluginInfo(name string) {
@@ -158,7 +177,7 @@ func pluginInfo(name string) {
 	info, err := mgr.FetchPluginInfo(target)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "could not reach %s: %v\n", name, err)
-		fmt.Fprintln(os.Stderr, "(start it manually or run `gleann build` once to auto-start)")
+		fmt.Fprintln(os.Stderr, "(start it manually, or run `gleann index build` or `gleann index sync` on a folder with its files, which starts it)")
 		exitFunc(1)
 	}
 	fmt.Printf("Name           %s\n", info.Name)
@@ -168,25 +187,24 @@ func pluginInfo(name string) {
 	fmt.Printf("Extensions     %s\n", strings.Join(info.Extensions, ", "))
 }
 
-// pluginUpdate runs `git pull --tags --rebase` in each repo-installed
-// plugin's source directory. Binary-only installs (no _repos/ dir) are
-// skipped with a notice.
+// pluginUpdate updates installed plugins (all, or the named ones) from their
+// latest release. A plugin without a release binary is updated in its git
+// checkout under _repos: to the newest version tag, or to the head of its
+// branch when it has none. The exit status is 1 when an update or lookup failed
+// or a name matches no installed plugin.
 func pluginUpdate(args []string) {
 	check, force := false, false
 	var names []string
-	for _, a := range args {
+	for _, a := range expandFlagValues(args, pluginFlagSets["update"]) {
 		switch a {
 		case "--check":
 			check = true
 		case "--force":
 			force = true
+		case "--check=false", "--force=false", "--":
 		default:
 			names = append(names, a)
 		}
-	}
-	handled := updateReleasePlugins(names, check, force)
-	if check {
-		return
 	}
 	cfgDir, err := configpath.GetConfigDir()
 	if err != nil {
@@ -195,66 +213,114 @@ func pluginUpdate(args []string) {
 	}
 	reposDir := filepath.Join(cfgDir, "plugins", "_repos")
 	entries, err := os.ReadDir(reposDir)
-	if err != nil {
-		if len(handled) == 0 {
-			fmt.Fprintf(os.Stderr, "no plugin repos found under %s\n", reposDir)
-			exitFunc(1)
-		}
-		return
+	if err != nil && !os.IsNotExist(err) {
+		fmt.Fprintln(os.Stderr, err)
+		exitFunc(1)
 	}
 
+	handled, failed := updateReleasePlugins(names, check, force)
+	found := map[string]bool{} // short names of the plugins seen
+	for _, m := range []map[string]bool{handled, failed} {
+		for n := range m {
+			found[pluginShortName(n)] = true
+		}
+	}
 	wanted := map[string]bool{}
 	for _, n := range names {
-		wanted[n] = true
+		wanted[pluginShortName(n)] = true
 	}
 
-	updated, skipped := 0, 0
+	updated, skipped, repoFailed := 0, 0, 0
 	for _, e := range entries {
-		if !e.IsDir() {
+		short := pluginShortName(e.Name())
+		if !e.IsDir() || handled[e.Name()] || len(wanted) > 0 && !wanted[short] {
 			continue
 		}
-		if len(wanted) > 0 && !wanted[e.Name()] {
-			// Allow matching by short alias (gleann-sound vs gleann-plugin-sound).
-			alt := strings.TrimPrefix(e.Name(), "gleann-plugin-")
-			if !wanted["gleann-plugin-"+alt] && !wanted["gleann-"+alt] {
-				continue
-			}
-		}
-		if handled[e.Name()] {
-			continue // already updated from its release binary
-		}
+		found[short] = true
 		repoPath := filepath.Join(reposDir, e.Name())
 		if _, err := os.Stat(filepath.Join(repoPath, ".git")); err != nil {
 			fmt.Printf("[skip]   %s — not a git checkout\n", e.Name())
 			skipped++
 			continue
 		}
-		fmt.Printf("[update] %s\n", e.Name())
-		if err := runGit(repoPath, "fetch", "--tags", "--prune"); err != nil {
-			fmt.Fprintf(os.Stderr, "         fetch failed: %v\n", err)
-			skipped++
+		if check {
+			fmt.Printf("[check]  %s: a git checkout; `gleann plugin update %s` moves it to its newest version\n", e.Name(), e.Name())
 			continue
 		}
-		// Find latest tag (if any) and check out; otherwise fast-forward to HEAD.
-		tag, _ := gitOutput(repoPath, "describe", "--tags", "--abbrev=0")
-		tag = strings.TrimSpace(tag)
-		if tag != "" {
-			if err := runGit(repoPath, "checkout", tag); err != nil {
-				fmt.Fprintf(os.Stderr, "         checkout %s failed: %v\n", tag, err)
-				continue
-			}
-			fmt.Printf("         checked out tag %s\n", tag)
-		} else {
-			if err := runGit(repoPath, "pull", "--ff-only"); err != nil {
-				fmt.Fprintf(os.Stderr, "         pull failed: %v\n", err)
-				continue
-			}
+		fmt.Printf("[update] %s\n", e.Name())
+		if err := updatePluginRepo(repoPath); err != nil {
+			fmt.Fprintf(os.Stderr, "         %v\n", err)
+			repoFailed++
+			continue
 		}
 		updated++
 	}
 
-	fmt.Printf("\nDone. %d updated, %d skipped.\n", updated, skipped)
-	fmt.Println("Tip: re-run `gleann tui` and reinstall the plugin if its binary needs rebuilding.")
+	missing := 0
+	for _, n := range names {
+		if !found[pluginShortName(n)] {
+			fmt.Fprintf(os.Stderr, "cannot update %q: no installed plugin of that name has a release binary or a git checkout (see: gleann plugin list)\n", n)
+			missing++
+		}
+	}
+	if len(found) == 0 && missing == 0 {
+		fmt.Println("No installed plugins to update. Install one with: gleann plugin install <name>")
+	}
+	if n := updated + skipped + repoFailed; n > 0 && !check {
+		fmt.Printf("\nDone. %d updated, %d skipped, %d failed.\n", updated, skipped, repoFailed)
+		if updated > 0 {
+			fmt.Println("Tip: re-run `gleann tui` and reinstall the plugin if its binary needs rebuilding.")
+		}
+	}
+	if len(failed)+repoFailed+missing > 0 {
+		exitFunc(1)
+	}
+}
+
+// pluginShortName drops the prefixes a plugin name may carry: "docs",
+// "gleann-docs" and "gleann-plugin-docs" are the same plugin.
+func pluginShortName(name string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(name, "gleann-plugin-"), "gleann-")
+}
+
+// updatePluginRepo moves a plugin checkout to its newest version.
+func updatePluginRepo(dir string) error {
+	// --force: a tag that was moved upstream replaces the local one.
+	if err := runGit(dir, "fetch", "--tags", "--prune", "--force"); err != nil {
+		return fmt.Errorf("fetch failed: %w", err)
+	}
+	tags, err := gitOutput(dir, "tag", "--list")
+	if err != nil {
+		return fmt.Errorf("list tags: %w", err)
+	}
+	if tag := newestVersionTag(strings.Fields(tags)); tag != "" {
+		if err := runGit(dir, "checkout", tag); err != nil {
+			return fmt.Errorf("checkout %s failed: %w", tag, err)
+		}
+		fmt.Printf("         checked out tag %s\n", tag)
+		return nil
+	}
+	if err := runGit(dir, "pull", "--ff-only"); err != nil {
+		return fmt.Errorf("pull failed: %w", err)
+	}
+	return nil
+}
+
+var versionTagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+// newestVersionTag returns the highest vX.Y.Z tag, or "" when there is none.
+// Pre-releases and other tags are passed over.
+func newestVersionTag(tags []string) string {
+	best := ""
+	for _, t := range tags {
+		if !versionTagRe.MatchString(t) {
+			continue
+		}
+		if newer, _ := gleann.IsNewer(best, t); best == "" || newer {
+			best = t
+		}
+	}
+	return best
 }
 
 func runGit(dir string, args ...string) error {
@@ -281,7 +347,6 @@ func pluginInstall(names []string) {
 		exitFunc(1)
 	}
 	reposDir := filepath.Join(cfgDir, "plugins", "_repos")
-	os.MkdirAll(reposDir, 0755)
 
 	knownRepos := knownPluginRepos
 
@@ -334,7 +399,11 @@ func pluginInstall(names []string) {
 				targetDir = wsDir
 			} else {
 				fmt.Printf("[install] Cloning %s into %s...\n", repoURL, targetDir)
-				if err := exec.Command("git", "clone", repoURL, targetDir).Run(); err != nil {
+				err := os.MkdirAll(reposDir, 0o755)
+				if err == nil {
+					err = exec.Command("git", "clone", repoURL, targetDir).Run()
+				}
+				if err != nil {
 					fmt.Fprintf(os.Stderr, "failed to clone %s: %v\n", repoURL, err)
 					failed = true
 					continue
@@ -383,7 +452,7 @@ var archivedPlugins = map[string]bool{"gleann-plugin-marker": true}
 // catalogPluginFor resolves a plugin name or short alias ("docs", "gleann-docs",
 // "gleann-plugin-docs") to its catalog entry.
 func catalogPluginFor(name string, catalog []gleann.PluginMeta) (gleann.PluginMeta, bool) {
-	short := strings.TrimPrefix(strings.TrimPrefix(name, "gleann-plugin-"), "gleann-")
+	short := pluginShortName(name)
 	for _, m := range catalog {
 		if m.Name == name || m.Name == "gleann-plugin-"+short {
 			return m, true

@@ -225,11 +225,12 @@ func setupGoPluginWithProgress(pluginDir, name string, progress chan<- string) (
 	progress <- "📥 Downloading binary from GitHub releases..."
 
 	binaryInstalled := false
-	if err := downloadBinaryFromGitHub(owner, repo, binaryPath, progress); err == nil {
+	downloadErr := downloadBinaryFromGitHub(owner, repo, binaryPath, progress)
+	if downloadErr == nil {
 		progress <- "✓ Binary downloaded successfully"
 		binaryInstalled = true
 	} else {
-		progress <- fmt.Sprintf("⚠️  Download failed: %v", err)
+		progress <- fmt.Sprintf("⚠️  Download failed: %v", downloadErr)
 	}
 
 	if !binaryInstalled {
@@ -237,7 +238,7 @@ func setupGoPluginWithProgress(pluginDir, name string, progress chan<- string) (
 		buildTarget, hasGoFiles := findGoBuildTarget(pluginDir)
 
 		if !hasGoFiles {
-			return "", fmt.Errorf("no binary in releases and no source files to build from")
+			return "", fmt.Errorf("no usable binary in releases and no source files to build from: %w", downloadErr)
 		}
 
 		progress <- fmt.Sprintf("🔨 Building Go binary from source (%s)...", buildTarget)
@@ -585,75 +586,38 @@ func findGoBuildTarget(pluginDir string) (string, bool) {
 
 func downloadBinaryFromGitHub(owner, repo, destPath string, progress chan<- string) error {
 	ctx := context.Background()
-	var release struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-
-	if err := fetchLatestRelease(ctx, owner, repo, &release); err != nil {
+	rel, err := FetchLatestRelease(ctx, owner, repo)
+	if err != nil {
 		return fmt.Errorf("failed to fetch releases: %w", err)
 	}
-
-	if len(release.Assets) == 0 {
+	if len(rel.Assets) == 0 {
 		return fmt.Errorf("no assets found in latest release")
 	}
+	progress <- fmt.Sprintf("   Found release %s", rel.Tag)
 
-	progress <- fmt.Sprintf("   Found release %s", release.TagName)
-
-	names := make([]string, len(release.Assets))
-	for i, a := range release.Assets {
+	names := make([]string, len(rel.Assets))
+	for i, a := range rel.Assets {
 		names[i] = a.Name
 	}
-	idx, err := selectReleaseAsset(names, runtime.GOOS, runtime.GOARCH)
+	idx, err := selectReleaseAsset(names, repo, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
-	downloadURL := release.Assets[idx].BrowserDownloadURL
-	assetName := release.Assets[idx].Name
-	progress <- fmt.Sprintf("   Downloading %s...", assetName)
+	progress <- fmt.Sprintf("   Downloading %s...", names[idx])
 
-	// Write to a temporary sibling and rename only on success: a truncated
-	// download must never be left at destPath, because a later install sees
-	// an existing binary and skips the download ("Binary already installed").
-	tmpPath := destPath + ".part"
-	_ = os.Remove(tmpPath)
-	defer os.Remove(tmpPath) // no-op after a successful rename
-
-	isArchive := strings.HasSuffix(assetName, ".tar.gz") || strings.HasSuffix(assetName, ".tgz") || strings.HasSuffix(assetName, ".zip")
-	if !isArchive {
-		// Raw binary asset: download straight to the temporary sibling.
-		if err := fetchToFile(ctx, downloadURL, tmpPath); err != nil {
-			return fmt.Errorf("failed to download binary: %w", err)
-		}
-	} else {
-		archive, err := fetchToTemp(ctx, downloadURL)
-		if err != nil {
-			return fmt.Errorf("failed to download archive: %w", err)
-		}
-		defer os.Remove(archive)
-
-		progress <- "   Extracting binary..."
-		if strings.HasSuffix(assetName, ".tar.gz") || strings.HasSuffix(assetName, ".tgz") {
-			if err := extractFileWith(archive, func(r io.Reader) error { return extractBinaryFromTarGz(r, tmpPath, repo) }); err != nil {
-				return fmt.Errorf("failed to extract tar.gz: %w", err)
-			}
-		} else {
-			if err := extractFileWith(archive, func(r io.Reader) error { return extractBinaryFromZip(r, tmpPath, repo) }); err != nil {
-				return fmt.Errorf("failed to extract zip: %w", err)
-			}
-		}
+	// The binary arrives as a temporary sibling and is renamed only on success:
+	// a truncated download must never be left at destPath, because a later
+	// install sees an existing binary and skips the download ("Binary already
+	// installed").
+	tmpPath, verified, err := DownloadReleaseBinary(ctx, rel, idx, repo, destPath)
+	if err != nil {
+		return err
 	}
-
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmpPath, 0o755); err != nil {
-			return fmt.Errorf("failed to make executable: %w", err)
-		}
+	if verified {
+		progress <- "   Checksum verified"
 	}
-
 	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to install binary: %w", err)
 	}
 	return nil
@@ -688,36 +652,51 @@ func isAuxiliaryAsset(name string) bool {
 	return strings.Contains(lower, "checksum")
 }
 
-// selectReleaseAsset picks the plugin binary for goos/goarch from release
-// asset names. Preference: the full "-whisper-onnx-" build, then "-onnx-", then
-// the plain build (any asset that is not a "-stub-" one), then "-stub-", and
-// finally any asset for the platform. A stub build runs but recognises nothing,
-// so it is only a last resort. Checksum/signature files are skipped so that e.g.
-// "plugin-linux-amd64.tar.gz.sha256" is never downloaded as the binary.
-// Unsupported architectures (e.g. linux/386) return an error instead of
-// silently selecting an amd64 build.
-func selectReleaseAsset(names []string, goos, goarch string) (int, error) {
+// selectReleaseAsset picks the binary of the plugin repo for goos/goarch from
+// release asset names. Only names that start with the repository name count: a
+// release may carry other programs (gleann-asr-helper-... beside
+// gleann-plugin-sound-...). Preference: the full "-whisper-onnx-" build, then
+// "-onnx-", then the plain build (any asset that is not a "-stub-" one), then
+// "-stub-"; within each, an archive before a bare executable. A stub build runs
+// but recognises nothing, so it is only a last resort. Checksum/signature files
+// are skipped so that e.g. "plugin-linux-amd64.tar.gz.sha256" is never
+// downloaded as the binary. Unsupported architectures (e.g. linux/386) return an
+// error instead of silently selecting an amd64 build.
+func selectReleaseAsset(names []string, repo, goos, goarch string) (int, error) {
 	pattern := releasePlatformPattern(goos, goarch)
 	if pattern == "" {
 		return -1, fmt.Errorf("unsupported platform: %s/%s", goos, goarch)
 	}
+	isArchive := func(n string) bool { return isTarGz(n) || strings.HasSuffix(n, ".zip") }
 	for _, accept := range []func(string) bool{
 		func(n string) bool { return strings.Contains(n, "-whisper-onnx-") },
 		func(n string) bool { return strings.Contains(n, "-onnx-") },
 		func(n string) bool { return !strings.Contains(n, "-stub-") },
-		func(n string) bool { return strings.Contains(n, "-stub-") },
 		func(string) bool { return true },
 	} {
+		found := -1
 		for i, name := range names {
-			if isAuxiliaryAsset(name) || !strings.Contains(name, pattern) {
+			if isAuxiliaryAsset(name) || !strings.Contains(name, pattern) || !hasNamePrefix(name, repo) || !accept(name) {
 				continue
 			}
-			if accept(name) {
+			if isArchive(name) {
 				return i, nil
 			}
+			if found < 0 {
+				found = i
+			}
+		}
+		if found >= 0 {
+			return found, nil
 		}
 	}
-	return -1, fmt.Errorf("no binary found for platform %s/%s", goos, goarch)
+	return -1, fmt.Errorf("no binary found for platform %s/%s%s", goos, goarch, lateBuildHint(goos))
+}
+
+// hasNamePrefix reports whether name is prefix, or prefix and then a separator.
+func hasNamePrefix(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	return ok && (rest == "" || strings.ContainsAny(rest[:1], "-_."))
 }
 
 func extractBinaryFromTarGz(r io.Reader, destPath, binaryName string) error {
@@ -826,6 +805,20 @@ func extractBinaryFromZip(r io.Reader, destPath, binaryName string) error {
 	return fmt.Errorf("binary %s not found in zip archive", binaryName)
 }
 
+// fetchVerified downloads a release asset to dest and keeps it only when its
+// checksum is right (see verifyChecksum).
+func fetchVerified(ctx context.Context, rel *Release, asset ReleaseAsset, dest string) error {
+	part := dest + ".download"
+	defer os.Remove(part) // no-op after a successful rename
+	if err := fetchToFile(ctx, asset.URL, part); err != nil {
+		return err
+	}
+	if _, err := verifyChecksum(ctx, rel, asset.Name, part); err != nil {
+		return err
+	}
+	return os.Rename(part, dest)
+}
+
 func ensureDoclingModel(owner, repo string, progress chan<- string) {
 	modelDir := filepath.Join(configpath.ModelsDir(), "granite-docling")
 	modelPath := filepath.Join(modelDir, "granite_docling_bitnet_dense.eifm")
@@ -842,12 +835,7 @@ func ensureDoclingModel(owner, repo string, progress chan<- string) {
 	os.MkdirAll(modelDir, 0o755)
 
 	ctx := context.Background()
-	var release struct {
-		Assets []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
+	var release Release
 	if err := fetchLatestRelease(ctx, owner, repo, &release); err != nil {
 		progress <- fmt.Sprintf("⚠️  Could not fetch release info: %v", err)
 		return
@@ -868,7 +856,7 @@ func ensureDoclingModel(owner, repo string, progress chan<- string) {
 		if strings.HasPrefix(asset.Name, "granite_docling_bitnet_dense") && strings.HasSuffix(asset.Name, ".eifm") {
 			dest := filepath.Join(modelDir, asset.Name)
 			progress <- fmt.Sprintf("   Downloading %s (Docling VLM)...", asset.Name)
-			if err := fetchToFile(ctx, asset.BrowserDownloadURL, dest); err == nil {
+			if err := fetchVerified(ctx, &release, asset, dest); err == nil {
 				progress <- "   ✓ Docling VLM model downloaded"
 				if asset.Name != "granite_docling_bitnet_dense.eifm" {
 					os.Symlink(dest, filepath.Join(modelDir, "granite_docling_bitnet_dense.eifm"))
@@ -879,8 +867,10 @@ func ensureDoclingModel(owner, repo string, progress chan<- string) {
 		} else if asset.Name == "tokenizer.bin" {
 			dest := filepath.Join(modelDir, "tokenizer.bin")
 			progress <- "   Downloading tokenizer.bin..."
-			if err := fetchToFile(ctx, asset.BrowserDownloadURL, dest); err == nil {
+			if err := fetchVerified(ctx, &release, asset, dest); err == nil {
 				progress <- "   ✓ Tokenizer downloaded"
+			} else {
+				progress <- fmt.Sprintf("   ⚠️  Tokenizer download failed: %v", err)
 			}
 		}
 	}

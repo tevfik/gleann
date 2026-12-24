@@ -21,7 +21,7 @@ func TestSelectReleaseAssetSoundRelease(t *testing.T) {
 		{"darwin", "arm64", "gleann-plugin-sound-v1.0.0-darwin-arm64.tar.gz"},
 		{"windows", "amd64", "gleann-plugin-sound-v1.0.0-windows-amd64.zip"},
 	} {
-		i, err := selectReleaseAsset(assets, c.goos, c.goarch)
+		i, err := selectReleaseAsset(assets, "gleann-plugin-sound", c.goos, c.goarch)
 		if err != nil || assets[i] != c.want {
 			t.Errorf("%s/%s selected %v (%v), want %s", c.goos, c.goarch, i, err, c.want)
 		}

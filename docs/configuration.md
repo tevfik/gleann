@@ -157,7 +157,7 @@ Location: `~/.gleann/config.json`
 | `roles` | — | Custom named roles (map of name → system prompt lines) |
 | `format_text` | — | Custom format instructions (map of format name → instruction) |
 
-Most fields above are also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks. The screens do not list `use_mmap`, `searcher_cache_budget`, `llamacpp_config`, `roles` and `format_text` (edit the file with `gleann config edit`) or `rag` ( `gleann config set rag.<group>.<key> <value>`). Saves from the screens and `gleann config set` keep every key they do not show. gleann itself writes `setup_notice`, `completed`, `install_path` and `install_completions`.
+Most fields above are also editable from `gleann setup` → All Settings and from the web UI (System → Settings); both are built from the same list, so they offer the same values and checks. The screens do not list `use_mmap`, `searcher_cache_budget`, `llamacpp_config`, `roles` and `format_text` (edit the file with `gleann config edit`) or `rag` ( `gleann config set rag.<group>.<key> <value>`). Saves from the screens and `gleann config set` keep every key they do not show. gleann itself writes `setup_notice`, `completed`, `install_path` and `install_completions`. `gleann config set` before the first setup does not count as a setup: a later `gleann setup --bootstrap` keeps the values you set.
 
 ### Retrieval pipeline (`rag`)
 

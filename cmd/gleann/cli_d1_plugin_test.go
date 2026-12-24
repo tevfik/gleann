@@ -196,8 +196,8 @@ func TestCLID1PluginInstall(t *testing.T) {
 	if strings.Join(stub.installed, ",") != "gleann-plugin-docs" {
 		t.Errorf("installed %v", stub.installed)
 	}
-	if _, err := os.Stat(filepath.Join(e.Home, ".gleann", "plugins", "_repos")); err != nil {
-		t.Errorf("install must create the repos directory: %v", err)
+	if _, err := os.Stat(filepath.Join(e.Home, ".gleann", "plugins", "_repos")); !os.IsNotExist(err) {
+		t.Errorf("nothing was cloned, but the repos directory is there: %v", err)
 	}
 
 	// A workspace checkout is used as is.
@@ -279,13 +279,14 @@ func TestCLID1PluginUpdateReleases(t *testing.T) {
 
 	stub.checkErr["gleann-plugin-sound"] = errors.New("rate limited")
 	r = e.run("plugin", "update", "--check", "sound")
+	wantExit(t, r, 1)
 	mustContain(t, "check sound", r.Out, "[check]  gleann-plugin-sound: rate limited")
 	mustNotContain(t, "check sound", r.Out, "gleann-plugin-docs")
 
-	// Update: handled plugins, no repos directory: success.
+	// One plugin fails, the other is updated: exit status 1.
 	stub.updateErr["gleann-plugin-sound"] = errors.New("checksum mismatch")
 	r = e.run("plugin", "update")
-	wantExit(t, r, 0)
+	wantExit(t, r, 1)
 	mustContain(t, "update", r.Out, "[update] downloading gleann-plugin-docs",
 		"[update] gleann-plugin-docs updated to v2.0.0")
 	mustContain(t, "update err", r.Err, "[update] gleann-plugin-sound failed: checksum mismatch")
@@ -296,11 +297,11 @@ func TestCLID1PluginUpdateReleases(t *testing.T) {
 	wantExit(t, r, 0)
 	mustContain(t, "force", r.Out, "[update] gleann-plugin-sound updated to v1.0.0")
 
-	// Nothing handled and no repos: an error.
+	// Nothing installed: nothing to do.
 	stub.catalog = nil
 	r = e.run("plugin", "update")
-	wantExit(t, r, 1)
-	mustContain(t, "no repos", r.Err, "no plugin repos found under "+filepath.Join(e.Home, ".gleann", "plugins", "_repos"))
+	wantExit(t, r, 0)
+	mustContain(t, "nothing installed", r.Out, "No installed plugins to update.")
 }
 
 func TestCLID1PluginUpdateGitRepos(t *testing.T) {
@@ -328,19 +329,19 @@ func TestCLID1PluginUpdateGitRepos(t *testing.T) {
 	}
 
 	r := e.run("plugin", "update")
-	wantExit(t, r, 0)
+	wantExit(t, r, 1)
 	mustContain(t, "update repos", r.Out,
 		"[skip]   gleann-plugin-notgit — not a git checkout",
 		"[update] gleann-plugin-tagged", "checked out tag v1.2.3",
 		"[update] gleann-plugin-plain",
 		"[update] gleann-plugin-broken",
-		"Done. 2 updated, 2 skipped.")
+		"Done. 2 updated, 1 skipped, 1 failed.")
 	mustContain(t, "fetch failed", r.Err, "fetch failed")
 
 	// Only the named plugin (short alias accepted).
 	r = e.run("plugin", "update", "gleann-plain")
 	wantExit(t, r, 0)
-	mustContain(t, "named", r.Out, "[update] gleann-plugin-plain", "Done. 1 updated, 0 skipped.")
+	mustContain(t, "named", r.Out, "[update] gleann-plugin-plain", "Done. 1 updated, 0 skipped, 0 failed.")
 	mustNotContain(t, "named", r.Out, "gleann-plugin-tagged")
 }
 

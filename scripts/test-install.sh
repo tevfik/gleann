@@ -191,33 +191,42 @@ else
     fail "GLEANN_SKIP_CHECKSUM=1 failed unexpectedly" "$(cat "${OUTPUT}")"
 fi
 
-# ── Test 6: armv7 architecture rejection ─────────────────────────────────────
-# Test detect_arch rejects armv7 by running a subshell that mocks uname -m
-OUTPUT="${TMPDIR_ROOT}/out_armv7.txt"
-if (
-    fail() {
-        printf "%s\n" "$1" >&2
-        exit 1
-    }
-    uname() {
-        if [ "$1" = "-m" ]; then
-            echo "armv7l"
-        else
-            command uname "$@"
-        fi
-    }
-    # Run detect_arch from install.sh
-    eval "$(sed -n '/detect_arch()/,/^}/p' "${INSTALL_SH}")"
-    detect_arch
-) > "${OUTPUT}" 2>&1; then
-    fail "armv7 architecture was accepted; want rejection" "$(cat "${OUTPUT}")"
-else
-    if grep -q -i "Unsupported architecture.*armv7" "${OUTPUT}"; then
-        pass "armv7 architecture cleanly rejected with descriptive error"
+# ── Test 6: errors found before the download are shown ───────────────────────
+# The platform and the version are read inside $(...): a message printed to
+# stdout there is lost and the installer ends without a word. uname is replaced
+# in PATH, and stdout is checked apart from stderr.
+FAKE_BIN="${TMPDIR_ROOT}/fakebin"
+mkdir -p "${FAKE_BIN}"
+cat <<'EOF' > "${FAKE_BIN}/uname"
+#!/bin/sh
+if [ "$1" = "-m" ]; then echo "${FAKE_ARCH}"; else echo "${FAKE_OS}"; fi
+EOF
+chmod +x "${FAKE_BIN}/uname"
+
+expect_error() {
+    # expect_error <name> <pattern in stderr> <VAR=value>...
+    ename="$1"
+    pattern="$2"
+    shift 2
+    OUTPUT="${TMPDIR_ROOT}/out_early.txt"
+    if env PATH="${FAKE_BIN}:${PATH}" HOME="${TMPDIR_ROOT}/home" \
+        GLEANN_INSTALL_DIR="${TMPDIR_ROOT}/install_early" \
+        GLEANN_GITHUB_API="file://${TMPDIR_ROOT}/no-such-api" \
+        GLEANN_RELEASES_URL="file://${TMPDIR_ROOT}/no-such-release" \
+        "$@" sh "${INSTALL_SH}" > /dev/null 2> "${OUTPUT}"; then
+        fail "${ename}: the installer succeeded; want an error"
+    elif grep -q "${pattern}" "${OUTPUT}"; then
+        pass "${ename}: reported"
     else
-        fail "armv7 failed but did not produce expected descriptive error" "$(cat "${OUTPUT}")"
+        fail "${ename}: no message on stderr with '${pattern}'" "$(cat "${OUTPUT}")"
     fi
-fi
+}
+
+expect_error "armv7" "Unsupported architecture: armv7" FAKE_OS=Linux FAKE_ARCH=armv7l GLEANN_VERSION="${VERSION}"
+expect_error "riscv64" "Unsupported architecture: riscv64" FAKE_OS=Linux FAKE_ARCH=riscv64 GLEANN_VERSION="${VERSION}"
+expect_error "FreeBSD" "Unsupported OS: FreeBSD" FAKE_OS=FreeBSD FAKE_ARCH=amd64 GLEANN_VERSION="${VERSION}"
+expect_error "no release found" "Cannot determine latest version" FAKE_OS=Linux FAKE_ARCH=x86_64 GLEANN_VERSION=
+expect_error "macOS build not there yet" "can be added some hours after" FAKE_OS=Darwin FAKE_ARCH=arm64 GLEANN_VERSION="${VERSION}" GLEANN_VARIANT=bitllm
 
 # ── Test 7: bitllm variant (and eif alias) resolve to gleann-eif asset ───────
 setup_eif_fixture() {

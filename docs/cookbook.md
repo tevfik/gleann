@@ -207,6 +207,7 @@ services:
       GLEANN_INDEX_DIR: "~/.gleann/indexes"
     volumes: ["gleann_data:/home/nonroot"]   # the image runs as the user nonroot
     command: ["serve", "--addr", "0.0.0.0:8080"]   # --port binds 127.0.0.1 only; set GLEANN_API_TOKEN for a stable token
+    # The image checks port 8080. For another port: healthcheck: {test: ["CMD", "gleann", "serve", "--check", "--addr", "127.0.0.1:PORT"]}
     depends_on: [ollama]
 
 volumes:

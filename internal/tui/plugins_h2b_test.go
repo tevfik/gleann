@@ -307,3 +307,18 @@ func TestH2bFetchSettingsSummaryFailures(t *testing.T) {
 		})
 	}
 }
+
+// A plugin that answers but is still loading its models is not running yet.
+func TestH2bPluginNotReadyIsNotRunning(t *testing.T) {
+	home := h2bHome(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","ready":false}`))
+	}))
+	t.Cleanup(srv.Close)
+	h2bRegisterPlugins(t, home, gleann.Plugin{Name: "gleann-plugin-docs", URL: srv.URL})
+
+	m := h2bPluginModel(gleann.PluginMeta{Name: "gleann-plugin-docs"})
+	if m.statuses[0] == statusRunning {
+		t.Errorf("a plugin that answers ready:false is shown as %v", m.statuses[0])
+	}
+}

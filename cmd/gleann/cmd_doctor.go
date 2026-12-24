@@ -39,14 +39,20 @@ func cmdDoctor() {
 	cfg, cfgErr := tui.LoadSavedConfigChecked()
 	if cfgErr != nil {
 		fail(fmt.Sprintf("Config is malformed: %v", cfgErr))
-	} else if cfg == nil || !cfg.Completed {
+	} else if cfg == nil {
 		fail("No config found — run 'gleann setup' or 'gleann setup --bootstrap'")
 	} else {
 		configPath := configFilePath()
 		ok(fmt.Sprintf("Config loaded (%s)", configPath))
+		if !cfg.Completed {
+			warn("Setup was not run: defaults are used for everything the config does not set — run 'gleann setup' or 'gleann setup --bootstrap'")
+		}
+		if err := checkConfigProviders(cfg); err != nil {
+			fail(fmt.Sprintf("Invalid config: %v", err))
+		}
 	}
 
-	if cfg != nil && cfg.Completed {
+	if cfg != nil {
 		if msg, good := describeEmbeddingEndpoint(cfg); good {
 			ok(msg)
 		} else {

@@ -698,8 +698,8 @@ func cmdGraphMap(args []string, config gleann.Config) {
 	}
 
 	topN := 20
-	if n := getFlag(args, "--top"); n != "" {
-		fmt.Sscanf(n, "%d", &topN)
+	if n, ok := numberFlag(args, "--top", 1); ok {
+		topN = n
 	}
 
 	src := openAnalysisOrExit(config, indexName)
@@ -817,8 +817,8 @@ func cmdGraphRisk(args []string, config gleann.Config) {
 	}
 
 	topN := 20
-	if n := getFlag(args, "--top"); n != "" {
-		fmt.Sscanf(n, "%d", &topN)
+	if n, ok := numberFlag(args, "--top", 1); ok {
+		topN = n
 	}
 
 	byFile := false

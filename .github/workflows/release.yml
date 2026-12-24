@@ -6,11 +6,15 @@ name: CI/CD
 # macOS arm64 runners. Publishing stays tag-only (publish-release,
 # verify-go-install).
 #
-# macOS jobs: a runner that cannot be acquired ("The job was not acquired by
-# Runner of type hosted even after multiple attempts", macOS arm64 capacity)
-# cannot be retried from YAML; re-run the failed job. Each macOS job has an
-# explicit timeout-minutes (counted from job start, not queue time) so a stuck
-# job fails visibly.
+# macOS: hosted arm64 runners are often not available for hours, so nothing a
+# release needs waits for one. publish-release publishes everything that is
+# built on Linux, including the pure Go darwin archives (cross-compiled, not
+# yet run on a Mac at that point). release-macos then builds the CGo files for
+# darwin-arm64 and starts the binaries, and publish-macos adds the files to the
+# release that already exists. When release-macos fails or gets no runner, the
+# release stays valid without those files: use "Re-run failed jobs" later (the
+# artifacts it needs are kept for 7 days). The test suite does not run on macOS
+# here; start ci.yml by hand (workflow_dispatch) for that.
 on:
   push:
     tags: [ "v*" ]
@@ -38,8 +42,41 @@ env:
   GOTELEMETRY: "off"
 
 jobs:
+  # A tag on the wrong commit must stop before anything is built. On other
+  # refs there is nothing to check and the job is green.
+  check-tag:
+    name: Check release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag is on main and has a CHANGELOG section
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          scripts/check-release-tag.sh "$GITHUB_REF_NAME"
+
+      - name: CI passed for the tagged commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse "HEAD^{commit}")
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" --status success --json databaseId --jq length)
+          if [ "$runs" -eq 0 ]; then
+            echo "::error::no successful ci.yml run for $sha; wait for it to finish, then re-run this job"
+            exit 1
+          fi
+
   test:
     name: Test before release
+    needs: check-tag
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +87,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false # a release is not built from the cache CI runs write
 
       - name: Test
         run: |
@@ -104,6 +142,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false # a release is not built from the cache CI runs write
 
       - name: Determine version
         id: version
@@ -126,6 +165,8 @@ jobs:
           go build -ldflags "-s -w -X main.version=${VERSION}" -o build/gleann ./cmd/gleann
 
       - name: Compress binary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
           SRC="build/gleann"
@@ -134,7 +175,7 @@ jobs:
             OUTNAME="gleann.exe"
           fi
           cp "${SRC}" "${OUTNAME}"
-          SUFFIX="gleann-${{ steps.version.outputs.version }}-${{ matrix.suffix }}"
+          SUFFIX="gleann-${VERSION}-${{ matrix.suffix }}"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             zip "dist/${SUFFIX}.zip" "${OUTNAME}"
           else
@@ -146,7 +187,8 @@ jobs:
         with:
           name: gleann-${{ matrix.suffix }}
           path: dist/*
-          retention-days: 1
+          if-no-files-found: error
+          retention-days: 7
 
 
   # ── EIF Runtime build (in-process BERT + BitNet, zero external dynamic libs) ──
@@ -154,8 +196,6 @@ jobs:
     name: Build EIF Runtime (${{ matrix.suffix }})
     needs: test
     runs-on: ${{ matrix.os }}
-    # macOS: explicit cap, 30 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 360 }}
     strategy:
       fail-fast: false
       matrix:
@@ -168,10 +208,6 @@ jobs:
             goos: linux
             goarch: arm64
             suffix: linux-arm64
-          - os: macos-latest
-            goos: darwin
-            goarch: arm64
-            suffix: darwin-arm64
 
     steps:
       - uses: actions/checkout@v4
@@ -182,16 +218,13 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false # a release is not built from the cache CI runs write
 
       - name: Install build dependencies
         shell: bash
         run: |
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            sudo apt-get update
-            sudo apt-get install -y cmake build-essential libgomp1
-          elif [ "$RUNNER_OS" == "macOS" ]; then
-            brew install cmake
-          fi
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential libgomp1
 
       - name: Determine version
         id: version
@@ -210,11 +243,9 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            export CGO_CFLAGS="-fno-tree-vectorize -fmath-errno"
-            export CGO_CXXFLAGS="-fno-tree-vectorize -fmath-errno"
-            export CMAKE_C_FLAGS="-fno-tree-vectorize -fmath-errno"
-          fi
+          export CGO_CFLAGS="-fno-tree-vectorize -fmath-errno"
+          export CGO_CXXFLAGS="-fno-tree-vectorize -fmath-errno"
+          export CMAKE_C_FLAGS="-fno-tree-vectorize -fmath-errno"
           mkdir -p ext/bitllm.c/build
           cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF -DCMAKE_C_FLAGS="-D_DARWIN_C_SOURCE=1 -D_POSIX_C_SOURCE=200809L $CMAKE_C_FLAGS"
           cmake --build ext/bitllm.c/build --target bitllm_static
@@ -222,7 +253,6 @@ jobs:
           go build -tags "eif,treesitter" -ldflags "-s -w -X main.version=${VERSION}" -o build/gleann-eif ./cmd/gleann
 
       - name: Check glibc floor and smoke test
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           scripts/check-glibc-floor.sh "$GLIBC_FLOOR" build/gleann-eif
@@ -230,9 +260,11 @@ jobs:
 
       - name: Rename and compress binary
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
-          SUFFIX="gleann-eif-${{ steps.version.outputs.version }}-${{ matrix.suffix }}"
+          SUFFIX="gleann-eif-${VERSION}-${{ matrix.suffix }}"
           cp build/gleann-eif "dist/${SUFFIX}"
           tar czf "dist/${SUFFIX}.tar.gz" -C dist "${SUFFIX}"
           rm -f "dist/${SUFFIX}"
@@ -242,7 +274,8 @@ jobs:
         with:
           name: gleann-eif-${{ matrix.suffix }}
           path: dist/*
-          retention-days: 1
+          if-no-files-found: error
+          retention-days: 7
 
 
   # ── kuzu-memory-export (v1.9 memory entity exporter, nested module, CGo) ──
@@ -252,13 +285,11 @@ jobs:
   # its bundled libkuzu dynamically, so the archive carries the library next to
   # the binary and the binary looks for it there ($ORIGIN / @loader_path).
   # go-kuzu ships no Windows build that gleann used, hence no Windows asset.
-  # Staged after release-eif so a release run avoids concurrent macOS runners.
+  # The darwin-arm64 archive is built by release-macos.
   release-kuzu-memory-export:
     name: Build kuzu-memory-export (${{ matrix.suffix }})
-    needs: [test, release-eif]
+    needs: test
     runs-on: ${{ matrix.os }}
-    # macOS: explicit cap, 25 minutes (not measured on a green run; adjust from the next one). Other OSes keep the 6 hour default.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 360 }}
     strategy:
       fail-fast: false
       matrix:
@@ -271,10 +302,6 @@ jobs:
             suffix: linux-arm64
             lib: libkuzu.so
             rpath: "$ORIGIN"
-          - os: macos-latest
-            suffix: darwin-arm64
-            lib: libkuzu.dylib
-            rpath: "@loader_path"
 
     steps:
       - uses: actions/checkout@v4
@@ -283,6 +310,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false # a release is not built from the cache CI runs write
 
       - name: Determine version
         id: version
@@ -308,7 +336,6 @@ jobs:
           case "${{ matrix.suffix }}" in
             linux-amd64)  LIBDIR="${KUZU_DIR}/lib/dynamic/linux-amd64" ;;
             linux-arm64)  LIBDIR="${KUZU_DIR}/lib/dynamic/linux-arm64" ;;
-            darwin-arm64) LIBDIR="${KUZU_DIR}/lib/dynamic/darwin" ;;
           esac
           cp "${LIBDIR}/${{ matrix.lib }}" build/
           chmod 0644 "build/${{ matrix.lib }}"
@@ -336,15 +363,16 @@ jobs:
           fi
 
       - name: Check glibc floor
-        if: runner.os == 'Linux'
         shell: bash
         run: scripts/check-glibc-floor.sh "$GLIBC_FLOOR" tools/kuzu-memory-export/build
 
       - name: Compress binary and library
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
-          SUFFIX="kuzu-memory-export-${{ steps.version.outputs.version }}-${{ matrix.suffix }}"
+          SUFFIX="kuzu-memory-export-${VERSION}-${{ matrix.suffix }}"
           tar czf "dist/${SUFFIX}.tar.gz" -C tools/kuzu-memory-export/build kuzu-memory-export "${{ matrix.lib }}"
 
       - name: Upload artifacts
@@ -352,12 +380,37 @@ jobs:
         with:
           name: kuzu-memory-export-${{ matrix.suffix }}
           path: dist/*
-          retention-days: 1
+          if-no-files-found: error
+          retention-days: 7
+
+  # ── Licences of everything the release files contain ──
+  third-party-notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Write THIRD_PARTY_NOTICES.txt
+        run: |
+          (cd ui && npm ci --ignore-scripts)
+          mkdir -p dist
+          scripts/third_party_notices.py dist/THIRD_PARTY_NOTICES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-party-notices
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
 
   # ── Only publish to GitHub Releases for tags ──
   publish-release:
     name: Publish Release
-    needs: [release-pure, release-eif, release-kuzu-memory-export]
+    needs: [release-pure, release-eif, release-kuzu-memory-export, third-party-notices]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Creates the release, removes stale assets and edits the release body.
@@ -406,15 +459,14 @@ jobs:
               done
           fi
 
-      # `gleann update` and `gleann plugin update` verify downloads against this.
-      - name: Write SHA256SUMS
-        run: |
-          cd dist
-          rm -f SHA256SUMS
-          sha256sum * > SHA256SUMS
+      # install.sh and `gleann update` verify downloads against SHA256SUMS and
+      # refuse a file that is not listed. The script also refuses to go on when
+      # a file is missing.
+      - name: Check the file list and write SHA256SUMS
+        run: scripts/release-checksums.sh core "$GITHUB_REF_NAME" dist
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
           body_path: ${{ steps.notes.outputs.path }}
@@ -429,6 +481,128 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ steps.notes.outputs.path }}
         run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES"
+
+  # ── macOS files: built apart, added to the release when they are ready ──
+  release-macos:
+    name: Build macOS files (darwin-arm64)
+    needs: [test, release-pure]
+    runs-on: macos-latest
+    # Counted from the start of the job, not from the time it is queued. Not
+    # measured on a green run yet.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false # a release is not built from the cache CI runs write
+
+      - name: Determine version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          fi
+
+      # The cross-compiled archive is published by publish-release without ever
+      # having run on a Mac: this is where it does.
+      - name: Download the pure Go build
+        uses: actions/download-artifact@v4
+        with:
+          name: gleann-darwin-arm64
+          path: pure
+
+      - name: Run the pure Go build
+        run: |
+          tar xzf "pure/gleann-${VERSION}-darwin-arm64.tar.gz" -C pure
+          got="$(HOME="$RUNNER_TEMP/smoke-home" pure/gleann version)"
+          echo "$got"
+          [ "$got" = "gleann ${VERSION}" ]
+
+      - name: Install cmake
+        run: command -v cmake || brew install cmake
+
+      - name: Build and run gleann-eif
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          mkdir -p build dist
+          cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF -DCMAKE_C_FLAGS="-D_DARWIN_C_SOURCE=1 -D_POSIX_C_SOURCE=200809L"
+          cmake --build ext/bitllm.c/build --target bitllm_static
+          NAME="gleann-eif-${VERSION}-darwin-arm64"
+          go build -tags "eif,treesitter" -ldflags "-s -w -X main.version=${VERSION}" -o "build/${NAME}" ./cmd/gleann
+          got="$(HOME="$RUNNER_TEMP/smoke-home" "build/${NAME}" version)"
+          echo "$got"
+          [ "$got" = "gleann ${VERSION}" ]
+          tar czf "dist/${NAME}.tar.gz" -C build "${NAME}"
+
+      - name: Build and run kuzu-memory-export
+        env:
+          CGO_ENABLED: "1"
+          GOTOOLCHAIN: auto
+        run: |
+          cd tools/kuzu-memory-export
+          mkdir -p build
+          go build -trimpath -ldflags "-s -w -extldflags '-Wl,-rpath,@loader_path'" -o build/kuzu-memory-export .
+          KUZU_DIR=$(go list -m -f '{{.Dir}}' github.com/kuzudb/go-kuzu)
+          cp "${KUZU_DIR}/lib/dynamic/darwin/libkuzu.dylib" build/
+          chmod 0644 build/libkuzu.dylib
+          tar czf "../../dist/kuzu-memory-export-${VERSION}-darwin-arm64.tar.gz" -C build kuzu-memory-export libkuzu.dylib
+          # Hide the module cache copy, so the run proves the bundled library is found.
+          chmod -R u+w "$(dirname "${KUZU_DIR}")" 2>/dev/null || true
+          mv "${KUZU_DIR}" "${KUZU_DIR}.hidden"
+          cd / && "${GITHUB_WORKSPACE}/tools/kuzu-memory-export/build/kuzu-memory-export" -h
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-darwin-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-macos:
+    name: Add macOS files to the release
+    needs: [publish-release, release-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The published files are the input: SHA256SUMS must describe what users
+      # download, also when this job runs hours later.
+      - name: Download and verify the published files
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist
+          cd dist && sha256sum --check --strict SHA256SUMS
+
+      - name: Download the macOS files
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-darwin-arm64
+          path: macos
+
+      - name: Check the full file list and write SHA256SUMS
+        run: |
+          cp macos/* dist/
+          scripts/release-checksums.sh full "$GITHUB_REF_NAME" dist
+
+      # SHA256SUMS last: until then the new files are refused, never installed
+      # unverified.
+      - name: Add the files to the release
+        run: |
+          gh release upload "$GITHUB_REF_NAME" macos/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
   # ── `go install ...@<tag>` must work and report the tag ──────
   # The path a user takes: go install github.com/tevfik/gleann/cmd/gleann@vX.Y.Z.
@@ -481,6 +655,7 @@ jobs:
           # would), so there is no go.mod to read: use the current stable Go.
           # go.mod's toolchain line still applies through GOTOOLCHAIN=auto.
           go-version: stable
+          cache: false
 
       - name: Wait for the tag on GitHub, then on the module proxy
         shell: bash

@@ -168,6 +168,7 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 |----------|---------|-------------|
 | `GLEANN_PLUGIN_OWNER` | — | Default GitHub owner for plugin downloads |
 | `GLEANN_GITHUB_API` | `https://api.github.com` | Root of the GitHub REST API used to look up plugin releases (GitHub Enterprise, a mirror or a test server) |
+| `GLEANN_SKIP_CHECKSUM` | — | `1` lets `gleann update`, `gleann plugin install` and `gleann plugin update` install a release file for which the release publishes no SHA-256 checksum. A checksum that does not match is refused all the same |
 | `GLEANN_PLUGIN_STOP_GRACE` | `10s` | How long an auto-started plugin may take to exit after SIGINT before gleann kills it (a Go duration such as `30s` or `500ms`); invalid or non-positive values keep the default. The same value bounds the wait for the process to be reaped |
 | `GLEANN_EMBEDDING_QUERY_TIMEOUT` | config `embedding_query_timeout`, else `10s` | How long a search waits for the embedding of its query (a Go duration; invalid, zero or negative values are ignored). Past it the search falls back to BM25 and the embedder is skipped for a cool-down; not applied to the in-process providers (`eif`, `native`). Beats the config key |
 | `GLEANN_PLUGIN_START_TIMEOUT` | config `plugin_start_timeout`, else `30s` | How long gleann waits for a plugin it starts to become healthy (a Go duration such as `30s` or `4m`); the variable beats the config key. Invalid, zero or negative values are ignored; a value above `30m` is used as `30m`. Raise it on a slow device whose document reader needs minutes to start. A REST upload waits this long, then starts the plugin once more and waits again before answering `503` |
@@ -202,7 +203,7 @@ GPU encoder as unsupported.
 
 ## Installer (`scripts/install.sh`)
 
-Read by the install script only, not by `gleann`.
+Read by the install script. `GLEANN_SKIP_CHECKSUM` is also read by `gleann update` and the plugin commands (see [Plugin Settings](#plugin-settings)).
 
 | Variable | Default | Description |
 |----------|---------|-------------|

@@ -274,9 +274,9 @@ func scanNumberFlag[T int | float32 | float64](flag, val string, dst *T) {
 		return
 	}
 	switch flag {
-	case "--hybrid":
+	case "--hybrid", "--hybrid-alpha":
 		if !(*dst >= 0 && *dst <= 1) { // NaN too
-			fmt.Fprintf(os.Stderr, "error: --hybrid is a weight from 0 to 1, got %s\n", val)
+			fmt.Fprintf(os.Stderr, "error: %s is a weight from 0 to 1, got %s\n", flag, val)
 			exitFunc(2)
 		}
 	case "--top-k", "--ef-search", "--chunk-size", "--chunk-overlap", "--batch-size", "--concurrency":

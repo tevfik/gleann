@@ -245,7 +245,7 @@ func (m *PluginModel) checkPluginStatus(info gleann.PluginMeta) pluginStatus {
 
 	if p := registered(m.registry, info); p != nil {
 		if p.URL != "" && m.manager != nil {
-			if h, err := m.manager.PingPlugin(p); err == nil && h != nil && (h.Ready || h.Status == "ok") {
+			if h, err := m.manager.PingPlugin(p); err == nil && h != nil && h.Ready {
 				return statusRunning
 			}
 		}

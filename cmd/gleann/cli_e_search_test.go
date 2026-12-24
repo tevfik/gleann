@@ -122,7 +122,7 @@ func TestCLIEDef(t *testing.T) {
 	r = e.run("def", "ValidateToken", "-k", "1")
 	wantExit(t, r, 0)
 	mustContain(t, "definition", r.Out, "ValidateToken", "auth/token.go")
-	r = e.run("def", "ValidateToken", "-k", "x", "--kind", "function", "--json")
+	r = e.run("def", "ValidateToken", "-k", "3", "--kind", "function", "--json")
 	wantExit(t, r, 0)
 	mustContain(t, "json", r.Out, "ValidateToken")
 	r = e.run("def", "NoSuchSymbolAnywhere")

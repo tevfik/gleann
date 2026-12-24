@@ -226,10 +226,9 @@ func TestAskRerankPool(t *testing.T) {
 		t.Errorf("RerankPool = %d, want 37", c.SearchConfig.RerankPool)
 	}
 	c = gleann.Config{}
-	applyAskRerankPool(&c, []string{"q", "--rerank-pool", "x"})
 	applyAskRerankPool(&c, []string{"q"})
 	if c.SearchConfig.RerankPool != 0 {
-		t.Errorf("invalid or missing pool changed RerankPool to %d", c.SearchConfig.RerankPool)
+		t.Errorf("a missing --rerank-pool changed RerankPool to %d", c.SearchConfig.RerankPool)
 	}
 }
 

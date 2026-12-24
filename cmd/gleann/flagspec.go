@@ -114,8 +114,9 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 // checkFlags returns an error for the first --flag in args that is not in
 // known. Values of value-taking flags are skipped, "--flag=value" is one
 // token, and a literal "--" ends flag parsing so queries can contain dashes.
-// "-h" and "--help" are always accepted, and an argument whose name part
-// contains whitespace is free text, not a flag.
+// A value-taking flag without a value is an error too. "-h" and "--help" are
+// always accepted, and an argument whose name part contains whitespace is free
+// text, not a flag.
 func checkFlags(args []string, known flagSet) error {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -142,6 +143,10 @@ func checkFlags(args []string, known flagSet) error {
 			return fmt.Errorf("%s", msg)
 		}
 		if takesValue && !hasEq {
+			// Bare --mcp means true (wantsHelpIn).
+			if name != "--mcp" && (i+1 >= len(args) || args[i+1] == "--") {
+				return fmt.Errorf("%s needs a value", name)
+			}
 			i++
 		}
 	}
@@ -220,8 +225,7 @@ func wantsHelpIn(args []string, known flagSet) bool {
 			// do not swallow --help or another flag as its value.
 			if a == "--mcp" {
 				if i+1 < len(args) {
-					switch strings.ToLower(args[i+1]) {
-					case "true", "false", "1", "0", "yes", "no":
+					if _, ok := parseYesNo(args[i+1]); ok {
 						i++
 					}
 				}

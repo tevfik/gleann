@@ -255,7 +255,7 @@ func TestUpdatePluginFindsBinaryFromRegistry(t *testing.T) {
 	reg := fmt.Sprintf(`{"plugins":[{"name":%q,"command":[%q,"--serve"]}]}`, name, bin)
 	os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), []byte(reg), 0o644)
 
-	serveFakeRelease(t, name, "v1.4.0", pluginScript("1.4.0"), false, "")
+	serveFakeRelease(t, name, "v1.4.0", pluginScript("1.4.0"), true, "")
 	meta := PluginMeta{Name: name, RepoURL: "https://github.com/tevfik/" + name}
 	ch, done := drainProgress()
 	res, err := UpdatePlugin(context.Background(), meta, false, ch)
@@ -263,8 +263,8 @@ func TestUpdatePluginFindsBinaryFromRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Verified {
-		t.Error("no checksum file was published, nothing to verify")
+	if !res.Verified {
+		t.Error("the published checksum was not checked")
 	}
 	if v := installedPluginVersion(bin); v != "v1.4.0" {
 		t.Fatalf("registered binary not updated: %q", v)

@@ -35,7 +35,7 @@ ENV GLEANN_INDEX_DIR=/data/indexes
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["/usr/local/bin/gleann", "version"]
+  CMD ["/usr/local/bin/gleann", "serve", "--check", "--addr", "127.0.0.1:8080"]
 
 ENTRYPOINT ["gleann"]
 CMD ["serve", "--addr", "0.0.0.0:8080"]

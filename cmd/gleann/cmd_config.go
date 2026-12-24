@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -181,6 +182,12 @@ func cmdConfigValidate() {
 	}
 	if cfg == nil {
 		fmt.Fprintf(os.Stderr, "❌ Config file %s is empty.\n", p)
+		exitFunc(1)
+		return
+	}
+
+	if err := checkConfigProviders(cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "❌ Invalid config: %v\n", err)
 		exitFunc(1)
 		return
 	}
@@ -376,6 +383,40 @@ func embeddingKeyToClear(key, val string) string {
 	return ""
 }
 
+// embeddingProviderNames and llmProviderNames are the provider names the
+// engines know. "mock" works too, for tests, and is not offered.
+var (
+	embeddingProviderNames = []string{"ollama", "openai", "llamacpp", "gemini", "native", "eif", "bitllm"}
+	llmProviderNames       = []string{"ollama", "openai", "anthropic", "llamacpp", "eif", "bitllm"}
+)
+
+// checkProviderName refuses a provider name no engine knows. Empty means the
+// default provider.
+func checkProviderName(name string, known []string) error {
+	if name == "" || name == "mock" || slices.Contains(known, name) {
+		return nil
+	}
+	return fmt.Errorf("unknown provider %q (use one of: %s)", name, strings.Join(known, ", "))
+}
+
+// checkConfigProviders reports the first saved provider name no engine knows.
+func checkConfigProviders(cfg *tui.OnboardResult) error {
+	for _, p := range []struct {
+		key, name string
+		known     []string
+	}{
+		{"embedding_provider", cfg.EmbeddingProvider, embeddingProviderNames},
+		{"code_embedding_provider", cfg.CodeEmbeddingProvider, embeddingProviderNames},
+		{"doc_embedding_provider", cfg.DocEmbeddingProvider, embeddingProviderNames},
+		{"llm_provider", cfg.LLMProvider, llmProviderNames},
+	} {
+		if err := checkProviderName(p.name, p.known); err != nil {
+			return fmt.Errorf("%s: %w", p.key, err)
+		}
+	}
+	return nil
+}
+
 // applyConfigSet applies `gleann config set <key> <val>` to cfg and returns
 // the value to display (secrets are masked). key must already be lowercased.
 func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
@@ -398,18 +439,30 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 		cfg.OllamaAPIKey = val
 		display = gleann.MaskSecret(val)
 	case "embedding_provider", "emb_provider":
+		if err := checkProviderName(val, embeddingProviderNames); err != nil {
+			return "", fmt.Errorf("%s: %w", key, err)
+		}
 		cfg.EmbeddingProvider = val
 	case "embedding_model", "emb_model":
 		cfg.EmbeddingModel = val
 	case "code_embedding_provider", "code_provider", "code-provider", "code-embedding-provider":
+		if err := checkProviderName(val, embeddingProviderNames); err != nil {
+			return "", fmt.Errorf("%s: %w", key, err)
+		}
 		cfg.CodeEmbeddingProvider = val
 	case "code_embedding_model", "code_model", "code-model", "code-embedding-model":
 		cfg.CodeEmbeddingModel = val
 	case "doc_embedding_provider", "doc_provider", "doc-provider", "docs_provider", "docs-provider", "doc-embedding-provider", "docs-embedding-provider":
+		if err := checkProviderName(val, embeddingProviderNames); err != nil {
+			return "", fmt.Errorf("%s: %w", key, err)
+		}
 		cfg.DocEmbeddingProvider = val
 	case "doc_embedding_model", "doc_model", "doc-model", "docs_model", "docs-model", "doc-embedding-model", "docs-embedding-model":
 		cfg.DocEmbeddingModel = val
 	case "llm_provider":
+		if err := checkProviderName(val, llmProviderNames); err != nil {
+			return "", fmt.Errorf("%s: %w", key, err)
+		}
 		cfg.LLMProvider = val
 	case "llm_model":
 		cfg.LLMModel = val
@@ -533,7 +586,6 @@ func applyConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) {
 	if display == "" {
 		display = `""`
 	}
-	cfg.Completed = true
 	return display, nil
 }
 
@@ -562,9 +614,8 @@ func applyRegistryConfigSet(key, val string) (string, bool, error) {
 			return "", true, fmt.Errorf("%s: %w", key, err)
 		}
 	}
-	if reg.BeforeSave != nil {
-		reg.BeforeSave(rcfg)
-	}
+	// reg.BeforeSave is for the settings screens: it marks the setup as done,
+	// which setting one key is not.
 	if err := reg.Save(rcfg); err != nil {
 		return "", true, fmt.Errorf("error updating config: %v", err)
 	}
@@ -631,7 +682,6 @@ func applyRAGConfigSet(cfg *tui.OnboardResult, key, val string) (string, error) 
 	}
 	out = out.Validate()
 	cfg.RAG = &out
-	cfg.Completed = true
 	// Clear legacy flat keys shadowed by this rag.* update so the new value
 	// takes effect immediately in applySavedConfig.
 	joined := strings.Join(path, ".")

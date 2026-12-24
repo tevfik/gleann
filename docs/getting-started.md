@@ -130,7 +130,7 @@ Add `--cite` to list the sources each sentence came from.
 # Multi-index search — comma-separate any number of indexes
 gleann search code,docs "rate limiter implementation"
 
-# Search all indexes at once
+# Search all indexes at once, also those hidden from MCP agents
 gleann search --all "deployment pipeline"
 
 # Enable cross-encoder reranking for higher precision

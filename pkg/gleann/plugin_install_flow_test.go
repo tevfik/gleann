@@ -5,7 +5,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -210,11 +212,16 @@ func newInstallGitHub(t *testing.T) *installGitHub {
 			for n := range g.assets {
 				as = append(as, asset{Name: n, URL: g.srv.URL + "/dl/" + n})
 			}
+			as = append(as, asset{Name: "checksums.txt", URL: g.srv.URL + "/checksums"})
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"tag_name":    "v1.2.3",
 				"tarball_url": g.srv.URL + "/tarball",
 				"assets":      as,
 			})
+		case r.URL.Path == "/checksums":
+			for n, body := range g.assets {
+				fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(body), n)
+			}
 		case r.URL.Path == "/tarball" && g.tarball != nil:
 			_, _ = w.Write(g.tarball)
 		case strings.HasPrefix(r.URL.Path, "/dl/"):
@@ -581,7 +588,7 @@ func TestInstallPlugin_GoBinaryPlugins(t *testing.T) {
 		g.assets = map[string][]byte{}
 		g.mu.Unlock()
 		_, msgs, err := runInstall(t, PluginMeta{Name: name, Language: "go"})
-		if err == nil || !strings.Contains(err.Error(), "no binary in releases and no source files") {
+		if err == nil || !strings.Contains(err.Error(), "no usable binary in releases and no source files") {
 			t.Fatalf("want the no-binary error, got %v", err)
 		}
 		if !strings.Contains(strings.Join(msgs, "\n"), "Download failed") {

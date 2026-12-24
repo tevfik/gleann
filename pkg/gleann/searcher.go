@@ -192,7 +192,7 @@ func (s *LeannSearcher) Load(ctx context.Context, name string) (retErr error) {
 	expectedVersion := "1.0.0"
 	if s.meta.Version != "" && s.meta.Version != expectedVersion {
 		log.Printf("⚠  WARNING: Index %q was built with version %q but current runtime expects %q. "+
-			"The system will attempt to read it, but if errors occur, please rebuild with: gleann build %s --docs <dir>",
+			"The system will attempt to read it, but if errors occur, please rebuild with: gleann index build %s --docs <dir>",
 			name, s.meta.Version, expectedVersion, name)
 	}
 

@@ -28,7 +28,8 @@ GITHUB_RELEASES="${GLEANN_RELEASES_URL:-https://github.com/${REPO}/releases}"
 
 log()   { printf "  \033[1;32m✓\033[0m %s\n" "$1"; }
 warn()  { printf "  \033[1;33m⚠\033[0m %s\n" "$1"; }
-fail()  { printf "  \033[1;31m✗\033[0m %s\n" "$1"; exit 1; }
+# To stderr: fail is also called inside $(...), where stdout is not shown.
+fail()  { printf "  \033[1;31m✗\033[0m %b\n" "$1" >&2; exit 1; }
 info()  { printf "  \033[1;34mℹ\033[0m %s\n" "$1"; }
 
 # ── Detect platform ─────────────────────────────────────────────────────────
@@ -79,9 +80,9 @@ download() {
     url="$1"
     dest="$2"
     if command -v curl > /dev/null 2>&1; then
-        curl -sSfL -o "${dest}" "${url}" || fail "Download failed: ${url}"
+        curl -sSfL -o "${dest}" "${url}" || fail "Download failed: ${url}${DOWNLOAD_HINT:-}"
     elif command -v wget > /dev/null 2>&1; then
-        wget -qO "${dest}" "${url}" || fail "Download failed: ${url}"
+        wget -qO "${dest}" "${url}" || fail "Download failed: ${url}${DOWNLOAD_HINT:-}"
     else
         fail "Neither curl nor wget found. Install one and retry."
     fi
@@ -144,6 +145,9 @@ main() {
     TMPDIR=$(mktemp -d)
     trap 'rm -rf "${TMPDIR}"' EXIT
 
+    if [ "${OS}" = "darwin" ] && [ "${KIND}" = "bitllm" ]; then
+        DOWNLOAD_HINT="\n    The macOS build of a new release can be added some hours after the others: retry later, or set GLEANN_VERSION to the release before."
+    fi
     info "Downloading ${URL}..."
     download "${URL}" "${TMPDIR}/${ASSET}"
 

@@ -141,7 +141,7 @@ Options:
   -h, --help              Show this help message`)
 			return
 		}
-		fmt.Fprintln(os.Stderr, "usage: gleann info <name>")
+		fmt.Fprintln(os.Stderr, "usage: gleann index info <name>")
 		exitFunc(1)
 	}
 
@@ -311,10 +311,8 @@ func cmdAsk(args []string) {
 	defer searcher.Close()
 
 	chatConfig := buildChatConfig(args, config)
-	if cbStr := getFlag(args, "--context-budget"); cbStr != "" {
-		if cb, err := strconv.Atoi(cbStr); err == nil && cb > 0 {
-			chatConfig.ContextBudget = cb
-		}
+	if cb, _ := numberFlag(args, "--context-budget", 0); cb > 0 {
+		chatConfig.ContextBudget = cb
 	}
 
 	if err := startLlamaChat(context.Background(), &chatConfig, config, quiet); err != nil {
@@ -406,8 +404,8 @@ func cmdAsk(args []string) {
 
 	// Word-wrap: parse --word-wrap N or use terminal width from saved config.
 	wrapWidth := 0
-	if ww := getFlag(args, "--word-wrap"); ww != "" {
-		fmt.Sscanf(ww, "%d", &wrapWidth)
+	if n, ok := numberFlag(args, "--word-wrap", 0); ok {
+		wrapWidth = n
 	} else {
 		savedCfg2 := tui.LoadSavedConfig()
 		if savedCfg2 != nil && savedCfg2.WordWrap > 0 {
@@ -732,14 +730,10 @@ Options:
 	if llmProvider := getFlag(args, "--llm-provider"); llmProvider != "" {
 		chatCfg.Provider = gleann.LLMProvider(llmProvider)
 	}
-	if repStr := getFlag(args, "--repeat-penalty"); repStr != "" {
-		if val, err := strconv.ParseFloat(repStr, 64); err == nil && val >= 0 {
-			chatCfg.RepeatPenalty = val
-		}
-	} else if repStr := getFlag(args, "--repetition-penalty"); repStr != "" {
-		if val, err := strconv.ParseFloat(repStr, 64); err == nil && val >= 0 {
-			chatCfg.RepeatPenalty = val
-		}
+	if val, ok := numberFlag(args, "--repeat-penalty", 0.0); ok {
+		chatCfg.RepeatPenalty = val
+	} else if val, ok := numberFlag(args, "--repetition-penalty", 0.0); ok {
+		chatCfg.RepeatPenalty = val
 	}
 	// Endpoint and key follow the final provider (saved config, then
 	// --llm-provider): openai gets openai_base_url, never the Ollama host,
@@ -969,12 +963,10 @@ func createAskSearcher(ctx context.Context, name string, args []string, config g
 }
 
 // applyAskRerankPool sets how many candidates reach the reranker from
-// --rerank-pool N (the same flag `gleann search` reads); invalid values are ignored.
+// --rerank-pool N (the same flag `gleann search` reads).
 func applyAskRerankPool(config *gleann.Config, args []string) {
-	if v := getFlag(args, "--rerank-pool"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			config.SearchConfig.RerankPool = n
-		}
+	if n, ok := numberFlag(args, "--rerank-pool", 1); ok {
+		config.SearchConfig.RerankPool = n
 	}
 }
 
@@ -1199,14 +1191,10 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 	if apiKey := getFlag(args, "--api-key"); apiKey != "" {
 		chatConfig.APIKey = apiKey
 	}
-	if repStr := getFlag(args, "--repeat-penalty"); repStr != "" {
-		if val, err := strconv.ParseFloat(repStr, 64); err == nil && val >= 0 {
-			chatConfig.RepeatPenalty = val
-		}
-	} else if repStr := getFlag(args, "--repetition-penalty"); repStr != "" {
-		if val, err := strconv.ParseFloat(repStr, 64); err == nil && val >= 0 {
-			chatConfig.RepeatPenalty = val
-		}
+	if val, ok := numberFlag(args, "--repeat-penalty", 0.0); ok {
+		chatConfig.RepeatPenalty = val
+	} else if val, ok := numberFlag(args, "--repetition-penalty", 0.0); ok {
+		chatConfig.RepeatPenalty = val
 	}
 
 	if hasFlag(args, "--smart-context") || hasFlag(args, "--compress-context") {
@@ -1256,10 +1244,8 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 	if v := getFlag(args, "--context-mode"); v != "" {
 		chatConfig.ContextMode = v
 	}
-	if v := getFlag(args, "--preserve-top-m"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			chatConfig.PreserveTopM = n
-		}
+	if n, ok := numberFlag(args, "--preserve-top-m", 0); ok {
+		chatConfig.PreserveTopM = n
 	}
 
 	if roleName := getFlag(args, "--role"); roleName != "" {

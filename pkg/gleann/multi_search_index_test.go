@@ -76,15 +76,15 @@ func TestSearchMultiple_Selection(t *testing.T) {
 		names   []string
 		want    []string
 	}{
-		// nil names: every MCP-exposed index; the hidden cake index is skipped.
-		{name: "all exposed", names: nil, want: []string{"fruit", "tools"}},
+		// nil names: every index, also the cake index that is hidden from MCP.
+		{name: "all", names: nil, want: []string{"cake", "fruit", "tools"}},
 		// GLEANN_TAGS restricts the implicit set.
-		{name: "env tag filter", tagsEnv: " food , ", names: nil, want: []string{"fruit"}},
-		// @tag expands to the exposed indexes carrying the tag; duplicates
+		{name: "env tag filter", tagsEnv: " food , ", names: nil, want: []string{"cake", "fruit"}},
+		// @tag expands to the indexes carrying the tag; duplicates
 		// (explicit name plus tag expansion) are searched once.
-		{name: "tag expansion", names: []string{"@food", "fruit", " tools "}, want: []string{"fruit", "tools"}},
-		// An explicitly named hidden index is not searched.
-		{name: "explicit hidden", names: []string{"cake", "tools"}, want: []string{"tools"}},
+		{name: "tag expansion", names: []string{"@food", "fruit", " tools "}, want: []string{"cake", "fruit", "tools"}},
+		// An explicitly named hidden index is searched.
+		{name: "explicit hidden", names: []string{"cake", "tools"}, want: []string{"cake", "tools"}},
 		// GLEANN_TAGS also filters explicit names and tag expansions.
 		{name: "env filters explicit", tagsEnv: "hardware", names: []string{"fruit", "tools", "@food"}, want: []string{"tools"}},
 		// A tag nobody carries yields nothing at all.

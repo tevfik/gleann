@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - **`gleann index rebuild` keeps the old index until the new one is there.** It deleted the index first, so a source directory that was moved or empty, an embedding server that was down or a cancelled run left nothing behind. The old index now comes back when the build fails, also after a crash. `gleann index build` over an index with vectors computes the new vectors first, so a failing embedder no longer turns it into a keyword-only index. During a rebuild both copies need disk space.
+- **Files from a release are installed only with a matching checksum.** `gleann update`, `gleann plugin install` and `gleann plugin update` installed a file "unverified" when the release did not list it, and plugin installation checked nothing at all. They now refuse it; `GLEANN_SKIP_CHECKSUM=1` allows a file without a checksum, never one with a wrong checksum. An update also starts the new binary before it replaces the old one.
+- **`gleann search --all` and `@tag` search every index,** also those hidden from MCP agents, which were left out without a word. `GLEANN_TAGS` still limits the search.
+- **Wrong flag values are errors (exit 2).** `--hybrid-alpha abc`, `--rerank-pool abc`, `--max-minutes abc`, `def -k abc`, `def --kind bogus`, `graph query --depth abc` and similar values were ignored, a flag without its value (`memory prune --age`) too, and `index set --mcp=maybe` hid the index.
+- **Releases no longer wait for a macOS machine.** The macOS arm64 files of `gleann-eif` and `kuzu-memory-export` are added when they are built. The files of a release are checked against a fixed list first, and macOS binaries are started before they are added.
+- **`gleann serve --check`** asks a running server for its health and exits with 0 or 1. The Docker images use it; their health check only printed the version before, so a dead server stayed "healthy".
+- **Releases contain `THIRD_PARTY_NOTICES.txt`** with the licences of everything built into the program and the web UI.
 
 ### Fixed
 - **`gleann uninstall --all` deletes only gleann's own directory.** With `GLEANN_CONFIG_DIR` set to `~` or to a project directory it deleted all of it, while the prompt named `~/.gleann`. It now names the real directory and refuses, before anything is removed, one that contains your home directory or files gleann did not write.
@@ -13,6 +19,14 @@ All notable changes to this project will be documented in this file.
 - **`index sync` repairs a damaged or empty index database** and builds the code graph again; it reported "already up to date". An index that lost all its files for a while gets its graph back when they return.
 - **A directory that was replaced by a file no longer blocks `index sync`,** deleting an empty file is no longer reported at every sync, and a source directory that is itself replaced by a file does not empty the index.
 - **Facts stored over REST with metadata, a lifetime or a size limit are written in one step.** Requests in parallel could lose or mix up short-term memory blocks, and a failed write was reported as stored.
+- **`gleann plugin update` works for `gleann-plugin-docs`.** It picked the bare executable of the release, which it could not unpack. It also moves plugins that were installed from source to the newest version (they stayed on the old tag), and exits with status 1 when a check or an update failed.
+- **`gleann plugin list` shows the real state:** a plugin that is still loading, does not answer in time or reports an error was shown as "stopped". Header and rows line up again.
+- **`gleann plugin install` with a wrong name leaves nothing behind,** and never takes another program from the release of the plugin.
+- **`gleann update --check --force` no longer says that a newer release is available** when there is none; `--check` says when the release has no file for your system yet.
+- **`gleann config set` does not mark the setup as done,** so `gleann setup --bootstrap` works afterwards and keeps your values. Unknown provider names are refused, and `gleann config validate` reports them.
+- **Shell completions know every command.** `plugin`, `update`, `def`, `doc`, `token`, `models`, `agents`, `tokens` and others were missing, and some suggested commands and flags do not exist. Run `gleann completion <shell>` again, or `gleann setup`, to renew an installed script.
+- **`install.sh` says why it stops** on an unsupported system or when it finds no release; it ended without a message.
+- **The plugin catalog lists all formats of the document plugin,** such as `.odt`, `.rtf` and `.epub`.
 - **An index name with a path in it (`../x`) no longer creates a lock file outside the index directory.**
 - **`gleann ask` over several indexes answers from the document it found.** When the indexes held files of the same relative path (`README.md`), the text of the first index's file could be sent to the model instead, and one of the two was dropped as a duplicate. The passages, the reference list and `--tree-search` now name the index as well. With one index, a file of the same name in the current directory no longer stands in for the indexed one.
 - **`gleann ask` over several indexes follows `--top-k` and the saved search settings;** it always kept 10 passages.

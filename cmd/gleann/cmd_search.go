@@ -204,14 +204,12 @@ func cmdSearch(args []string) {
 	if hasFlag(args, "--no-hybrid") {
 		searchOpts = append(searchOpts, gleann.WithHybridAlpha(1.0))
 	} else if alphaStr := getFlag(args, "--hybrid-alpha"); alphaStr != "" {
-		if alpha, err := strconv.ParseFloat(alphaStr, 32); err == nil {
-			searchOpts = append(searchOpts, gleann.WithHybridAlpha(float32(alpha)))
-		}
+		var alpha float32
+		scanNumberFlag("--hybrid-alpha", alphaStr, &alpha)
+		searchOpts = append(searchOpts, gleann.WithHybridAlpha(alpha))
 	}
-	if v := getFlag(args, "--rerank-pool"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			searchOpts = append(searchOpts, gleann.WithRerankPool(n))
-		}
+	if n, ok := numberFlag(args, "--rerank-pool", 1); ok {
+		searchOpts = append(searchOpts, gleann.WithRerankPool(n))
 	}
 	if hasFlag(args, "--strict-rerank") {
 		searchOpts = append(searchOpts, gleann.WithStrictRerank(true))
@@ -476,12 +474,8 @@ func rerankerConfigFromFlags(config gleann.Config, args []string) gleann.Reranke
 			rc.APIKey = ""
 		}
 	}
-	if v := getFlag(args, "--rerank-chars"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= -1 {
-			rc.MaxDocChars = n
-		} else {
-			fmt.Fprintf(os.Stderr, "warning: --rerank-chars %q is not a whole number >= -1; ignored\n", v)
-		}
+	if n, ok := numberFlag(args, "--rerank-chars", -1); ok {
+		rc.MaxDocChars = n
 	}
 	return gleann.ResolveRerankerConfig(config, model)
 }

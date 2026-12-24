@@ -44,15 +44,14 @@ func cmdBenchmark(args []string) {
 	perTaskFile := getFlag(args, "--per-task")
 
 	topK := 10
-	if v := getFlag(args, "--top-k"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			topK = n
-		}
+	if n, ok := numberFlag(args, "--top-k", 1); ok {
+		topK = n
 	}
 
 	// Mode G: generate a golden task set from a Go source tree.
 	if genDir := getFlag(args, "--gen-tasks"); genDir != "" {
-		runGenTasks(genDir, getFlag(args, "--kind"), getFlag(args, "--count"), outputFile)
+		count, _ := numberFlag(args, "--count", 0)
+		runGenTasks(genDir, getFlag(args, "--kind"), count, outputFile)
 		return
 	}
 
@@ -428,9 +427,8 @@ func resolveComparePair(spec string, names []string) (string, string, bool) {
 }
 
 // runGenTasks writes generated retrieval tasks as JSON (stdout, or --output).
-func runGenTasks(dir, kind, count, outputFile string) {
-	n, _ := strconv.Atoi(count)
-	tasks, err := benchmark.GenerateGoTasks(dir, benchmark.GenOptions{Count: n, Kind: kind})
+func runGenTasks(dir, kind string, count int, outputFile string) {
+	tasks, err := benchmark.GenerateGoTasks(dir, benchmark.GenOptions{Count: count, Kind: kind})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		exitFunc(1)

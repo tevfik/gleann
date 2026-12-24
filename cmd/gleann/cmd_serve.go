@@ -31,11 +31,21 @@ Options:
   --port, -p <port>     Port number (shorthand for --addr 127.0.0.1:<port>, loopback only)
   --host <url>          Ollama host URL
   --quiet               Suppress model bootstrap output
+  --check               Ask the server at that address for its health and exit (0 = it answers)
   --ollama-api-key <k>  API key for Ollama / proxy authentication
   --mcp-tools <profile> Enable Streamable HTTP MCP at /mcp (core, full, or comma-separated tools)
   -h, --help            Show this help message
 
 ` + configFlagsHelp)
+		return
+	}
+
+	if hasFlag(args, "--check") {
+		if err := checkServer(serveAddr(args)); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			exitFunc(1)
+		}
+		fmt.Println("ok")
 		return
 	}
 
@@ -78,27 +88,7 @@ Options:
 		}
 	}
 
-	addr := getFlag(args, "--addr")
-	if addr == "" {
-		portFlag := getFlag(args, "--port")
-		if portFlag == "" {
-			portFlag = getFlag(args, "-p")
-		}
-		if portFlag != "" {
-			// A bare port binds loopback only; use --addr :PORT to expose.
-			if !strings.HasPrefix(portFlag, ":") {
-				addr = "127.0.0.1:" + portFlag
-			} else {
-				addr = "127.0.0.1" + portFlag
-			}
-		} else if savedCfg := tui.LoadSavedConfig(); savedCfg != nil && savedCfg.ServerAddr != "" {
-			addr = savedCfg.ServerAddr
-		} else {
-			addr = gleann.DefaultServerAddr
-		}
-	} else if !strings.Contains(addr, ":") {
-		addr = ":" + addr
-	}
+	addr := serveAddr(args)
 
 	// Validate port number.
 	_, portStr, err := net.SplitHostPort(addr)
@@ -294,4 +284,53 @@ func uiHost(addr string) string {
 		host = "localhost"
 	}
 	return net.JoinHostPort(host, port)
+}
+
+// serveAddr is the address `gleann serve` listens on: --addr, --port, the saved
+// server_addr or the default.
+func serveAddr(args []string) string {
+	addr := getFlag(args, "--addr")
+	if addr == "" {
+		portFlag := getFlag(args, "--port")
+		if portFlag == "" {
+			portFlag = getFlag(args, "-p")
+		}
+		if portFlag != "" {
+			// A bare port binds loopback only; use --addr :PORT to expose.
+			if !strings.HasPrefix(portFlag, ":") {
+				addr = "127.0.0.1:" + portFlag
+			} else {
+				addr = "127.0.0.1" + portFlag
+			}
+		} else if savedCfg := tui.LoadSavedConfig(); savedCfg != nil && savedCfg.ServerAddr != "" {
+			addr = savedCfg.ServerAddr
+		} else {
+			addr = gleann.DefaultServerAddr
+		}
+	} else if !strings.Contains(addr, ":") {
+		addr = ":" + addr
+	}
+	return addr
+}
+
+// checkServer asks the server that listens on addr for /health.
+func checkServer(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid address %q: %w", addr, err)
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	// A proxy from the environment must not answer for the server.
+	client := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{}}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/health")
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s/health answered %s", net.JoinHostPort(host, port), resp.Status)
+	}
+	return nil
 }

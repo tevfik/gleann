@@ -134,8 +134,7 @@ func TestBuildChatConfig_RepeatPenaltyFlags(t *testing.T) {
 		{[]string{"--repetition-penalty", "1.1"}, 1.1, true},
 		{[]string{"--repeat-penalty", "1.2", "--repetition-penalty", "1.9"}, 1.2, true},
 		{[]string{"--repeat-penalty", "0"}, 0, true},
-		{[]string{"--repeat-penalty", "-1"}, 0, false},
-		{[]string{"--repeat-penalty", "abc"}, 0, false},
+		{nil, 0, false},
 	}
 	for _, tt := range tests {
 		isolateHome(t)
@@ -184,8 +183,8 @@ func TestCmdConfigSet_Aliases(t *testing.T) {
 			if got := tt.check(cfg); got != tt.want {
 				t.Fatalf("%s=%s stored %q, want %q", tt.key, tt.val, got, tt.want)
 			}
-			if cfg.LLMModel != "keep-me" || !cfg.Completed {
-				t.Fatalf("existing fields lost or Completed unset: %+v", cfg)
+			if cfg.LLMModel != "keep-me" || cfg.Completed {
+				t.Fatalf("existing fields lost, or the setup marked as completed: %+v", cfg)
 			}
 		})
 	}

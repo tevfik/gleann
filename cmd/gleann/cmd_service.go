@@ -85,8 +85,8 @@ func cmdService(args []string) {
 
 	case "logs":
 		n := 50
-		if v := getFlag(args[1:], "--lines"); v != "" {
-			fmt.Sscanf(v, "%d", &n)
+		if v, ok := numberFlag(args[1:], "--lines", 1); ok {
+			n = v
 		}
 		logs, err := service.Logs(n)
 		if err != nil {

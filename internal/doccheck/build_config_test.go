@@ -969,3 +969,44 @@ func main() { fmt.Println(int(C.answer())) }
 		t.Errorf("RUNPATH of the probe binary embeds %s", strings.Join(bad, ", "))
 	}
 }
+
+// `make full` fills the tracked, empty payload.tar.gz of the launcher for the
+// time of the build. A build that fails must not leave it filled: the next
+// commit would carry some 100 MB.
+func TestMakeFullRestoresThePayloadWhenTheBuildFails(t *testing.T) {
+	p := newProbe(t)
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(p.dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const payload = "cmd/gleann-full-launcher/payload.tar.gz"
+	write(payload, "empty")
+	write("faiss/libfaiss.a", "lib")
+	write("core.so", "lib")
+	// The launcher build fails; every other build writes its -o file.
+	p.stub(t, "go", `#!/bin/sh
+case "$*" in *gleann-full-launcher) exit 1 ;; esac
+while [ $# -gt 0 ]; do [ "$1" = -o ] && echo binary > "$2"; shift; done
+exit 0
+`)
+	if gz, err := exec.LookPath("gzip"); err == nil {
+		_ = os.Symlink(gz, filepath.Join(p.bin, "gzip"))
+	}
+	cmd := exec.Command(commandPath(t, "make"), "build/gleann-full", "FULL_BUILD_MODE=host", "SKIP_WEB=1",
+		"FAISS_LIB_DIR=faiss", "NATIVE_CORE_LIB=core.so", "FULL_BUILD_DEPS=")
+	cmd.Dir, cmd.Env = p.dir, p.env
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("make succeeded although the launcher did not build:\n%s", out)
+	}
+	list, terr := exec.Command(commandPath(t, "tar"), "-tzf", filepath.Join(p.dir, payload)).CombinedOutput()
+	if terr != nil || len(strings.TrimSpace(string(list))) != 0 {
+		t.Errorf("payload.tar.gz after a failed build: %v, content %q\n%s", terr, list, out)
+	}
+}

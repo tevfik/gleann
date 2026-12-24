@@ -128,7 +128,7 @@ func TestInstallPlugin_NameWithoutPrefixMapsToPluginRepo(t *testing.T) {
 	g.apiStatus = http.StatusNotFound
 	g.mu.Unlock()
 	_, msgs, err := runInstall(t, PluginMeta{Name: "covcbare", Language: "go"})
-	if err == nil || !strings.Contains(err.Error(), "no binary in releases") {
+	if err == nil || !strings.Contains(err.Error(), "no usable binary in releases") {
 		t.Fatalf("err = %v (%v)", err, msgs)
 	}
 	g.mu.Lock()
@@ -438,7 +438,7 @@ func TestDownloadBinaryFromGitHub_Failures(t *testing.T) {
 			name: func(w http.ResponseWriter, r *http.Request) { http.Error(w, "gone", http.StatusInternalServerError) },
 		}}
 		err := run(t, fr, filepath.Join(t.TempDir(), "tool"+ext))
-		if err == nil || !strings.Contains(err.Error(), "download archive") {
+		if err == nil || !strings.Contains(err.Error(), "download "+name) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -448,7 +448,7 @@ func TestDownloadBinaryFromGitHub_Failures(t *testing.T) {
 			name: serveBytes(fxTarGz(t, false, tarEntry{name: "README.md", body: "x"})),
 		}}
 		err := run(t, fr, filepath.Join(t.TempDir(), "tool"+ext))
-		if err == nil || !strings.Contains(err.Error(), "extract tar.gz") {
+		if err == nil || !strings.Contains(err.Error(), "extract "+name) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -458,7 +458,7 @@ func TestDownloadBinaryFromGitHub_Failures(t *testing.T) {
 			name: serveBytes(makeZip(t, map[string]string{"README.md": "x"})),
 		}}
 		err := run(t, fr, filepath.Join(t.TempDir(), "tool"+ext))
-		if err == nil || !strings.Contains(err.Error(), "extract zip") {
+		if err == nil || !strings.Contains(err.Error(), "extract "+name) {
 			t.Fatalf("err = %v", err)
 		}
 	})

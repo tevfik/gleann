@@ -17,7 +17,7 @@ type PluginUpdate struct {
 	Installed string // version reported by the installed binary ("" if unknown)
 	Latest    string // tag of the latest release
 	Newer     bool   // Latest is higher than Installed (or Installed unknown)
-	Verified  bool   // the downloaded archive matched a published checksum
+	Verified  bool   // the downloaded file matched a published checksum
 }
 
 // pluginBinary returns the installed plugin binary path: the one the plugin
@@ -108,7 +108,7 @@ func UpdatePlugin(ctx context.Context, meta PluginMeta, force bool, progress cha
 	for i, a := range rel.Assets {
 		names[i] = a.Name
 	}
-	idx, err := selectReleaseAsset(names, runtime.GOOS, runtime.GOARCH)
+	idx, err := selectReleaseAsset(names, repo, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return res, err
 	}
@@ -123,6 +123,10 @@ func UpdatePlugin(ctx context.Context, meta PluginMeta, force bool, progress cha
 		return res, err
 	}
 	res.Verified = verified
+	if _, err := RunBinaryVersion(ctx, newPath, "--version"); err != nil {
+		_ = os.Remove(newPath)
+		return res, fmt.Errorf("the downloaded %s %s does not run on this system, so the installed version was kept: %w", meta.Name, rel.Tag, err)
+	}
 	if err := ReplaceBinary(binary, newPath); err != nil {
 		_ = os.Remove(newPath)
 		return res, err

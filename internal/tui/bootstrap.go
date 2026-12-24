@@ -37,15 +37,17 @@ var ErrConfigExists = errors.New("a completed configuration already exists")
 // auto-detects Ollama, picks sensible defaults, lets explicit options win and
 // refuses to overwrite a completed configuration unless opts.Force is set.
 func Bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
+	var saved *OnboardResult
 	if !opts.Force {
-		if existing := LoadSavedConfig(); existing != nil && existing.Completed {
+		saved = LoadSavedConfig()
+		if saved != nil && saved.Completed {
 			return nil, fmt.Errorf("%w at %s: re-run with --force to replace it (the old file is kept as %s, or a timestamped copy if that exists), or edit it with 'gleann setup'",
 				ErrConfigExists, configPath(), filepath.Base(configPath())+".bak")
 		}
 	} else if err := backupConfig(); err != nil {
 		return nil, err
 	}
-	return bootstrap(opts)
+	return bootstrap(opts, saved)
 }
 
 // backupConfig copies an existing config.json to config.json.bak (mode 0600,
@@ -104,10 +106,16 @@ func BootstrapWithAPIKey(ollamaHost, ollamaAPIKey string, dualModels ...string) 
 	if len(dualModels) > 1 {
 		opts.DocModel = dualModels[1]
 	}
-	return bootstrap(opts)
+	return bootstrap(opts, nil)
 }
 
-func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
+// bootstrap writes the default configuration. saved holds what the user set
+// with `gleann config set` before any setup was run (nil: nothing to keep);
+// those values win over the defaults and over what is detected.
+func bootstrap(opts BootstrapOptions, saved *OnboardResult) (*OnboardResult, error) {
+	if saved != nil {
+		opts = opts.withSaved(saved)
+	}
 	ollamaHost, ollamaAPIKey := opts.OllamaHost, opts.OllamaAPIKey
 	ollamaHost = gleann.ResolveOllamaHost(ollamaHost, "")
 
@@ -164,6 +172,9 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 	}
 
 	applyBootstrapOverrides(result, opts)
+	if saved != nil {
+		keepSavedDefaults(result, saved)
+	}
 
 	// Print summary.
 	fmt.Println()
@@ -203,6 +214,44 @@ func bootstrap(opts BootstrapOptions) (*OnboardResult, error) {
 	fmt.Println("  gleann setup                                # interactive wizard for fine-tuning")
 
 	return result, nil
+}
+
+// withSaved fills the options the caller left empty with the saved values.
+func (o BootstrapOptions) withSaved(saved *OnboardResult) BootstrapOptions {
+	for _, f := range []struct {
+		opt   *string
+		saved string
+	}{
+		{&o.OllamaHost, saved.OllamaHost},
+		{&o.OllamaAPIKey, saved.OllamaAPIKey},
+		{&o.Provider, saved.EmbeddingProvider},
+		{&o.Model, saved.EmbeddingModel},
+		{&o.LLMProvider, saved.LLMProvider},
+		{&o.LLMModel, saved.LLMModel},
+	} {
+		if *f.opt == "" {
+			*f.opt = f.saved
+		}
+	}
+	return o
+}
+
+// keepSavedDefaults puts the saved values back where result holds a default
+// that no option can change. The remaining keys are kept by SaveConfig.
+func keepSavedDefaults(result, saved *OnboardResult) {
+	if saved.Temperature != 0 {
+		result.Temperature = saved.Temperature
+	}
+	if saved.MaxTokens != 0 {
+		result.MaxTokens = saved.MaxTokens
+	}
+	if saved.TopK != 0 {
+		result.TopK = saved.TopK
+	}
+	result.RerankEnabled = saved.RerankEnabled
+	result.RerankModel = saved.RerankModel
+	result.RerankProvider = saved.RerankProvider
+	result.ServerEnabled = saved.ServerEnabled
 }
 
 // applyBootstrapOverrides puts the explicit options over what pickBestModels

@@ -19,7 +19,12 @@ type MultiSearchResult struct {
 
 // SearchMultiple searches across multiple indexes concurrently and merges
 // results by score. Each result is tagged with the originating index name.
-// If names is nil, all accessible indexes in indexDir are searched.
+// If names is nil, all indexes in indexDir are searched; a name starting with
+// "@" stands for every index with that tag. GLEANN_TAGS limits all three.
+//
+// This is the search of the machine's owner (`gleann search --all`), so an
+// index hidden from MCP agents (`gleann index set <name> --mcp=false`) is
+// searched too. The MCP server applies its own visibility check.
 func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComputer, names []string, query string, opts ...SearchOption) ([]MultiSearchResult, error) {
 	tagEnv := os.Getenv("GLEANN_TAGS")
 	var allowedTags []string
@@ -38,9 +43,6 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 			return nil, fmt.Errorf("list indexes: %w", err)
 		}
 		for _, idx := range indexes {
-			if !idx.IsMCPExposed() {
-				continue
-			}
 			if len(allowedTags) > 0 && !idx.HasAnyTag(allowedTags) {
 				continue
 			}
@@ -58,9 +60,6 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 					continue
 				}
 				for _, idx := range tagged {
-					if !idx.IsMCPExposed() {
-						continue
-					}
 					if len(allowedTags) > 0 && !idx.HasAnyTag(allowedTags) {
 						continue
 					}
@@ -71,9 +70,6 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 				}
 			} else {
 				if meta, err := GetIndexMeta(config.IndexDir, name); err == nil {
-					if !meta.IsMCPExposed() {
-						continue
-					}
 					if len(allowedTags) > 0 && !meta.HasAnyTag(allowedTags) {
 						continue
 					}

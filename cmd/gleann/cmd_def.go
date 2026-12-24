@@ -5,11 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/tevfik/gleann/pkg/gleann"
 )
+
+// defKinds are the symbol kinds the code chunkers and the definition search
+// give a symbol; which of them occur depends on the language.
+var defKinds = []string{
+	"function", "method", "struct", "class", "interface", "type", "enum", "trait", "impl", "protocol",
+	"constructor", "property", "object", "macro", "module", "namespace", "component", "declaration",
+	"const", "var", "val", "symbol",
+}
 
 func printDefUsage() {
 	fmt.Println(`Usage: gleann def <symbol> [options]
@@ -48,10 +57,15 @@ func cmdDef(args []string) {
 	asJSON := hasFlag(args, "--json")
 	topK := 5
 
-	if kStr := getFlag(args, "-k"); kStr != "" {
-		if kVal, err := strconv.Atoi(kStr); err == nil && kVal > 0 {
-			topK = kVal
-		}
+	if n, ok := numberFlag(args, "-k", 1); ok {
+		topK = n
+	} else if args[len(args)-1] == "-k" {
+		fmt.Fprintln(os.Stderr, "error: -k needs a value")
+		exitFunc(2)
+	}
+	if kind != "" && !slices.Contains(defKinds, strings.ToLower(kind)) {
+		fmt.Fprintf(os.Stderr, "error: unknown --kind %q (use one of: %s)\n", kind, strings.Join(defKinds, ", "))
+		exitFunc(2)
 	}
 
 	// First positional non-flag argument is the symbol (skip flag values).

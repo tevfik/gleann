@@ -22,7 +22,7 @@ Options:
   -h, --help              Show this help message`)
 			return
 		}
-		fmt.Fprintln(os.Stderr, "usage: gleann remove <name1> [name2] ... or gleann remove \"prefix*\"")
+		fmt.Fprintln(os.Stderr, "usage: gleann index remove <name1> [name2] ... or gleann index remove \"<prefix>*\"")
 		exitFunc(1)
 	}
 
@@ -260,6 +260,8 @@ func cmdSet(args []string) {
 		exitFunc(1)
 	}
 
+	mcpValue := mcpStr != "" && mcpFlagValue(mcpStr)
+
 	err := gleann.UpdateIndexMeta(config.IndexDir, name, func(m *gleann.IndexMeta) {
 		if isPublic {
 			val := true
@@ -268,8 +270,7 @@ func cmdSet(args []string) {
 			val := false
 			m.MCPExposed = &val
 		} else if mcpStr != "" {
-			val := strings.ToLower(mcpStr) == "true" || mcpStr == "1" || mcpStr == "yes"
-			m.MCPExposed = &val
+			m.MCPExposed = &mcpValue
 		}
 		if descStr != "" {
 			m.Description = descStr

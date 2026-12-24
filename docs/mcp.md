@@ -534,6 +534,7 @@ gleann index set my-secret-repo --mcp=true
 # Add a semantic description to help agents understand the contents
 gleann index set my-code --desc "Core Go microservices and auth backend"
 ```
+This setting is about agents only: `gleann search` in your terminal, also with `--all` or `@tag`, searches hidden indexes too.
 
 #### 2. Tagging & Organizing Indexes
 Assign tags to categorize indexes:

@@ -204,8 +204,8 @@ func runGraphSymbolCommand(subCmd string, args []string, symbol string, db glean
 		cmdGraphPath(pos[0], pos[1], db)
 	case "query":
 		depth := 2
-		if d := getFlag(args, "--depth"); d != "" {
-			fmt.Sscanf(d, "%d", &depth)
+		if n, ok := numberFlag(args, "--depth", 1); ok {
+			depth = n
 		}
 		cmdGraphQuery(symbol, depth, db)
 	default:

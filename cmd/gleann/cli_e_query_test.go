@@ -359,7 +359,7 @@ func TestCLIEChatWithSavedConfig(t *testing.T) {
 	wantExit(t, r, 1)
 	mustContain(t, "multi index loaded", r.Err, "Loading 2 indexes: a,b", "Loading session from", "error loading session")
 
-	r = e.run("chat", "a", "--session", missing, "--repeat-penalty", "x")
+	r = e.run("chat", "a", "--session", missing, "--repeat-penalty", "1.2")
 	wantExit(t, r, 1)
 	mustContain(t, "single index loaded", r.Err, `Loading index "a"`, "error loading session")
 

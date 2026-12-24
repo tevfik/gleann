@@ -372,8 +372,9 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 				[ -f \"\$$so\" ] && patchelf --set-rpath '\$$ORIGIN:\$$ORIGIN/../lib' \"\$$so\" 2>/dev/null || true; \
 			done; \
 			tar czf cmd/gleann-full-launcher/payload.tar.gz -C $(BUILD_DIR)/stage .; \
-			CGO_ENABLED=0 go build -buildvcs=false -ldflags '$(LDFLAGS)' -o $(BINARY_FULL) ./cmd/gleann-full-launcher; \
+			built=0; CGO_ENABLED=0 go build -buildvcs=false -ldflags '$(LDFLAGS)' -o $(BINARY_FULL) ./cmd/gleann-full-launcher || built=1; \
 			tar -czf cmd/gleann-full-launcher/payload.tar.gz --files-from /dev/null; \
+			[ \$$built -eq 0 ] || exit 1; \
 			rm -rf $(BUILD_DIR)/stage; \
 			chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR) cmd/gleann-full-launcher /app/internal/server/dist /app/ext/gleann-core-rs/target /app/ext/bitllm.c/build 2>/dev/null || true"
 	@echo "✅ Built single standalone $(BINARY_FULL) with FAISS + Tree-sitter + native + EIF"
@@ -426,9 +427,11 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 				done; \
 			fi; \
 		fi; \
-		tar czf cmd/gleann-full-launcher/payload.tar.gz -C $(BUILD_DIR)/stage . && \
-		CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BINARY_FULL) ./cmd/gleann-full-launcher && \
-		tar -czf cmd/gleann-full-launcher/payload.tar.gz --files-from /dev/null && \
+		built=0; \
+		{ tar czf cmd/gleann-full-launcher/payload.tar.gz -C $(BUILD_DIR)/stage . && \
+		CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BINARY_FULL) ./cmd/gleann-full-launcher; } || built=1; \
+		tar -czf cmd/gleann-full-launcher/payload.tar.gz --files-from /dev/null; \
+		[ $$built -eq 0 ] || exit 1; \
 		rm -rf $(BUILD_DIR)/stage; \
 	else \
 		echo "❌ 'go' not found: install Go and Rust, or Docker, to build $(BINARY_FULL)."; exit 1; \

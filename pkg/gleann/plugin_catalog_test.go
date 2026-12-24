@@ -150,3 +150,21 @@ func TestCatalogRegistryParity(t *testing.T) {
 		}
 	}
 }
+
+// The catalog tells the user which files a plugin reads before it is
+// installed: it must name the formats gleann-plugin-docs registers itself for.
+func TestCatalogListsTheDocsPluginFormats(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range defaultCatalog {
+		if p.Name == "gleann-plugin-docs" {
+			for _, e := range p.Extensions {
+				have[e] = true
+			}
+		}
+	}
+	for _, e := range []string{".odt", ".ods", ".odp", ".rtf", ".epub", ".html", ".htm", ".tif", ".tiff", ".bmp", ".webp"} {
+		if !have[e] {
+			t.Errorf("the catalog entry of gleann-plugin-docs lacks %s", e)
+		}
+	}
+}

@@ -216,7 +216,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest'
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.out
@@ -303,7 +303,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest'
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage-ts.out,./coverage-chunking.out
@@ -423,7 +423,9 @@ jobs:
 
       - name: Set up Rust (for native tag)
         if: matrix.tags == 'native'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Build Rust Core (for native tag)
         if: matrix.tags == 'native'
@@ -480,6 +482,14 @@ jobs:
       - run: npm test
       - name: Type check and build
         run: npm run build
+      # go:embed takes internal/server/dist from the repository, so a UI change
+      # without `make build-web prepare-assets` ships the old interface.
+      - name: The committed web UI is the one built from ui/
+        run: |
+          if ! diff -r dist ../internal/server/dist; then
+            echo "::error::internal/server/dist is out of date: run 'make build-web prepare-assets' and commit the result"
+            exit 1
+          fi
       - name: Known vulnerabilities (high and critical)
         run: npm audit --audit-level=high
 
@@ -543,7 +553,8 @@ jobs:
       # Both tools are compiled here by the job's Go (setup-go, then the
       # toolchain line of go.mod): a prebuilt binary made with an older Go cannot
       # read Go 1.27 export data. staticcheck v0.8.2 is the first release that can;
-      # govulncheck at @latest for the same reason (its x/tools must be current).
+      # govulncheck needs a current x/tools for the same reason: raise its version
+      # together with the Go version.
       # Keep STATICCHECK_VERSION in the Makefile equal to the staticcheck version.
       - name: staticcheck
         run: |
@@ -555,8 +566,10 @@ jobs:
         # update the module or the toolchain line of go.mod to clear it.
         run: |
           # The vulnerability database itself is fetched at run time.
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
+      - name: Every Go module has a licence file
+        run: scripts/third_party_notices.py --check
       - name: go mod tidy check
         run: |
           go mod tidy -diff

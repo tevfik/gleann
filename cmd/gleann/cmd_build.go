@@ -258,13 +258,7 @@ func buildIndexCmd(args []string, replaces bool) bool {
 			args = append(args, "--provider", docProvider)
 		}
 	}
-	maxMinutesStr := getFlag(args, "--max-minutes")
-	var maxMinutes float64
-	if maxMinutesStr != "" {
-		if val, err := strconv.ParseFloat(maxMinutesStr, 64); err == nil {
-			maxMinutes = val
-		}
-	}
+	maxMinutes, _ := numberFlag(args, "--max-minutes", 0.0)
 	approve := getFlag(args, "--approve")
 	if approve == "" && (hasFlag(args, "--yes") || hasFlag(args, "-y")) {
 		approve = "proceed"
@@ -363,13 +357,11 @@ func buildIndexCmd(args []string, replaces bool) bool {
 		if args[i] == "--mcp" {
 			exp := true
 			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				v := strings.ToLower(args[i+1])
-				exp = v == "true" || v == "1" || v == "yes"
+				exp = mcpFlagValue(args[i+1])
 			}
 			mcpExposed = &exp
 		} else if strings.HasPrefix(args[i], "--mcp=") {
-			v := strings.ToLower(strings.TrimPrefix(args[i], "--mcp="))
-			exp := v == "true" || v == "1" || v == "yes"
+			exp := mcpFlagValue(strings.TrimPrefix(args[i], "--mcp="))
 			mcpExposed = &exp
 		}
 	}
@@ -571,12 +563,7 @@ Options:
 		cmdBuild(args)
 		return
 	}
-	var maxMinutes float64
-	if ms := getFlag(args, "--max-minutes"); ms != "" {
-		if val, err := strconv.ParseFloat(ms, 64); err == nil {
-			maxMinutes = val
-		}
-	}
+	maxMinutes, _ := numberFlag(args, "--max-minutes", 0.0)
 	if gate := gleann.EvaluateDecisionGate(est, maxMinutes, approve); gate.Triggered {
 		data, _ := json.MarshalIndent(gate, "", "  ")
 		fmt.Println(string(data))
@@ -687,14 +674,9 @@ Options:
 
 	buildGraph := hasFlag(args, "--graph")
 
-	intervalStr := getFlag(args, "--interval")
 	interval := 5 * time.Second
-	if intervalStr != "" {
-		var secs int
-		fmt.Sscanf(intervalStr, "%d", &secs)
-		if secs > 0 {
-			interval = time.Duration(secs) * time.Second
-		}
+	if secs, ok := numberFlag(args, "--interval", 1); ok {
+		interval = time.Duration(secs) * time.Second
 	}
 
 	mode, noPlugins := parseIndexMode(args)

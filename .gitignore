@@ -60,10 +60,9 @@ GEMINI.md
 opencode.json
 
 # E2E generated outputs (run artifacts, not fixtures)
-e2e/results/*.html
-e2e/results/*.md
-e2e/results/*.log
-e2e/indexes/
+tests/e2e/results/*
+!tests/e2e/results/.gitkeep
+tests/e2e/indexes/
 
 # Local-only working notes (LOCAL_*.md moved here, gitignored).
 notes/
@@ -73,7 +72,6 @@ se-agent.yaml
 se/
 tests/benchmarks/multilang_benchmark.sh
 tests/benchmarks/results/
-patch.py:text
 
 # Host-extracted FAISS build libraries
 deps/faiss_install/lib/libopenblas*
