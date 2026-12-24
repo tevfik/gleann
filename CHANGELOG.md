@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - **Clients cannot have gleann index its own data** (settings, tokens, indexes, memory, conversations), whatever `allowed_roots` says. To index a directory below them, list that directory.
 - **The rate limit cannot be avoided with made-up client addresses.** Name your reverse proxies in the new `GLEANN_TRUSTED_PROXIES`. Without it, forwarded addresses are believed from private networks as before, up to ten clients' worth of requests per sender.
 - **A2A: choosing the model needs the admin scope,** and the task store no longer keeps attached files, which could fill the memory.
+- **Damaged or half-downloaded model files are refused** (bitllm.c 70424a3): zero-filled, truncated or manipulated GGUF, `tokenizer.bin` and `.eifm` files could crash gleann or read and write outside their buffers with the `eif` provider.
 
 ### Changed
 - **Deleting or renaming a conversation over REST needs its full ID,** and an ID prefix or title that fits several conversations is refused, also on the command line. Before, one of them was picked.
@@ -50,8 +51,6 @@ All notable changes to this project will be documented in this file.
 - **A refused request is no longer repeated** because its address or text contained digits such as `500`; other server errors (504, 507, ...) now are.
 - **`--tree-search` no longer cuts a long section in the middle of a character** such as "ş".
 - **Code graphs need a rebuild** (`gleann graph build <name>`) to benefit from the graph fixes below; `gleann doctor` lists the indexes concerned. Two kinds of symbols have new FQNs: a name that several files of a directory declare (`<package>/util.c.helper` beside `<package>.helper`), and the symbols of Go external test packages (`<package>_test.helper`).
-
-### Fixed
 - **`graph callers`, `explain`, `path` and `gleann_impact` no longer answer for another function.** Asked for a function nobody calls, they fell back to its bare name and showed the callers of a function of the same name in another package. A method can now also be asked for without its class in every language (`getUser` for `UserService::getUser`), when only one has that name.
 - **Functions of the same name in different files are kept apart.** Of two `static helper` functions in C, two `helper` functions in Python modules of one directory, or two `init` functions of a Go package, only the first was in the graph; the calls in the others were lost. The same happened to a name declared in both a Go package and its external test package.
 - **`index sync` keeps calls to methods of other files.** In Python, TypeScript, Java and the other tree-sitter languages, editing a file dropped its calls to methods declared in other files of the directory until the next full build.
@@ -69,6 +68,7 @@ All notable changes to this project will be documented in this file.
 - **`index sync` reads a file again when its plugin is back.** A file that was read by the simpler built-in reader because the plugin was down kept that text until it changed.
 - **A plugin answer cannot block the index.** Sections that name each other as parents made the build run forever; an answer without content fields and an `error` object were taken for a file without text. Uploads do not follow redirects, which could send the document to another server.
 - **The built-in Office readers** escape `|` and line breaks in table cells, leave out empty rows and columns (one sparse sheet gave 6,279 empty passages) and refuse a DOCX or PPTX that unpacks to more than 256 MiB of text.
+- **The `eif` provider** uses the vocabulary inside a GGUF file instead of a `tokenizer.bin` of another model next to it, no longer ends an answer at a single `#` with Qwen2 and Llama 3 models, and tokenizes long texts without spaces quickly.
 
 ## [v1.29.4] — 2026-12-24
 
