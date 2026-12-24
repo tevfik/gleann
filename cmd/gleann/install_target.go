@@ -136,3 +136,42 @@ func getActiveInstallIndex(dir string) string {
 	}
 	return resolveIndexNameForDir(dir, "")
 }
+
+// defaultIndex is the index a command uses when none is named: GLEANN_INDEX, the
+// only one there is, or the one whose source directory holds the working
+// directory (the closest, when it is not one of several of the same directory).
+// "" means that the user has to choose.
+func defaultIndex(indexes []gleann.IndexMeta) string {
+	if name := os.Getenv("GLEANN_INDEX"); name != "" {
+		return name
+	}
+	if len(indexes) == 1 {
+		return indexes[0].Name
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	real := func(dir string) string {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return r
+		}
+		return filepath.Clean(dir)
+	}
+	cwd = real(cwd)
+	name, length := "", -1
+	for _, idx := range indexes {
+		if !filepath.IsAbs(idx.SourceDir) {
+			continue
+		}
+		src := real(idx.SourceDir)
+		switch {
+		case !pathpolicy.Within(src, cwd) || len(src) < length:
+		case len(src) == length:
+			name = ""
+		default:
+			name, length = idx.Name, len(src)
+		}
+	}
+	return name
+}

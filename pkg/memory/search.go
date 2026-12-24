@@ -3,6 +3,7 @@ package memory
 import (
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -96,7 +97,7 @@ type floorOptions struct {
 
 // defaultFloor is the shipped rule, chosen with TestSearchFloorEvaluation.
 func defaultFloor() floorOptions {
-	return floorOptions{enabled: true, coverage: 0.35, maxMatch: 2, relative: 0.25}
+	return floorOptions{enabled: true, coverage: 0.35, maxMatch: 2, relative: 0.5}
 }
 
 // floorFromEnv returns the floor configured by GLEANN_MEMORY_SEARCH_FLOOR.
@@ -140,13 +141,12 @@ func isQueryFiller(w string) bool {
 	return false
 }
 
-// stem folds the most common English inflections (plural, -ed, -ing, -ion) so a
-// query word matches its inflected form in a memory ("listen" and "listens").
-// Suffixes are stripped until none applies, so the result is a fixed point and
-// every inflection of a word reaches the same stem: "connection",
-// "connections" and "connect" all give "connect"; "version" and "versions"
-// both give "vers". It is only used for floor coverage counting and duplicate
-// detection; BM25 scoring is unchanged.
+// stem folds the most common English inflections (plural, -ed, -ing, -ion,
+// -ment) so a query word matches its inflected form in a memory ("listen" and
+// "listens"). Suffixes are stripped until none applies, so the result is a fixed
+// point and every inflection of a word reaches the same stem: "connection",
+// "connections" and "connect" all give "connect"; "service" and "services" both
+// give "servic".
 func stem(w string) string {
 	for {
 		next := stemOnce(w)
@@ -158,12 +158,62 @@ func stem(w string) string {
 }
 
 func stemOnce(w string) string {
-	for _, suf := range [...]string{"ing", "ion", "es", "ed", "s"} {
-		if len(w) >= len(suf)+4 && strings.HasSuffix(w, suf) {
-			return w[:len(w)-len(suf)]
+	for _, suf := range [...]string{"ment", "ing", "ion", "es", "ed", "e"} {
+		if len(w) < len(suf)+4 || !strings.HasSuffix(w, suf) {
+			continue
 		}
+		w = w[:len(w)-len(suf)]
+		// "wrapping" and "committed" double the last letter of the word.
+		if n := len(w); (suf == "ing" || suf == "ed") && n >= 4 && w[n-1] == w[n-2] && !strings.ContainsRune("aeiouls", rune(w[n-1])) {
+			w = w[:n-1]
+		}
+		return w
+	}
+	if len(w) >= 4 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") {
+		return w[:len(w)-1]
 	}
 	return w
+}
+
+// Words match when one begins with the other: "config" and "configuration",
+// "toplanti" and "toplantida". The shorter one needs minPrefix bytes, and the
+// longer one may have maxSuffix more: a Turkish word takes several endings.
+const (
+	minPrefix = 5
+	maxSuffix = 7
+)
+
+func sameWord(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return a == b || len(a) >= minPrefix && len(b)-len(a) <= maxSuffix && strings.HasPrefix(b, a)
+}
+
+// searchWords returns the stemmed words of a folded block, those that match a
+// word of the query in the form of the query: coverage and score then count
+// them as that word.
+func searchWords(b *Block, query []string) []string {
+	text := searchText(b)
+	if isGenericLabel(b.Label) {
+		// The write path stamps these labels on every block; counting them
+		// would let the query word "memory" or "user" match everything.
+		text = strings.TrimPrefix(text, b.Label)
+	}
+	words := bm25.Tokenize(text)
+	for i, w := range words {
+		words[i] = stem(w)
+		if slices.Contains(query, words[i]) {
+			continue
+		}
+		for _, q := range query {
+			if sameWord(q, words[i]) {
+				words[i] = q
+				break
+			}
+		}
+	}
+	return words
 }
 
 // coverageTokens returns the distinct stemmed topic tokens of text; with
@@ -218,24 +268,6 @@ func isGenericLabel(l string) bool {
 	return false
 }
 
-// coverage counts the distinct query tokens present in the block.
-func coverage(qTokens map[string]struct{}, b *Block) int {
-	text := searchText(b)
-	if isGenericLabel(b.Label) {
-		// The write path stamps these labels on every block; counting them
-		// would let the query word "memory" or "user" match everything.
-		text = strings.TrimPrefix(text, b.Label)
-	}
-	dt := coverageTokens(text, false)
-	n := 0
-	for t := range qTokens {
-		if _, ok := dt[t]; ok {
-			n++
-		}
-	}
-	return n
-}
-
 func rankBlocksWith(blocks []Block, query string, floor floorOptions) []Block {
 	if query == "" {
 		return blocks
@@ -249,12 +281,22 @@ func rankBlocksWith(blocks []Block, query string, floor floorOptions) []Block {
 
 	var scores map[int64]float32
 	qTokens := coverageTokens(query, true)
-	if len(bm25.Tokenize(query)) > 0 {
+	covered := make([]int, len(candidates)) // distinct query words in each block
+	if qWords := bm25.Tokenize(query); len(qWords) > 0 {
+		for i, w := range qWords {
+			qWords[i] = stem(w)
+		}
 		sc := bm25.NewScorer()
 		for i := range candidates {
-			sc.AddDocument(int64(i), searchText(&candidates[i]))
+			words := searchWords(&candidates[i], qWords)
+			for t := range qTokens {
+				if slices.Contains(words, t) {
+					covered[i]++
+				}
+			}
+			sc.AddDocument(int64(i), strings.Join(words, " "))
 		}
-		scores = sc.Score(query)
+		scores = sc.Score(strings.Join(qWords, " "))
 	}
 	need := floor.requiredMatches(len(qTokens))
 
@@ -272,7 +314,7 @@ func rankBlocksWith(blocks []Block, query string, floor floorOptions) []Block {
 				if s <= 0 {
 					continue
 				}
-			} else if coverage(qTokens, &candidates[i]) < need {
+			} else if covered[i] < need {
 				continue
 			}
 		}

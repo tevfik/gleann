@@ -120,11 +120,7 @@ func cmdGraph(args []string) {
 	}
 	symbol := posArgs[0]
 
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required for graph queries")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	db, err := openGraphDBForCLI(config, indexName)
 	if err != nil {
@@ -134,6 +130,20 @@ func cmdGraph(args []string) {
 	defer db.Close()
 
 	runGraphSymbolCommand(subCmd, args, symbol, db)
+}
+
+// graphIndexName is the index a graph command reads: --index, else defaultIndex.
+func graphIndexName(args []string, config gleann.Config) string {
+	if name := getFlag(args, "--index"); name != "" {
+		return name
+	}
+	indexes, _ := gleann.ListIndexes(config.IndexDir)
+	name := defaultIndex(indexes)
+	if name == "" {
+		fmt.Fprintln(os.Stderr, "error: --index flag required (gleann index list shows the indexes)")
+		exitFunc(1)
+	}
+	return name
 }
 
 func positionalGraphArgs(args []string) []string {
@@ -591,11 +601,7 @@ func cmdGraphTOC(args []string, config gleann.Config) {
 
 // writeGraphTOC writes the document list, or the outline of one document.
 func writeGraphTOC(out io.Writer, args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required for graph toc")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	jsonOutput := hasFlag(args, "--json")
 
@@ -746,6 +752,8 @@ func printExplainCallers(callers []gleann.Callee) {
 
 func printGraphUsage() {
 	fmt.Println(`gleann graph — Code graph analysis & visualization
+
+--index may be left out in a directory that has an index, or when there is only one.
 
 Usage:
   gleann graph deps    <fqn> --index <name>    What does this symbol call?

@@ -1069,11 +1069,11 @@ func resolveIndexName(name string, args []string, config gleann.Config, quiet bo
 		}
 	}
 	indexes, err := gleann.ListIndexes(config.IndexDir)
-	if err == nil && len(indexes) == 1 {
+	if own := defaultIndex(indexes); err == nil && len(indexes) > 0 && own != "" {
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "Using index: %s\n", indexes[0].Name)
+			fmt.Fprintf(os.Stderr, "Using index: %s\n", own)
 		}
-		return indexes[0].Name
+		return own
 	} else if err == nil && len(indexes) > 1 {
 		fmt.Fprintln(os.Stderr, "Available indexes:")
 		for i, idx := range indexes {

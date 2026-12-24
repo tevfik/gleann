@@ -76,11 +76,7 @@ func callGraphOrExit(src analysisSource) *community.Graph {
 
 // cmdGraphViz generates an interactive HTML visualization.
 func cmdGraphViz(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	output := getFlag(args, "--output")
 	if output == "" {
@@ -123,11 +119,7 @@ func cmdGraphViz(args []string, config gleann.Config) {
 
 // cmdGraphReport generates a Markdown graph report.
 func cmdGraphReport(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	output := getFlag(args, "--output")
 	if output == "" {
@@ -180,11 +172,7 @@ func existingReportIndex(path string) string {
 
 // cmdGraphCommunities prints community detection results to stdout.
 func cmdGraphCommunities(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	src := openAnalysisOrExit(config, indexName)
 	defer src.Close()
@@ -220,11 +208,7 @@ func cmdGraphCommunities(args []string, config gleann.Config) {
 
 // cmdGraphExport exports the graph to GraphML or Neo4j Cypher format.
 func cmdGraphExport(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 	format := getFlag(args, "--format")
 	if format == "" {
 		fmt.Fprintln(os.Stderr, "error: --format flag required (graphml or cypher)")
@@ -342,11 +326,7 @@ func xmlEscape(s string) string {
 
 // cmdGraphWiki generates per-community wiki articles.
 func cmdGraphWiki(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	output := getFlag(args, "--output")
 	if output == "" {
@@ -691,11 +671,7 @@ fi
 
 // cmdGraphMap generates a compact repo map showing the most important symbols and files.
 func cmdGraphMap(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	topN := 20
 	if n, ok := numberFlag(args, "--top", 1); ok {
@@ -810,11 +786,7 @@ func formatScore(score float64) string {
 
 // cmdGraphRisk shows risk analysis for symbols in the graph.
 func cmdGraphRisk(args []string, config gleann.Config) {
-	indexName := getFlag(args, "--index")
-	if indexName == "" {
-		fmt.Fprintln(os.Stderr, "error: --index flag required")
-		exitFunc(1)
-	}
+	indexName := graphIndexName(args, config)
 
 	topN := 20
 	if n, ok := numberFlag(args, "--top", 1); ok {

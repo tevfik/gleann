@@ -139,7 +139,7 @@ func cmdDocList(config gleann.Config, indexName string, args []string) {
 			docFail("no index found. Build an index first with: gleann index build <name> --docs <dir>")
 			return
 		}
-		if len(indexes) > 1 {
+		if indexName = defaultIndex(indexes); indexName == "" {
 			var names []string
 			for _, m := range indexes {
 				names = append(names, m.Name)
@@ -147,7 +147,6 @@ func cmdDocList(config gleann.Config, indexName string, args []string) {
 			docFail("several indexes exist (%s): pass --index <name>", strings.Join(names, ", "))
 			return
 		}
-		indexName = indexes[0].Name
 	}
 	typ, prefix := getFlag(args, "--type"), getFlag(args, "--prefix")
 	limit, offset := docIntFlag(args, "--limit"), docIntFlag(args, "--offset")

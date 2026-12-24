@@ -21,7 +21,7 @@ var defKinds = []string{
 }
 
 func printDefUsage() {
-	fmt.Println(`Usage: gleann def <symbol> [options]
+	fmt.Println(`Usage: gleann def [<index>] <symbol> [options]
 
 Find where a symbol is defined (Go-to-Definition, no whole-file dumps).
 
@@ -29,7 +29,7 @@ Arguments:
   <symbol>               Symbol name or identifier (e.g. TokenManager, calculateMetrics)
 
 Options:
-  --index <name>         Index name to search (defaults to first available index)
+  --index <name>         Index name to search (default: the index of this directory, or the only one)
   -k <N>                 Maximum number of definitions to return (default: 5)
   --kind <kind>          Filter by symbol kind (function, method, struct, class, interface, type)
   --json                 Output raw JSON response
@@ -69,6 +69,7 @@ func cmdDef(args []string) {
 	}
 
 	// First positional non-flag argument is the symbol (skip flag values).
+	var positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if strings.HasPrefix(a, "-") {
@@ -77,15 +78,21 @@ func cmdDef(args []string) {
 			}
 			continue
 		}
-		if symbol == "" {
-			symbol = a
-		}
+		positional = append(positional, a)
 	}
 
-	if symbol == "" {
+	switch {
+	case len(positional) == 1:
+		symbol = positional[0]
+	case len(positional) == 2 && indexName == "": // as in "gleann search <index> <query>"
+		indexName, symbol = positional[0], positional[1]
+	case len(positional) == 0:
 		fmt.Fprintln(os.Stderr, "error: symbol argument is required")
 		printDefUsage()
 		exitFunc(1)
+	default:
+		fmt.Fprintf(os.Stderr, "error: one symbol is expected, got: %s\n", strings.Join(positional, " "))
+		exitFunc(2)
 	}
 
 	config := getConfig(args)
@@ -98,10 +105,17 @@ func cmdDef(args []string) {
 	// Auto-resolve index if not specified
 	if indexName == "" {
 		indexes, err := gleann.ListIndexes(config.IndexDir)
-		if err == nil && len(indexes) > 0 {
-			indexName = indexes[0].Name
-		} else {
+		if err != nil || len(indexes) == 0 {
 			fmt.Fprintln(os.Stderr, "error: no index found. Build an index first with: gleann index build <name> --docs <dir>")
+			exitFunc(1)
+		}
+		indexName = defaultIndex(indexes)
+		if indexName == "" {
+			var names []string
+			for _, m := range indexes {
+				names = append(names, m.Name)
+			}
+			fmt.Fprintf(os.Stderr, "error: several indexes exist (%s) and none belongs to this directory alone: pass --index <name>\n", strings.Join(names, ", "))
 			exitFunc(1)
 		}
 	}

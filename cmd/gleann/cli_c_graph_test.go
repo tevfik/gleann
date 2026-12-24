@@ -69,7 +69,7 @@ func TestCLICGraphUsageAndArgumentErrors(t *testing.T) {
 	// A symbol subcommand without --index.
 	r = e.run("graph", "deps", "main")
 	wantExit(t, r, 1)
-	mustContain(t, "graph deps without --index", r.Err, "--index flag required for graph queries")
+	mustContain(t, "graph deps without --index", r.Err, "--index flag required")
 
 	// An index without a graph (and one that does not exist).
 	r = e.run("graph", "callers", "main", "--index", "nope")

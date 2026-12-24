@@ -234,11 +234,10 @@ func TestSearchFloorEvaluation(t *testing.T) {
 	}
 
 	old := scores["old (any one token)"]
-	// Two labels are lexically unreachable for any token matcher ("RRF" vs
-	// "reciprocal rank fusion", "wrapping" vs "wrap"). The floor must lose
-	// nothing beyond that ceiling.
-	if len(old.missed) != 2 {
-		t.Fatalf("expected 2 lexically unreachable labels, got %v", old.missed)
+	// One label is lexically unreachable for any token matcher ("RRF" vs
+	// "reciprocal rank fusion"). The floor must lose nothing beyond that ceiling.
+	if len(old.missed) != 1 {
+		t.Fatalf("expected 1 lexically unreachable label, got %v", old.missed)
 	}
 	def := evalFloor("shipped default", defaultFloor(), blocks, keyOf)
 	t.Log(def.String())
@@ -253,5 +252,39 @@ func TestSearchFloorEvaluation(t *testing.T) {
 	}
 	if def.returned >= old.returned {
 		t.Errorf("floor removed nothing: %d -> %d returned", old.returned, def.returned)
+	}
+}
+
+// A query finds a memory whatever ending its words have, in English and in Turkish.
+func TestSearchMatchesInflectedWords(t *testing.T) {
+	var blocks []Block
+	for _, c := range []string{
+		"Use tabs, not spaces, in Makefiles",
+		"We deploy the billing service with Helm charts every Friday",
+		"Toplantıda bütçe konuşuldu, kararlar ertelendi",
+		"The database password rotates monthly",
+		"Interns get read-only accounts",
+	} {
+		blocks = append(blocks, Block{ID: c, Tier: TierLong, Label: "user_memory", Content: c})
+	}
+	for query, want := range map[string]string{
+		"Makefile tab":               blocks[0].ID,
+		"makefile indentation tabs":  blocks[0].ID,
+		"deployment":                 blocks[1].ID,
+		"how are services deployed":  blocks[1].ID,
+		"toplantı kararları":         blocks[2].ID,
+		"toplantidaki butce kararı":  blocks[2].ID,
+		"passwords":                  blocks[3].ID,
+		"database password rotation": blocks[3].ID,
+		"interview":                  "",
+		"tablet":                     "",
+	} {
+		got := rankBlocks(blocks, query)
+		switch {
+		case want == "" && len(got) > 0:
+			t.Errorf("%q finds %q", query, got[0].Content)
+		case want != "" && (len(got) == 0 || got[0].ID != want):
+			t.Errorf("%q does not find %q first: %d hits", query, want, len(got))
+		}
 	}
 }

@@ -28,6 +28,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - **Search finds rare words.** A word that occurs in one or a few places of a large index (an error code, a name, a term from a comment) was often not among the results, because hybrid search let the vector ranking fill all of them: in a test with 100 such words 13 were found, now 99. The same goes for the passages `ask`, chat, the proxy and the MCP tools use, and for `--rerank`.
 - **Comments of Go files that belong to no declaration are searchable,** such as design notes at the top of a file or after the last function. Run `gleann index rebuild` to add them for files that have not changed.
+- **Memory search matches words with other endings:** "Makefile tab" now finds "Use tabs, not spaces, in Makefiles", "deployment" finds "deploy", and "toplantı" finds "Toplantıda". On the labelled set it finds 31 of 32 memories (30 before) with no more unrelated ones.
+- **`gleann def` searches the index of the directory you are in.** With several indexes it took the first by name, and `gleann def <index> <symbol>` looked for a symbol called like the index. `ask`, `doc list` and the `graph` commands choose the index the same way when none is named; when it is not clear, they ask for one.
 - **An index directory inside the indexed directory is left out of the index.** Such an index contained its own files and was never up to date.
 - **Downloading a large model in the setup no longer fails after 30 minutes.** It ends only when Ollama reports nothing for 10 minutes.
 - **The setup wizard says what is missing.** "Quick Setup" saved an Ollama configuration without a word when Ollama was not running. It now shows the chosen models, which of them are missing and what to do next.
