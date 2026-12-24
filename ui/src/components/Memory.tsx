@@ -220,7 +220,7 @@ export function Memory() {
                       </div>
                       <button 
                         onClick={() => handleDelete(block.id)}
-                        className="opacity-0 group-hover:opacity-100 text-gray-500 hover:text-red-400 transition-all p-1"
+                        className="md:opacity-0 md:group-hover:opacity-100 text-gray-500 hover:text-red-400 transition-all p-1"
                         title="Delete memory"
                       >
                         <Trash2 className="w-4 h-4" />

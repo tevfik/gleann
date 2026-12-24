@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { 
   Database, Trash2, AlertTriangle, Shield, ShieldOff, Tag, Edit3, 
   Plus, Check, X, FolderOpen 
@@ -53,13 +53,18 @@ export function Indexes() {
     setBulkTagsInput('');
 
     try {
-      await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${indexName}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: parsedTags })
       });
-    } catch (err) {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+    } catch (err: any) {
       console.error(err);
+      alert(`Could not update tags: ${err?.message || err}`);
       loadIndexes();
     }
   };
@@ -96,6 +101,53 @@ export function Indexes() {
       .then(data => setLocalModels(data.models || []))
       .catch(console.error);
   }, []);
+
+  // Follows the running task of an index and shows the result in the table.
+  const [building, setBuilding] = useState<Record<string, string>>({});
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  const followTask = async (name: string, known: Set<string>) => {
+    const show = (text?: string) => setBuilding(prev => {
+      const next = { ...prev };
+      if (text) next[name] = text; else delete next[name];
+      return next;
+    });
+    show('Indexing…');
+    for (let waits = 0; alive.current && waits < 10;) {
+      await new Promise(r => setTimeout(r, 1500));
+      try {
+        const res = await fetch('/api/tasks');
+        if (!res.ok) break;
+        const tasks: any[] = (await res.json()).tasks || [];
+        const task = tasks.find(t => t.index === name && !known.has(t.id));
+        if (!task || task.status === 'pending' || task.status === 'queued' || task.status === 'running') {
+          if (!task) { waits++; continue; } // e.g. already queued
+          show(task.message || 'Indexing…');
+          continue;
+        }
+        loadIndexes();
+        if (task.status !== 'completed') {
+          show(`Failed: ${task.error || task.message || task.status}`);
+          return;
+        }
+        break;
+      } catch (err) {
+        console.error(err);
+        break;
+      }
+    }
+    if (alive.current) show();
+  };
+
+  const taskIds = async () => {
+    const res = await fetch('/api/tasks').catch(() => null);
+    const data = res?.ok ? await res.json() : {};
+    return new Set<string>((data.tasks || []).map((t: any) => t.id));
+  };
 
   const handleToggleWatch = async (idxName: string, enable: boolean, dir?: string) => {
     try {
@@ -307,6 +359,7 @@ export function Indexes() {
       .filter(t => t.length > 0);
 
     try {
+      const known = await taskIds();
       const response = await fetch(`/api/indexes/${finalIndexName}/index-path`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -320,7 +373,7 @@ export function Indexes() {
         })
       });
       if (response.ok) {
-        alert(`Indexing started for "${finalIndexName}"!${autoWatch ? ' Auto-sync will start when build completes.' : ''}`);
+        void followTask(finalIndexName, known);
         setIndexPath('');
         setDirTags('');
         setDirDesc('');
@@ -566,6 +619,12 @@ export function Indexes() {
           </div>
         </div>
       </div>
+
+      {Object.entries(building).map(([name, text]) => (
+        <div key={name} role="status" className={`flex items-center gap-2 mb-4 p-3 rounded-xl border text-sm ${text.startsWith('Failed') ? 'bg-red-500/10 border-red-500/20 text-red-300' : 'bg-blue-500/10 border-blue-500/20 text-blue-200'}`}>
+          <strong>{name}</strong> <span className="break-all">{text}</span>
+        </div>
+      ))}
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center gap-2 mb-4">

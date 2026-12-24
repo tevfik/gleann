@@ -12,6 +12,8 @@ export function Graph() {
   const [results, setResults] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [noGraph, setNoGraph] = useState(false); // the index has no code graph yet
+  const [sources, setSources] = useState<Record<string, string>>({}); // index -> its directory
   const [viewMode, setViewMode] = useState<'list'|'graph'>('graph');
 
   const graphData = useMemo(() => {
@@ -55,17 +57,19 @@ export function Graph() {
       .then(data => {
         const idxs = data.indexes ? data.indexes.map((i: any) => i.name) : [];
         setIndexes(idxs);
+        setSources(Object.fromEntries((data.indexes || []).map((i: any) => [i.name, i.source_dir || ''])));
         if (idxs.length > 0) setSelectedIndex(idxs[0]);
       })
       .catch(console.error);
   }, []);
 
-  const handleQuery = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleQuery = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!selectedIndex || !inputVal.trim()) return;
 
     setLoading(true);
     setError('');
+    setNoGraph(false);
     setResults(null);
 
     const body: any = { query: queryType };
@@ -83,11 +87,31 @@ export function Graph() {
       });
       const data = await res.json();
       if (!res.ok) {
+        setNoGraph(res.status === 404 && String(data.error).includes('no code graph'));
         throw new Error(data.error || 'Query failed');
       }
       setQueriedRoot(inputVal);
       setQueriedType(queryType);
       setResults(data);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const buildGraph = async () => {
+    setLoading(true);
+    setError('');
+    setNoGraph(false);
+    try {
+      const res = await fetch(`/api/graph/${selectedIndex}/index`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ docs_dir: sources[selectedIndex] })
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      await handleQuery();
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -153,7 +177,14 @@ export function Graph() {
 
       {error && (
         <div className="bg-red-500/10 border border-red-500/20 text-red-300 p-4 rounded-xl mb-6 text-sm">
-          {error}
+          {noGraph && sources[selectedIndex] ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>The index "{selectedIndex}" has no code graph yet.</span>
+              <button onClick={buildGraph} className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-1.5 rounded-lg text-xs font-medium">
+                Build the graph
+              </button>
+            </div>
+          ) : error}
         </div>
       )}
 

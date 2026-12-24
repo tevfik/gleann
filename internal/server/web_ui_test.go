@@ -35,4 +35,11 @@ func TestWebUIFallback(t *testing.T) {
 			t.Errorf("GET %s = %d %q, want %d %q", c.path, w.Code, ct, c.status, c.contentType)
 		}
 	}
+
+	// An image address in an answer must not reach another server.
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if p := w.Header().Get("Content-Security-Policy"); !strings.Contains(p, "default-src 'self'") || !strings.Contains(p, "img-src 'self' data: blob:;") {
+		t.Errorf("page policy: %q", p)
+	}
 }

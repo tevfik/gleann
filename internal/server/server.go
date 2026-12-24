@@ -392,12 +392,22 @@ func (s *Server) buildMux() *http.ServeMux {
 			http.Error(w, "Web UI not available", http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Content-Security-Policy", webUIPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
 		w.Write(content)
 	})
 
 	return mux
 }
+
+// webUIPolicy lets the web UI load from this server only. Its answers come from
+// a model that reads documents: an image address in one would otherwise carry
+// what is in the answer to any server. Styles are set by scripts of the page.
+const webUIPolicy = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
+	"font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // authOff reports whether API authentication is disabled. GLEANN_AUTH (env) wins over the config value in both
 // directions; a value other than on or off is reported and ignored, so it never disables authentication.

@@ -184,7 +184,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
                       <option value={CUSTOM}>Custom…</option>
                     </select>
                     {showCustom && (
-                      <input id={`${id}-custom`} className={`${inputCls} mt-2`} value={String(v)} autoFocus
+                      <input id={`${id}-custom`} className={`${inputCls} mt-2`} value={String(v)} autoFocus={custom[f.key] /* just chosen; else the page would open scrolled to here */}
                         placeholder="type a value" onChange={e => setEdits({ ...edits, [f.key]: e.target.value })} />
                     )}
                   </>

@@ -7,6 +7,11 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Source, Message, ConversationSummary } from '../types';
+import { isLocalImage, uploadIndexName } from './chatModel';
+import { isLightTheme, setLightTheme } from '../theme';
+
+// The conversation on screen, kept while another page is open and over a reload.
+const CONVERSATION_KEY = 'gleann-conversation';
 
 function CodeBlock({ className, children, ...props }: any) {
   const [copied, setCopied] = useState(false);
@@ -15,9 +20,11 @@ function CodeBlock({ className, children, ...props }: any) {
   const rawCode = String(children).replace(/\n$/, '');
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(rawCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    // Browsers offer the clipboard on https and localhost only.
+    navigator.clipboard?.writeText(rawCode).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(console.error);
   };
 
   // Inline code snippet
@@ -35,6 +42,7 @@ function CodeBlock({ className, children, ...props }: any) {
         <span className="font-medium text-gray-300 lowercase">{language || 'code'}</span>
         <button
           type="button"
+          hidden={!navigator.clipboard}
           onClick={handleCopy}
           className="flex items-center gap-1.5 text-[11px] text-gray-400 hover:text-white px-2 py-0.5 rounded hover:bg-white/10 transition-colors"
           title="Copy code"
@@ -127,7 +135,9 @@ const ChatMessageItem = memo(function ChatMessageItem({
     a: ({ node, ...props }: any) => (
       <a className="text-blue-400 hover:text-blue-300 underline underline-offset-2 transition-colors font-medium" target="_blank" rel="noreferrer" {...props} />
     ),
-    img: ({ node, src, alt, ...props }: any) => (
+    img: ({ node, src, alt, ...props }: any) => !isLocalImage(src, window.location.origin) ? (
+      <a className="text-blue-400 underline" href={src} target="_blank" rel="noreferrer">🖼 {alt || src}</a>
+    ) : (
       <div className="my-3 inline-block max-w-full">
         <div
           className="group relative rounded-xl overflow-hidden border border-white/10 bg-black/40 p-1 cursor-pointer transition-all hover:border-blue-500/40 inline-block"
@@ -269,17 +279,20 @@ export function Chat() {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [viewingSource, setViewingSource] = useState<Source | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [isLightMode, setIsLightMode] = useState(false);
+  const [isLightMode, setIsLightMode] = useState(isLightTheme);
+  const [showHistory, setShowHistory] = useState(false); // small screens only
+  // Counts the conversations shown: an answer or a page that arrives for an
+  // earlier one must not end up in the one on screen.
+  const view = useRef(0);
   const [pastedImages, setPastedImages] = useState<{url: string, file: File}[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => setLightTheme(isLightMode), [isLightMode]);
 
   useEffect(() => {
-    if (isLightMode) {
-      document.body.classList.add('light-theme');
-    } else {
-      document.body.classList.remove('light-theme');
-    }
-  }, [isLightMode]);
+    if (activeConvId) sessionStorage.setItem(CONVERSATION_KEY, activeConvId);
+  }, [activeConvId]);
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -298,12 +311,33 @@ export function Chat() {
         if (!data) return;
         const idxs = data.indexes ? data.indexes.map((i: any) => i.name) : [];
         setIndexes(idxs);
-        if (idxs.length > 0) setSelectedIndex(idxs[0]);
+        if (idxs.length > 0) setSelectedIndex(prev => idxs.includes(prev) ? prev : idxs[0]);
+        const last = sessionStorage.getItem(CONVERSATION_KEY);
+        if (last) loadConversation(last, idxs);
       })
       .catch(err => console.error("Failed to fetch indexes:", err));
 
     loadConversations();
+    return () => { view.current++; };
   }, []);
+
+  // showConversation makes id ('' for a new one) the conversation on screen.
+  const showConversation = (id: string, title: string, msgs: Message[]) => {
+    view.current++;
+    if (!id) sessionStorage.removeItem(CONVERSATION_KEY);
+    setActiveConvId(id);
+    setActiveConvTitle(title);
+    setMessages(msgs);
+    setIsEditingTitle(false);
+    setIsLoading(false);
+    setShowHistory(false);
+  };
+
+  // failed turns an error answer into an exception with the server's message.
+  const failed = async (res: Response) => {
+    const body = await res.json().catch(() => null);
+    return new Error(body?.error || `HTTP ${res.status}`);
+  };
 
   const loadConversations = () => {
     fetch('/api/conversations')
@@ -318,66 +352,61 @@ export function Chat() {
     e.stopPropagation();
     if (!confirm('Are you sure you want to delete this chat?')) return;
     fetch(`/api/conversations/${id}`, { method: 'DELETE' })
-      .then(res => res.json())
-      .then(() => {
-        if (activeConvId === id) {
-          setActiveConvId('');
-          setMessages([]);
-        }
+      .then(async res => {
+        if (!res.ok) throw await failed(res);
+        if (activeConvId === id) startNewConversation();
         loadConversations();
       })
-      .catch(err => console.error("Failed to delete conversation:", err));
+      .catch(err => alert(`Could not delete the chat: ${err.message}`));
   };
 
   const saveEditedTitle = (newTitle: string) => {
-    if (!activeConvId || !newTitle.trim()) {
-      setIsEditingTitle(false);
-      return;
-    }
+    setIsEditingTitle(false);
+    if (!activeConvId || !newTitle.trim() || newTitle === activeConvTitle) return;
     fetch(`/api/conversations/${activeConvId}`, { 
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: newTitle })
     })
-      .then(res => res.json())
-      .then(() => {
+      .then(async res => {
+        if (!res.ok) throw await failed(res);
         setActiveConvTitle(newTitle);
         loadConversations();
-        setIsEditingTitle(false);
       })
-      .catch(err => console.error("Failed to rename conversation:", err));
+      .catch(err => alert(`Could not rename the chat: ${err.message}`));
   };
 
-  const loadConversation = (id: string) => {
+  const loadConversation = (id: string, known: string[] = indexes) => {
+    const mine = ++view.current;
     fetch(`/api/conversations/${id}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data.indexes && data.indexes.length > 0) {
-          setSelectedIndex(data.indexes[0]);
-        }
-        setMessages(data.messages || data.history || []);
-        setActiveConvId(id);
-        setActiveConvTitle(data.title || 'Untitled');
+      .then(async res => {
+        if (!res.ok) throw await failed(res);
+        return res.json();
       })
-      .catch(console.error);
+      .then(data => {
+        if (view.current !== mine) return; // another one was opened meanwhile
+        const index = (data.indexes || []).find((n: string) => known.includes(n));
+        if (index) setSelectedIndex(index);
+        const msgs: Message[] = data.messages || data.history || [];
+        showConversation(id, data.title || 'Untitled', msgs.filter(m => m.role === 'user' || m.role === 'assistant'));
+      })
+      .catch(err => {
+        console.error(err);
+        if (view.current === mine) startNewConversation(); // e.g. deleted elsewhere
+      });
   };
 
-  const startNewConversation = () => {
-    setActiveConvId('');
-    setActiveConvTitle('New Conversation');
-    setMessages([]);
-  };
+  const startNewConversation = () => showConversation('', 'New Conversation', []);
 
   const clearAllHistory = () => {
     if (!confirm('Are you sure you want to clear all history?')) return;
     fetch('/api/conversations', { method: 'DELETE' })
-      .then(res => res.json())
-      .then(() => {
-        setActiveConvId('');
-        setMessages([]);
+      .then(async res => {
+        if (!res.ok) throw await failed(res);
+        startNewConversation();
         loadConversations();
       })
-      .catch(err => console.error("Failed to clear history:", err));
+      .catch(err => alert(`Could not clear the history: ${err.message}`));
   };
 
   useEffect(() => {
@@ -389,8 +418,13 @@ export function Chat() {
     if (!query.trim() || !selectedIndex || isLoading) return;
 
     const userQuery = query;
+    const mine = view.current;
+    const onScreen = () => view.current === mine;
+    // Changes the messages while the conversation they belong to is shown.
+    const update: typeof setMessages = change => { if (onScreen()) setMessages(change); };
     const attachedImages = pastedImages.map(img => img.url);
     setQuery('');
+    if (inputRef.current) inputRef.current.style.height = 'auto';
     setMessages(prev => [...prev, { 
       role: 'user', 
       content: userQuery,
@@ -410,11 +444,10 @@ export function Chat() {
           const errData = await response.json().catch(() => null);
           throw new Error(errData?.error || `Failed to index path (${response.status})`);
         }
-        setMessages(prev => [...prev, { 
+        update(prev => [...prev, { 
           role: 'assistant', 
           content: `✅ Indexing started in background for \`${path}\` into \`${selectedIndex}\`!`
         }]);
-        setIsLoading(false);
         return;
       }
 
@@ -432,7 +465,7 @@ export function Chat() {
         
         const data = await response.json();
         
-        setMessages(prev => [...prev, { 
+        update(prev => [...prev, { 
           role: 'assistant', 
           content: `**Semantic Search Results:** Found ${data.count || 0} chunks.`,
           sources: data.results || []
@@ -440,7 +473,7 @@ export function Chat() {
         
       } else {
         // ASK (RAG) Mode - Streaming
-        setMessages(prev => [...prev, { role: 'assistant', content: '' }]);
+        update(prev => [...prev, { role: 'assistant', content: '' }]);
   
         const body: any = { question: userQuery };
         if (activeConvId) body.conversation_id = activeConvId;
@@ -473,7 +506,7 @@ export function Chat() {
           try {
             const data = JSON.parse(dataStr);
             if (data.error) {
-              setMessages(prev => {
+              update(prev => {
                 const newMsgs = [...prev];
                 const lastIdx = newMsgs.length - 1;
                 if (lastIdx >= 0) {
@@ -485,7 +518,7 @@ export function Chat() {
                 return newMsgs;
               });
             } else if (data.sources) {
-              setMessages(prev => {
+              update(prev => {
                 const newMsgs = [...prev];
                 const lastIdx = newMsgs.length - 1;
                 if (lastIdx >= 0) {
@@ -497,7 +530,7 @@ export function Chat() {
                 return newMsgs;
               });
             } else if (data.status) {
-              setMessages(prev => {
+              update(prev => {
                 const newMsgs = [...prev];
                 const lastIdx = newMsgs.length - 1;
                 if (lastIdx >= 0) {
@@ -509,7 +542,7 @@ export function Chat() {
                 return newMsgs;
               });
             } else if (data.token) {
-              setMessages(prev => {
+              update(prev => {
                 const newMsgs = [...prev];
                 const lastIdx = newMsgs.length - 1;
                 if (lastIdx >= 0) {
@@ -522,6 +555,7 @@ export function Chat() {
                 return newMsgs;
               });
             } else if (data.conversation_id) {
+              if (!onScreen()) return;
               setActiveConvId(data.conversation_id);
               if (!activeConvTitle || activeConvTitle === 'New Conversation') {
                 setActiveConvTitle(userQuery.length > 50 ? userQuery.substring(0, 47) + '...' : userQuery);
@@ -562,7 +596,7 @@ export function Chat() {
       const msg = error?.message
         ? `❌ ${error.message}`
         : `❌ Connection Error: Failed to reach the Gleann backend. Please ensure the index is built and the server is running.`;
-      setMessages(prev => {
+      update(prev => {
         const newMsgs = [...prev];
         const lastIdx = newMsgs.length - 1;
         if (lastIdx >= 0 && newMsgs[lastIdx].role === 'assistant' && !newMsgs[lastIdx].content) {
@@ -573,7 +607,7 @@ export function Chat() {
         return newMsgs;
       });
     } finally {
-      setIsLoading(false);
+      if (onScreen()) setIsLoading(false);
     }
   };
 
@@ -583,14 +617,15 @@ export function Chat() {
     
     if (fileInputRef.current) fileInputRef.current.value = '';
 
+    const mine = view.current;
+    const update: typeof setMessages = change => { if (view.current === mine) setMessages(change); };
     setIsLoading(true);
     setMessages(prev => [...prev, { role: 'user', content: `[Uploaded File: ${file.name}]` }]);
 
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const slug = file.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'doc';
-      const uploadTarget = `${selectedIndex}-upload-${slug}-${Date.now().toString(36).slice(-4)}`;
+      const uploadTarget = uploadIndexName(selectedIndex, file.name, Date.now());
 
       const response = await fetch(`/api/indexes/${encodeURIComponent(uploadTarget)}/upload`, {
         method: 'POST',
@@ -602,22 +637,24 @@ export function Chat() {
         throw new Error(errData?.error || `Failed to index file (${response.status})`);
       }
       
-      setMessages(prev => [...prev, { 
-        role: 'assistant', 
-        content: `✅ File \`${file.name}\` successfully indexed into \`${selectedIndex}\` and ready to be queried!`
+      setIndexes(prev => [...prev, uploadTarget].sort());
+      if (view.current === mine) setSelectedIndex(uploadTarget);
+      update(prev => [...prev, {
+        role: 'assistant',
+        content: `✅ File \`${file.name}\` is indexed in the new index \`${uploadTarget}\`, which is now selected: your next questions search this file.`
       }]);
     } catch (err: any) {
       console.error(err);
-      setMessages(prev => [...prev, { role: 'assistant', content: `❌ ${err?.message || 'Failed to index file.'}` }]);
+      update(prev => [...prev, { role: 'assistant', content: `❌ ${err?.message || 'Failed to index file.'}` }]);
     } finally {
-      setIsLoading(false);
+      if (view.current === mine) setIsLoading(false);
     }
   };
 
   return (
     <div className="flex flex-1 h-[calc(100vh-65px)] overflow-hidden">
       {/* Sidebar - Conversation History */}
-      <aside className="w-64 bg-[#111218] border-r border-white/5 flex flex-col z-10 hidden md:flex">
+      <aside className={`w-64 bg-[#111218] border-r border-white/5 flex-col ${showHistory ? 'flex absolute inset-y-0 left-0 z-30' : 'hidden'} md:static md:z-10 md:flex`}>
         <div className="p-4 border-b border-white/5">
           <button 
             onClick={startNewConversation}
@@ -649,7 +686,7 @@ export function Chat() {
                   <div className="text-sm font-medium truncate">{conv.title}</div>
                   <div className="text-[10px] text-gray-500 mt-0.5">{new Date(conv.created_at).toLocaleDateString()}</div>
                 </div>
-                <div className="flex flex-col opacity-0 group-hover:opacity-100 gap-1">
+                <div className="flex flex-col md:opacity-0 md:group-hover:opacity-100 gap-1">
                   <div 
                     className="p-1 hover:bg-red-500/20 text-red-400 rounded transition-all"
                     onClick={(e) => deleteConversation(conv.id, e)}
@@ -675,7 +712,14 @@ export function Chat() {
 
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col relative z-10">
-        <main className="flex-1 flex flex-col max-w-5xl lg:max-w-6xl xl:max-w-7xl mx-auto w-full px-4 pt-6 pb-2 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowHistory(!showHistory)}
+          className="md:hidden self-start mt-2 ml-4 flex items-center gap-2 text-xs text-gray-400 bg-white/5 border border-white/10 rounded-lg px-3 py-1.5"
+        >
+          <MessageSquare className="w-4 h-4" /> Chats
+        </button>
+        <main onClick={() => setShowHistory(false)} className="flex-1 flex flex-col max-w-5xl lg:max-w-6xl xl:max-w-7xl mx-auto w-full px-4 pt-6 pb-2 overflow-hidden">
           {messages.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center opacity-80 mt-10 pb-48">
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500/20 to-blue-500/20 flex items-center justify-center border border-white/10 mb-6">
@@ -716,7 +760,10 @@ export function Chat() {
                       defaultValue={activeConvTitle}
                       autoFocus
                       onBlur={(e) => saveEditedTitle(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && saveEditedTitle(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') e.currentTarget.value = activeConvTitle; // unchanged: not saved
+                        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+                      }}
                       className="bg-black/50 border border-blue-500/50 rounded px-3 py-1 text-sm text-center text-white focus:outline-none w-64"
                     />
                   ) : (
@@ -787,14 +834,14 @@ export function Chat() {
               <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 to-blue-500 rounded-2xl blur opacity-20 group-hover:opacity-30 transition duration-500"></div>
               <div className="relative flex flex-col bg-[#13151a] border border-white/10 rounded-2xl shadow-2xl p-2 transition-all">
                 
-                <div className="flex items-center gap-4 border-b border-white/5 pb-2 mb-2 px-2 pt-1">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/5 pb-2 mb-2 px-2 pt-1">
                   <div className="flex items-center">
                     <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider mr-2">Target Index:</span>
                     {indexes.length > 0 ? (
                       <select 
                         value={selectedIndex} 
                         onChange={e => setSelectedIndex(e.target.value)}
-                        className="bg-black/30 border border-white/10 rounded-lg text-sm text-gray-300 px-2 py-1 outline-none hover:bg-white/5 cursor-pointer"
+                        className="max-w-48 sm:max-w-xs bg-black/30 border border-white/10 rounded-lg text-sm text-gray-300 px-2 py-1 outline-none hover:bg-white/5 cursor-pointer"
                       >
                         {indexes.map(idx => (
                           <option key={idx} value={idx}>{idx}</option>
@@ -870,6 +917,7 @@ export function Chat() {
                     <Paperclip className="w-5 h-5" />
                   </button>
                   <textarea
+                    ref={inputRef}
                     className="flex-1 bg-transparent text-white py-3 outline-none placeholder-gray-500 text-[15px] resize-none max-h-48 min-h-[44px]"
                     placeholder={indexes.length > 0 ? (mode === 'ask' ? "Ask Gleann or /index <path>..." : "Search index...") : "Please create an index first..."}
                     rows={1}
@@ -881,7 +929,7 @@ export function Chat() {
                       e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         handleAsk();
                       }

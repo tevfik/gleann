@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - **The rate limit cannot be avoided with made-up client addresses.** Name your reverse proxies in the new `GLEANN_TRUSTED_PROXIES`. Without it, forwarded addresses are believed from private networks as before, up to ten clients' worth of requests per sender.
 - **A2A: choosing the model needs the admin scope,** and the task store no longer keeps attached files, which could fill the memory.
 - **Damaged or half-downloaded model files are refused** (bitllm.c 70424a3): zero-filled, truncated or manipulated GGUF, `tokenizer.bin` and `.eifm` files could crash gleann or read and write outside their buffers with the `eif` provider.
+- **The web UI loads nothing from other servers.** A document could make the model write an image address with parts of the answer in it, and the browser fetched it. Such images are now links, and a content security policy forbids the rest.
 
 ### Changed
 - **Deleting or renaming a conversation over REST needs its full ID,** and an ID prefix or title that fits several conversations is refused, also on the command line. Before, one of them was picked.
@@ -25,6 +26,10 @@ All notable changes to this project will be documented in this file.
 - **Releases contain `THIRD_PARTY_NOTICES.txt`** with the licences of everything built into the program and the web UI.
 
 ### Fixed
+- **Web UI: an answer stays in its conversation.** Opening another chat while an answer was written put the rest of it there. The open chat is kept when you visit another page or reload, and so is the light theme.
+- **Web UI: an uploaded file can be asked about at once.** It gets an index of its own, but the message named the selected index, and the new one was not in the list. It is now named and selected.
+- **Web UI: "Index a Directory" shows its progress** and the finished index, or why it failed. The AST Graph page can build a missing graph.
+- **Web UI: usable on a phone,** and errors when deleting or renaming a chat or saving tags are shown. The System page opens at its top.
 - **Warnings no longer land in the middle of the chat screen.** Log lines, such as "Embedder error …; this search uses pure BM25 retrieval", were written over the UI. They are now shown above the answer, or printed when you leave.
 - **`/history` finds the chats of the terminal.** `gleann chat` and `gleann tui` wrote them to a directory nothing else read, so `/history` answered "No saved conversations found". They are now kept with the other conversations, after every answer: also for `gleann chat --list`, `gleann ask --continue`, the REST API and the web UI. A resumed chat stays one conversation. Conversation files are readable by their owner only. Files in `chatsessions/` still open with `gleann chat --session <file>`.
 - **The OpenAI proxy reports cut and failed answers.** `finish_reason` was always `stop`; it is now what the LLM server said, such as `length`. An LLM error is an HTTP error or an error event in the stream, and in pass-through mode an answer that breaks off no longer looks complete.
