@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/netutil"
 	"github.com/tevfik/gleann/internal/openaichat"
 	"github.com/tevfik/gleann/pkg/retry"
@@ -913,7 +914,7 @@ func (c *LeannChat) SetModel(model string) {
 // The memory context is injected as a separate system message before the
 // conversation history, providing the LLM with long-term knowledge.
 func (c *LeannChat) SetMemoryContext(ctx string) {
-	c.memoryContext = ctx
+	c.memoryContext = modelmarks.Plain(ctx)
 }
 
 // GetSearcher returns the underlying searcher instance.
@@ -1743,6 +1744,7 @@ func (c *LeannChat) formatResult(r SearchResult, idx int) string {
 }
 
 // formatResultWithOptions formats a single SearchResult with optional AST context compression.
+// A chat model's control marks in it become plain text.
 func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 	var sb strings.Builder
 	source := ""
@@ -1832,7 +1834,7 @@ func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 		sb.WriteString("Content:\n")
 		sb.WriteString(r.Text)
 	}
-	return sb.String()
+	return modelmarks.Plain(sb.String())
 }
 
 // AskStreamWithImages performs streaming RAG with pre-encoded base64 images.

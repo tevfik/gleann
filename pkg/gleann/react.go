@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/textcut"
 )
 
@@ -118,7 +119,7 @@ Do NOT add any other text.`, strings.Join(toolDescs, "\n"))
 
 		// Add to conversation context.
 		conversationContext += fmt.Sprintf("\nThought: %s\nAction: %s\nAction Input: %s\nObservation: %s\n",
-			step.Thought, step.Action, step.ActionInput, step.Observation)
+			step.Thought, step.Action, step.ActionInput, modelmarks.Plain(step.Observation))
 	}
 
 	return "I was unable to determine an answer within the maximum number of steps.", steps, nil

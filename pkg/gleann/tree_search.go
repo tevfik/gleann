@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/internal/textenc"
 )
@@ -327,7 +328,7 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 	labelTreeDocs(docs)
 
 	// Stage 2: Ask the LLM to pick the exact sections that answer the question.
-	tocPrompt := BuildCompactTOCPrompt(docs, cfg.MaxTOCPromptChars)
+	tocPrompt := modelmarks.Plain(BuildCompactTOCPrompt(docs, cfg.MaxTOCPromptChars))
 	selectorSystem := "You are a document tree navigator. Given a user question and the table of contents of candidate documents, select up to " +
 		fmt.Sprintf("%d", cfg.MaxSelectedSections) +
 		" sections whose full text is most likely to contain the answer (including referenced appendices, footnotes, or tables). " +

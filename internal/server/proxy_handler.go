@@ -18,6 +18,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/a2a"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/retrieval"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -629,7 +630,7 @@ func (s *Server) retrieveProxyContextLimited(
 		MaxChars: maxChars,
 		Cover:    cover,
 	})
-	return built.Context, built.Sources, skipped, nil
+	return modelmarks.Plain(built.Context), built.Sources, skipped, nil
 }
 
 // lastUserContent returns the content of the last user message.

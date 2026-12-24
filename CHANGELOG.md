@@ -34,6 +34,7 @@ All notable changes to this project will be documented in this file.
 - **The text between declarations is no longer a symbol** (`gap_3`, `trailing`).
 - **`gleann def` without a code graph finds the declaration,** not a line that only mentions the name (`func Make() p.Gamma` for `Gamma`).
 - **No empty passage where a PDF page ends with a table or a section.** The mark of the next page was left as a piece of its own and became a passage holding only the section heading, with the number of the next page. A passage that ended exactly at a page break also named the following page as its last page. Rebuild an index of PDFs to benefit.
+- **A model's own marks inside a passage stay text.** `gleann ask`, `chat`, the REST, MCP and A2A answers and the proxy write a space after the `<` of control marks such as `<|im_end|>` or `<turn|>` in the passages and memories they add to a request. An LLM server that reads the prompt as one text took them for the end of a message.
 
 ## [v1.29.4] — 2026-12-24
 
