@@ -123,8 +123,6 @@ func IsRetryable(err error) bool {
 		return true // allow retry if deadline is from the server, not from the request
 	}
 
-	msg := strings.ToLower(err.Error())
-
 	// Network-level transient errors. A refused connection (provider
 	// restarting) is matched by errno, so Windows' wording counts too.
 	if netutil.IsConnectionRefused(err) {
@@ -145,34 +143,31 @@ func IsRetryable(err error) bool {
 		inner := strings.ToLower(urlErr.Error())
 		if strings.Contains(inner, "connection refused") ||
 			strings.Contains(inner, "connection reset") ||
-			strings.Contains(inner, "eof") ||
+			eofRE.MatchString(inner) ||
 			strings.Contains(inner, "broken pipe") {
 			return true
 		}
 	}
 
-	// HTTP status codes embedded in error messages by our providers.
+	// An HTTP status decides on its own: the text around it holds an address
+	// and a response body, where "500" may be part of a port and "timeout"
+	// part of an explanation of a 400.
+	if code, ok := httpStatus(err); ok {
+		return transientStatus(code)
+	}
+
+	msg := strings.ToLower(err.Error())
 	for _, token := range []string{
-		"503", "service unavailable",
-		"502", "bad gateway",
-		"429", "too many requests", "rate limit",
-		"500", "internal server error",
-		"connection refused", "connection reset", "eof",
+		"service unavailable", "bad gateway", "internal server error",
+		"too many requests", "rate limit",
+		"connection refused", "connection reset",
 		"broken pipe", "timeout", "deadline exceeded",
 	} {
 		if strings.Contains(msg, token) {
 			return true
 		}
 	}
-
-	// 400 Bad Request, 401 Unauthorized, 404 Not Found → not retryable.
-	for _, token := range []string{"400", "401", "403", "404", "bad request", "not found", "unauthorized"} {
-		if strings.Contains(msg, token) {
-			return false
-		}
-	}
-
-	return false
+	return eofRE.MatchString(msg)
 }
 
 // IsUnreachable reports whether err means the server cannot be reached at all
@@ -194,8 +189,27 @@ func IsUnreachable(err error) bool {
 	return netutil.IsHostUnreachable(err) || strings.Contains(strings.ToLower(err.Error()), "no such host")
 }
 
-// statusRE finds the HTTP status our providers put in an error: "returned 503:".
-var statusRE = regexp.MustCompile(`returned (\d{3})\b`)
+// statusRE finds the HTTP status our providers put in an error: "returned
+// 503: ...", but not the count in "returned 384 vectors for 400 texts".
+var statusRE = regexp.MustCompile(`returned (\d{3})(?:$|[^\w\s]|\s+[^\w\s]|\s+[A-Z])`)
+
+// eofRE matches EOF as a word of its own in a lower-cased message.
+var eofRE = regexp.MustCompile(`\beof\b`)
+
+// httpStatus returns the HTTP status err's text reports, if it has one.
+func httpStatus(err error) (int, bool) {
+	m := statusRE.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0, false
+	}
+	code, _ := strconv.Atoi(m[1])
+	return code, true
+}
+
+// transientStatus reports whether a request refused with code may succeed later.
+func transientStatus(code int) bool {
+	return code >= 500 || code == 429 || code == 408
+}
 
 // IsAvailabilityFailure reports whether err says the server is down or too
 // slow, as opposed to refusing one request: unreachable (IsUnreachable), a
@@ -219,9 +233,8 @@ func IsAvailabilityFailure(err error) bool {
 	}
 	// An HTTP status, when the error has one, decides on its own (a port
 	// number or a body must not).
-	if m := statusRE.FindStringSubmatch(err.Error()); m != nil {
-		code, _ := strconv.Atoi(m[1])
-		return code >= 500 || code == 429 || code == 408
+	if code, ok := httpStatus(err); ok {
+		return transientStatus(code)
 	}
 	msg := strings.ToLower(err.Error())
 	for _, token := range []string{"connection reset", "broken pipe", "unexpected eof", "timeout", "deadline exceeded", "server closed idle connection"} {

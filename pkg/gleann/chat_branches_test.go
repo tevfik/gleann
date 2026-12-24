@@ -371,6 +371,7 @@ func TestStreamsWithImagesUseMultimodalPayloads(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n" +
 			"data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"ok\"}}\n\n" +
+			"data: {\"type\":\"message_stop\"}\n\n" +
 			"data: [DONE]\n\n"))
 	}))
 	defer srv.Close()

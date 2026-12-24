@@ -253,7 +253,7 @@ func cmdAsk(args []string) {
 	rejectUnknownFlags("ask", args, askFlags)
 
 	config := getConfig(args)
-	applySavedConfig(&config, args)
+	applySavedChatConfig(&config, args)
 
 	askFilters, err := parseCLIFilters(args)
 	if err != nil {
@@ -665,7 +665,7 @@ Options:
 	}
 
 	cfg := getConfig(args)
-	applySavedConfig(&cfg, args)
+	applySavedChatConfig(&cfg, args)
 	savedCfg := tui.LoadSavedConfig()
 
 	// If no index given, launch index picker.

@@ -245,7 +245,7 @@ func renderFullItem(idx int, r SearchResult) string {
 	if metaSource, ok := r.Metadata["source"]; ok {
 		sb.WriteString(fmt.Sprintf("Source: %v\n", metaSource))
 	}
-	if idxName, ok := r.Metadata["_index"].(string); ok {
+	if idxName, ok := r.Metadata[indexMetaKey].(string); ok {
 		sb.WriteString(fmt.Sprintf("Index: %s\n", idxName))
 	}
 	sb.WriteString(r.Text)
@@ -272,7 +272,7 @@ func renderLocatorItem(idx int, r SearchResult) string {
 	if metaSource, ok := r.Metadata["source"]; ok {
 		sb.WriteString(fmt.Sprintf("Source: %v\n", metaSource))
 	}
-	if idxName, ok := r.Metadata["_index"].(string); ok {
+	if idxName, ok := r.Metadata[indexMetaKey].(string); ok {
 		sb.WriteString(fmt.Sprintf("Index: %s\n", idxName))
 	}
 	return sb.String()

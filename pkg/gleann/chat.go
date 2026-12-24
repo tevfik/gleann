@@ -1453,7 +1453,7 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 	// Increase buffer for large JSON lines.
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-	var answered, thought bool
+	var answered, thought, done bool
 	var finish string
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -1481,6 +1481,7 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 		}
 
 		if chunk.Done {
+			done = true
 			finish = chunk.DoneReason
 			break
 		}
@@ -1488,11 +1489,24 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 	if err := scanner.Err(); err != nil {
 		return err
 	}
+	if !done {
+		return errStreamCut(url)
+	}
 	if answered {
 		return nil
 	}
 	return openaichat.CheckAnswer("", finish, thought)
 }
+
+// errStreamCut reports a streamed answer whose connection closed before the
+// server said it was finished: what has arrived so far is not the whole answer.
+func errStreamCut(url string) error {
+	return fmt.Errorf("POST %s: %w", url, ErrStreamCut)
+}
+
+// ErrStreamCut is returned when a streamed answer ends without the server's
+// end mark (a crashed or restarted model server, a proxy that gave up).
+var ErrStreamCut = errors.New("the answer was cut off: the server closed the stream before finishing it")
 
 // --- OpenAI Streaming ---
 
@@ -1550,17 +1564,17 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-	var answered, thought bool
+	// done: the server said the answer is complete. Some send only one of
+	// finish_reason and [DONE].
+	var answered, thought, done bool
 	var finish string
 	for scanner.Scan() {
-		line := scanner.Text()
-
-		if !strings.HasPrefix(line, "data: ") {
+		data, ok := sseData(scanner.Text())
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, "data: ")
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 
@@ -1585,16 +1599,27 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 			}
 			if choice.FinishReason != nil && *choice.FinishReason != "" {
 				finish = *choice.FinishReason
+				done = true
 			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return err
 	}
+	if !done {
+		return errStreamCut(url)
+	}
 	if answered {
 		return nil
 	}
 	return openaichat.CheckAnswer("", finish, thought)
+}
+
+// sseData returns the payload of a server-sent-events data line. The space
+// after the colon is optional.
+func sseData(line string) (string, bool) {
+	data, ok := strings.CutPrefix(line, "data:")
+	return strings.TrimSpace(data), ok
 }
 
 // --- Anthropic Streaming ---
@@ -1606,6 +1631,8 @@ type anthropicStreamEvent struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"delta"`
+	// Error comes with an event of type "error" (overloaded, ...).
+	Error json.RawMessage `json:"error,omitempty"`
 }
 
 func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
@@ -1684,13 +1711,10 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	for scanner.Scan() {
-		line := scanner.Text()
-
-		if !strings.HasPrefix(line, "data: ") {
+		data, ok := sseData(scanner.Text())
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, "data: ")
 
 		var event anthropicStreamEvent
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
@@ -1702,12 +1726,16 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 			if event.Delta.Text != "" {
 				callback(event.Delta.Text)
 			}
+		case "error":
+			return fmt.Errorf("POST %s: the server stopped with an error: %s", url, event.Error)
 		case "message_stop":
 			return nil
 		}
 	}
-
-	return scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return errStreamCut(url)
 }
 
 func (c *LeannChat) formatResult(r SearchResult, idx int) string {
@@ -1721,6 +1749,9 @@ func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 	filename := ""
 	if s, ok := r.Metadata["source"]; ok {
 		source = fmt.Sprintf(" (source: %v)", s)
+		if name := resultIndex(r); name != "" {
+			source = fmt.Sprintf(" (index: %s, source: %v)", name, s)
+		}
 		filename = fmt.Sprint(s)
 	}
 

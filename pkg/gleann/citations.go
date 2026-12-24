@@ -143,6 +143,9 @@ func FormatReferences(c Citations, results []SearchResult) string {
 		if src == "" {
 			src, _ = res.Metadata["file"].(string)
 		}
+		if name := resultIndex(res); name != "" && src != "" {
+			src = name + ":" + src
+		}
 		if line := metaInt(res.Metadata["start_line"]); line > 0 {
 			src = fmt.Sprintf("%s:%d", src, line)
 		}

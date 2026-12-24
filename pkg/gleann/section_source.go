@@ -114,6 +114,53 @@ func indexDirFor(indexDir string, indexDirs map[string]string, name string) stri
 	return indexDir
 }
 
+// indexMetaKey is the metadata key under which a search over several indexes
+// (MultiSearcher) notes the index a result came from.
+const indexMetaKey = "_index"
+
+// resultIndex returns the index a result came from, "" when the search ran
+// over a single index. Two indexes can hold the same source path (README.md)
+// with different text, so whatever looks up or groups by source needs both.
+func resultIndex(r SearchResult) string {
+	name, _ := r.Metadata[indexMetaKey].(string)
+	return strings.TrimSpace(name)
+}
+
+// docRef names one document: a source path within an index.
+type docRef struct {
+	index  string // "" when the search ran over a single index
+	source string
+}
+
+func resultDocRef(r SearchResult) docRef {
+	return docRef{index: resultIndex(r), source: resultSourcePath(r)}
+}
+
+// key is d as a map key or key prefix. Without an index it is the bare source.
+func (d docRef) key() string {
+	if d.index == "" || d.source == "" {
+		return d.source
+	}
+	return d.index + "\x00" + d.source
+}
+
+// tag notes d's index in the metadata of a result derived from d.
+func (d docRef) tag(meta map[string]any) map[string]any {
+	if d.index != "" {
+		meta[indexMetaKey] = d.index
+	}
+	return meta
+}
+
+// scope limits names to d's own index, so its text is never taken from a
+// document of the same path in another index.
+func (d docRef) scope(names []string) []string {
+	if d.index == "" {
+		return names
+	}
+	return []string{d.index}
+}
+
 // indexedSectionFromIndexes tries the active indexes for source/ref in order.
 func indexedSectionFromIndexes(ctx context.Context, indexDir string, indexNames []string, indexDirs map[string]string, source, ref string) (*ExtractedSection, bool) {
 	for _, idx := range indexNames {

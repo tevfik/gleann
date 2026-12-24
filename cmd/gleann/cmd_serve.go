@@ -49,7 +49,7 @@ Options:
 	}
 
 	config := getConfig(args)
-	applySavedConfig(&config, args)
+	applySavedChatConfig(&config, args)
 
 	// Ensure required models are available in Ollama (skip for llamacpp/openai etc).
 	if !quiet {

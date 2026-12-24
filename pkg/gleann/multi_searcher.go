@@ -135,14 +135,14 @@ func (ms *MultiSearcher) Search(ctx context.Context, query string, opts ...Searc
 			for k, v := range r.Metadata {
 				meta[k] = v
 			}
-			meta["_index"] = part.name
+			meta[indexMetaKey] = part.name
 			r.Metadata = meta
 			merged = append(merged, r)
 		}
 	}
 
 	// Apply topK from options.
-	searchOpts := SearchConfig{TopK: 10, HybridAlpha: 0.7}
+	searchOpts := ms.searchConfig()
 	for _, opt := range opts {
 		opt(&searchOpts)
 	}
@@ -157,6 +157,17 @@ func (ms *MultiSearcher) Search(ctx context.Context, query string, opts ...Searc
 	}
 
 	return merged, nil
+}
+
+// searchConfig returns the search settings the indexes were loaded with, the
+// base that options are applied to (as LeannSearcher.Search does).
+func (ms *MultiSearcher) searchConfig() SearchConfig {
+	for _, name := range ms.names {
+		if s := ms.searchers[name]; s != nil {
+			return s.config.SearchConfig
+		}
+	}
+	return DefaultConfig().SearchConfig
 }
 
 // Close releases all underlying searchers.

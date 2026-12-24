@@ -140,6 +140,9 @@ func NewSearchTool(searcher Searcher) ReActTool {
 				source := ""
 				if s, ok := r.Metadata["source"]; ok {
 					source = fmt.Sprintf(" [%v]", s)
+					if name := resultIndex(r); name != "" {
+						source = fmt.Sprintf(" [%s: %v]", name, s)
+					}
 				}
 				text := r.Text
 				text = textcut.Clip(text, 300)

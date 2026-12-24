@@ -105,7 +105,7 @@ func settingsRegistryForWithOverrides(srv *server.Server, args []string, asLoade
 			onSaved()
 		}
 		fresh := getConfig(args)
-		applySavedConfig(&fresh, args)
+		applySavedChatConfig(&fresh, args)
 		srv.ApplyConfig(keepRuntimeOverrides(fresh, srv.CurrentConfig(), asLoaded, getOverrides()))
 		return nil
 	}

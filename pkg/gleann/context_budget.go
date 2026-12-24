@@ -131,9 +131,9 @@ type BudgetedSelectReport struct {
 
 type budgetNode struct {
 	result     SearchResult
-	source     string
+	doc        docRef
 	sectionID  string
-	parentKey  string // source + ":" + top-level parent section
+	parentKey  string // document key + ":" + top-level parent section
 	baseWeight float64
 	propWeight float64 // static query-propagated weight w_q^prop(v) >= 0
 	tokens     int
@@ -179,7 +179,7 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 		if w <= 0 {
 			w = 0.01 / float64(i+1)
 		}
-		src := resultSourcePath(r)
+		doc := resultDocRef(r)
 		secRef := resultSectionRef(r)
 		var vec []float32
 		if i < len(cfg.Embeddings) && len(cfg.Embeddings[i]) > 0 {
@@ -192,17 +192,17 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 		idx := len(nodes)
 		nodes = append(nodes, budgetNode{
 			result:     r,
-			source:     src,
+			doc:        doc,
 			sectionID:  secRef,
-			parentKey:  parentBucketKey(src, secRef),
+			parentKey:  parentBucketKey(doc.key(), secRef),
 			baseWeight: w,
 			propWeight: w,
 			tokens:     cost,
 			vector:     vec,
 			tokenSet:   lexicalTokenSet(r.Text),
 		})
-		if src != "" && secRef != "" {
-			seenSec[src+"\x00"+strings.ToLower(secRef)] = idx
+		if doc.source != "" && secRef != "" {
+			seenSec[doc.key()+"\x00"+strings.ToLower(secRef)] = idx
 		}
 	}
 
@@ -215,20 +215,7 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 			IndexDirs:    cfg.IndexDirs,
 			LoadDocument: cfg.LoadDocument,
 		}
-		docCache := make(map[string]string)
-		docLoaded := make(map[string]bool)
-		loadDoc := func(src string) (string, bool) {
-			if docLoaded[src] {
-				t := docCache[src]
-				return t, t != ""
-			}
-			docLoaded[src] = true
-			t, ok := loadTreeSearchDoc(ctx, tsCfg, src)
-			if ok {
-				docCache[src] = t
-			}
-			return t, ok
-		}
+		loadDoc := cachedDocLoader(ctx, tsCfg)
 
 		type frontierItem struct {
 			nodeIdx int
@@ -246,15 +233,15 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 			if cur.hop >= cfg.MaxCrossRefHops {
 				continue
 			}
-			src := nodes[cur.nodeIdx].source
-			if src == "" {
+			doc := nodes[cur.nodeIdx].doc
+			if doc.source == "" {
 				continue
 			}
 			refs := ExtractCrossReferences(nodes[cur.nodeIdx].result.Text)
 			if len(refs) == 0 {
 				continue
 			}
-			docText, ok := loadDoc(src)
+			docText, ok := loadDoc(doc)
 			if !ok {
 				continue
 			}
@@ -263,7 +250,7 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 				if err != nil || sec == nil || strings.TrimSpace(sec.Text) == "" {
 					continue
 				}
-				key := src + "\x00" + strings.ToLower(sec.ID)
+				key := doc.key() + "\x00" + strings.ToLower(sec.ID)
 				targetIdx, exists := seenSec[key]
 				if !exists {
 					targetIdx = len(nodes)
@@ -275,13 +262,13 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 					xrefRes := SearchResult{
 						Text:  sec.Text,
 						Score: nodes[cur.nodeIdx].result.Score * float32(cfg.CrossRefDecay),
-						Metadata: map[string]any{
-							"source":            src,
+						Metadata: doc.tag(map[string]any{
+							"source":            doc.source,
 							"section_id":        sec.ID,
 							"section_title":     sec.Title,
 							"cross_ref_from":    ref,
 							"section_cross_ref": true,
-						},
+						}),
 					}
 					var xrefVec []float32
 					if cfg.EmbedCrossRef != nil {
@@ -291,9 +278,9 @@ func SelectBudgetedContext(ctx context.Context, results []SearchResult, cfg Budg
 					}
 					nodes = append(nodes, budgetNode{
 						result:     xrefRes,
-						source:     src,
+						doc:        doc,
 						sectionID:  sec.ID,
-						parentKey:  parentBucketKey(src, sec.ID),
+						parentKey:  parentBucketKey(doc.key(), sec.ID),
 						baseWeight: 0,
 						propWeight: 0,
 						tokens:     cost,

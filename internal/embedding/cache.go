@@ -30,6 +30,8 @@ type CachedComputer struct {
 	batchSize  int // uncached texts computed and persisted per inner call
 	mu         sync.RWMutex
 	dim        int // vector size seen in this process; guarded by mu
+	probeMu    sync.Mutex
+	probed     bool // the size question was asked (probeDim); guarded by probeMu
 	hits       int
 	total      int
 	progressCB ProgressCallback
@@ -136,7 +138,7 @@ func (c *CachedComputer) Compute(ctx context.Context, texts []string) ([][]float
 
 		// L1: in-memory cache.
 		if c.l1 != nil {
-			if vec, ok := c.l1.GetIfPresent(key); ok {
+			if vec, ok := c.l1.GetIfPresent(key); ok && c.fits(ctx, vec) {
 				result[i] = vec
 				c.mu.Lock()
 				c.hits++
@@ -147,7 +149,7 @@ func (c *CachedComputer) Compute(ctx context.Context, texts []string) ([][]float
 		}
 
 		// L2: disk cache.
-		if vec, err := c.loadFromDisk(key); err == nil {
+		if vec, err := c.loadFromDisk(key); err == nil && c.fits(ctx, vec) {
 			result[i] = vec
 			c.noteDim(len(vec))
 			// Promote to L1.
@@ -248,6 +250,42 @@ func (c *CachedComputer) Dimensions() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.dim
+}
+
+// probeTimeout bounds the one short text probeDim sends.
+const probeTimeout = 30 * time.Second
+
+// fits reports whether a cached vector has the size the embedder produces
+// now. The key holds the model name, not the size, and the same name can
+// come to mean another model (another server, a changed served model or
+// output size). A vector of the old size makes an index no query can search,
+// and a rebuild would take the same one from the cache again.
+func (c *CachedComputer) fits(ctx context.Context, vec []float32) bool {
+	c.probeDim(ctx)
+	dim := c.Dimensions()
+	return dim <= 0 || len(vec) == dim
+}
+
+// probeDim asks the embedder for its vector size with one short text when it
+// is still unknown, once per process and only when the cache has something to
+// offer. When the embedder does not answer, the cached vectors are used as
+// they are: a fully cached build works with the embedder down.
+func (c *CachedComputer) probeDim(ctx context.Context) {
+	c.probeMu.Lock()
+	defer c.probeMu.Unlock()
+	if c.probed || c.inner.Dimensions() > 0 {
+		return
+	}
+	c.probed = true
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	vec, err := c.inner.ComputeSingle(pctx, "dimension")
+	if err != nil || len(vec) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.dim = len(vec)
+	c.mu.Unlock()
 }
 
 // noteDim records the vector size of the first vector this process sees.
@@ -421,8 +459,8 @@ func (c *CachedComputer) SetProgressCallback(cb ProgressCallback) {
 			total := c.waveTotal
 			fn := c.progressCB
 			c.mu.RUnlock()
-			if fn != nil {
-				if total > 0 && base+done > total {
+			if fn != nil && total > 0 { // 0: probeDim's own request
+				if base+done > total {
 					done = total - base
 				}
 				fn(base+done, total)

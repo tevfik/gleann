@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/internal/textenc"
 )
 
@@ -69,6 +70,34 @@ type TreeSearchDoc struct {
 	Path  string
 	Text  string
 	Nodes []PluginNode
+	// Index is the index the document belongs to when the search ran over
+	// several, "" otherwise.
+	Index string
+	// label is what the outline calls the document when Path alone does not
+	// tell it from another candidate.
+	label string
+}
+
+// name is the document name shown to (and expected back from) the LLM.
+func (d TreeSearchDoc) name() string {
+	if d.label != "" {
+		return d.label
+	}
+	return d.Path
+}
+
+// labelTreeDocs gives candidates that share a path in different indexes
+// distinct names ("web:README.md", "api:README.md").
+func labelTreeDocs(docs []TreeSearchDoc) {
+	byPath := make(map[string]int, len(docs))
+	for _, d := range docs {
+		byPath[strings.ToLower(d.Path)]++
+	}
+	for i := range docs {
+		if docs[i].Index != "" && byPath[strings.ToLower(docs[i].Path)] > 1 {
+			docs[i].label = docs[i].Index + ":" + docs[i].Path
+		}
+	}
 }
 
 // TreeSectionChoice is a single section selected by the LLM in Stage 2.
@@ -87,7 +116,7 @@ func BuildCompactTOCPrompt(docs []TreeSearchDoc, maxChars int) string {
 	}
 	var sb strings.Builder
 	for _, doc := range docs {
-		header := fmt.Sprintf("Document: %s\n", doc.Path)
+		header := fmt.Sprintf("Document: %s\n", doc.name())
 		if sb.Len()+len(header) > maxChars {
 			break
 		}
@@ -242,17 +271,17 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		return stage1Results, nil, nil
 	}
 
-	// Collect unique candidate source paths in rank order.
-	var candidatePaths []string
-	seenPath := make(map[string]bool)
+	// Collect unique candidate documents in rank order.
+	var candidates []docRef
+	seenDoc := make(map[docRef]bool)
 	for _, r := range stage1Results {
-		src := resultSourcePath(r)
-		if src == "" || seenPath[src] {
+		cand := resultDocRef(r)
+		if cand.source == "" || seenDoc[cand] {
 			continue
 		}
-		seenPath[src] = true
-		candidatePaths = append(candidatePaths, src)
-		if len(candidatePaths) >= cfg.MaxCandidateDocs {
+		seenDoc[cand] = true
+		candidates = append(candidates, cand)
+		if len(candidates) >= cfg.MaxCandidateDocs {
 			break
 		}
 	}
@@ -260,12 +289,13 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 	// Load candidate documents' TOCs: doc_nodes first, disk / stored-text
 	// parsing as fallback.
 	var docs []TreeSearchDoc
-	for _, src := range candidatePaths {
-		if nodes, found := indexedTOCFromIndexes(ctx, cfg.IndexDir, cfg.IndexNames, cfg.IndexDirs, src); found && len(nodes) > 0 {
-			docs = append(docs, TreeSearchDoc{Path: src, Nodes: nodes})
+	for _, cand := range candidates {
+		src := cand.source
+		if nodes, found := indexedTOCFromIndexes(ctx, cfg.IndexDir, cand.scope(cfg.IndexNames), cfg.IndexDirs, src); found && len(nodes) > 0 {
+			docs = append(docs, TreeSearchDoc{Path: src, Nodes: nodes, Index: cand.index})
 			continue
 		}
-		text, ok := loadTreeSearchDoc(ctx, cfg, src)
+		text, ok := loadTreeSearchDoc(ctx, cfg, cand)
 		if !ok || strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -287,11 +317,14 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 			Path:  src,
 			Text:  text,
 			Nodes: res.Nodes,
+			Index: cand.index,
 		})
 	}
 	if len(docs) == 0 {
 		return markTreeFallback(stage1Results, "no_toc_sections"), nil, nil
 	}
+
+	labelTreeDocs(docs)
 
 	// Stage 2: Ask the LLM to pick the exact sections that answer the question.
 	tocPrompt := BuildCompactTOCPrompt(docs, cfg.MaxTOCPromptChars)
@@ -335,8 +368,9 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		if ref == "" {
 			ref = ch.Title
 		}
+		dref := docRef{index: doc.Index, source: doc.Path}
 		var sec *ExtractedSection
-		if indexed, found := indexedSectionFromIndexes(ctx, cfg.IndexDir, cfg.IndexNames, cfg.IndexDirs, doc.Path, ref); found {
+		if indexed, found := indexedSectionFromIndexes(ctx, cfg.IndexDir, dref.scope(cfg.IndexNames), cfg.IndexDirs, doc.Path, ref); found {
 			sec = indexed
 		} else if strings.TrimSpace(doc.Text) != "" {
 			if parsed, err := ExtractMarkdownSection(doc.Text, ref); err == nil {
@@ -352,7 +386,7 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 			break
 		}
 		if len(content) > remaining {
-			content = content[:remaining] + "\n...[section truncated]"
+			content = textcut.Bytes(content, remaining) + "\n...[section truncated]"
 		}
 		usedChars += len(content)
 
@@ -364,17 +398,17 @@ func (c *LeannChat) TreeSearchSelect(ctx context.Context, question string, cfg T
 		}
 		resolvedChoices = append(resolvedChoices, resolved)
 
-		header := fmt.Sprintf("[Section %s: %s — %s]\n", sec.ID, doc.Path, sec.Title)
+		header := fmt.Sprintf("[Section %s: %s — %s]\n", sec.ID, doc.name(), sec.Title)
 		sectionResults = append(sectionResults, SearchResult{
 			Text:  header + content,
 			Score: float32(1.0) - float32(i)*0.01,
-			Metadata: map[string]any{
+			Metadata: dref.tag(map[string]any{
 				"source":         doc.Path,
 				"section_id":     sec.ID,
 				"section_title":  sec.Title,
 				"tree_reason":    ch.Reason,
 				"retrieval_path": "tree",
-			},
+			}),
 		})
 	}
 
@@ -401,7 +435,7 @@ func appendHybridAnchors(sectionResults, stage1Results []SearchResult, maxAnchor
 	}
 	var coveredTexts []sectionText
 	for _, r := range sectionResults {
-		src := resultSourcePath(r)
+		src := resultDocRef(r).key()
 		sid, _ := r.Metadata["section_id"].(string)
 		if src != "" && sid != "" {
 			coveredSection[src+"\x00"+sid] = true
@@ -415,7 +449,7 @@ func appendHybridAnchors(sectionResults, stage1Results []SearchResult, maxAnchor
 		if added >= maxAnchors || remainingChars <= 0 {
 			break
 		}
-		src := resultSourcePath(r)
+		src := resultDocRef(r).key()
 		sid, _ := r.Metadata["section_id"].(string)
 		if src != "" && sid != "" && coveredSection[src+"\x00"+sid] {
 			continue
@@ -566,6 +600,11 @@ func matchTreeDoc(docs []TreeSearchDoc, path string) *TreeSearchDoc {
 	}
 	pLower := strings.ToLower(strings.TrimSpace(path))
 	for i := range docs {
+		if strings.EqualFold(docs[i].name(), strings.TrimSpace(path)) {
+			return &docs[i]
+		}
+	}
+	for i := range docs {
 		if strings.EqualFold(docs[i].Path, path) {
 			return &docs[i]
 		}
@@ -584,7 +623,24 @@ func matchTreeDoc(docs []TreeSearchDoc, path string) *TreeSearchDoc {
 	return nil
 }
 
-func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string) (string, bool) {
+// cachedDocLoader returns loadTreeSearchDoc with every document read once.
+func cachedDocLoader(ctx context.Context, cfg TreeSearchConfig) func(docRef) (string, bool) {
+	loaded := make(map[docRef]string)
+	return func(doc docRef) (string, bool) {
+		t, seen := loaded[doc]
+		if !seen {
+			t, _ = loadTreeSearchDoc(ctx, cfg, doc)
+			loaded[doc] = t
+		}
+		return t, t != ""
+	}
+}
+
+// loadTreeSearchDoc returns the full text of doc: the text stored in its
+// index, else the file under the source directory of that index.
+func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, doc docRef) (string, bool) {
+	source := doc.source
+	names := doc.scope(cfg.IndexNames)
 	if cfg.LoadDocument != nil {
 		return cfg.LoadDocument(ctx, source)
 	}
@@ -597,7 +653,7 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 		return cfg.IndexDir
 	}
 	// 1. Check stored extracted document text (PDF/DOCX/Office) across active indexes.
-	for _, idx := range cfg.IndexNames {
+	for _, idx := range names {
 		idx = strings.TrimSpace(idx)
 		if idx == "" {
 			continue
@@ -610,12 +666,16 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 			return text, true
 		}
 	}
-	// 2. Check direct file on disk (e.g. absolute path or relative to cwd).
-	if data, err := os.ReadFile(source); err == nil && len(data) > 0 {
-		return textenc.Decode(data), true
+	// 2. An absolute source names its file.
+	if filepath.IsAbs(source) {
+		if data, err := os.ReadFile(source); err == nil && len(data) > 0 {
+			return textenc.Decode(data), true
+		}
+		return "", false
 	}
-	// 3. Check relative to each index's recorded SourceDir.
-	for _, idx := range cfg.IndexNames {
+	// 3. A relative one is relative to the index's recorded SourceDir.
+	sourceDirKnown := false
+	for _, idx := range names {
 		idx = strings.TrimSpace(idx)
 		if idx == "" {
 			continue
@@ -634,11 +694,20 @@ func loadTreeSearchDoc(ctx context.Context, cfg TreeSearchConfig, source string)
 			}
 			var meta IndexMeta
 			if json.Unmarshal(raw, &meta) == nil && meta.SourceDir != "" {
+				sourceDirKnown = true
 				candidate := filepath.Join(meta.SourceDir, source)
 				if data, err := os.ReadFile(candidate); err == nil && len(data) > 0 {
 					return textenc.Decode(data), true
 				}
 			}
+		}
+	}
+	// 4. Relative to the working directory only when no index says where its
+	// files are: otherwise the README.md of whatever directory the command
+	// runs in would stand in for the indexed one.
+	if !sourceDirKnown {
+		if data, err := os.ReadFile(source); err == nil && len(data) > 0 {
+			return textenc.Decode(data), true
 		}
 	}
 	return "", false

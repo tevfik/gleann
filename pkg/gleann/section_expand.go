@@ -109,38 +109,25 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 		LoadDocument: cfg.LoadDocument,
 	}
 
-	// Cache loaded document texts per source path for this call.
-	docCache := make(map[string]string)
-	docLoaded := make(map[string]bool)
-	loadDoc := func(src string) (string, bool) {
-		if docLoaded[src] {
-			t := docCache[src]
-			return t, t != ""
-		}
-		docLoaded[src] = true
-		t, ok := loadTreeSearchDoc(ctx, tsCfg, src)
-		if ok {
-			docCache[src] = t
-		}
-		return t, ok
-	}
+	// Cache loaded document texts per document for this call.
+	loadDoc := cachedDocLoader(ctx, tsCfg)
 
-	// Count how many chunks hit each (source, sectionRef) to detect multi-chunk merges.
+	// Count how many chunks hit each (document, sectionRef) to detect multi-chunk merges.
 	type secKey struct {
-		src string
+		doc docRef
 		ref string
 	}
 	seenExpanded := make(map[secKey]bool)
 
 	// loadSection resolves a section from doc_nodes first, then the loaded
 	// document text (stored extraction / disk) as fallback.
-	loadSection := func(src, ref string) (*ExtractedSection, bool) {
+	loadSection := func(doc docRef, ref string) (*ExtractedSection, bool) {
 		if cfg.IndexDir != "" || len(cfg.IndexNames) > 0 {
-			if sec, ok := indexedSectionFromIndexes(ctx, cfg.IndexDir, cfg.IndexNames, cfg.IndexDirs, src, ref); ok {
+			if sec, ok := indexedSectionFromIndexes(ctx, cfg.IndexDir, doc.scope(cfg.IndexNames), cfg.IndexDirs, doc.source, ref); ok {
 				return sec, true
 			}
 		}
-		docText, ok := loadDoc(src)
+		docText, ok := loadDoc(doc)
 		if !ok {
 			return nil, false
 		}
@@ -160,23 +147,23 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 			totalChars += len(r.Text)
 			continue
 		}
-		src := resultSourcePath(r)
+		doc := resultDocRef(r)
 		secRef := resultSectionRef(r)
-		if src == "" || secRef == "" {
+		if doc.source == "" || secRef == "" {
 			out = append(out, r)
 			totalChars += len(r.Text)
 			continue
 		}
 
 		// Try expanding/merging this chunk to its intact parent section.
-		sec, ok := loadSection(src, secRef)
+		sec, ok := loadSection(doc, secRef)
 		if !ok || sec == nil || strings.TrimSpace(sec.Text) == "" {
 			out = append(out, r)
 			totalChars += len(r.Text)
 			continue
 		}
 
-		key := secKey{src: src, ref: sec.ID}
+		key := secKey{doc: doc, ref: sec.ID}
 		if seenExpanded[key] {
 			// Already merged/included this intact section at a higher rank.
 			continue
@@ -215,8 +202,8 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 		scanLimit = 0
 	}
 	for i := 0; i < scanLimit && addedCrossRefs < cfg.MaxCrossRefs; i++ {
-		src := resultSourcePath(out[i])
-		if src == "" {
+		doc := resultDocRef(out[i])
+		if doc.source == "" {
 			continue
 		}
 		refs := ExtractCrossReferences(out[i].Text)
@@ -227,11 +214,11 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 			if addedCrossRefs >= cfg.MaxCrossRefs {
 				break
 			}
-			sec, ok := loadSection(src, target)
+			sec, ok := loadSection(doc, target)
 			if !ok || sec == nil || strings.TrimSpace(sec.Text) == "" {
 				continue
 			}
-			key := secKey{src: src, ref: sec.ID}
+			key := secKey{doc: doc, ref: sec.ID}
 			if seenExpanded[key] {
 				continue
 			}
@@ -241,16 +228,16 @@ func ExpandDocumentSections(ctx context.Context, results []SearchResult, cfg Sec
 			seenExpanded[key] = true
 			addedCrossRefs++
 
-			header := fmt.Sprintf("[Cross-Referenced Section %s: %s — %s]\n", sec.ID, src, sec.Title)
+			header := fmt.Sprintf("[Cross-Referenced Section %s: %s — %s]\n", sec.ID, doc.source, sec.Title)
 			refResult := SearchResult{
 				Text:  header + sec.Text,
 				Score: out[i].Score * 0.98,
-				Metadata: map[string]any{
-					"source":         src,
+				Metadata: doc.tag(map[string]any{
+					"source":         doc.source,
 					"section_id":     sec.ID,
 					"section_title":  sec.Title,
 					"cross_ref_from": target,
-				},
+				}),
 			}
 			// Insert right after the referencing passage so it stays high in prompt order
 			// and survives end-truncation on fixed-context native backends (e.g. EIF).

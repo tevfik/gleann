@@ -14,6 +14,14 @@ All notable changes to this project will be documented in this file.
 - **A directory that was replaced by a file no longer blocks `index sync`,** deleting an empty file is no longer reported at every sync, and a source directory that is itself replaced by a file does not empty the index.
 - **Facts stored over REST with metadata, a lifetime or a size limit are written in one step.** Requests in parallel could lose or mix up short-term memory blocks, and a failed write was reported as stored.
 - **An index name with a path in it (`../x`) no longer creates a lock file outside the index directory.**
+- **`gleann ask` over several indexes answers from the document it found.** When the indexes held files of the same relative path (`README.md`), the text of the first index's file could be sent to the model instead, and one of the two was dropped as a duplicate. The passages, the reference list and `--tree-search` now name the index as well. With one index, a file of the same name in the current directory no longer stands in for the indexed one.
+- **`gleann ask` over several indexes follows `--top-k` and the saved search settings;** it always kept 10 passages.
+- **An index can be rebuilt after the embedding model changed its vector size** under the same name (another server or served model). The old vectors came back from the embedding cache, so every search failed even after `gleann index rebuild`. A build that finds cached vectors now sends the embedder one short text first; when the embedder is down the cache is used as before.
+- **An answer that breaks off is an error.** When the model server closed the stream before finishing, `gleann ask` printed the part it had and exited with status 0.
+- **`gleann serve --llm-model` and `--llm-provider` take effect.** Neither the flag nor the saved value was used.
+- **`--openai-base-url` wins over a saved `embedding_base_url`** when an index is built, synced or searched. For `ask`, `chat` and `serve` the flag names the chat server and embeddings stay on the saved server.
+- **A refused request is no longer repeated** because its address or text contained digits such as `500`; other server errors (504, 507, ...) now are.
+- **`--tree-search` no longer cuts a long section in the middle of a character** such as "ş".
 - **No empty passage where a PDF page ends with a table or a section.** The mark of the next page was left as a piece of its own and became a passage holding only the section heading, with the number of the next page. A passage that ended exactly at a page break also named the following page as its last page. Rebuild an index of PDFs to benefit.
 
 ## [v1.29.4] — 2026-12-24

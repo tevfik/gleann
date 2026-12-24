@@ -95,6 +95,16 @@ func getConfig(args []string) gleann.Config {
 				config.EmbeddingProvider = args[i+1]
 				i++
 			}
+		case "--llm-model":
+			if i+1 < len(args) {
+				config.LLMModel = args[i+1]
+				i++
+			}
+		case "--llm-provider":
+			if i+1 < len(args) {
+				config.LLMProvider = args[i+1]
+				i++
+			}
 		case "--index-dir":
 			if i+1 < len(args) {
 				config.IndexDir = tui.ExpandPath(args[i+1])
@@ -340,6 +350,17 @@ func getAllFlags(args []string, flag string) []string {
 // applySavedConfig merges saved TUI config into a gleann.Config.
 // CLI flags (already in config) take precedence over saved values.
 func applySavedConfig(config *gleann.Config, args []string) {
+	mergeSavedConfig(config, args, false)
+}
+
+// applySavedChatConfig is applySavedConfig for the commands that talk to a
+// chat model (ask, chat, serve). There --openai-base-url names the chat
+// server, so a separate embedding server from the saved config stays in use.
+func applySavedChatConfig(config *gleann.Config, args []string) {
+	mergeSavedConfig(config, args, true)
+}
+
+func mergeSavedConfig(config *gleann.Config, args []string, chatFlags bool) {
 	savedCfg := tui.LoadSavedConfig()
 	if savedCfg == nil {
 		if getFlag(args, "--host") == "" {
@@ -366,6 +387,11 @@ func applySavedConfig(config *gleann.Config, args []string) {
 	}
 	config.OllamaAPIKey = gleann.ResolveOllamaAPIKeyFrom(config.OllamaAPIKey, savedCfg.OllamaAPIKey)
 	savedCfg.ApplyEmbeddingTo(config)
+	if getFlag(args, "--openai-base-url") != "" && !chatFlags {
+		// The flag names the embedding server of this run: a saved
+		// embedding_base_url must not win over it, nor its key go there.
+		config.EmbeddingBaseURL, config.EmbeddingAPIKey = "", ""
+	}
 	if savedCfg.OpenAIBaseURL != "" && config.OpenAIBaseURL == "" {
 		// Same normalisation as --openai-base-url: a saved key ending in "/"
 		// must not produce "…/v1//embeddings".
