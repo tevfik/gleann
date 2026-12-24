@@ -183,8 +183,8 @@ func TestNativeExtractErrors(t *testing.T) {
 		if err != nil || !strings.Contains(out, "slide1.xml") {
 			t.Fatalf("out = %q, err = %v", out, err)
 		}
-		if strings.Contains(out, "slide3.xml") {
-			t.Errorf("slides are read by consecutive number, so slide3 is unreachable: %s", out)
+		if !strings.Contains(out, "slide3.xml") {
+			t.Errorf("the slide after the gap is missing: %s", out)
 		}
 	})
 	t.Run("pptx slide that cannot be opened is skipped", func(t *testing.T) {

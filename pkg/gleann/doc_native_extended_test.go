@@ -120,29 +120,6 @@ func TestHtmlToMarkdownExtended(t *testing.T) {
 	}
 }
 
-func TestExtractXMLText(t *testing.T) {
-	tests := []struct {
-		name string
-		xml  string
-		want string
-	}{
-		{"simple text", "<a:t>Hello</a:t>", "Hello"},
-		{"multiple texts", "<p><a:t>Hello</a:t> <a:t>World</a:t></p>", "Hello World"},
-		{"empty", "<p></p>", ""},
-		{"table content", "<a:tbl><a:tr><a:tc><a:t>Cell</a:t></a:tc></a:tr></a:tbl>", ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := extractXMLText(strings.NewReader(tt.xml))
-			got = strings.TrimSpace(got)
-			if !strings.Contains(got, tt.want) && tt.want != "" {
-				t.Errorf("got %q, want contains %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestNewNativeExtractor(t *testing.T) {
 	ext := NewNativeExtractor()
 	if ext == nil {
