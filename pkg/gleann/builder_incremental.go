@@ -181,6 +181,9 @@ func (b *LeannBuilder) updateIncremental(ctx context.Context, name, basePath str
 	st.Removed = dropPassages
 	newN := len(d.newItems)
 	if newN == 0 && dropPassages == 0 {
+		if err := dropFileRows(ctx, storeDB, dropList); err != nil {
+			return false, err
+		}
 		st.Mode, st.Passages = UpdateNoop, count
 		return true, nil
 	}
@@ -574,7 +577,7 @@ func (b *LeannBuilder) mergeVectors(ctx context.Context, name, basePath string, 
 		if err := storeDB.ReassignSlotsTx(ctx, tx, reassign); err != nil {
 			return requiresRebuild(fmt.Errorf("reassigning slots: %w", err))
 		}
-		deltas, _ := sourceDeltas(d.analyzer, d.newItems, newSlots, sourceDir)
+		deltas, _ := sourceDeltas(d.analyzer, d.newItems, newSlots, sourceDir, b.sourceStates)
 		for _, sd := range deltas {
 			if _, err := storeDB.ApplySourceTx(ctx, tx, sd); err != nil {
 				return requiresRebuild(fmt.Errorf("applying source %q: %w", sd.Source, err))
@@ -627,7 +630,7 @@ func (b *LeannBuilder) applyIncrementalTx(ctx context.Context, tx *sql.Tx, d inc
 			return requiresRebuild(fmt.Errorf("removing source %q: %w", src, err))
 		}
 	}
-	if _, err := applySourceGroupsTx(ctx, tx, d.store, an, d.newItems, vslots, sourceDir); err != nil {
+	if _, err := applySourceGroupsTx(ctx, tx, d.store, an, d.newItems, vslots, sourceDir, b.sourceStates); err != nil {
 		return requiresRebuild(err)
 	}
 	return requiresRebuild(d.store.SetMetaTx(ctx, tx, metaVectorSlots, strconv.FormatInt(vslots+int64(len(d.newItems)), 10)))

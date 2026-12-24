@@ -62,6 +62,13 @@ func LoadIndexManifest(indexDir, name string) (*Manifest, error) {
 // with their passages; these have none, and without a row change detection
 // would report them at every sync. A source that has passages is left alone.
 func RecordEmptySources(ctx context.Context, indexDir, name, sourceDir string, sources []string) error {
+	return RecordEmptySourcesRead(ctx, indexDir, name, sourceDir, sources, nil)
+}
+
+// RecordEmptySourcesRead is RecordEmptySources for files that were read in the
+// given states (see SetSourceStates): one that changed since gets no row, so the
+// next sync reads it.
+func RecordEmptySourcesRead(ctx context.Context, indexDir, name, sourceDir string, sources []string, states map[string]SourceState) error {
 	if len(sources) == 0 {
 		return nil
 	}
@@ -72,7 +79,7 @@ func RecordEmptySources(ctx context.Context, indexDir, name, sourceDir string, s
 	defer st.Close()
 	rows := make([]store.FileRow, 0, len(sources))
 	for _, src := range sources {
-		if f := fileRowFor(src, sourceDir); f.Hash != "" {
+		if f := readFileRow(src, sourceDir, states); f.Hash != "" {
 			rows = append(rows, f)
 		}
 	}

@@ -25,7 +25,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/tevfik/gleann/internal/indexing"
-	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/walker"
@@ -141,31 +140,32 @@ Examples:
 ` + configFlagsHelp)
 }
 
-func cmdBuild(args []string) { buildIndexCmd(args, false) }
+func cmdBuild(args []string) bool { return buildIndexCmd(args, false) }
 
-// buildIndexCmd is cmdBuild; replaces is set by `index rebuild`, which has just
-// removed the index (see indexing.BuildOptions.ReplacesIndex).
-func buildIndexCmd(args []string, replaces bool) {
+// buildIndexCmd is cmdBuild; replaces is set by `index rebuild` for an index
+// that exists (see indexing.BuildOptions.ReplacesIndex). It reports whether the
+// index was built.
+func buildIndexCmd(args []string, replaces bool) bool {
 	if len(args) < 1 || wantsHelpIn(args, buildFlags) {
 		printBuildUsage()
 		if wantsHelpIn(args, buildFlags) {
-			return
+			return false
 		}
 		exitFunc(1)
-		return
+		return false
 	}
 
 	name := args[0]
 	if strings.HasPrefix(name, "-") {
 		fmt.Fprintf(os.Stderr, "error: index name %q looks like a flag\nusage: gleann index build <name> --docs <dir>\n", name)
 		exitFunc(1)
-		return
+		return false
 	}
 	docsDir := getFlag(args, "--docs")
 	if docsDir == "" {
 		fmt.Fprintln(os.Stderr, "error: --docs flag required")
 		exitFunc(1)
-		return
+		return false
 	}
 	buildGraph := hasFlag(args, "--graph")
 
@@ -217,12 +217,22 @@ func buildIndexCmd(args []string, replaces bool) {
 
 			fmt.Printf("📦 Step 1/2: Building code index %q...\n", name+"-code")
 		}
-		cmdBuild(dualPassArgs(args, name, name+"-code", "code", codeModel, codeProvider))
+		if !cmdBuild(dualPassArgs(args, name, name+"-code", "code", codeModel, codeProvider)) {
+			return false
+		}
 
 		if !quiet {
 			fmt.Printf("\n📦 Step 2/2: Building docs index %q...\n", name+"-docs")
 		}
-		cmdBuild(dualPassArgs(args, name, name+"-docs", "docs", docModel, docProvider))
+		if !cmdBuild(dualPassArgs(args, name, name+"-docs", "docs", docModel, docProvider)) {
+			return false
+		}
+		if replaces {
+			// The two indexes take the place of the single one.
+			if err := gleann.RemoveIndex(getConfig(args).IndexDir, name); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: the old index %q was not removed: %v\n", name, err)
+			}
+		}
 
 		if !quiet {
 			fmt.Printf("\n🎉 Dual-index build complete for %q!\n", name)
@@ -230,7 +240,7 @@ func buildIndexCmd(args []string, replaces bool) {
 			fmt.Printf("   📄 Docs index: %s-docs\n", name)
 			fmt.Printf("   🔍 Search both concurrently: gleann search %s \"<query>\"\n", name)
 		}
-		return
+		return true
 	}
 
 	if mode == IndexModeCode {
@@ -266,7 +276,7 @@ func buildIndexCmd(args []string, replaces bool) {
 		fmt.Fprintf(os.Stderr, "error: --docs %s is %s; a build would read every file below it.\n", docsDir, what)
 		fmt.Fprintln(os.Stderr, "Run the command from the project directory or pass its path, or add --yes to index this directory anyway.")
 		exitFunc(2)
-		return
+		return false
 	}
 	jsonOutput := hasFlag(args, "--json")
 	// --quiet defaults the progress surface to none; an explicit --progress
@@ -283,7 +293,7 @@ func buildIndexCmd(args []string, replaces bool) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error estimating job: %v\n", err)
 		exitFunc(1)
-		return
+		return false
 	}
 
 	if dryRun {
@@ -300,7 +310,7 @@ func buildIndexCmd(args []string, replaces bool) {
 				est.EstimatedSecLow, est.EstimatedSecHigh,
 				est.EstimatedSecLow/60.0, est.EstimatedSecHigh/60.0)
 		}
-		return
+		return false
 	}
 
 	gate := gleann.EvaluateDecisionGate(est, maxMinutes, approve)
@@ -308,14 +318,14 @@ func buildIndexCmd(args []string, replaces bool) {
 		data, _ := json.MarshalIndent(gate, "", "  ")
 		fmt.Println(string(data))
 		exitFunc(4)
-		return
+		return false
 	}
 
 	if gate.Action == gleann.GateActionCancel {
 		if !quiet {
 			fmt.Println("Indexing cancelled by approval flag.")
 		}
-		return
+		return false
 	}
 
 	if gate.Action == gleann.GateActionFast {
@@ -337,7 +347,7 @@ func buildIndexCmd(args []string, replaces bool) {
 	if err := initLlamaCPPQuiet(context.Background(), &config, hasFlag(args, "--quiet")); err != nil {
 		fmt.Fprintf(os.Stderr, "error initializing llamacpp: %v\n", err)
 		exitFunc(1)
-		return
+		return false
 	}
 
 	var tags []string
@@ -395,8 +405,11 @@ func buildIndexCmd(args []string, replaces bool) {
 			pacer.Done(false, 1, est.FileCount, est.TotalBytes)
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		}
+		if replaces && gleann.IsIndexDir(config.IndexDir, name) && !errors.Is(err, indexing.ErrGraphUpdate) {
+			fmt.Fprintf(os.Stderr, "The existing index %q was kept as it was.\n", name)
+		}
 		exitFunc(1)
-		return
+		return false
 	}
 
 	if hasFlag(args, "--agents") || hasFlag(args, "--write-agents") {
@@ -414,6 +427,7 @@ func buildIndexCmd(args []string, replaces bool) {
 	}
 
 	pacer.Done(true, 0, est.FileCount, est.TotalBytes)
+	return true
 }
 
 // dualPassArgs rewrites build args for one pass of a dual-model build:
@@ -462,7 +476,8 @@ func dualPassArgs(args []string, name, passName, passMode, passModel, passProvid
 	return out
 }
 
-// cmdRebuild removes an existing index and rebuilds it from scratch. Without
+// cmdRebuild builds an existing index again from scratch and replaces it when
+// that succeeded. Without
 // --docs it takes the source directory recorded in the index; the index's
 // tags, description, MCP exposure, embedding model, backend and code graph
 // are kept unless a flag overrides them. It also replaces an index in the old
@@ -472,7 +487,8 @@ func cmdRebuild(args []string) {
 		if wantsHelpIn(args, buildFlags) {
 			fmt.Println(`Usage: gleann index rebuild <name> [--docs <dir>] [options]
 
-Remove and completely rebuild an index from scratch (re-embeds every passage).
+Build an index again from scratch and replace the existing one (re-embeds every
+passage). When the build fails, the existing index stays.
 Supports all flags from 'index build'. Without --docs the source directory
 recorded in the index is used. Tags, description, MCP exposure, the embedding
 model, the backend and the code graph of the old index are kept unless a
@@ -499,6 +515,18 @@ Options:
 	config := getConfig(args)
 	applySavedConfig(&config, args)
 	applyRAGIngestionEnv(config)
+	// A rebuild or sync that was killed left the good copy beside the index:
+	// settle that before the metadata is read.
+	if err := gleann.CheckIndexPathName(name); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+		return
+	}
+	if _, err := indexing.RecoverSyncBackup(context.Background(), config.IndexDir, name); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		exitFunc(1)
+		return
+	}
 	args = rebuildArgs(args, config.IndexDir, name)
 	docsDir := getFlag(args, "--docs")
 	if docsDir == "" {
@@ -511,8 +539,16 @@ Options:
 		return
 	}
 
-	// Pre-flight checks BEFORE deleting the existing index so --dry-run,
-	// missing/broad --docs, or a triggered decision gate never destroy it.
+	// A source directory that is gone (moved, not mounted) would read as one
+	// without files.
+	if _, err := os.Stat(docsDir); err != nil {
+		fmt.Fprintf(os.Stderr, "error: the source directory of index %q cannot be read, nothing was changed: %v\n", name, err)
+		exitFunc(1)
+		return
+	}
+
+	// Pre-flight checks before any work: --dry-run, a broad --docs or a
+	// triggered decision gate end here.
 	dryRun := hasFlag(args, "--dry-run")
 	approve := getFlag(args, "--approve")
 	if approve == "" && (hasFlag(args, "--yes") || hasFlag(args, "-y")) {
@@ -552,28 +588,14 @@ Options:
 		return
 	}
 
+	// The build moves an existing index aside, deletes it when it is done and
+	// puts it back when it fails.
 	existed := gleann.IsIndexDir(config.IndexDir, name)
-	// Step 1: Remove existing index (ignore error if it doesn't exist)
-	quiet := hasFlag(args, "--quiet")
-	if !quiet {
-		fmt.Printf("🗑️  Removing existing index %q...\n", name)
-	}
-	if err := gleann.RemoveIndex(config.IndexDir, name); err != nil {
-		if errors.Is(err, store.ErrLockHeld) {
-			fmt.Fprintf(os.Stderr, "error: index %q is locked by another gleann process (a build or sync is running); wait for it to finish, then rebuild\n", name)
-			exitFunc(1)
-			return
+	if !hasFlag(args, "--quiet") {
+		fmt.Printf("🔨 Rebuilding index %q from %s...\n", name, docsDir)
+		if existed {
+			fmt.Printf("   The existing index is replaced when the build succeeds.\n")
 		}
-		if !quiet {
-			fmt.Printf("   (no existing index to remove: %v)\n", err)
-		}
-	} else if !quiet {
-		fmt.Printf("   ✅ Removed.\n")
-	}
-
-	// Step 2: Build fresh
-	if !quiet {
-		fmt.Printf("🔨 Rebuilding index %q from %s...\n", name, getFlag(args, "--docs"))
 	}
 	buildIndexCmd(args, existed)
 }

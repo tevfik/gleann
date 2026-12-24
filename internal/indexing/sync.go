@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/fsretry"
+	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/walker"
@@ -147,8 +148,10 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	absDocsDir := absSourceDir(docsDir)
 	// Without this a watcher's batch would take a source directory that was
 	// moved or unmounted for the deletion of every file in it.
-	if _, err := os.Stat(absDocsDir); err != nil {
+	if fi, err := os.Stat(absDocsDir); err != nil {
 		return nil, fmt.Errorf("the source directory of index %q cannot be read, nothing was changed: %w", name, err)
+	} else if !fi.IsDir() && indexedBelow(cfg.IndexDir, name, absDocsDir) {
+		return nil, fmt.Errorf("the source directory %s of index %q is now a file, nothing was changed", absDocsDir, name)
 	}
 	if slices.ContainsFunc(opts.Files, func(f string) bool { return filepath.Clean(f) == absDocsDir }) {
 		opts.Files = nil // the directory itself changed (it is back after a move): look at everything
@@ -166,15 +169,17 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	// fails with gleann.ErrRebuildRequired, and the full-rebuild fallback
 	// restores the store and, when meta.json recorded a graph, the graph.
 	basePath := filepath.Join(cfg.IndexDir, name, name)
-	_, dbStatErr := os.Stat(basePath + ".db")
-	storeMissing := gleann.StoreFormatOf(basePath) == 2 && errors.Is(dbStatErr, fs.ErrNotExist)
+	// An empty file is no database either; opening it would make one.
+	dbInfo, dbStatErr := os.Stat(basePath + ".db")
+	storeMissing := gleann.StoreFormatOf(basePath) == 2 &&
+		(errors.Is(dbStatErr, fs.ErrNotExist) || dbStatErr == nil && dbInfo.Size() == 0)
 
 	// An index built before meta.json recorded has_graph keeps that fact only
 	// in the database. Backfill it here: without it, a later store loss is
 	// indistinguishable from an index that never had a graph, and the graph
 	// would be silently dropped instead of rebuilt. Every sync (even an
 	// up-to-date no-op) upgrades a legacy index this way.
-	hasGraph := gleann.HasCodeGraph(cfg.IndexDir, name)
+	hasGraph := !storeMissing && gleann.HasCodeGraph(cfg.IndexDir, name)
 	if !storeMissing && hasGraph && !meta.HasGraph {
 		if mErr := gleann.UpdateIndexMeta(cfg.IndexDir, name, func(m *gleann.IndexMeta) {
 			m.HasGraph = true
@@ -186,17 +191,14 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	}
 
 	// Determine if graph indexing is requested or exists.
-	buildGraph := opts.Graph || hasGraph
-	if storeMissing && !buildGraph {
-		// meta.json is the only record left of a graph whose database was
-		// lost; rebuild it with the store.
-		buildGraph = meta.HasGraph
-	}
+	// meta.json also knows of a graph that is not there now: its database was
+	// lost, or the index was empty for a while.
+	buildGraph := opts.Graph || hasGraph || meta.HasGraph
 
-	// missingGraph reports whether this sync was asked for a graph that the
-	// index does not have yet and that these files would give it.
+	// missingGraph reports whether the index should have a graph, does not have
+	// one yet, and these files would give it one.
 	missingGraph := func(files []string) bool {
-		return opts.Graph && !hasGraph && !storeMissing && len(opts.Files) == 0 && slices.ContainsFunc(files, givesGraph)
+		return buildGraph && !hasGraph && !storeMissing && len(opts.Files) == 0 && slices.ContainsFunc(files, givesGraph)
 	}
 	// settleGraph is the graph work of a sync that found no changed file.
 	settleGraph := func(files []string) error {
@@ -246,7 +248,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			} else if err == nil && !fi.Mode().IsRegular() {
 				continue // a pipe, socket or device: reading it can block forever, as in the full walk
 			} else if err != nil {
-				if !errors.Is(err, fs.ErrNotExist) {
+				if !fsretry.IsGone(err) {
 					// Only a vanished file is a deletion. A stat error (an
 					// unreadable parent directory, EACCES) must fail the sync:
 					// purging the passages would silently unindex a file that
@@ -300,7 +302,13 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			eligiblePaths[i] = e.Path
 		}
 
-		existingManifest, _ := gleann.LoadIndexManifest(cfg.IndexDir, name)
+		existingManifest, mErr := gleann.LoadIndexManifest(cfg.IndexDir, name)
+		if mErr != nil && !storeMissing {
+			p.Warnf("warning: the file list of index %q cannot be read: %v\n", name, mErr)
+			// The tracker below knows the files, not the index: with a damaged
+			// database it would call the index up to date.
+			storeMissing = store.IsCorrupt(mErr) || errors.Is(mErr, store.ErrUnsupportedFormat)
+		}
 		if existingManifest != nil {
 			diff, _, dErr := gleann.QuickDiffDirectory(existingManifest, absDocsDir, eligiblePaths)
 			if dErr == nil {
@@ -415,6 +423,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	}
 
 	var emptySources []string
+	var states map[string]gleann.SourceState // of the files read, see ReadStats.States
 	var noText []SkippedFile
 	var graphErr error // set when the vector index was updated but the graph was not
 	// An index that lost its last file is lexical-only until files come back;
@@ -429,7 +438,9 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		}
 		builder.SetSourceDir(absDocsDir)
 		ro := readOptionsFor(cfg, &opts.Options, tracker, newMultimodalProcessorFor(cfg, &opts.Options, p.Printf))
-		var stats ReadStats
+		stats := ReadStats{States: map[string]gleann.SourceState{}}
+		builder.SetSourceStates(stats.States)
+		states = stats.States
 		ro.Stats = &stats
 		items, pDocs, err := readDocuments(ctx, absDocsDir, ro, p)
 		if err != nil {
@@ -474,7 +485,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		if storeMissing {
 			// The store and its manifest are gone: there is nothing to update
 			// in place, so go straight to the (rollback-protected) rebuild.
-			incErr = fmt.Errorf("the record store of index %q is missing: %w", name, gleann.ErrRebuildRequired)
+			incErr = fmt.Errorf("the record store of index %q is missing or damaged: %w", name, gleann.ErrRebuildRequired)
 		} else {
 			env.skipDamaged = !opts.DamagedFatal
 			pDocs, incErr = env.incremental(ctx, name, absDocsDir, allChanged)
@@ -511,7 +522,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			if err != nil {
 				return nil, fmt.Errorf("full rebuild (previous index restored): %w", err)
 			}
-			emptySources, noText = env.empty, env.noText
+			emptySources, noText, states = env.empty, env.noText, env.states
 			// meta.json still knows of the graph that a damaged database held.
 			lostGraph := meta.HasGraph && !hasGraph
 			graphRebuilt := buildGraph || env.dbRecreated || lostGraph
@@ -530,7 +541,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		} else {
 			up := env.lastUpdate
 			res.Update = &up
-			res.Skipped, emptySources, noText = env.skipped, env.empty, env.noText
+			res.Skipped, emptySources, noText, states = env.skipped, env.empty, env.noText, env.states
 			allChanged = withoutSkipped(allChanged, env.skipped)
 			graphOpts.ChangedFiles = allChanged
 			p.Printf("⚡ %s index updated in %s\n", kind, time.Since(start).Round(time.Millisecond))
@@ -540,7 +551,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 				}
 			}
 			switch {
-			case missingGraph(eligiblePaths):
+			case missingGraph(eligiblePaths), meta.HasGraph && !hasGraph && len(opts.Files) > 0:
 				graphErr = addMissingGraph(ctx, graphOpts, env.readOptions(), p)
 			case buildGraph:
 				graphOpts.PluginDocs = pDocs
@@ -566,10 +577,10 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 
 	// A file without text (an empty __init__.py) has no passages to carry its
 	// manifest row; without one every later sync would call it changed.
-	if err := gleann.RecordEmptySources(ctx, cfg.IndexDir, name, absDocsDir, emptySources); err != nil {
+	if err := gleann.RecordEmptySourcesRead(ctx, cfg.IndexDir, name, absDocsDir, emptySources, states); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
-	if err := skips.update(ctx, cfg.IndexDir, name, slices.Concat(changedFiles, deletedFiles), slices.Concat(res.Skipped, noText)); err != nil {
+	if err := skips.update(ctx, cfg.IndexDir, name, slices.Concat(changedFiles, deletedFiles), slices.Concat(res.Skipped, noText), states); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
 	reportSkipped(p, absDocsDir, res.Skipped)
@@ -699,6 +710,26 @@ func withIndexRollback(indexDir, name string, p *printer, fn func() error) error
 // metadata from before the rewrite, for the rebuild to carry over its user
 // fields from its first meta.json on.
 func withIndexRollbackMeta(indexDir, name string, p *printer, fn func(prev *gleann.IndexMeta) error) error {
+	return replaceIndexDir(indexDir, name, p, fn, func(prevMeta *gleann.IndexMeta) {
+		// Keep what the user attached to the index across the rebuild.
+		updateMetaLogged(indexDir, name, func(m *gleann.IndexMeta) {
+			// The rebuild wrote its file carrying prevMeta's user fields, so a
+			// field that differs now was edited (PATCH) after that and is kept.
+			cur := *m
+			gleann.MergeUserMeta(m, prevMeta, prevMeta, &cur)
+			m.SourceDir = prevMeta.SourceDir // the rebuild's own value is a default, not an edit
+			if !prevMeta.CreatedAt.IsZero() {
+				m.CreatedAt = prevMeta.CreatedAt
+			}
+		})
+	})
+}
+
+// replaceIndexDir runs fn, which writes the index <indexDir>/<name> anew, with
+// the existing directory moved aside; see withIndexRollback. When fn succeeded
+// and the old index had readable metadata, keep gets it before the old copy is
+// deleted (nil: nothing is carried over). The caller holds the index lock.
+func replaceIndexDir(indexDir, name string, p *printer, fn func(prev *gleann.IndexMeta) error, keep func(prev *gleann.IndexMeta)) error {
 	dir := filepath.Join(indexDir, name)
 	bak := SyncBackupPath(indexDir, name)
 	release, err := acquireRewriteGuard(indexDir, name)
@@ -731,21 +762,42 @@ func withIndexRollbackMeta(indexDir, name string, p *printer, fn func(prev *glea
 		}
 		return err
 	}
-	if prevMeta != nil {
-		// Keep what the user attached to the index across the rebuild.
-		updateMetaLogged(indexDir, name, func(m *gleann.IndexMeta) {
-			// The rebuild wrote its file carrying prevMeta's user fields, so a
-			// field that differs now was edited (PATCH) after that and is kept.
-			cur := *m
-			gleann.MergeUserMeta(m, prevMeta, prevMeta, &cur)
-			m.SourceDir = prevMeta.SourceDir // the rebuild's own value is a default, not an edit
-			if !prevMeta.CreatedAt.IsZero() {
-				m.CreatedAt = prevMeta.CreatedAt
-			}
-		})
+	if prevMeta != nil && keep != nil {
+		keep(prevMeta)
 	}
 	if moved {
-		_ = os.RemoveAll(bak)
+		if err := discardBackup(bak, dir, name); err != nil {
+			p.Warnf("warning: %v\n", err)
+		}
+	}
+	return nil
+}
+
+// discardBackup deletes the rollback copy bak of the index in dir. A file in it
+// that gleann did not write (a person's note beside the index) is moved to dir
+// first; when that fails, the copy stays.
+func discardBackup(bak, dir, name string) error {
+	entries, err := os.ReadDir(bak)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("reading the old copy of index %q: %w", name, err)
+	}
+	for _, e := range entries {
+		if gleann.IsIndexArtefact(e.Name(), name) {
+			continue
+		}
+		to := filepath.Join(dir, e.Name())
+		if _, err := os.Lstat(to); err == nil {
+			return fmt.Errorf("the old copy of index %q stays in %s: %s exists in the new one too", name, bak, e.Name())
+		}
+		if err := fsretry.Rename(filepath.Join(bak, e.Name()), to); err != nil {
+			return fmt.Errorf("the old copy of index %q stays in %s: moving %s out of it: %w", name, bak, e.Name(), err)
+		}
+	}
+	if err := os.RemoveAll(bak); err != nil {
+		return fmt.Errorf("removing the old copy of index %q: %w", name, err)
 	}
 	return nil
 }
@@ -787,6 +839,21 @@ func SyncChanged(ctx context.Context, opts SyncOptions, files []string) (*SyncRe
 	}
 	opts.Files, opts.watched = abs, true
 	return Sync(ctx, opts)
+}
+
+// indexedBelow reports whether the index holds files below path, so that path
+// was a directory when they were read (an index can also be built from one file).
+func indexedBelow(indexDir, name, path string) bool {
+	m, err := gleann.LoadIndexManifest(indexDir, name)
+	if err != nil {
+		return false
+	}
+	for src := range m.Entries {
+		if src != "." && src != "" && src != filepath.Base(path) {
+			return true
+		}
+	}
+	return false
 }
 
 // expandVanishedDirs adds, for every vanished path in deleted, the indexed
@@ -852,7 +919,7 @@ func expandVanishedCounted(absDocsDir string, deleted []string, entries map[stri
 		if st != nil {
 			st.stats++
 		}
-		if _, err := os.Stat(abs); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(abs); err == nil || !fsretry.IsGone(err) {
 			continue
 		}
 		have[abs] = true

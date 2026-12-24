@@ -63,14 +63,16 @@ func buildGraphIndexSQLite(opts GraphOptions, p *printer) error {
 	// recordGraphPresence mirrors "the store holds graph rows" into meta.json,
 	// so a later sync that finds <name>.db missing knows it must rebuild the
 	// graph from the sources (a missing store is otherwise indistinguishable
-	// from an index that never had a graph).
+	// from an index that never had a graph). It is never taken back: a graph
+	// without rows belongs to an index whose code files are all gone for now,
+	// and it must be built again when they return.
 	recordGraphPresence := func() {
 		has, err := g.HasData()
-		if err != nil {
+		if err != nil || !has {
 			return
 		}
 		updateMetaLogged(opts.IndexDir, opts.Name, func(m *gleann.IndexMeta) {
-			m.HasGraph = has
+			m.HasGraph = true
 		})
 	}
 

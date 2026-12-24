@@ -187,7 +187,7 @@ func TestApplyStagedSourcesNamesTheFailingSource(t *testing.T) {
 	st := fxOpen(t, base)
 	fxExec(t, base, fxFail("_ins", "INSERT", "passages", "NEW.source = 'q.md'"))
 	items := []Item{{Text: "quince paste", Metadata: map[string]any{"source": "q.md", "chunk_index": 0}}}
-	_, err := applyStagedSources(context.Background(), st, analysis.New(""), items, "")
+	_, err := applyStagedSources(context.Background(), st, analysis.New(""), items, "", nil)
 	if err == nil || !strings.Contains(err.Error(), `applying source "q.md"`) {
 		t.Fatalf("err = %v", err)
 	}
@@ -204,7 +204,7 @@ func TestApplySourceGroupsTxNamesTheFailingSource(t *testing.T) {
 	}
 	defer tx.Rollback()
 	items := []Item{{Text: "quince paste", Metadata: map[string]any{"source": "q.md", "chunk_index": 0}}}
-	_, err = applySourceGroupsTx(context.Background(), tx, st, analysis.New(""), items, 10, "")
+	_, err = applySourceGroupsTx(context.Background(), tx, st, analysis.New(""), items, 10, "", nil)
 	if err == nil || !strings.Contains(err.Error(), `applying source "q.md"`) {
 		t.Fatalf("err = %v", err)
 	}

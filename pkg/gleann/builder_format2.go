@@ -76,7 +76,7 @@ func fileRowFor(source, sourceDir string) store.FileRow {
 // leaves every passage slotless (the lexical-only staging of RFC 003 section
 // 3.6). It returns the deltas and, per delta, the item indices it carries, so
 // callers can map per-source results back to item order.
-func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir string) ([]store.SourceDelta, [][]int) {
+func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir string, states map[string]SourceState) ([]store.SourceDelta, [][]int) {
 	order := []string{}
 	groups := make(map[string][]int)
 	for i, it := range items {
@@ -89,7 +89,7 @@ func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir s
 	deltas := make([]store.SourceDelta, 0, len(order))
 	idxs := make([][]int, 0, len(order))
 	for _, src := range order {
-		delta := store.SourceDelta{Source: src, File: fileRowFor(src, sourceDir)}
+		delta := store.SourceDelta{Source: src, File: readFileRow(src, sourceDir, states)}
 		kind := passageKind(src)
 		for _, i := range groups[src] {
 			it := items[i]
@@ -131,9 +131,9 @@ func itemSlots(items []Item, startSlot int64) []int64 {
 // inside a caller-owned transaction: every source of the update commits together with the slot renumbering and
 // the pending-publication keys, so a crash never leaves slots pointing into
 // the wrong vector file (RFC 003 section 3.4).
-func applySourceGroupsTx(ctx context.Context, tx *sql.Tx, st *store.Store, an analysis.Analyzer, items []Item, startSlot int64, sourceDir string) ([]int64, error) {
+func applySourceGroupsTx(ctx context.Context, tx *sql.Tx, st *store.Store, an analysis.Analyzer, items []Item, startSlot int64, sourceDir string, states map[string]SourceState) ([]int64, error) {
 	slots := itemSlots(items, startSlot)
-	deltas, _ := sourceDeltas(an, items, slots, sourceDir)
+	deltas, _ := sourceDeltas(an, items, slots, sourceDir, states)
 	for _, d := range deltas {
 		if _, err := st.ApplySourceTx(ctx, tx, d); err != nil {
 			return nil, fmt.Errorf("applying source %q: %w", d.Source, err)
@@ -147,8 +147,8 @@ func applySourceGroupsTx(ctx context.Context, tx *sql.Tx, st *store.Store, an an
 // slotless (vec_slot NULL) because no vector file exists yet. It returns the
 // INTERNAL IDs of the passages aligned to items, which BuildVectors uses to
 // assign slot i to item i when it publishes the first vector file.
-func applyStagedSources(ctx context.Context, st *store.Store, an analysis.Analyzer, items []Item, sourceDir string) ([]int64, error) {
-	deltas, idxs := sourceDeltas(an, items, nil, sourceDir)
+func applyStagedSources(ctx context.Context, st *store.Store, an analysis.Analyzer, items []Item, sourceDir string, states map[string]SourceState) ([]int64, error) {
+	deltas, idxs := sourceDeltas(an, items, nil, sourceDir, states)
 	ids := make([]int64, len(items))
 	// One transaction for the whole staging: a commit (and its fsync) per
 	// source dominated the lexical phase of a build with many small files.
@@ -222,7 +222,7 @@ func (b *LeannBuilder) buildPassagesFormat2(ctx context.Context, basePath, name 
 	}
 	defer st.Close()
 
-	ids, err := applyStagedSources(ctx, st, analyzer, items, sourceDir)
+	ids, err := applyStagedSources(ctx, st, analyzer, items, sourceDir, b.sourceStates)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,7 @@ func (b *LeannBuilder) replacePassagesInPlace(ctx context.Context, basePath, nam
 		return nil, fmt.Errorf("recovering interrupted vector publication: %w", err)
 	}
 
-	deltas, idxs := sourceDeltas(analyzer, items, nil, sourceDir)
+	deltas, idxs := sourceDeltas(analyzer, items, nil, sourceDir, b.sourceStates)
 	g := graphstore.New(st)
 	hooks := store.RebuildHooks{
 		Fate: func(src string) store.SourceFate { return sourceFate(src, sourceDir) },
@@ -312,6 +312,11 @@ func (b *LeannBuilder) replacePassagesInPlace(ctx context.Context, basePath, nam
 	return ids, nil
 }
 
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
 // sourceFate says whether a source that no longer has passages was deleted
 // from the source tree (see store.SourceFate).
 func sourceFate(source, sourceDir string) store.SourceFate {
@@ -331,6 +336,8 @@ func sourceFate(source, sourceDir string) store.SourceFate {
 		return store.SourceKept
 	case errors.Is(err, fs.ErrNotExist):
 		return store.SourceGone
+	case fsretry.IsGone(err) && isDir(sourceDir):
+		return store.SourceGone // a directory on the way to it became a file
 	default:
 		return store.SourceUnknown
 	}
@@ -825,6 +832,9 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		return b.emptyFormat2(ctx, name, basePath, storeDB, st)
 	}
 	if !force && len(newItems) == 0 && removedCount == 0 {
+		if err := dropFileRows(ctx, storeDB, removeSources); err != nil {
+			return err
+		}
 		st.Mode, st.Passages = UpdateNoop, len(all)
 		return nil
 	}
@@ -921,7 +931,7 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 				return requiresRebuild(err)
 			}
 		}
-		if _, err := applySourceGroupsTx(ctx, tx, storeDB, analyzer, newItems, k, sourceDir); err != nil {
+		if _, err := applySourceGroupsTx(ctx, tx, storeDB, analyzer, newItems, k, sourceDir, b.sourceStates); err != nil {
 			return requiresRebuild(err)
 		}
 		// The renumbering is dense: the high-water mark restarts at n.
@@ -1021,6 +1031,29 @@ func assignSlotlessSourcesTx(ctx context.Context, tx *sql.Tx, st *store.Store, a
 		if _, err := st.ApplySourceTx(ctx, tx, delta); err != nil {
 			return fmt.Errorf("assigning slots to source %q: %w", src, err)
 		}
+	}
+	return nil
+}
+
+// dropFileRows removes the manifest rows of sources that have no passages (an
+// empty __init__.py). An update that ends without a change to the passages must
+// still do it for a deleted file, or every later sync reports it as deleted.
+func dropFileRows(ctx context.Context, st *store.Store, sources []string) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	tx, err := st.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning manifest update: %w", err)
+	}
+	defer tx.Rollback()
+	for _, src := range sources {
+		if _, err := st.RemoveSourceTx(ctx, tx, src); err != nil {
+			return fmt.Errorf("removing source %q: %w", src, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing manifest update: %w", err)
 	}
 	return nil
 }
@@ -1139,7 +1172,7 @@ func (b *LeannBuilder) updateLexical(ctx context.Context, name string, newItems 
 		return err
 	}
 	language, _ := storeDB.Meta(ctx, "language")
-	deltas, _ := sourceDeltas(analysis.New(language), newItems, nil, b.sourceDir)
+	deltas, _ := sourceDeltas(analysis.New(language), newItems, nil, b.sourceDir, b.sourceStates)
 	nextGen := currentVectorGeneration(ctx, storeDB) + 1
 
 	tx, err := storeDB.BeginWrite(ctx)

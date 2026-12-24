@@ -28,6 +28,10 @@ func isGleannArtefact(entryName, name string) bool {
 		entryName == ".sync-bak" || entryName == "meta.json.tmp"
 }
 
+// IsIndexArtefact reports whether entryName inside the directory of index name
+// is something gleann writes there; anything else is a person's file.
+func IsIndexArtefact(entryName, name string) bool { return isGleannArtefact(entryName, name) }
+
 // isIndexFile reports whether entryName is one of the files that make a
 // directory an index of name. RemoveIndex wants at least one of them before
 // it deletes a directory: "<name>.<suffix>" alone also matches src/src.go.
@@ -119,6 +123,27 @@ func removeLockFile(path string, remove func(string) error, busy func(error) boo
 	return err
 }
 
+// RemoveOldGraph removes the Kùzu graph a v1.9 index kept beside its directory,
+// with its companions: the write-ahead log, the shadow file and the per-file
+// content hash store. An index that is itself called <name>_graph is not a
+// leftover of this one and stays.
+func RemoveOldGraph(indexDir, name string) error {
+	if err := checkPathName(name); err != nil {
+		return err
+	}
+	if !IsIndexDir(indexDir, name+"_graph") {
+		if err := os.RemoveAll(filepath.Join(indexDir, name+"_graph")); err != nil {
+			return fmt.Errorf("remove graph database: %w", err)
+		}
+	}
+	for _, suffix := range []string{"_graph.wal", "_graph.shadow", "_graph_file_hashes.db"} {
+		if err := os.Remove(filepath.Join(indexDir, name+suffix)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", name+suffix, err)
+		}
+	}
+	return nil
+}
+
 func removeIndex(indexDir, name string, removeLock bool) error {
 	// Never let a crafted name (e.g. "..") escape indexDir: RemoveAll below
 	// would otherwise delete arbitrary directories.
@@ -169,27 +194,13 @@ func removeIndex(indexDir, name string, removeLock bool) error {
 		return fmt.Errorf("stat index directory: %w", err)
 	}
 
-	// 2. Remove the old Kùzu graph directory of a v1.9 index, if any: index
-	// remove deletes everything of an index, including leftovers. An index that
-	// is itself called <name>_graph is not a leftover of this one.
-	if !IsIndexDir(indexDir, name+"_graph") {
-		if err := os.RemoveAll(filepath.Join(indexDir, name+"_graph")); err != nil {
-			if dirErr != nil {
-				return dirErr
-			}
-			return fmt.Errorf("remove graph database: %w", err)
+	// 2. Remove what an old version left beside the directory: index remove
+	// deletes everything of an index, including leftovers.
+	if err := RemoveOldGraph(indexDir, name); err != nil {
+		if dirErr != nil {
+			return dirErr
 		}
-	}
-
-	// Its companions: the Kùzu write-ahead log and shadow file and the v1.9
-	// per-file content hash store.
-	for _, suffix := range []string{"_graph.wal", "_graph.shadow", "_graph_file_hashes.db"} {
-		if err := os.Remove(filepath.Join(indexDir, name+suffix)); err != nil && !os.IsNotExist(err) {
-			if dirErr != nil {
-				return dirErr
-			}
-			return fmt.Errorf("remove %s: %w", name+suffix, err)
-		}
+		return err
 	}
 
 	// A rollback copy left by an interrupted sync and the cross-process rewrite

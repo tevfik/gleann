@@ -159,36 +159,15 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 				if label == "" {
 					label = truncate(f.Content, 50)
 				}
-				var block *memory.Block
-				var ferr error
-				if req.Scope != "" {
-					block, ferr = mgr.AddScopedNote(req.Scope, tier, label, f.Content, f.Tags...)
-				} else {
-					block, ferr = mgr.AddNote(tier, label, f.Content, f.Tags...)
+				o := memory.NoteOptions{Scope: req.Scope, Tags: f.Tags, Metadata: f.Metadata, CharLimit: f.CharLimit}
+				if f.ExpiresIn != "" {
+					exp := time.Now().Add(lifetimes[i])
+					o.ExpiresAt = &exp
 				}
+				block, ferr := mgr.AddNoteWith(tier, label, f.Content, o)
 				if ferr != nil {
 					resp.Errors = append(resp.Errors, "fact store error: "+ferr.Error())
 					continue
-				}
-				// Apply optional metadata, TTL, and char limit after creation.
-				needsUpdate := false
-				if len(f.Metadata) > 0 {
-					block.Metadata = f.Metadata
-					needsUpdate = true
-				}
-				if f.CharLimit > 0 {
-					block.CharLimit = f.CharLimit
-					needsUpdate = true
-				}
-				if f.ExpiresIn != "" {
-					exp := time.Now().Add(lifetimes[i])
-					block.ExpiresAt = &exp
-					needsUpdate = true
-				}
-				if needsUpdate {
-					// Delete old copy first, then re-add with updated fields.
-					_ = mgr.Store().Delete(block.ID)
-					_ = mgr.Store().Add(block)
 				}
 				resp.FactsStored++
 				resp.FactIDs = append(resp.FactIDs, block.ID)

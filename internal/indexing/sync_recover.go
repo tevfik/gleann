@@ -105,8 +105,8 @@ func recoverSyncBackupLocked(indexDir, name string) (string, error) {
 	}
 	prev := readBackupMeta(bak, name)
 	if indexComplete(indexDir, name, prev) {
-		if err := os.RemoveAll(bak); err != nil {
-			return "", fmt.Errorf("removing the stale rollback copy %s: %w", bak, err)
+		if err := discardBackup(bak, dir, name); err != nil {
+			return "", fmt.Errorf("removing the stale rollback copy: %w", err)
 		}
 		return "discarded", nil
 	}

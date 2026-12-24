@@ -4,7 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **`gleann index rebuild` keeps the old index until the new one is there.** It deleted the index first, so a source directory that was moved or empty, an embedding server that was down or a cancelled run left nothing behind. The old index now comes back when the build fails, also after a crash. `gleann index build` over an index with vectors computes the new vectors first, so a failing embedder no longer turns it into a keyword-only index. During a rebuild both copies need disk space.
+
 ### Fixed
+- **`gleann uninstall --all` deletes only gleann's own directory.** With `GLEANN_CONFIG_DIR` set to `~` or to a project directory it deleted all of it, while the prompt named `~/.gleann`. It now names the real directory and refuses, before anything is removed, one that contains your home directory or files gleann did not write.
+- **`index sync` picks up a file you saved while it was being indexed.** The edit was recorded as indexed and stayed out of the search results until the next change of that file.
+- **`index sync` repairs a damaged or empty index database** and builds the code graph again; it reported "already up to date". An index that lost all its files for a while gets its graph back when they return.
+- **A directory that was replaced by a file no longer blocks `index sync`,** deleting an empty file is no longer reported at every sync, and a source directory that is itself replaced by a file does not empty the index.
+- **Facts stored over REST with metadata, a lifetime or a size limit are written in one step.** Requests in parallel could lose or mix up short-term memory blocks, and a failed write was reported as stored.
+- **An index name with a path in it (`../x`) no longer creates a lock file outside the index directory.**
 - **No empty passage where a PDF page ends with a table or a section.** The mark of the next page was left as a piece of its own and became a passage holding only the section heading, with the number of the next page. A passage that ended exactly at a page break also named the following page as its last page. Rebuild an index of PDFs to benefit.
 
 ## [v1.29.4] — 2026-12-24

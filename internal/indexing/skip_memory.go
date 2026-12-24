@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -68,20 +69,26 @@ func (m *skipMemory) filter(changed []string) (read, known []string) {
 
 // update records the outcome of a sync that tried the files in tried and left
 // out those in skipped. Records of files that are gone are dropped.
-func (m *skipMemory) update(ctx context.Context, indexDir, name string, tried []string, skipped []SkippedFile) error {
+func (m *skipMemory) update(ctx context.Context, indexDir, name string, tried []string, skipped []SkippedFile, states map[string]gleann.SourceState) error {
 	next := maps.Clone(m.known)
 	for _, f := range tried {
 		delete(next, sourceRel(m.dir, f))
 	}
 	for _, s := range skipped {
+		src := sourceRel(m.dir, s.Path)
 		if fi, err := os.Stat(s.Path); err == nil {
-			next[sourceRel(m.dir, s.Path)] = gleann.SkippedSource{Size: fi.Size(), ModTime: fi.ModTime().UnixNano(),
+			// Changed since it was read: what was found does not hold for it.
+			if read, ok := states[src]; ok && read != gleann.SourceStateOf(fi) {
+				delete(next, src)
+				continue
+			}
+			next[src] = gleann.SkippedSource{Size: fi.Size(), ModTime: fi.ModTime().UnixNano(),
 				Readers: m.readers, At: m.now, Reason: shortReason(s.Err)}
 		}
 	}
 	maps.DeleteFunc(next, func(src string, _ gleann.SkippedSource) bool {
 		_, err := os.Stat(filepath.Join(m.dir, filepath.FromSlash(src)))
-		return os.IsNotExist(err)
+		return fsretry.IsGone(err)
 	})
 	if maps.Equal(next, m.known) {
 		return nil
@@ -135,11 +142,11 @@ func filesWithoutItems(dir string, files []string, items []gleann.Item, stats Re
 // to index. Without it the first sync after a build reads them all again.
 func recordWithoutItems(ctx context.Context, name, docsDir string, opts *Options, stats ReadStats, p *printer) {
 	dir := absSourceDir(docsDir)
-	if err := gleann.RecordEmptySources(ctx, opts.Config.IndexDir, name, dir, stats.Empty); err != nil {
+	if err := gleann.RecordEmptySourcesRead(ctx, opts.Config.IndexDir, name, dir, stats.Empty, stats.States); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
 	skips := loadSkipMemory(ctx, name, dir, opts)
-	if err := skips.update(ctx, opts.Config.IndexDir, name, nil, slices.Concat(stats.Skipped, stats.NoText)); err != nil {
+	if err := skips.update(ctx, opts.Config.IndexDir, name, nil, slices.Concat(stats.Skipped, stats.NoText), stats.States); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
 }

@@ -492,17 +492,7 @@ func runUninstallFrom(dirs []string, removeData bool) {
 
 	// Optionally remove all data.
 	if removeData {
-		gleannDir := gleannConfigDir()
-		if _, err := os.Stat(gleannDir); err == nil {
-			fmt.Printf("🗑  Removing all data in %s...\n", gleannDir)
-			if err := os.RemoveAll(gleannDir); err != nil {
-				fmt.Fprintf(os.Stderr, "  ✗ Failed to remove %s: %v\n", gleannDir, err)
-			} else {
-				fmt.Printf("  ✓ Removed %s\n", gleannDir)
-			}
-		} else {
-			fmt.Println("  (no data directory found)")
-		}
+		removeDataDir(DataDir())
 	}
 
 	fmt.Println("\n  gleann has been uninstalled.")

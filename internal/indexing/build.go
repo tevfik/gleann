@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/embedding"
+	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/walker"
@@ -68,9 +69,12 @@ type BuildOptions struct {
 	CodeProvider string
 	DocProvider  string
 
-	// ReplacesIndex says that the caller has just removed an index of this name
-	// to build it again: the name is then not held to the rule for new indexes
-	// (gleann.CheckNewIndexName).
+	// ReplacesIndex builds the index anew (`index rebuild`): an existing index
+	// of this name, also one in the old store format, is moved aside for the
+	// build, deleted when the build succeeded and put back when it failed. The
+	// name is not held to the rule for new indexes (gleann.CheckNewIndexName).
+	// Nothing of the old index is carried over, except files in its directory
+	// that gleann did not write.
 	ReplacesIndex bool
 
 	// StrictReads makes a source that cannot be read, including one whose
@@ -296,19 +300,22 @@ func buildDual(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 
 func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr error) {
 	p := opts.printer()
-	cfg := opts.Config
-	name, docsDir := opts.Name, opts.DocsDir
-	mode := opts.mode()
+	cfg, name := opts.Config, opts.Name
 
+	// Before the lock: its file is named after the index, so a name with a path
+	// in it would create a file outside the index directory.
+	if err := gleann.CheckIndexPathName(name); err != nil {
+		return nil, err
+	}
 	if !opts.ReplacesIndex {
 		if err := gleann.CheckNewIndexName(cfg.IndexDir, name); err != nil {
 			return nil, err
 		}
-	}
-	// An index in the old store format is converted (index migrate) or
-	// removed first (index rebuild), never overwritten by a build.
-	if err := gleann.CheckStoreFormat(cfg.IndexDir, name); err != nil {
-		return nil, err
+		// An index in the old store format is converted (index migrate) or
+		// replaced (index rebuild), never overwritten by a build.
+		if err := gleann.CheckStoreFormat(cfg.IndexDir, name); err != nil {
+			return nil, err
+		}
 	}
 	unlock, err := acquireIndexLock(ctx, cfg.IndexDir, name)
 	if err != nil {
@@ -323,6 +330,29 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 		if err := opts.Authorize(name); err != nil {
 			return nil, err
 		}
+	}
+
+	if opts.ReplacesIndex {
+		var res *BuildResult
+		var graphErr error
+		err := replaceIndexDir(cfg.IndexDir, name, p, func(*gleann.IndexMeta) error {
+			var err error
+			res, err = buildLocked(ctx, opts)
+			if errors.Is(err, ErrGraphUpdate) {
+				// The passages and vectors are there; the next sync builds
+				// the graph again. As in a sync, that is no reason to go back.
+				graphErr = err
+				return nil
+			}
+			return err
+		}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := gleann.RemoveOldGraph(cfg.IndexDir, name); err != nil {
+			p.Warnf("warning: %v\n", err)
+		}
+		return res, graphErr
 	}
 
 	if opts.NewIndexOnly {
@@ -370,7 +400,17 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 			}
 		}()
 	}
+	return buildLocked(ctx, opts)
+}
 
+// buildLocked is the build itself; the caller holds the index lock.
+func buildLocked(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
+	p := opts.printer()
+	cfg := opts.Config
+	name, docsDir := opts.Name, opts.DocsDir
+	mode := opts.mode()
+
+	var err error
 	est := opts.Estimate
 	if est == nil {
 		est, err = gleann.EstimateJobWalk(docsDir, runtime.NumCPU(),
@@ -438,6 +478,24 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 	var readStats ReadStats
 	ro := readOptionsFor(cfg, &opts.Options, tracker, mmProcessor)
 	ro.Stats = &readStats
+	readStats.States = make(map[string]gleann.SourceState)
+	builder.SetSourceStates(readStats.States)
+	// BuildPassages drops the vectors of an existing index, so the new ones are
+	// computed first: an embedder that is down then leaves the index as it was.
+	hadVectors := false
+	if meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name); merr == nil {
+		hadVectors = meta.VectorReady && !opts.InstantOnly
+	}
+	prepare := func(items []gleann.Item) error {
+		if !hadVectors {
+			return nil
+		}
+		p.Printf("🧠 Computing vector embeddings with model %s; the existing index stays in use until they are ready...\n", cfg.EmbeddingModel)
+		if err := builder.PrepareVectors(ctx, items); err != nil {
+			return fmt.Errorf("building vector index (the existing index was not changed): %w", err)
+		}
+		return nil
+	}
 	ro.RetryPluginStart = opts.StrictReads
 	ro.PluginErrorsFatal = opts.StrictReads
 
@@ -460,6 +518,9 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 			batchNum++
 			if !builtFirst {
 				p.Printf("⚡ Streaming batch %d: storing %d passages and computing embeddings...\n", batchNum, len(batchItems))
+				if err := prepare(batchItems); err != nil {
+					return err
+				}
 				ids, err := builder.BuildPassages(name, batchItems)
 				if err != nil {
 					return fmt.Errorf("building passages (batch %d): %w", batchNum, err)
@@ -518,6 +579,9 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 			}
 			p.Printf("✅ Instant lexical index ready for %q (%d chunks) in %s\n", name, len(items), time.Since(start).Round(time.Millisecond))
 		} else {
+			if err := prepare(items); err != nil {
+				return nil, err
+			}
 			p.Printf("⚡ Phase 1: Storing instant lexical passages for %q...\n", name)
 			ids, err := builder.BuildPassages(name, items)
 			if err != nil {
@@ -527,7 +591,11 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			p.Printf("🧠 Phase 2: Computing vector embeddings with model %s...\n", cfg.EmbeddingModel)
+			if hadVectors {
+				p.Printf("🧠 Phase 2: Writing the vector index...\n")
+			} else {
+				p.Printf("🧠 Phase 2: Computing vector embeddings with model %s...\n", cfg.EmbeddingModel)
+			}
 			prog.emit("vector_index", 0, len(items), 0, est.TotalBytes, true)
 			if err := builder.BuildVectors(ctx, name, items, ids); err != nil {
 				return nil, fmt.Errorf("building vector index: %w", err)
@@ -589,6 +657,8 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 			PluginDocs:        pluginDocs,
 			IncludeSubmodules: opts.IncludeSubmodules,
 		}, p); err != nil {
+			// Remembered, so that the next sync builds the missing graph.
+			updateMetaLogged(cfg.IndexDir, name, func(m *gleann.IndexMeta) { m.HasGraph = true })
 			return res, fmt.Errorf("%w: %v", ErrGraphUpdate, err)
 		}
 		if opts.Graph && opts.GraphReport {
@@ -667,6 +737,9 @@ type pipelineEnv struct {
 	// noText lists the other changed files that were read and gave nothing to
 	// index, such as a photo or, without a plugin that can read it, a scan.
 	noText []SkippedFile
+	// states are the read-time states of the files behind empty and noText and
+	// of every other file the last read looked at.
+	states map[string]gleann.SourceState
 
 	// dbRecreated is set by rebuild when the index database had to be created
 	// anew (damaged, or from an incompatible build): the code graph that lived
@@ -715,7 +788,7 @@ func RebuildIndex(ctx context.Context, name, docsDir string, opts Options) ([]*P
 	if err != nil {
 		return pDocs, err
 	}
-	recordWithoutItems(ctx, name, docsDir, &opts, ReadStats{Empty: env.empty, NoText: env.noText}, env.p)
+	recordWithoutItems(ctx, name, docsDir, &opts, ReadStats{Empty: env.empty, NoText: env.noText, States: env.states}, env.p)
 	// Like Build and Sync, a rebuild that had to recreate the database lost
 	// its graph with it: rebuild the graph even though no graph option exists
 	// on this path (watch mode).
@@ -795,6 +868,7 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 		return nil, fmt.Errorf("reading documents: %w", err)
 	}
 	e.skipped, e.empty, e.noText = nil, stats.Empty, slices.Concat(stats.Skipped, stats.NoText)
+	e.states = stats.States
 	if len(items) == 0 {
 		if requireItems {
 			// Nothing to build. Reporting success would let the caller drop
@@ -811,6 +885,7 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 	builder.SetSourceDir(absSourceDir(docsDir))
 	builder.SetProgressCallback(e.progressCallback())
 	builder.SetPreviousMeta(e.prevMeta)
+	builder.SetSourceStates(e.states)
 
 	// A rebuild recreates meta.json; carry over user-managed fields.
 	prev, prevErr := gleann.GetIndexMeta(e.cfg.IndexDir, name)
@@ -856,7 +931,7 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 	for _, f := range changedFiles {
 		relPath := sourceRel(docsDir, f)
 		if info, err := os.Stat(f); err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
+			if !fsretry.IsGone(err) {
 				// A stat error that is not "gone" (a transiently unreadable
 				// parent directory, EACCES) is not a deletion: removing the
 				// passages here would silently unindex a file that still
@@ -894,7 +969,7 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 	if err != nil {
 		return nil, fmt.Errorf("incremental: reading changed files: %w", err)
 	}
-	e.skipped, e.empty = stats.Skipped, stats.Empty
+	e.skipped, e.empty, e.states = stats.Skipped, stats.Empty, stats.States
 	e.noText = filesWithoutItems(docsDir, existingFiles, items, stats)
 	for _, s := range stats.Skipped {
 		native, _ := filepath.Rel(docsDir, s.Path)
@@ -915,6 +990,7 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 		return nil, fmt.Errorf("incremental: creating builder: %w", err)
 	}
 	builder.SetSourceDir(docsDir)
+	builder.SetSourceStates(e.states)
 	builder.SetProgressCallback(e.progressCallback())
 
 	update, what := builder.UpdateIndexWithStats, "vector"

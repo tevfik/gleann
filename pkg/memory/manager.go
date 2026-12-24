@@ -2,6 +2,7 @@ package memory
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"strconv"
@@ -382,6 +383,29 @@ func isBlockIDPrefix(s string) bool {
 
 // AddNote adds a note to the specified tier.
 func (m *Manager) AddNote(tier Tier, label, content string, tags ...string) (*Block, error) {
+	return m.AddNoteWith(tier, label, content, NoteOptions{Tags: tags})
+}
+
+// AddScopedNote adds a note scoped to a specific context (e.g. conversation).
+func (m *Manager) AddScopedNote(scope string, tier Tier, label, content string, tags ...string) (*Block, error) {
+	return m.AddNoteWith(tier, label, content, NoteOptions{Scope: scope, Tags: tags})
+}
+
+// NoteOptions are the optional fields of a note.
+type NoteOptions struct {
+	Scope string
+	Tags  []string
+	// Metadata is added to the metadata of the block.
+	Metadata map[string]string
+	// CharLimit is the block's own content limit (0: the default).
+	CharLimit int
+	// ExpiresAt replaces the default lifetime of the tier.
+	ExpiresAt *time.Time
+}
+
+// AddNoteWith is AddNote with every optional field, written as one step. When
+// the note repeats a stored one, the options apply to that block.
+func (m *Manager) AddNoteWith(tier Tier, label, content string, o NoteOptions) (*Block, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -390,7 +414,11 @@ func (m *Manager) AddNote(tier Tier, label, content string, tags ...string) (*Bl
 		Label:   label,
 		Content: content,
 		Source:  "user",
-		Tags:    tags,
+		Tags:    o.Tags,
+		Scope:   o.Scope,
+	}
+	if o.Scope != "" {
+		normalizeBlockScopes(block)
 	}
 
 	// Apply TTL for short-term.
@@ -403,32 +431,25 @@ func (m *Manager) AddNote(tier Tier, label, content string, tags ...string) (*Bl
 	if err := m.store.Add(block); err != nil {
 		return nil, err
 	}
-	return block, nil
-}
-
-// AddScopedNote adds a note scoped to a specific context (e.g. conversation).
-func (m *Manager) AddScopedNote(scope string, tier Tier, label, content string, tags ...string) (*Block, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	block := &Block{
-		Tier:    tier,
-		Label:   label,
-		Content: content,
-		Source:  "user",
-		Tags:    tags,
-		Scope:   scope,
+	if len(o.Metadata) == 0 && o.CharLimit <= 0 && o.ExpiresAt == nil {
+		return block, nil
 	}
-	normalizeBlockScopes(block)
-
-	if tier == TierShort && m.ShortTermTTL > 0 {
-		exp := time.Now().Add(m.ShortTermTTL)
+	// Set on what Add stored, which may be an older block with the same fact.
+	if len(o.Metadata) > 0 {
+		meta := make(map[string]string, len(block.Metadata)+len(o.Metadata))
+		maps.Copy(meta, block.Metadata)
+		maps.Copy(meta, o.Metadata)
+		block.Metadata = meta
+	}
+	if o.CharLimit > 0 {
+		block.CharLimit = o.CharLimit
+	}
+	if o.ExpiresAt != nil {
+		exp := *o.ExpiresAt
 		block.ExpiresAt = &exp
 	}
-
-	m.applyDefaults(block)
-	if err := m.store.Add(block); err != nil {
-		return nil, err
+	if err := m.store.Update(block); err != nil {
+		return nil, fmt.Errorf("storing the options of block %s: %w", block.ID, err)
 	}
 	return block, nil
 }

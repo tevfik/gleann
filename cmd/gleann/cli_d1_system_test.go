@@ -387,7 +387,7 @@ func TestCLID1Uninstall(t *testing.T) {
 
 	r = e.runIn("n\n", "uninstall")
 	wantExit(t, r, 0)
-	mustContain(t, "cancel", r.Out, "Configuration and indexes in ~/.gleann will be kept", "Uninstall cancelled.")
+	mustContain(t, "cancel", r.Out, "Configuration and indexes in "+filepath.Join(e.Home, ".gleann")+" will be kept", "Uninstall cancelled.")
 
 	r = e.runIn("YES\n", "uninstall", "--all")
 	wantExit(t, r, 0)

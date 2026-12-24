@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/multimodal"
 	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/internal/vault"
@@ -83,6 +83,17 @@ type ReadStats struct {
 	// and found nothing to index in. A file whose reader was unavailable is
 	// in none of these lists.
 	NoText []SkippedFile
+	// States holds, per source (relative path), the size and time of each file
+	// right before it was read (see gleann.LeannBuilder.SetSourceStates).
+	States map[string]gleann.SourceState
+}
+
+// seen records the state of a file that is about to be read.
+func (s *ReadStats) seen(source string, info os.FileInfo) {
+	if s.States == nil {
+		s.States = make(map[string]gleann.SourceState)
+	}
+	s.States[source] = gleann.SourceStateOf(info)
 }
 
 // hugeSourceItems is the number of passages from which a build names a file: it
@@ -397,6 +408,8 @@ func readFileBatch(
 	// order whatever order the workers finish in (stable passage order and IDs).
 	out := make([]result, len(files))
 	notes := make([]note, len(files))
+	// The files as they are right before each is read; the walk may be long ago.
+	before := make([]os.FileInfo, len(files))
 	var workers sync.WaitGroup
 
 	// Collected plugin results for deferred graph indexing.
@@ -430,6 +443,7 @@ func readFileBatch(
 					out[job.idx] = result{}
 					continue
 				}
+				before[job.idx], _ = os.Stat(fe.Path)
 				if fe.Info.Size() == 0 && !ro.PluginErrorsFatal {
 					nt.empty = true
 					out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, nil)}
@@ -450,7 +464,7 @@ func readFileBatch(
 					if pluginRejectsFile(err) && !ro.PluginErrorsFatal {
 						return
 					}
-					if strict && err != nil && !errors.Is(err, fs.ErrNotExist) {
+					if strict && err != nil && !fsretry.IsGone(err) {
 						readErr = err
 					}
 				}
@@ -772,6 +786,9 @@ func readFileBatch(
 			readErrs = append(readErrs, r.err)
 		}
 		allItems = append(allItems, r.items...)
+		if ro.Stats != nil && before[i] != nil {
+			ro.Stats.seen(sourceRel(dir, files[i].Path), before[i])
+		}
 		if len(r.items) >= hugeSourceItems {
 			p.Printf("ℹ️  %s alone gives %d passages; if it is a log or a data dump, exclude it with a line in .gleannignore\n", sourceRel(dir, files[i].Path), len(r.items))
 		}
@@ -945,7 +962,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 	// be read must abort the incremental update (returning the error before
 	// any passage is deleted). A vanished file is a deletion, not an error.
 	recordReadErr := func(path, action string, err error) {
-		if strict && err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if strict && err != nil && !fsretry.IsGone(err) {
 			readErrs = append(readErrs, fmt.Errorf("%s %s: %w", action, path, err))
 		}
 	}
@@ -987,6 +1004,10 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		relPath = filepath.ToSlash(relPath)
 		if ignoreMatcher.ShouldIgnore(relPath, false) {
 			continue
+		}
+
+		if ro.Stats != nil {
+			ro.Stats.seen(relPath, info)
 		}
 
 		ext := strings.ToLower(filepath.Ext(filePath))

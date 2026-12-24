@@ -24,6 +24,12 @@ type LeannBuilder struct {
 	limits     incrementalLimits // delta and dead-slot limits of RFC 005, read once at creation
 	metaHook   func(*IndexMeta)  // applied to the metadata of every passage build before it is written (SetMetaHook)
 	sourceDir  string            // documents directory, for the files-table content hashes (SetSourceDir)
+	// sourceStates are the read-time states of the source files (SetSourceStates).
+	sourceStates map[string]SourceState
+	// prepared holds the vectors PrepareVectors computed for the next
+	// BuildVectors call; preparedFor is the first of their items.
+	prepared    [][]float32
+	preparedFor *Item
 	// crashHook injects a failure at a named boundary of the format-2 vector
 	// publication (tests only; see the crash* constants in builder_format2.go).
 	// A struct field, not a package global: production builders never set it.
@@ -198,21 +204,41 @@ func (b *LeannBuilder) BuildPassages(name string, items []Item) ([]int64, error)
 	return ids, nil
 }
 
-// BuildVectors computes vector embeddings for items and builds the vector index backend,
-// updating metadata to mark vectors as ready (Phase 2: Semantic Vector Index).
-func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []Item, ids []int64) error {
+// PrepareVectors computes the vectors of items for the next BuildVectors call
+// with the same items. Called before BuildPassages on an index that has vectors,
+// it makes an embedder that is down or a cancelled build fail while the index is
+// still whole: BuildPassages replaces its passages and drops its vectors.
+func (b *LeannBuilder) PrepareVectors(ctx context.Context, items []Item) error {
+	b.prepared, b.preparedFor = nil, nil
 	if b.embedder == nil {
 		return fmt.Errorf("no embedder configured for vector build")
 	}
-	if err := checkPathName(name); err != nil {
+	if len(items) == 0 {
+		return fmt.Errorf("no items to index")
+	}
+	v, err := b.computeVectors(ctx, items)
+	if err != nil {
 		return err
 	}
+	b.prepared, b.preparedFor = v, &items[0]
+	return nil
+}
 
-	indexDir := filepath.Join(b.config.IndexDir, name)
-	basePath := filepath.Join(indexDir, name)
+// takePrepared returns the vectors PrepareVectors computed for items, once; nil
+// when there are none.
+func (b *LeannBuilder) takePrepared(items []Item) [][]float32 {
+	v, first := b.prepared, b.preparedFor
+	b.prepared, b.preparedFor = nil, nil
+	if len(items) == 0 || len(v) != len(items) || first != &items[0] {
+		return nil
+	}
+	return v
+}
 
-	// Extract texts for embedding computation, with the model's passage prefix (recorded in the meta below).
-	passagePrefix, queryPrefix := EmbeddingPrefixes(b.config, b.embedder.ModelName())
+// computeVectors embeds the texts of items, with the model's passage prefix, and
+// checks that the vectors are complete.
+func (b *LeannBuilder) computeVectors(ctx context.Context, items []Item) ([][]float32, error) {
+	passagePrefix, _ := EmbeddingPrefixes(b.config, b.embedder.ModelName())
 	if msg := promptOverrideNotice(b.config, b.embedder.ModelName()); msg != "" {
 		log.Print("note: " + msg)
 	}
@@ -233,21 +259,46 @@ func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []It
 	// Compute embeddings.
 	embeddings, err := b.embedder.Compute(ctx, texts)
 	if err != nil {
-		return fmt.Errorf("compute embeddings: %w", err)
+		return nil, fmt.Errorf("compute embeddings: %w", err)
 	}
 
-	if len(embeddings) == 0 {
-		return fmt.Errorf("embedder returned 0 vectors for %d texts", len(texts))
+	if len(embeddings) != len(texts) {
+		return nil, fmt.Errorf("embedder returned %d vectors for %d texts", len(embeddings), len(texts))
 	}
 	if len(embeddings[0]) == 0 {
-		return fmt.Errorf("embedder returned zero-dimensional vectors (model=%q); check provider configuration", b.embedder.ModelName())
+		return nil, fmt.Errorf("embedder returned zero-dimensional vectors (model=%q); check provider configuration", b.embedder.ModelName())
 	}
 	expectedDim := len(embeddings[0])
 	for i, vec := range embeddings {
 		if len(vec) != expectedDim {
-			return fmt.Errorf("embedding row %d has %d dims, expected %d (text len=%d)", i, len(vec), expectedDim, len(texts[i]))
+			return nil, fmt.Errorf("embedding row %d has %d dims, expected %d (text len=%d)", i, len(vec), expectedDim, len(texts[i]))
 		}
 	}
+	return embeddings, nil
+}
+
+// BuildVectors computes vector embeddings for items and builds the vector index backend,
+// updating metadata to mark vectors as ready (Phase 2: Semantic Vector Index).
+func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []Item, ids []int64) error {
+	if b.embedder == nil {
+		return fmt.Errorf("no embedder configured for vector build")
+	}
+	if err := checkPathName(name); err != nil {
+		return err
+	}
+
+	indexDir := filepath.Join(b.config.IndexDir, name)
+	basePath := filepath.Join(indexDir, name)
+
+	passagePrefix, queryPrefix := EmbeddingPrefixes(b.config, b.embedder.ModelName())
+	embeddings := b.takePrepared(items)
+	if embeddings == nil {
+		var err error
+		if embeddings, err = b.computeVectors(ctx, items); err != nil {
+			return err
+		}
+	}
+	expectedDim := len(embeddings[0])
 
 	// Build index.
 	indexData, err := b.backend.Build(ctx, embeddings)

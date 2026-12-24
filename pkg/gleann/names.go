@@ -87,6 +87,11 @@ func IsIndexDir(indexDir, name string) bool {
 	return false
 }
 
+// CheckIndexPathName refuses a name that would lead out of the index directory
+// when it is joined into a path (see checkPathName). It accepts names that
+// ValidateName does not, which older versions allowed.
+func CheckIndexPathName(name string) error { return checkPathName(name) }
+
 // checkPathName is the defensive check used inside pkg/gleann wherever a
 // name is joined into a filesystem path. It is deliberately more lenient than
 // ValidateName so that indexes created by older versions with unusual (but

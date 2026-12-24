@@ -323,7 +323,9 @@ func (s *Store) Get(id string) (*Block, error) {
 	// Check short-term.
 	for i := range s.shortTerm {
 		if s.shortTerm[i].ID == id {
-			return &s.shortTerm[i], nil
+			// A copy: the slice moves its elements when a block is deleted.
+			b := s.shortTerm[i]
+			return &b, nil
 		}
 	}
 	return s.getPersisted(id)

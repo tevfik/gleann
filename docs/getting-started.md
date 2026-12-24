@@ -308,7 +308,7 @@ source <(gleann completion bash)
 | API tokens | `gleann token create <name> [--scope query\|admin]` |
 | Local GGUF models | `gleann models list` / `gleann models download <id>` |
 | Background tasks | `gleann tasks` (needs `gleann serve`) |
-| Uninstall | `gleann uninstall [--all] [-y]` (`--all` also removes `~/.gleann`) |
+| Uninstall | `gleann uninstall [--all] [-y]` (`--all` also removes `~/.gleann`, or the directory in `GLEANN_CONFIG_DIR` when it holds only gleann files) |
 | Help | `gleann help` |
 
 ## Next Steps

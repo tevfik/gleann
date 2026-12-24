@@ -158,7 +158,8 @@ func TestCLIERebuildAndSyncEdges(t *testing.T) {
 	// Rebuilding an index that does not exist builds it.
 	r := e.run("index", "rebuild", "fresh", "--docs", e.Docs, "--no-report", "--no-agents")
 	wantExit(t, r, 0)
-	mustContain(t, "rebuild of a missing index", r.Out, `Removing existing index "fresh"`, `Rebuilding index "fresh"`)
+	mustContain(t, "rebuild of a missing index", r.Out, `Rebuilding index "fresh"`)
+	mustNotContain(t, "rebuild of a missing index", r.Out, "existing index")
 
 	// --files restricts a sync to the listed files.
 	changed := e.write("docs/guide.md", "# Guide\n\nA different sentence about pineapples.\n")

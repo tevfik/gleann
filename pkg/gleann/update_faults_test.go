@@ -306,6 +306,7 @@ func TestSourceFate(t *testing.T) {
 		{"kept", "kept.md", dir, store.SourceKept},
 		{"gone", "missing.md", dir, store.SourceGone},
 		{"absolute", filepath.Join(dir, "kept.md"), "", store.SourceKept},
+		{"below a file", filepath.Join("kept.md", "child.md"), dir, store.SourceGone},
 		{"not examinable", "child.md", notDir, store.SourceUnknown},
 	}
 	for _, tc := range cases {

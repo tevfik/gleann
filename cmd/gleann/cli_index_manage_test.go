@@ -259,7 +259,7 @@ func TestCLIIndexRebuildKeepsSettings(t *testing.T) {
 
 	r := e.run("index", "rebuild", "demo", "--no-report", "--no-agents")
 	wantExit(t, r, 0)
-	mustContain(t, "rebuild", r.Out, `Removing existing index "demo"`, "Removed.", `Rebuilding index "demo" from `+e.Docs)
+	mustContain(t, "rebuild", r.Out, `Rebuilding index "demo" from `+e.Docs, "existing index is replaced when the build succeeds")
 
 	meta, err := gleann.GetIndexMeta(e.IndexDir, "demo")
 	if err != nil {
