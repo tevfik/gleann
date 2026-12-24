@@ -133,3 +133,30 @@ build/
 	// EnsureDirIgnoresLoaded on clean subdir
 	m.EnsureDirIgnoresLoaded(subDir)
 }
+
+func TestMatcherSkipsIndexDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"idx/w/w.meta.json", "idx/w/w.db", "idx/w/w.index", "data/data.meta.json", "db/other.meta.json", "db/db.db"} {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewMatcher(root, false, nil)
+	for dir, want := range map[string]bool{"idx": false, "idx/w": true, "data": false, "db": false} {
+		if got := m.ShouldIgnore(dir, true); got != want {
+			t.Errorf("ShouldIgnore(%q) = %v, want %v", dir, got, want)
+		}
+	}
+	for name, content := range map[string]string{"w.lock": "", "yarn.lock": "# yarn lockfile v1"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.ShouldIgnore(name, false); got != (content == "") {
+			t.Errorf("ShouldIgnore(%q) = %v", name, got)
+		}
+	}
+}

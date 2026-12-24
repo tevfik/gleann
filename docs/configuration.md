@@ -217,6 +217,8 @@ CLI flags override both defaults and config file values.
 --rerank-url <url>      # Rerank through a llama-server --reranking endpoint (/v1/rerank), e.g. http://127.0.0.1:8791
 --no-hybrid             # Disable BM25 hybrid scoring (vector only)
 --hybrid-alpha <float>  # Vector weight in hybrid scoring: 0.0 = BM25 only, 1.0 = vector only (default: 0.7)
+                        # Lowered to at most 0.45 for identifiers and single words, and to 0.4 when a word
+                        # of the query is in at most 3 passages and in no more than 1 % of them
 --graph                 # Enrich results with AST and/or hierarchical document context
 --kind <code|docs|all>  # Filter search results by content kind
 --one-per-file          # Return at most one result per file

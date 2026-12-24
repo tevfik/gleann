@@ -269,6 +269,10 @@ type ollamaPullResponse struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// pullStall is how long a download may go without a word from Ollama, which is
+// also silent while it verifies a large file. A variable for the tests.
+var pullStall = 10 * time.Minute
+
 // PullModel downloads a model via Ollama's POST /api/pull endpoint.
 // It streams progress and calls progressFn for each update.
 // If progressFn is nil, progress is printed to stdout.
@@ -280,8 +284,8 @@ func PullModel(host, model string, progressFn func(status string, completed, tot
 		"stream": true,
 	})
 
-	client := &http.Client{Timeout: 30 * time.Minute}
-	resp, err := gleann.OllamaPost(client, host+"/api/pull", "application/json", strings.NewReader(string(body)), apiKey())
+	// No limit on the whole download: a large model takes hours on a slow line.
+	resp, err := gleann.OllamaPost(&http.Client{}, host+"/api/pull", "application/json", strings.NewReader(string(body)), apiKey())
 	if err != nil {
 		return fmt.Errorf("cannot reach Ollama at %s: %w", host, err)
 	}
@@ -292,11 +296,19 @@ func PullModel(host, model string, progressFn func(status string, completed, tot
 		return fmt.Errorf("ollama pull failed (HTTP %d): %s", resp.StatusCode, string(respBody))
 	}
 
+	var stalled atomic.Bool
+	watchdog := time.AfterFunc(pullStall, func() {
+		stalled.Store(true)
+		_ = resp.Body.Close()
+	})
+	defer watchdog.Stop()
+
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024) // 1MB line limit
 	var lastStatus string
 
 	for scanner.Scan() {
+		watchdog.Reset(pullStall)
 		var line ollamaPullResponse
 		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
 			continue
@@ -322,7 +334,13 @@ func PullModel(host, model string, progressFn func(status string, completed, tot
 		fmt.Println() // final newline
 	}
 
-	return scanner.Err()
+	if stalled.Load() {
+		return fmt.Errorf("the download of %s stopped: Ollama reported nothing for %s; run it again to continue", model, pullStall)
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("the download of %s was interrupted: %w", model, err)
+	}
+	return nil
 }
 
 // HasModel checks if a model is available in Ollama.

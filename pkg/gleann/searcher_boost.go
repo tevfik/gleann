@@ -86,7 +86,8 @@ func (s *LeannSearcher) buildBoostedResults(query, rq string, searchOpts SearchC
 				}
 			}
 		}
-		if isTest && !searchOpts.IncludeTests && !queryMentionsTest {
+		demoted := isTest && !searchOpts.IncludeTests && !queryMentionsTest
+		if demoted {
 			score *= 0.5
 		}
 
@@ -121,6 +122,7 @@ func (s *LeannSearcher) buildBoostedResults(query, rq string, searchOpts SearchC
 				Score:    score,
 				Metadata: passage.Metadata,
 				pid:      passage.PID,
+				demoted:  demoted || isVendor,
 			}
 			if d, ok := rawDistances[id]; ok {
 				r.VectorDistance = &d

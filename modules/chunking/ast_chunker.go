@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Language represents a supported programming language.
@@ -390,8 +391,62 @@ func (c *ASTChunker) chunkGoFile(fset *token.FileSet, file *ast.File, source, fi
 		// No declarations found; use entire file.
 		return c.chunkSlidingWindow(source, filename, LangGo)
 	}
-
+	if !c.config.SignaturesOnly {
+		chunks = withGoNotes(chunks, lines, filename)
+	}
 	return chunks
+}
+
+// minNoteWords is the length from which a comment that belongs to no
+// declaration gets a chunk of its own. Shorter ones are section headings, which
+// say nothing to a search on their own.
+const minNoteWords = 5
+
+// withGoNotes adds the comments between the declarations and after the last
+// one, which go/ast attaches to none of them, in the order of the file.
+func withGoNotes(chunks []CodeChunk, lines []string, filename string) []CodeChunk {
+	out := make([]CodeChunk, 0, len(chunks))
+	note := func(from, to int) { // lines from..to, counted from 1
+		for from <= to && strings.TrimSpace(lines[from-1]) == "" {
+			from++
+		}
+		for to >= from && strings.TrimSpace(lines[to-1]) == "" {
+			to--
+		}
+		if from > to {
+			return
+		}
+		text := joinLines(lines, from-1, to)
+		words := 0
+		for _, w := range strings.Fields(text) {
+			if strings.ContainsFunc(w, unicode.IsLetter) {
+				words++
+			}
+		}
+		if words < minNoteWords {
+			return
+		}
+		out = append(out, CodeChunk{
+			Text:      text,
+			StartLine: from,
+			EndLine:   to,
+			NodeType:  "block",
+			Name:      fmt.Sprintf("gap_%d", from),
+			Metadata: map[string]any{
+				"language":  "go",
+				"file_path": filename,
+				"node_type": "block",
+			},
+		})
+	}
+	end := 0
+	for _, ch := range chunks {
+		note(end+1, ch.StartLine-1)
+		out = append(out, ch)
+		end = max(end, ch.EndLine)
+	}
+	note(end+1, len(lines))
+	return out
 }
 
 // boundaryPattern defines a regex pattern for detecting code boundaries.

@@ -157,7 +157,7 @@ func (s *LeannSearcher) searchPreselectedLimitNorm(ctx context.Context, query, r
 					}
 					finalScores := vectorScores
 					bm25Raw := map[int64]float32{}
-					alpha := effectiveHybridAlpha(query, searchOpts.HybridAlpha, searchOpts.AdaptiveAlpha)
+					alpha := s.queryAlpha(query, searchOpts)
 					if alpha < 1.0 {
 						if fts, ok := s.scorer.(*FTSScorer); ok {
 							// As in the main loop, fusion runs only when the

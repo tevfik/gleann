@@ -93,6 +93,8 @@ type SearchResult struct {
 	// equal-score results can be ordered by it without changing the API
 	// output (RFC 003 section 3.4, IDX-06).
 	pid string
+	// demoted: a test or vendored passage, ranked lower on purpose.
+	demoted bool
 }
 
 // Item represents a text item to be indexed.
@@ -668,14 +670,16 @@ type SearchConfig struct {
 	OnRerankWarning func(string) `json:"-"`
 
 	// HybridAlpha is the weight for vector vs BM25 (0.0 = BM25 only, 1.0 = vector only).
+	// Between the two it is an upper bound: see AdaptiveAlpha.
 	HybridAlpha float32 `json:"hybrid_alpha"`
 
 	// Fusion selects the hybrid score fusion algorithm: "" / "rrf" (default) or
 	// "convex" ("cc" alias).
 	Fusion string `json:"fusion,omitempty"`
 
-	// AdaptiveAlpha lowers HybridAlpha for identifier-like and structured numeric
-	// queries when 0 < HybridAlpha < 1. Default false preserves fixed-alpha behavior.
+	// AdaptiveAlpha also lowers HybridAlpha for queries with years, amounts, quoted
+	// phrases and the like. Identifiers and rare words lower it in any case, when
+	// 0 < HybridAlpha < 1.
 	AdaptiveAlpha bool `json:"adaptive_alpha,omitempty"`
 
 	// MinScore is the minimum score threshold for results.

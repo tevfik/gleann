@@ -33,12 +33,27 @@ left out. Use it before re-running an idea that was already measured.
 
 | Feature | Result | Cost |
 |---|---|---|
+| Less vector weight for identifiers (0.45) and rare words (0.4), a place for the best lexical hit | a word that one passage holds: R@10 0.13 → **0.99**; with other words around it 0.31–0.46 → 1.00, MRR 0.25–0.39 → 0.75–0.85; symbols MRR 0.93 → 0.97; NL questions R@10 0.65 → 0.69, MRR 0.434 → 0.438 | none |
 | `--expand` (HyDE, qwen3.5:9b) | NL questions MRR 0.485 → **0.629** (+0.144, p<0.001), R@1 0.34 → 0.49, R@10 0.71 → 0.81; symbol lookups +0.10 (n.s.); doc-comment paraphrases −0.05 (p=0.02) | one LLM call (~1.5–3 s on GPU) |
 | `--expand` + `--rerank` | NL +0.123 (p<0.001); no set loses; overall MRR +0.048 | LLM call + ~0.4 s |
 | Reranker pool 20, 500 chars, identifier gate (MiniLM-L6, in-process) | MRR +0.03–0.04, R@1 +0.06–0.07 over 391 tasks; NL questions +0.07–0.08; no significant loss on any set | ~0.4 s on CPU |
 | `--explain` (occlusion, 8 segments) | sufficiency 1.10 vs 0.89 for "first lines"; preferred 73/37 over term overlap | ~70 ms per result |
 | MCP `focus` | uses the explain segments, ~4× fewer tokens per result | ~70 ms per result |
 | `ask --cite` (post-hoc attribution, τ=0.6) | coverage 0.73, gold-file precision 0.28 (all retrieved: 0.21), judged support 0.72; better than inline `[n]` citations | ~100 ms |
+
+### Rare words
+
+By rank fusion at the default weight (0.7) a passage that only the lexical search
+finds could not reach the results: its first place counts 0.3/61, the fiftieth
+place of the vector search 0.7/110. So a word that occurs once in the index was
+not found, and the reranker never saw the passage. Measured on 17,952 passages of
+this repository without its tests (multilingual-e5-small, DiskANN) with 100 words
+that occur in one passage, alone, with one other word of the passage, and in a
+question. The vector weight now depends on the query, and the best lexical hit
+always gets one of the places that are returned or reranked. With the reranker
+the two-word queries went from MRR 0.30 to 0.85 (35 tasks). Lowering the weight
+for all queries to 0.5 does the same for rare words, but gave less than 0.7 on
+questions with nomic-embed-text (docs/benchmarks.md).
 
 ### HyDE details
 

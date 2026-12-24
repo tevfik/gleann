@@ -84,15 +84,9 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 	if cut <= 0 || len(groups) == 0 {
 		return groups, nil
 	}
-	n := s.lexRows.Load()
-	if n <= 0 {
-		if err := s.reader.QueryRowContext(ctx, `SELECT count(*) FROM lex`).Scan(&n); err != nil {
-			return nil, fmt.Errorf("counting lexical rows for df cut: %w", err)
-		}
-		s.lexRows.Store(n)
-	}
-	if n == 0 {
-		return nil, nil
+	n, err := s.lexRowCount(ctx)
+	if err != nil || n == 0 {
+		return nil, err
 	}
 	if n < minRows {
 		return groups, nil
@@ -385,6 +379,45 @@ func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermS
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
 	return out, nil
+}
+
+// RarestTerm returns how many passages hold the rarest term of the query, not
+// counting terms that no passage holds (0: none is in the index), and how many
+// passages the lexical index has.
+func (s *Store) RarestTerm(ctx context.Context, q LexQuery) (df, rows int64, err error) {
+	if rows, err = s.lexRowCount(ctx); err != nil {
+		return 0, 0, err
+	}
+	for _, group := range q.Analyzer.QueryTokens(q.Text) {
+		var most int64
+		for _, form := range group {
+			if form == "" {
+				continue
+			}
+			var doc int64
+			err := s.reader.QueryRowContext(ctx, `SELECT doc FROM lex_vocab WHERE term = ?`, form).Scan(&doc)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return 0, 0, fmt.Errorf("querying term doc frequency for %q: %w", form, err)
+			}
+			most = max(most, doc)
+		}
+		if most > 0 && (df == 0 || most < df) {
+			df = most
+		}
+	}
+	return df, rows, nil
+}
+
+// lexRowCount is the number of passages in the lexical index.
+func (s *Store) lexRowCount(ctx context.Context) (int64, error) {
+	n := s.lexRows.Load()
+	if n <= 0 {
+		if err := s.reader.QueryRowContext(ctx, `SELECT count(*) FROM lex`).Scan(&n); err != nil {
+			return 0, fmt.Errorf("counting lexical rows: %w", err)
+		}
+		s.lexRows.Store(n)
+	}
+	return n, nil
 }
 
 // scoreGroup scores one term group (forms OR-ed) against one passage; 0 when

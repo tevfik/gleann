@@ -265,6 +265,9 @@ func (m *Matcher) ShouldIgnore(relPath string, isDir bool) bool {
 	if strings.HasPrefix(base, ".") {
 		return true
 	}
+	if abs := filepath.Join(m.root, filepath.FromSlash(relPath)); isDir && isIndexDir(abs) || !isDir && isEmptyLock(abs) {
+		return true
+	}
 
 	// 2. Submodules check
 	if !m.includeSubmodules && len(m.submodules) > 0 {
@@ -406,4 +409,27 @@ func matchDoublestar(pat, path string) bool {
 	}
 
 	return false
+}
+
+// isIndexDir reports a directory that holds a gleann index: name/name.meta.json
+// next to its database or vectors. An index directory may lie below the indexed
+// directory; its files change with every build, so an index that contained them
+// would never be up to date.
+func isIndexDir(dir string) bool {
+	prefix := filepath.Join(dir, filepath.Base(dir))
+	exists := func(ext string) bool {
+		fi, err := os.Stat(prefix + ext)
+		return err == nil && fi.Mode().IsRegular()
+	}
+	return exists(".meta.json") && (exists(".db") || exists(".index"))
+}
+
+// isEmptyLock reports a lock file that only marks something as in use, as gleann
+// keeps next to its indexes; yarn.lock and its like have content.
+func isEmptyLock(path string) bool {
+	if !strings.HasSuffix(path, ".lock") {
+		return false
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == 0
 }

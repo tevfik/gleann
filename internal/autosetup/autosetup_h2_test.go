@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // captureStdout runs fn with os.Stdout redirected and returns what it printed.
@@ -301,5 +302,36 @@ func TestApplyDetectedConfig_Errors(t *testing.T) {
 	}
 	if err := ApplyDetectedConfig(DetectedConfig{}); err == nil {
 		t.Fatal("an uncreatable config dir must be an error")
+	}
+}
+
+func TestPullModelEndsOnlyWhenTheDownloadStalls(t *testing.T) {
+	old := pullStall
+	pullStall = 300 * time.Millisecond
+	defer func() { pullStall = old }()
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		for i := range 8 { // longer than pullStall in all
+			fmt.Fprintf(w, `{"status":"pulling","total":8,"completed":%d}`+"\n", i)
+			w.(http.Flusher).Flush()
+			time.Sleep(50 * time.Millisecond)
+		}
+		if req.Name == "stalls" {
+			<-hang
+		}
+		fmt.Fprintln(w, `{"status":"success"}`)
+	}))
+	defer srv.Close()
+	defer close(hang)
+	quiet := func(string, int64, int64) {}
+	if err := PullModel(srv.URL, "slow", quiet); err != nil {
+		t.Errorf("a slow download that moves: %v", err)
+	}
+	if err := PullModel(srv.URL, "stalls", quiet); err == nil || !strings.Contains(err.Error(), "run it again") {
+		t.Errorf("a stalled download: %v", err)
 	}
 }

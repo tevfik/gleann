@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -54,6 +55,18 @@ func (w *rerankWarner) line(msg string) {
 	fmt.Fprintf(w.out, "reranker warning: %s\n", msg)
 }
 
+// rerankPool is the number of first-stage results that reach the reranker.
+func rerankPool(rr Reranker, topK int, opts SearchConfig) int {
+	p := opts.RerankPool
+	if pp, ok := rr.(interface{ PreferredPool() int }); ok && p <= 0 {
+		p = pp.PreferredPool()
+	}
+	if p <= 0 {
+		return math.MaxInt // all of them
+	}
+	return max(p, topK)
+}
+
 // rerankStage applies the reranker to the first-stage results according to
 // opts (pool size, identifier gate) and returns the top-k in reranker order.
 // On a reranker error the first-stage order is kept unless opts.StrictRerank
@@ -74,12 +87,8 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 		return cut(results), nil
 	}
 	pool := results
-	p := opts.RerankPool
-	if pp, ok := rr.(interface{ PreferredPool() int }); ok && p <= 0 {
-		p = pp.PreferredPool()
-	}
-	if p > 0 && len(pool) > max(p, topK) {
-		pool = pool[:max(p, topK)]
+	if n := rerankPool(rr, topK, opts); len(pool) > n {
+		pool = pool[:n]
 	}
 	var (
 		reranked []SearchResult

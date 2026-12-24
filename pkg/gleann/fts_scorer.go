@@ -196,6 +196,12 @@ func (f *FTSScorer) ExplainTerms(query string, id int64) []TermExplanation {
 	return out
 }
 
+// hasRareTerm reports whether the query has a term that only a few passages hold.
+func (f *FTSScorer) hasRareTerm(query string) bool {
+	df, rows, err := f.store.RarestTerm(context.Background(), store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts})
+	return err == nil && df > 0 && df <= rareTermPassages && df*rareTermShare <= rows
+}
+
 // Close releases the database handle. For a format-2 index the handle is
 // shared with the passage store; sql.DB.Close is safe to call twice.
 func (f *FTSScorer) Close() error { return f.store.Close() }

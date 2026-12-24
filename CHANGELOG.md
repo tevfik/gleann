@@ -26,6 +26,10 @@ All notable changes to this project will be documented in this file.
 - **Releases contain `THIRD_PARTY_NOTICES.txt`** with the licences of everything built into the program and the web UI.
 
 ### Fixed
+- **Search finds rare words.** A word that occurs in one or a few places of a large index (an error code, a name, a term from a comment) was often not among the results, because hybrid search let the vector ranking fill all of them: in a test with 100 such words 13 were found, now 99. The same goes for the passages `ask`, chat, the proxy and the MCP tools use, and for `--rerank`.
+- **Comments of Go files that belong to no declaration are searchable,** such as design notes at the top of a file or after the last function. Run `gleann index rebuild` to add them for files that have not changed.
+- **An index directory inside the indexed directory is left out of the index.** Such an index contained its own files and was never up to date.
+- **Downloading a large model in the setup no longer fails after 30 minutes.** It ends only when Ollama reports nothing for 10 minutes.
 - **The setup wizard says what is missing.** "Quick Setup" saved an Ollama configuration without a word when Ollama was not running. It now shows the chosen models, which of them are missing and what to do next.
 - **Web UI: an answer stays in its conversation.** Opening another chat while an answer was written put the rest of it there. The open chat is kept when you visit another page or reload, and so is the light theme.
 - **Web UI: an uploaded file can be asked about at once.** It gets an index of its own, but the message named the selected index, and the new one was not in the list. It is now named and selected.

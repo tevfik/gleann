@@ -39,7 +39,8 @@ func TestEffectiveHybridAlpha(t *testing.T) {
 		adaptive bool
 		want     float32
 	}{
-		{"disabled keeps alpha", "LeannSearcher", 0.7, false, 0.7},
+		{"identifier capped without adaptive", "LeannSearcher", 0.7, false, 0.45},
+		{"disabled keeps alpha", "What was revenue in FY2023?", 0.7, false, 0.7},
 		{"pure lexical untouched", "LeannSearcher", 0.0, true, 0.0},
 		{"pure vector untouched", "LeannSearcher", 1.0, true, 1.0},
 		{"identifier capped at 0.45", "LeannSearcher", 0.7, true, 0.45},

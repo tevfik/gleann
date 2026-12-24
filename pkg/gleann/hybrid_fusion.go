@@ -17,6 +17,16 @@ const (
 
 	adaptiveAlphaIdentifierCap float32 = 0.45
 	adaptiveAlphaStructuredCap float32 = 0.55
+
+	// A query word that at most rareTermPassages passages hold, and no more than
+	// one in rareTermShare, names them: the vector weight drops to rareTermAlpha.
+	rareTermPassages         = 3
+	rareTermShare            = 100
+	rareTermAlpha    float32 = 0.4
+
+	// minLexicalSeatSize is the smallest result list in which the best lexical
+	// hit gets a place of its own (seatLexical).
+	minLexicalSeatSize = 5
 )
 
 var (
@@ -116,18 +126,22 @@ func hasStructuredQueryCues(query string) bool {
 	return numOrAcronym >= 2
 }
 
-// effectiveHybridAlpha optionally lowers vector weight alpha for queries that
-// benefit from stronger lexical precision (identifiers, years, currency,
-// percentages, Item/Note references, quoted phrases, or multiple numeric/acronym tokens).
-// It is a strict no-op when !adaptive or when alpha is pure lexical (<=0) or pure vector (>=1).
+// effectiveHybridAlpha lowers the vector weight alpha for queries that need
+// lexical precision. By rank fusion alone a passage that only the lexical leg
+// finds can never pass the vector leg's list at the default weight (its first
+// place counts 0.3/61, the vector leg's fiftieth 0.7/110), so a single word or
+// an identifier was not found although the index holds it. With adaptive, years,
+// currency, percentages, Item/Note references, quoted phrases and several numeric
+// or acronym tokens lower it too. A pure lexical (<=0) or pure vector (>=1) weight
+// stays.
 func effectiveHybridAlpha(query string, alpha float32, adaptive bool) float32 {
-	if !adaptive || alpha <= 0 || alpha >= 1 {
+	if alpha <= 0 || alpha >= 1 {
 		return alpha
 	}
 	if IsIdentifierQuery(query) {
-		if alpha > adaptiveAlphaIdentifierCap {
-			return adaptiveAlphaIdentifierCap
-		}
+		return min(alpha, adaptiveAlphaIdentifierCap)
+	}
+	if !adaptive {
 		return alpha
 	}
 	if hasStructuredQueryCues(query) {
@@ -222,4 +236,39 @@ func fuseHybridScores(
 		finalScores[id] = normScore
 	}
 	return finalScores
+}
+
+// queryAlpha is the vector weight of a query on this index: effectiveHybridAlpha,
+// lowered further when the query has a word that is rare in the index.
+func (s *LeannSearcher) queryAlpha(query string, opts SearchConfig) float32 {
+	alpha := effectiveHybridAlpha(query, opts.HybridAlpha, opts.AdaptiveAlpha)
+	if alpha > rareTermAlpha && alpha < 1 {
+		if f, ok := s.scorer.(*FTSScorer); ok && f.hasRareTerm(query) {
+			return rareTermAlpha
+		}
+	}
+	return alpha
+}
+
+// seatLexical makes sure that the best lexical hit is among the first size
+// results, the ones that are returned or reranked: when it is not, it takes the
+// last place. Hits in tests and vendored code, which rank lower on purpose, get
+// no place this way.
+func seatLexical(results []SearchResult, size int) []SearchResult {
+	if size < minLexicalSeatSize || len(results) <= size {
+		return results
+	}
+	best := -1
+	for i, r := range results {
+		if r.BM25Score != nil && !r.demoted && (best < 0 || *r.BM25Score > *results[best].BM25Score) {
+			best = i
+		}
+	}
+	if best < size {
+		return results
+	}
+	hit := results[best]
+	copy(results[size:best+1], results[size-1:best])
+	results[size-1] = hit
+	return results
 }

@@ -31,7 +31,7 @@ func openAPISchemasSearch() map[string]any {
 				"doc_prior":        map[string]any{"type": "boolean", "default": false, "description": "Enable opt-in document-level prior fusion and title/source/year boost"},
 				"doc_prior_weight": map[string]any{"type": "number", "format": "float", "default": 0.15, "minimum": 0, "maximum": 0.5, "description": "Blend weight for document-level prior fusion when doc_prior is true"},
 				"fusion":           map[string]any{"type": "string", "enum": []string{"rrf", "convex", "cc"}, "default": "rrf", "description": "Hybrid score fusion algorithm: rrf (default) or convex (alias: cc)"},
-				"adaptive_alpha":   map[string]any{"type": "boolean", "default": false, "description": "Lower vector weight automatically for identifier and structured numeric queries"},
+				"adaptive_alpha":   map[string]any{"type": "boolean", "default": false, "description": "Lower the vector weight also for queries with years, amounts, quoted phrases or several numbers or acronyms (identifiers and rare words always lower it)"},
 			},
 		},
 		"SearchResponse": map[string]any{
@@ -146,7 +146,7 @@ func openAPISchemasSearch() map[string]any {
 				"doc_prior":        map[string]any{"type": "boolean", "default": false, "description": "Enable opt-in document-level prior fusion and title/source/year boost"},
 				"doc_prior_weight": map[string]any{"type": "number", "format": "float", "default": 0.15, "minimum": 0, "maximum": 0.5, "description": "Blend weight for document-level prior fusion when doc_prior is true"},
 				"fusion":           map[string]any{"type": "string", "enum": []string{"rrf", "convex", "cc"}, "default": "rrf", "description": "Hybrid score fusion algorithm: rrf (default) or convex (alias: cc)"},
-				"adaptive_alpha":   map[string]any{"type": "boolean", "default": false, "description": "Lower vector weight automatically for identifier and structured numeric queries"},
+				"adaptive_alpha":   map[string]any{"type": "boolean", "default": false, "description": "Lower the vector weight also for queries with years, amounts, quoted phrases or several numbers or acronyms (identifiers and rare words always lower it)"},
 			},
 		},
 		"MultiSearchResponse": map[string]any{

@@ -854,7 +854,7 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --doc-prior          Enable document-level prior fusion and title/source/year boost")
 	fmt.Fprintln(os.Stderr, "  --doc-prior-weight W Blend weight for --doc-prior in [0, 0.5] (default 0.15)")
 	fmt.Fprintln(os.Stderr, "  --fusion MODE        Hybrid fusion method: rrf (default) or convex (alias: cc)")
-	fmt.Fprintln(os.Stderr, "  --adaptive-alpha     Lower vector weight automatically for identifiers/numeric queries")
+	fmt.Fprintln(os.Stderr, "  --adaptive-alpha     Lower the vector weight for queries with numbers, years or quotes too")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
 	fmt.Fprintln(os.Stderr, "  --rerank             Rerank retrieved passages with a cross-encoder")
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")

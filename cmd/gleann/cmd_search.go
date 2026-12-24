@@ -54,7 +54,7 @@ Hybrid ranking:
   --doc-prior             Enable document-level prior fusion and title/source/year boost
   --doc-prior-weight <w>  Blend weight for --doc-prior in [0, 0.5] (default: 0.15)
   --fusion <mode>         Hybrid fusion method: rrf (default) or convex (alias: cc)
-  --adaptive-alpha        Lower vector weight automatically for identifiers/numeric queries
+  --adaptive-alpha        Lower the vector weight for queries with numbers, years or quotes too
 
 Reranking:
   --rerank                Rerank results with a cross-encoder

@@ -618,7 +618,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		}
 
 		// Hybrid search with BM25 (RRF by default, optional convex combination)
-		alpha := effectiveHybridAlpha(query, searchOpts.HybridAlpha, searchOpts.AdaptiveAlpha)
+		alpha := s.queryAlpha(query, searchOpts)
 
 		// If BM25 scorer is configured and alpha < 1.0, perform full-corpus lexical retrieval
 		var bm25IDs []int64
@@ -704,8 +704,15 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		log.Printf("⚠  WARNING: Index %q backend returned candidate vectors, but none were found in the passages database! The index is desynchronized. Run: gleann index rebuild %s", s.meta.Name, s.meta.Name)
 	}
 
+	reranking := activeReranker != nil && searchOpts.UseReranker
+	size := topK
+	if reranking {
+		size = rerankPool(activeReranker, topK, searchOpts)
+	}
+	results = seatLexical(results, size)
+
 	// Truncate to topK if not reranking (reranker handles topK internally).
-	if activeReranker != nil && searchOpts.UseReranker {
+	if reranking {
 		var rerr error
 		results, rerr = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
 		if rerr != nil {
@@ -714,6 +721,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	} else if len(results) > topK {
 		results = results[:topK]
 	}
+	s.fillDistances(ctx, queryEmb, results)
 
 	// Graph-augmented search: enrich results with caller/callee context.
 	if searchOpts.UseGraphContext && s.graphDB != nil {
@@ -721,6 +729,34 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	}
 
 	return results, nil
+}
+
+// fillDistances adds the vector distance of the results that only the lexical leg
+// found, so that they can be ranked together with those of other indexes
+// (FuseAcrossIndexes). An index that cannot score single passages leaves them out.
+func (s *LeannSearcher) fillDistances(ctx context.Context, queryEmb []float32, results []SearchResult) {
+	vd, ok := s.backend.(VectorIDScorer)
+	if !ok || queryEmb == nil {
+		return
+	}
+	if dst := s.dstate.Load(); dst != nil && dst.delta.Len() > 0 {
+		vd = deltaScorer{main: vd, delta: dst.delta}
+	}
+	var at []int
+	var ids []int64
+	for i, r := range results {
+		if r.VectorDistance == nil && r.ID >= 0 {
+			at, ids = append(at, i), append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if dists, err := vd.VectorDistances(ctx, queryEmb, ids); err == nil && len(dists) == len(ids) {
+		for i := range dists {
+			results[at[i]].VectorDistance = &dists[i]
+		}
+	}
 }
 
 // vectorSearch runs the vector leg against the main file: through the

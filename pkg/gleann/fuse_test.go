@@ -31,6 +31,11 @@ func TestFuseAcrossIndexesFallsBackToScore(t *testing.T) {
 	if _, ok := CrossIndexScores(mixed, 2, 0.7); ok {
 		t.Error("a result without its distance must keep the Scores")
 	}
+	// ...unless it has its BM25 score, which ranks it in the lexical order alone.
+	lexical := []SearchResult{{ID: 1, Score: 0.9, VectorDistance: f32(0.1)}, {ID: 2, Score: 0.2, VectorDistance: f32(0.3)}, {ID: 3, Score: 0.6, BM25Score: f32(9)}}
+	if got, ok := CrossIndexScores(lexical, 2, 0.7); !ok || got[0] <= got[1] || got[2] <= 0 {
+		t.Errorf("one result without a distance: %v, %v", got, ok)
+	}
 	// BM25 only (alpha 0): BM25 scores are enough.
 	lex := []SearchResult{{ID: 1, Score: 1, BM25Score: f32(2)}, {ID: 2, Score: 1, BM25Score: f32(9)}}
 	if got := FuseAcrossIndexes(lex, 2, 0); got[0].ID != 2 {
