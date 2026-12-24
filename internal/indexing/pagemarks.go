@@ -101,3 +101,25 @@ func applyPageMarks(items []gleann.Item) []gleann.Item {
 	}
 	return out
 }
+
+// stripPageMarks takes the "--- Page N ---" lines out of text and returns how
+// many bytes that removed.
+func stripPageMarks(text string) (string, int64) {
+	if !strings.Contains(text, "--- Page ") {
+		return text, 0
+	}
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if _, ok := parsePageMark(line); ok {
+			// one blank line between the text before and after, not two
+			if n := len(kept); n > 0 && strings.TrimSpace(kept[n-1]) == "" {
+				kept = kept[:n-1]
+			}
+			continue
+		}
+		kept = append(kept, line)
+	}
+	out := strings.TrimSpace(strings.Join(kept, "\n"))
+	return out, int64(len(text) - len(out))
+}

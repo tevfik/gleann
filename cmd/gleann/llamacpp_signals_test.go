@@ -15,6 +15,7 @@ func resetLlamaGuard(t *testing.T) {
 		releaseLlamaSignals()
 		llamaGuard.mu.Lock()
 		llamaGuard.ctx = nil
+		llamaGuard.released = false
 		llamaGuard.mu.Unlock()
 	}
 	reset()

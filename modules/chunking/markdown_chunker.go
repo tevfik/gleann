@@ -58,6 +58,16 @@ type MarkdownChunker struct {
 	ChunkSize    int
 	ChunkOverlap int
 	splitter     *SentenceSplitter
+	// plainMarks makes a "--- Page N ---" line ordinary text, see SetPageMarks.
+	plainMarks bool
+}
+
+// SetPageMarks says whether a "--- Page N ---" line marks the start of a page,
+// which gives the passages after it their page number (the default). Off, it is
+// text like any other: for a document that was not split into pages.
+func (mc *MarkdownChunker) SetPageMarks(on bool) {
+	mc.plainMarks = !on
+	mc.splitter.plainMarks = !on
 }
 
 // SetMaxTokens limits chunks by estimated tokens, breadcrumb header included
@@ -107,8 +117,8 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 	currentPage := 0
 
 	for _, section := range doc.Sections {
-		if !hasSubstantiveSectionContent(section.Content) {
-			if _, lastPage, _, _ := scanPageMarkers(section.Content); lastPage > 0 {
+		if !mc.hasText(section.Content) {
+			if _, lastPage, _, _ := mc.scanPages(section.Content); lastPage > 0 {
 				currentPage = lastPage
 			}
 			continue
@@ -125,15 +135,15 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		// section ends) moves the page on, but is not a passage of its own.
 		kept := 0
 		for _, piece := range textPieces {
-			if hasSubstantiveSectionContent(piece.text) {
+			if mc.hasText(piece.text) {
 				kept++
 			}
 		}
 		i := -1
 		for _, piece := range textPieces {
 			text := piece.text
-			firstPage, lastPage, textPage, startsWithMarker := scanPageMarkers(text)
-			if !hasSubstantiveSectionContent(text) {
+			firstPage, lastPage, textPage, startsWithMarker := mc.scanPages(text)
+			if !mc.hasText(text) {
 				if lastPage > 0 {
 					currentPage = lastPage
 				}
@@ -259,18 +269,35 @@ func (mc *MarkdownChunker) buildSectionPath(
 	sectionID string, lookup map[string]*MarkdownSection,
 ) []string {
 	var path []string
-	current := sectionID
-
-	for current != "" {
+	seen := map[string]bool{}
+	for current := sectionID; current != "" && !seen[current] && len(path) < maxPathDepth; {
+		seen[current] = true
 		sec, ok := lookup[current]
 		if !ok {
 			break
 		}
-		path = append([]string{sec.Heading}, path...)
+		path = append(path, sec.Heading)
 		current = sec.ParentID
 	}
-
+	slices.Reverse(path)
 	return path
+}
+
+// maxPathDepth ends a heading path whose parents form a very long chain.
+const maxPathDepth = 64
+
+func (mc *MarkdownChunker) hasText(s string) bool {
+	if mc.plainMarks {
+		return strings.TrimSpace(s) != ""
+	}
+	return hasSubstantiveSectionContent(s)
+}
+
+func (mc *MarkdownChunker) scanPages(s string) (first, last, textPage int, startsWithMarker bool) {
+	if mc.plainMarks {
+		return 0, 0, 0, false
+	}
+	return scanPageMarkers(s)
 }
 
 // buildContextHeader formats a section path as a breadcrumb header.

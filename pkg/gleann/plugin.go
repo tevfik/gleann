@@ -454,7 +454,9 @@ func (m *PluginManager) FetchPluginInfo(p *Plugin) (*PluginInfo, error) {
 // PluginHealth is a tiny subset of the plugin /health response that the
 // core needs. Plugins are free to add extra fields.
 type PluginHealth struct {
-	Status        string `json:"status"`
+	Status string `json:"status"`
+	// Ready is false when the plugin runs but cannot convert (yet). A plugin
+	// that does not send the field is ready.
 	Ready         bool   `json:"ready"`
 	SchemaVersion int    `json:"schema_version"`
 	Version       string `json:"version"`
@@ -463,28 +465,18 @@ type PluginHealth struct {
 }
 
 // PingPlugin issues a GET /health with a short timeout and returns the
-// parsed response. Used by the TUI to render "● Running" vs "● Installed".
+// parsed response. Used by the TUI to render "● Running" vs "● Installed". A
+// plugin that runs but cannot be used (another status than 200, or "ready":
+// false) gives a response with Ready false, one that does not answer an error.
 func (m *PluginManager) PingPlugin(p *Plugin) (*PluginHealth, error) {
 	if p == nil || p.URL == "" {
 		return nil, fmt.Errorf("plugin has no URL")
 	}
-	url := strings.TrimRight(p.URL, "/") + "/health"
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	resp, err := client.Get(url)
-	if err != nil {
-		return nil, err
+	h, state, err := probePlugin(context.Background(), p, 500*time.Millisecond)
+	if state == pluginUp || state == pluginNotReady {
+		return h, nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("plugin /health returned %d", resp.StatusCode)
-	}
-	var h PluginHealth
-	// Best-effort decode; older plugins may return a different shape.
-	_ = json.NewDecoder(resp.Body).Decode(&h)
-	if h.Status == "" {
-		h.Status = "ok"
-	}
-	return &h, nil
+	return nil, err
 }
 
 // requestTimeout returns the HTTP timeout in seconds for one /convert call. The
@@ -564,16 +556,8 @@ func (m *PluginManager) ForgetStartFailure(name string) {
 // after the plugin went away) it refuses to start a plugin once Close ran, so
 // a plugin that was shut down on purpose is never brought back.
 func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retry bool) error {
-	healthURL := p.URL
-	if !strings.HasSuffix(healthURL, "/") {
-		healthURL += "/"
-	}
-	healthURL += "health"
-
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	resp, err := client.Get(healthURL)
-	if err == nil {
-		resp.Body.Close()
+	_, state, _ := probePlugin(ctx, p, 500*time.Millisecond)
+	if state == pluginUp {
 		return nil
 	}
 
@@ -586,10 +570,8 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 	}
 
 	// Double check under lock
-	client = &http.Client{Timeout: 2 * time.Second}
-	resp, err = client.Get(healthURL)
-	if err == nil {
-		resp.Body.Close()
+	_, state, err := probePlugin(ctx, p, 2*time.Second)
+	if state == pluginUp {
 		delete(m.startFailed, p.Name)
 		return nil
 	}
@@ -628,6 +610,21 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 				return nil
 			}
 		}
+	}
+
+	if state == pluginSlow {
+		// Something listens there and takes its time: starting a copy would
+		// only fail on the port.
+		if _, state, err = probePlugin(ctx, p, pluginSlowProbe); state == pluginSlow {
+			return m.noteStartFailureLocked(p, pluginUnavailable(p, "does not answer /health",
+				fmt.Errorf("plugin %s accepts connections but did not answer /health within %s: %w", p.Name, pluginSlowProbe, err)))
+		}
+		if state == pluginUp {
+			return nil
+		}
+	}
+	if state == pluginNotReady {
+		return m.awaitReadyLocked(ctx, p, err)
 	}
 
 	if len(p.Command) == 0 {
@@ -671,6 +668,17 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 		}
 	}
 
+	dieWithParent(cmd)
+	if OnPluginStart != nil {
+		OnPluginStart()
+	}
+	if pluginsStopping.Load() {
+		m.forgetToken(p.Name)
+		if logFile != nil {
+			logFile.Close()
+		}
+		return pluginUnavailable(p, "is not started: gleann is stopping", errors.New("gleann is stopping"))
+	}
 	if err := cmd.Start(); err != nil {
 		m.forgetToken(p.Name)
 		if logFile != nil {
@@ -688,6 +696,7 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 
 	m.activeCmds[p.Name] = cmd
 	m.exited[cmd] = done
+	trackPlugin(pluginProcess{proc: cmd.Process, exited: done})
 	m.exportEnvToken(p)
 	if pluginStartedHook != nil {
 		pluginStartedHook(cmd, done)
@@ -713,9 +722,7 @@ func (m *PluginManager) ensurePluginRunning(ctx context.Context, p *Plugin, retr
 				fmt.Errorf("plugin %s exited during startup. Check logs at %s", p.Name, filepath.Join(logDir, p.Name+".log"))))
 		case <-time.After(500 * time.Millisecond):
 		}
-		resp, err := client.Get(healthURL)
-		if err == nil {
-			resp.Body.Close()
+		if _, state, _ := probePlugin(ctx, p, 2*time.Second); state == pluginUp {
 			return nil
 		}
 	}
@@ -744,6 +751,10 @@ type PluginResult struct {
 	Nodes    []PluginNode `json:"nodes"`
 	Edges    []PluginEdge `json:"edges"`
 	Markdown string       `json:"markdown,omitempty"` // Raw markdown fallback (e.g. from markitdown)
+	// PageMarks says that the plugin wrote the "--- Page N ---" lines itself, in
+	// front of the text of each page. Otherwise such a line is document text. A
+	// plugin that does not send the field is trusted for PDF only.
+	PageMarks bool `json:"page_marks,omitempty"`
 }
 
 // ProcessStructured sends a file to a plugin's /convert endpoint and returns
@@ -776,11 +787,22 @@ func (m *PluginManager) ProcessStructuredOpts(plugin *Plugin, filePath string, o
 		return nil, err
 	}
 
-	if errMsg, ok := raw["error"].(string); ok && errMsg != "" {
+	if errMsg := pluginErrorField(raw["error"]); errMsg != "" {
 		return nil, &PluginStatusError{Plugin: plugin.Name, StatusCode: http.StatusOK, Message: errMsg, logic: true}
 	}
+	// An empty document has empty lists; an answer without any of the fields is
+	// not one, and must not pass for a file without text.
+	_, hasNodes := raw["nodes"]
+	_, hasMarkdown := raw["markdown"]
+	if !hasNodes && !hasMarkdown {
+		return nil, &PluginStatusError{Plugin: plugin.Name, StatusCode: http.StatusOK,
+			Message: `the plugin's answer has neither "nodes" nor "markdown"`, logic: true}
+	}
 
-	result := &PluginResult{}
+	result := &PluginResult{PageMarks: strings.EqualFold(filepath.Ext(filePath), ".pdf")}
+	if v, ok := raw["page_marks"].(bool); ok {
+		result.PageMarks = v
+	}
 
 	// Capture raw markdown if present (markitdown backend).
 	if md, ok := raw["markdown"].(string); ok {
@@ -887,7 +909,7 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 	req.Header.Set("X-Gleann-Page-Marks", "1")
 	m.AuthorizeRequest(req, plugin)
 
-	client := &http.Client{Timeout: time.Duration(m.requestTimeout(plugin)) * time.Second}
+	client := &http.Client{Timeout: time.Duration(m.requestTimeout(plugin)) * time.Second, CheckRedirect: noRedirect}
 	resp, err := m.doRestartRetry(client, req, plugin)
 	if err != nil {
 		if errors.Is(err, ErrPluginUnavailable) {
@@ -1053,7 +1075,7 @@ func (m *PluginManager) pollPluginHealth(ctx context.Context, p *Plugin) error {
 	t := time.NewTicker(pluginRetryPollInterval)
 	defer t.Stop()
 	for {
-		if _, err := m.PingPlugin(p); err == nil {
+		if _, state, _ := probePlugin(ctx, p, 500*time.Millisecond); state == pluginUp {
 			return nil
 		}
 		select {

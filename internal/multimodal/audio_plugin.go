@@ -87,7 +87,7 @@ func transcribeViaPlugin(pluginURL, path, language string) (string, error) {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 
-	client := &http.Client{Timeout: transcriptionTimeout(pluginURL)}
+	client := &http.Client{Timeout: transcriptionTimeout(pluginURL), CheckRedirect: gleann.NoPluginRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		if gleann.IsTransportError(err) {

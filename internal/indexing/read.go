@@ -59,6 +59,10 @@ type ReadOptions struct {
 	// content cannot be converted (see SkippedFile) and list it in
 	// Stats.Skipped, instead of failing the read of all of them.
 	SkipDamaged bool
+	// PluginRetry names files (absolute paths) that are read again only to get
+	// more out of their plugin. When it fails once more, a strict read keeps to
+	// the native reader for them instead of failing.
+	PluginRetry map[string]bool
 	// Stats, when non-nil, receives what the read did (see ReadStats).
 	Stats *ReadStats
 	// Workers is the number of parallel read/chunk workers (0 = one per CPU,
@@ -73,6 +77,9 @@ type ReadStats struct {
 	// on the first plugin failure). The native reader may get less text, for
 	// example only the title of a scanned PDF.
 	NativeFallbacks int
+	// Fallbacks lists the sources (relative paths) read that way because the
+	// plugin was not available, so another try can give more text.
+	Fallbacks []string
 	// Skipped lists the files left out because their content cannot be
 	// converted (in a read of named files: only with ReadOptions.SkipDamaged).
 	Skipped []SkippedFile
@@ -401,6 +408,7 @@ func readFileBatch(
 		empty       bool  // a text file without text
 		damaged     error // its content cannot be converted
 		unavailable bool  // something that could have read it failed: try again
+		fallback    bool  // read without its plugin, which was not available
 	}
 
 	jobCh := make(chan indexedFile, len(files))
@@ -495,9 +503,12 @@ func readFileBatch(
 							}
 							if readableWithoutPlugin(nativeExtractor, fe.Path) {
 								nativeFallbacks.Add(1)
+								nt.fallback = pluginWasAway(perr)
 								p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(fe.Path), perr)
 							} else {
 								p.Warnf("Warning: skipping %s: %s\n", filepath.Base(fe.Path), shortReason(perr))
+								out[job.idx] = result{err: readErr}
+								continue
 							}
 							// Fall through to native extractor
 						} else {
@@ -505,27 +516,8 @@ func readFileBatch(
 
 							relPath := sourceRel(dir, fe.Path)
 
-							// Convert plugin result → StructuredDocument → context-aware chunks.
-							doc := PluginResultToDoc(pResult)
-							mdChunks := mdChunker.ChunkDocument(doc)
-
-							// Fallback: if structured extraction produced no sections but
-							// raw markdown is available (e.g. markitdown backend), use
-							// the markdown chunker's heading-based parser instead.
-							if len(mdChunks) == 0 && pResult.Markdown != "" {
-								mdChunks = mdChunker.ChunkMarkdown(promoteSemanticHeadings(pResult.Markdown), relPath)
-							}
-
-							var items []gleann.Item
-							for _, ch := range mdChunks {
-								ch.Metadata["source"] = relPath
-								setPluginProvenance(ch.Metadata, plugin, doc.Document.PageCount)
-								items = append(items, gleann.Item{
-									Text:     ch.Text,
-									Metadata: ch.Metadata,
-								})
-							}
-							items = applyPageMarks(items)
+							preparePluginResult(pResult, relPath)
+							items := chunkPluginResult(mdChunker, plugin, pResult, relPath)
 
 							// Save plugin result for graph indexing (if --graph is active).
 							addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
@@ -546,6 +538,9 @@ func readFileBatch(
 						items, fullMd := visionPDFItems(analysis, relPath, mdChunker)
 
 						pResult := gleann.MarkdownToPluginResult(fullMd, relPath)
+						if pResult != nil {
+							pResult.PageMarks = true
+						}
 						if pResult != nil && (len(pResult.Nodes) > 0 || pResult.Markdown != "") {
 							addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
 						}
@@ -594,7 +589,10 @@ func readFileBatch(
 					}
 
 					relPath := sourceRel(dir, fe.Path)
-					md = promoteSemanticHeadings(md)
+					promoted := promoteSemanticHeadings(md)
+					marks := nativePageMarks(relPath, md, promoted)
+					mdChunker.SetPageMarks(marks)
+					md = promoted
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 
 					var items []gleann.Item
@@ -636,6 +634,9 @@ func readFileBatch(
 					// Generate graph-ready PluginResult from extracted markdown
 					// so native-extracted documents also feed the knowledge graph.
 					pResult := gleann.MarkdownToPluginResult(md, relPath)
+					if pResult != nil {
+						pResult.PageMarks = marks
+					}
 					if pResult != nil && (len(pResult.Nodes) > 0 || pResult.Markdown != "") {
 						addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
 					}
@@ -707,6 +708,7 @@ func readFileBatch(
 
 				// Markdown files get heading-aware chunking + graph structure.
 				if chunking.IsMarkdownFile(fe.Path) {
+					mdChunker.SetPageMarks(false)
 					mdChunks := mdChunker.ChunkMarkdown(text, relPath)
 					if len(mdChunks) > 0 {
 						var items []gleann.Item
@@ -792,6 +794,9 @@ func readFileBatch(
 		if len(r.items) >= hugeSourceItems {
 			p.Printf("ℹ️  %s alone gives %d passages; if it is a log or a data dump, exclude it with a line in .gleannignore\n", sourceRel(dir, files[i].Path), len(r.items))
 		}
+		if ro.Stats != nil && notes[i].fallback && len(r.items) > 0 {
+			ro.Stats.Fallbacks = append(ro.Stats.Fallbacks, sourceRel(dir, files[i].Path))
+		}
 		if nt := notes[i]; ro.Stats != nil && len(r.items) == 0 && r.err == nil && !nt.unavailable {
 			switch path := files[i].Path; {
 			case nt.empty:
@@ -875,6 +880,7 @@ func visionPDFItems(analysis *multimodal.PDFAnalysis, relPath string, mdChunker 
 		fullMd.WriteString(pageMd.String() + "\n")
 
 		// Chunk this page specifically
+		mdChunker.SetPageMarks(true)
 		mdChunks := mdChunker.ChunkMarkdown(pageMd.String(), relPath)
 		if len(mdChunks) == 0 {
 			items = append(items, gleann.Item{
@@ -1030,23 +1036,16 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
 				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
 				if perr == nil {
-					doc := PluginResultToDoc(pResult)
-					mdChunks := mdChunker.ChunkDocument(doc)
-					if len(mdChunks) == 0 && pResult.Markdown != "" {
-						mdChunks = mdChunker.ChunkMarkdown(promoteSemanticHeadings(pResult.Markdown), relPath)
-					}
-					var pluginItems []gleann.Item
-					for _, ch := range mdChunks {
-						ch.Metadata["source"] = relPath
-						setPluginProvenance(ch.Metadata, plugin, doc.Document.PageCount)
-						pluginItems = append(pluginItems, gleann.Item{Text: ch.Text, Metadata: ch.Metadata})
-					}
-					allItems = append(allItems, applyPageMarks(pluginItems)...)
+					preparePluginResult(pResult, relPath)
+					allItems = append(allItems, chunkPluginResult(mdChunker, plugin, pResult, relPath)...)
 					pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
 					addRecord(filePath, info, nil)
 					continue
 				}
-				if pluginRejectsFile(perr) && strict && ro.SkipDamaged {
+				retried := ro.PluginRetry[filePath] && nativeExtractor.CanHandle(ext)
+				if retried {
+					// Read natively, like the last time.
+				} else if pluginRejectsFile(perr) && strict && ro.SkipDamaged {
 					// Like a build: what the plugin refuses may still be
 					// readable natively.
 					if !nativeExtractor.CanHandle(ext) && skipDamaged(filePath, perr) {
@@ -1056,12 +1055,16 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					readErrs = append(readErrs, fmt.Errorf("extracting %s: %w", filePath, perr))
 					continue
 				}
-				if !strict || ro.SkipDamaged {
+				if !strict || ro.SkipDamaged || retried {
 					if readableWithoutPlugin(nativeExtractor, filePath) {
 						nativeFallbacks++
+						if ro.Stats != nil && pluginWasAway(perr) {
+							ro.Stats.Fallbacks = append(ro.Stats.Fallbacks, relPath)
+						}
 						p.Warnf("Warning: plugin %s failed to extract %s: %v (fallback to native)\n", plugin.Name, filepath.Base(filePath), perr)
 					} else {
 						p.Warnf("Warning: skipping %s: %s\n", filepath.Base(filePath), shortReason(perr))
+						continue
 					}
 				}
 			}
@@ -1077,6 +1080,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 				allItems = append(allItems, items...)
 
 				pResult := gleann.MarkdownToPluginResult(fullMd, relPath)
+				if pResult != nil {
+					pResult.PageMarks = true
+				}
 				if pResult != nil && (len(pResult.Nodes) > 0 || pResult.Markdown != "") {
 					pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
 				}
@@ -1095,7 +1101,10 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			if nerr == nil {
 				md = strings.TrimSpace(md)
 				if md != "" {
-					md = promoteSemanticHeadings(md)
+					promoted := promoteSemanticHeadings(md)
+					marks := nativePageMarks(relPath, md, promoted)
+					mdChunker.SetPageMarks(marks)
+					md = promoted
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 					if len(mdChunks) == 0 {
 						textChunks := splitter.Chunk(md)
@@ -1128,6 +1137,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 						}
 					}
 					pResult := gleann.MarkdownToPluginResult(md, relPath)
+					if pResult != nil {
+						pResult.PageMarks = marks
+					}
 					if pResult != nil && (len(pResult.Nodes) > 0 || pResult.Markdown != "") {
 						pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
 					}
@@ -1193,6 +1205,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 
 		// Markdown files get heading-aware chunking.
 		if chunking.IsMarkdownFile(filePath) {
+			mdChunker.SetPageMarks(false)
 			mdChunks := mdChunker.ChunkMarkdown(text, relPath)
 			if len(mdChunks) > 0 {
 				for _, ch := range mdChunks {

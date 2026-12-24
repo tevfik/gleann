@@ -25,6 +25,19 @@ type SentenceSplitter struct {
 	// input does not see what lies beyond its limit. The overlap keeps the
 	// ratio ChunkOverlap/ChunkSize, and is dropped where it does not fit.
 	MaxTokens int
+
+	// plainMarks makes a page marker line ordinary text, see
+	// MarkdownChunker.SetPageMarks.
+	plainMarks bool
+}
+
+func (s *SentenceSplitter) isMark(line string) bool { return !s.plainMarks && isPageMarker(line) }
+
+func (s *SentenceSplitter) splitAtMarks(text string) []string {
+	if s.plainMarks {
+		return []string{text}
+	}
+	return splitAtPageMarkers(text)
 }
 
 // NewSentenceSplitter creates a new sentence splitter with the given parameters.
@@ -121,8 +134,8 @@ func (s *SentenceSplitter) ChunkWithMetadata(text string, metadata map[string]an
 // chunkBySentences splits text into chunks by sentences.
 func (s *SentenceSplitter) chunkBySentences(text string) []string {
 	var sentences []string
-	for _, part := range splitAtPageMarkers(text) {
-		if isPageMarker(part) {
+	for _, part := range s.splitAtMarks(text) {
+		if s.isMark(part) {
 			sentences = append(sentences, part)
 			continue
 		}
@@ -144,7 +157,7 @@ func (s *SentenceSplitter) chunkBySentences(text string) []string {
 	afterMarker := false
 	for _, sent := range sentences {
 		sentLen := s.size(sent)
-		marker := isPageMarker(sent)
+		marker := s.isMark(sent)
 		sep := " "
 		if marker || afterMarker {
 			sep = "\n" // a page marker counts only on a line of its own
@@ -376,7 +389,9 @@ func (s *SentenceSplitter) hardSplit(text string) []string {
 // the given size. Page markers are left out: the chunk before has them already,
 // and the overlap would cut them or put them inside a line.
 func (s *SentenceSplitter) overlapText(chunk string, next int) string {
-	chunk = withoutPageMarkers(chunk)
+	if !s.plainMarks {
+		chunk = withoutPageMarkers(chunk)
+	}
 	if s.MaxTokens <= 0 {
 		return getOverlapText(chunk, s.ChunkOverlap)
 	}

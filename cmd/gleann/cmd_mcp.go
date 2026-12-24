@@ -162,6 +162,7 @@ func runMCPServer(cleanNames bool, flagModel, flagProvider, toolsProfile string)
 
 	server := mcp.NewServer(cfg)
 	defer server.Close()
+	releaseLlamaSignals()
 	server.Run()
 }
 

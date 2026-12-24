@@ -35,6 +35,13 @@ All notable changes to this project will be documented in this file.
 - **`gleann def` without a code graph finds the declaration,** not a line that only mentions the name (`func Make() p.Gamma` for `Gamma`).
 - **No empty passage where a PDF page ends with a table or a section.** The mark of the next page was left as a piece of its own and became a passage holding only the section heading, with the number of the next page. A passage that ended exactly at a page break also named the following page as its last page. Rebuild an index of PDFs to benefit.
 - **A model's own marks inside a passage stay text.** `gleann ask`, `chat`, the REST, MCP and A2A answers and the proxy write a space after the `<` of control marks such as `<|im_end|>` or `<turn|>` in the passages and memories they add to a request. An LLM server that reads the prompt as one text took them for the end of a message.
+- **Documents with the same file name are separate documents.** The sections of `2023/report.docx` and `2024/report.docx` overwrote each other in the document graph, so a table of contents or a section could come from the other file. Run `gleann index rebuild` on an index with such files.
+- **A signal that ends gleann also ends the plugins it started.** After Ctrl-C, `kill` or a closed terminal they kept running and held their memory; on Linux they now stop even when gleann is killed with `SIGKILL`.
+- **A line such as `--- Page 7 ---` in the text of a document is text.** Only marks written by the reader of the file count as page breaks, and they no longer appear in sections read with `gleann doc read --section`.
+- **A busy or loading plugin is waited for.** gleann started a second copy of a plugin that was slow to answer `/health`, and its parts disagreed on when a plugin is ready.
+- **`index sync` reads a file again when its plugin is back.** A file that was read by the simpler built-in reader because the plugin was down kept that text until it changed.
+- **A plugin answer cannot block the index.** Sections that name each other as parents made the build run forever; an answer without content fields and an `error` object were taken for a file without text. Uploads do not follow redirects, which could send the document to another server.
+- **The built-in Office readers** escape `|` and line breaks in table cells, leave out empty rows and columns (one sparse sheet gave 6,279 empty passages) and refuse a DOCX or PPTX that unpacks to more than 256 MiB of text.
 
 ## [v1.29.4] — 2026-12-24
 

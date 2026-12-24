@@ -145,6 +145,9 @@ func recordWithoutItems(ctx context.Context, name, docsDir string, opts *Options
 	if err := gleann.RecordEmptySourcesRead(ctx, opts.Config.IndexDir, name, dir, stats.Empty, stats.States); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
+	if err := updateFallbacks(ctx, opts.Config.IndexDir, name, dir, true, nil, stats.Fallbacks); err != nil {
+		p.Warnf("warning: %v\n", err)
+	}
 	skips := loadSkipMemory(ctx, name, dir, opts)
 	if err := skips.update(ctx, opts.Config.IndexDir, name, nil, slices.Concat(stats.Skipped, stats.NoText), stats.States); err != nil {
 		p.Warnf("warning: %v\n", err)

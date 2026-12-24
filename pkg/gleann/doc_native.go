@@ -243,13 +243,26 @@ func (n *NativeExtractor) extractDOCX(filePath string) (string, error) {
 		return "", fmt.Errorf("word/document.xml not found in docx")
 	}
 
-	rc, err := docFile.Open()
+	rc, err := openOfficeXML(docFile)
 	if err != nil {
 		return "", err
 	}
 	defer rc.Close()
 
 	return parseWordXML(rc, filePath)
+}
+
+// maxOfficeXML is how large one XML part of an office file may get when it is
+// unpacked. A small file can hold one that fills the memory.
+const maxOfficeXML = 256 << 20
+
+// openOfficeXML opens a part of an office file unless it is too large. The
+// reader ends at the size the archive names (archive/zip checks it).
+func openOfficeXML(f *zip.File) (io.ReadCloser, error) {
+	if f.UncompressedSize64 > maxOfficeXML {
+		return nil, fmt.Errorf("%s is too large: %d MiB unpacked (limit %d MiB)", f.Name, f.UncompressedSize64>>20, maxOfficeXML>>20)
+	}
+	return f.Open()
 }
 
 // parseWordXML extracts text and tables from OOXML word/document.xml.
@@ -400,7 +413,7 @@ func renderMarkdownTable(rows [][]string) string {
 // Uses excelize for reliable Excel parsing.
 
 func (n *NativeExtractor) extractXLSX(filePath string) (string, error) {
-	f, err := excelize.OpenFile(filePath)
+	f, err := excelize.OpenFile(filePath, excelize.Options{UnzipSizeLimit: 4 * maxOfficeXML})
 	if err != nil {
 		return "", fmt.Errorf("open xlsx: %w", err)
 	}
@@ -417,31 +430,55 @@ func (n *NativeExtractor) extractXLSX(filePath string) (string, error) {
 			continue
 		}
 
-		// Find max column width.
-		maxCols := 0
-		for _, row := range rows {
-			if len(row) > maxCols {
-				maxCols = len(row)
-			}
-		}
-		if maxCols == 0 {
+		// A sheet can hold a few cells far apart: rows and columns without any
+		// text are left out, or they would fill the index with empty tables.
+		rows = compactRows(rows)
+		if len(rows) == 0 {
 			continue
 		}
-
-		// Header.
-		header := padRow(rows[0], maxCols)
-		b.WriteString("| " + strings.Join(header, " | ") + " |\n")
-		b.WriteString("|" + strings.Repeat(" --- |", maxCols) + "\n")
-
-		// Data rows.
-		for _, row := range rows[1:] {
-			cells := padRow(row, maxCols)
-			b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+		for i, row := range rows {
+			b.WriteString("| " + strings.Join(row, " | ") + " |\n")
+			if i == 0 {
+				b.WriteString("|" + strings.Repeat(" --- |", len(row)) + "\n")
+			}
 		}
 		b.WriteString("\n")
 	}
 
 	return b.String(), nil
+}
+
+// compactRows drops the rows and columns without text, pads all rows to the same
+// width and keeps the text of each cell inside its table cell.
+func compactRows(rows [][]string) [][]string {
+	var used []bool
+	var kept [][]string
+	for _, row := range rows {
+		empty := true
+		for i, cell := range row {
+			if strings.TrimSpace(cell) == "" {
+				continue
+			}
+			empty = false
+			for len(used) <= i {
+				used = append(used, false)
+			}
+			used[i] = true
+		}
+		if !empty {
+			kept = append(kept, row)
+		}
+	}
+	out := make([][]string, len(kept))
+	for r, row := range kept {
+		row = padRow(row, max(len(used), len(row)))
+		for i, u := range used {
+			if u {
+				out[r] = append(out[r], csvCell.Replace(row[i]))
+			}
+		}
+	}
+	return out
 }
 
 // padRow pads a row to the given width with empty strings.
@@ -484,7 +521,7 @@ func (n *NativeExtractor) extractPPTX(filePath string) (string, error) {
 			continue
 		}
 
-		rc, err := f.Open()
+		rc, err := openOfficeXML(f)
 		if err != nil {
 			continue
 		}

@@ -127,8 +127,8 @@ func TestPluginInfoAndPingErrors(t *testing.T) {
 	if _, err := m.FetchPluginInfo(p); err == nil || !strings.Contains(err.Error(), "decode /info") {
 		t.Fatalf("broken /info: %v", err)
 	}
-	if _, err := m.PingPlugin(p); err == nil || !strings.Contains(err.Error(), "503") {
-		t.Fatalf("unhealthy plugin: %v", err)
+	if h, err := m.PingPlugin(p); err != nil || h.Ready {
+		t.Fatalf("unhealthy plugin: %+v, %v", h, err)
 	}
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	defer notFound.Close()

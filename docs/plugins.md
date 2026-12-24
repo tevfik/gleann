@@ -92,6 +92,12 @@ Returns `200 OK` when the plugin is ready, along with status metadata:
 }
 ```
 
+A plugin can be used when it answers `200` and does not say `"ready": false`; a body without
+`ready`, or a plain `OK`, counts as ready. A plugin that answers `"ready": false` or another
+status such as `503` runs but cannot convert yet, for example while it loads its models: gleann
+waits for it and does not start a second one. The same holds for a plugin that accepts the
+connection but is slow to answer. Answer `/health` at once, also during a conversion.
+
 ### `GET /info`
 Returns plugin metadata:
 ```json
@@ -109,8 +115,10 @@ Extracts structured content from a file uploaded via `multipart/form-data`.
 
 **Request:**
 - `Content-Type: multipart/form-data`
-- Header `X-Gleann-Page-Marks: 1`: the plugin may put a `--- Page N ---` line in front of each page's text, so that passages get their page number
-- Form field `file`: Binary file upload with filename preserved.
+- Header `X-Gleann-Page-Marks: 1`: the plugin may put a `--- Page N ---` line in front of each page's text, so that passages get their page number. An answer with these lines also has `"page_marks": true` at the top level. Without that field gleann takes such lines for page marks only in PDF files, because another document can contain them as text
+- Form field `file`: Binary file upload with filename preserved. It is the name without its directory.
+
+Answer the request yourself: gleann does not follow redirects, because that would send the document to another server.
 
 **Response — `PluginResult` schema:**
 ```json
@@ -127,10 +135,17 @@ Extracts structured content from a file uploaded via `multipart/form-data`.
     {
       "id": "sec-1",
       "_type": "Section",
-      "title": "Executive Summary",
-      "content": "Section text content...",
-      "page": 1,
-      "order": 0
+      "heading": "Executive Summary",
+      "level": 1,
+      "summary": "One sentence about the section",
+      "content": "Section text content..."
+    },
+    {
+      "id": "sec-2",
+      "_type": "Section",
+      "heading": "Revenue",
+      "level": 2,
+      "content": "Section text content..."
     }
   ],
   "edges": [
@@ -153,16 +168,22 @@ Extracts structured content from a file uploaded via `multipart/form-data`.
 | Type | Description |
 |------|------------|
 | `Document` | Top-level file node. Contains `title`, `path`, `content` |
-| `Section` | A heading or logical section. Contains `title`, `content`, `page` |
-| `Table` | An extracted table |
-| `Image` | An extracted image or figure |
+| `Section` | A heading or logical section. Contains `heading`, `level`, `content`, `summary` (optional) |
+
+There are no node types for tables and images: put a table into the `content` of its section as Markdown. Page numbers
+come from page marks (see the request header), not from a field.
+
+Section `id`s need to be unique only within one answer; gleann adds the path of the file. The order of the
+sections is their order in `nodes`. When there are no sections, gleann splits `markdown` at its headings.
+An answer needs `nodes` or `markdown`: `{}` or `null` is an error. For a file without text, answer
+`200` with a `Document` node and no content.
 
 All properties for nodes are stored flat on the node object alongside `_type`.
 
 **Edge schema:**
 | Field | Description |
 |-------|------------|
-| `_type` | Edge relationship type (`HAS_SECTION`, `HAS_SUBSECTION`, `HAS_TABLE`, `HAS_IMAGE`) |
+| `_type` | Edge relationship type (`HAS_SECTION` from the document, `HAS_SUBSECTION` from the parent section) |
 | `from` | Source node ID |
 | `to` | Target node ID |
 
@@ -179,6 +200,8 @@ All properties for nodes are stored flat on the node object alongside `_type`.
   "error": "conversion failed: reason"
 }
 ```
+
+`error` may also be an object with a `message`. An answer with an `error` is a failure, also with status `200`.
 
 ### `GET /settings` and `PUT /settings` (optional)
 
@@ -215,7 +238,7 @@ A plugin can be written in any language. It must:
 1. Listen on the port of the `url` it is registered with. gleann runs `command` exactly as registered and adds no flag, so put the port into the command
 2. Implement the three endpoints above (`/health`, `/info`, `/convert`)
 3. Return structured content following the `PluginResult` schema
-4. Exit cleanly on SIGINT
+4. Exit cleanly on SIGINT and SIGTERM. gleann stops the plugins it started when it ends, also when a signal ends it
 
 Register it in `~/.gleann/plugins.json`:
 

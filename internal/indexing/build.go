@@ -737,6 +737,10 @@ type pipelineEnv struct {
 	// noText lists the other changed files that were read and gave nothing to
 	// index, such as a photo or, without a plugin that can read it, a scan.
 	noText []SkippedFile
+	// fallbacks are the sources read without their document plugin, see
+	// ReadStats.Fallbacks; pluginRetry goes to ReadOptions.PluginRetry.
+	fallbacks   []string
+	pluginRetry map[string]bool
 	// states are the read-time states of the files behind empty and noText and
 	// of every other file the last read looked at.
 	states map[string]gleann.SourceState
@@ -788,7 +792,7 @@ func RebuildIndex(ctx context.Context, name, docsDir string, opts Options) ([]*P
 	if err != nil {
 		return pDocs, err
 	}
-	recordWithoutItems(ctx, name, docsDir, &opts, ReadStats{Empty: env.empty, NoText: env.noText, States: env.states}, env.p)
+	recordWithoutItems(ctx, name, docsDir, &opts, ReadStats{Empty: env.empty, NoText: env.noText, States: env.states, Fallbacks: env.fallbacks}, env.p)
 	// Like Build and Sync, a rebuild that had to recreate the database lost
 	// its graph with it: rebuild the graph even though no graph option exists
 	// on this path (watch mode).
@@ -868,6 +872,7 @@ func (e *pipelineEnv) rebuildWith(ctx context.Context, name, docsDir string, str
 		return nil, fmt.Errorf("reading documents: %w", err)
 	}
 	e.skipped, e.empty, e.noText = nil, stats.Empty, slices.Concat(stats.Skipped, stats.NoText)
+	e.fallbacks = stats.Fallbacks
 	e.states = stats.States
 	if len(items) == 0 {
 		if requireItems {
@@ -965,11 +970,13 @@ func (e *pipelineEnv) incremental(ctx context.Context, name, docsDir string, cha
 	var stats ReadStats
 	ro := e.readOptions()
 	ro.Stats, ro.SkipDamaged = &stats, e.skipDamaged
+	ro.PluginRetry = e.pluginRetry
 	items, pluginDocs, records, err := readDocumentsForFilesStrict(ctx, docsDir, existingFiles, ro, e.p)
 	if err != nil {
 		return nil, fmt.Errorf("incremental: reading changed files: %w", err)
 	}
 	e.skipped, e.empty, e.states = stats.Skipped, stats.Empty, stats.States
+	e.fallbacks = stats.Fallbacks
 	e.noText = filesWithoutItems(docsDir, existingFiles, items, stats)
 	for _, s := range stats.Skipped {
 		native, _ := filepath.Rel(docsDir, s.Path)

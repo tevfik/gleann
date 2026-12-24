@@ -40,6 +40,7 @@ func init() {
 func main() {
 	gleann.CurrentVersion = version
 	defer cleanupLlamaCPP()
+	defer gleann.StopStartedPlugins(signalStopGrace) // what a server left running
 	if len(os.Args) < 2 {
 		printUsage()
 		return

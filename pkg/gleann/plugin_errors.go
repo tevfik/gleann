@@ -215,3 +215,25 @@ func (m *PluginManager) StartTimeout() time.Duration {
 	}
 	return pluginStartTimeout
 }
+
+// pluginErrorField returns the message of an "error" field: a text, or an
+// object such as {"message": "..."}. "" when it reports no error.
+func pluginErrorField(v any) string {
+	switch e := v.(type) {
+	case nil, bool:
+		if e == true {
+			return "the plugin reported an error"
+		}
+		return ""
+	case string:
+		return strings.TrimSpace(e)
+	case map[string]any:
+		for _, k := range []string{"message", "detail", "error", "type"} {
+			if s, ok := e[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	b, _ := json.Marshal(v)
+	return pluginMessage(string(b))
+}

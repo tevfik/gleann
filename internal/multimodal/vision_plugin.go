@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // VisionEntity is a single detection from an object/entity recogniser.
@@ -87,7 +89,7 @@ func CallVisionPlugin(pluginURL, path string) (*VisionResult, error) {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 
-	client := &http.Client{Timeout: 2 * time.Minute}
+	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: gleann.NoPluginRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("vision plugin call: %w", err)

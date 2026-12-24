@@ -49,14 +49,14 @@ func PluginResultToDoc(result *gleann.PluginResult) *chunking.StructuredDocument
 	}
 
 	// Resolve ParentID from HAS_SUBSECTION edges.
+	parent := make(map[string]string, len(result.Edges))
 	for _, edge := range result.Edges {
 		if edge.Type == "HAS_SUBSECTION" {
-			for i := range sections {
-				if sections[i].ID == edge.To {
-					sections[i].ParentID = edge.From
-				}
-			}
+			parent[edge.To] = edge.From
 		}
+	}
+	for i := range sections {
+		sections[i].ParentID = parent[sections[i].ID]
 	}
 
 	return &chunking.StructuredDocument{Document: doc, Sections: sections}

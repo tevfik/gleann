@@ -1075,6 +1075,16 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 			}
 		}
 	}
+	// Page marks are not part of the document's text: the passages carry the
+	// page numbers. cut is how much text they took so far, so that the offsets
+	// fit the text without them.
+	cut := int64(0)
+	unmark := func(text string) (string, int64) {
+		if !pd.Result.PageMarks {
+			return text, 0
+		}
+		return stripPageMarks(text)
+	}
 	var docID, folderID string
 	hasExplicitChunks := false
 	type secChunk struct {
@@ -1113,15 +1123,24 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 				parent = p
 			}
 			heading := strValOr(node.Data, "heading", "")
-			body := strings.TrimSpace(strValOr(node.Data, "content", ""))
+			body, gone := unmark(strings.TrimSpace(strValOr(node.Data, "content", "")))
 			summary := strings.TrimSpace(strValOr(node.Data, "summary", ""))
 			if summary == "" && body != "" {
 				summary = gleann.ExtractSummary(body)
 			}
 			startChar := int64(intVal(node.Data, "start_char"))
 			endChar := int64(intVal(node.Data, "end_char"))
+			_, placed := node.Data["start_char"]
 			if endChar == 0 && body != "" {
 				endChar = startChar + int64(len(body))
+				if placed {
+					endChar += gone
+				}
+			}
+			if placed {
+				startChar -= cut
+				cut += gone
+				endChar = max(endChar-cut, startChar)
 			}
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
 				ID:        id,
@@ -1147,6 +1166,7 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 				continue
 			}
 			hasExplicitChunks = true
+			text, _ := unmark(strValOr(node.Data, "text", ""))
 			parent := chunkParent[id]
 			if parent == "" {
 				parent = explicitChunkHeading(node.Data, headings)
@@ -1156,7 +1176,7 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 			}
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
 				ID: id, Type: "chunk", Parent: parent,
-				Text:      strValOr(node.Data, "text", ""),
+				Text:      text,
 				StartChar: int64(intVal(node.Data, "start_char")),
 				EndChar:   int64(intVal(node.Data, "end_char")),
 				RPath:     pd.SourcePath,
@@ -1187,7 +1207,7 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 				})
 				offset = end + 2
 			}
-		} else if md := strings.TrimSpace(pd.Result.Markdown); md != "" {
+		} else if md, _ := unmark(strings.TrimSpace(pd.Result.Markdown)); md != "" {
 			d.Nodes = append(d.Nodes, graphstore.DocNode{
 				ID:        docID + ":c0",
 				Type:      "chunk",

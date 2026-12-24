@@ -228,6 +228,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	defer release()
 
 	var changedFiles, deletedFiles, eligiblePaths []string
+	var pluginRetry map[string]bool // see dueFallbacks
 
 	if len(opts.Files) > 0 {
 		followExternal := walker.FollowExternalSymlinks()
@@ -291,6 +292,10 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			Multimodal:        mmProcessor,
 			OnExternalSymlink: func(path string) { externalLinks = append(externalLinks, path) },
 		})
+		var retryFiles []string
+		if walkErr == nil {
+			retryFiles = dueFallbacks(ctx, cfg.IndexDir, name, absDocsDir, pluginManager)
+		}
 		closePlugins()
 		if walkErr != nil {
 			return nil, fmt.Errorf("scanning workspace: %w", walkErr)
@@ -312,7 +317,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		if existingManifest != nil {
 			diff, _, dErr := gleann.QuickDiffDirectory(existingManifest, absDocsDir, eligiblePaths)
 			if dErr == nil {
-				if diff.IsEmpty() && !storeMissing {
+				if diff.IsEmpty() && !storeMissing && len(retryFiles) == 0 {
 					if buildGraph {
 						// A format-2 graph can hold dirty files even when no
 						// passage changed; converge them before "up to date".
@@ -334,6 +339,18 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 				}
 				for _, m := range diff.Modified {
 					changedFiles = append(changedFiles, filepath.Join(absDocsDir, m))
+				}
+				for _, f := range retryFiles {
+					if slices.Contains(eligiblePaths, f) && !slices.Contains(changedFiles, f) {
+						if pluginRetry == nil {
+							pluginRetry = map[string]bool{}
+						}
+						pluginRetry[f] = true
+						changedFiles = append(changedFiles, f)
+					}
+				}
+				if n := len(pluginRetry); n > 0 {
+					p.Printf("ℹ️  Reading %d file(s) again that were read without the document plugin\n", n)
 				}
 				for _, d := range diff.Deleted {
 					deletedFiles = append(deletedFiles, filepath.Join(absDocsDir, d))
@@ -422,9 +439,10 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		IncludeSubmodules: opts.IncludeSubmodules,
 	}
 
-	var emptySources []string
+	var emptySources, fallbacks []string
 	var states map[string]gleann.SourceState // of the files read, see ReadStats.States
 	var noText []SkippedFile
+	readAll := false   // every file was read, not only the changed ones
 	var graphErr error // set when the vector index was updated but the graph was not
 	// An index that lost its last file is lexical-only until files come back;
 	// the model it still records says that they get vectors again.
@@ -447,6 +465,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			return nil, fmt.Errorf("reading documents: %w", err)
 		}
 		emptySources, noText = stats.Empty, slices.Concat(stats.Skipped, stats.NoText)
+		fallbacks, readAll = stats.Fallbacks, true
 		if err := builder.BuildLexicalOnly(name, items); err != nil {
 			return nil, fmt.Errorf("updating lexical index: %w", err)
 		}
@@ -488,6 +507,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			incErr = fmt.Errorf("the record store of index %q is missing or damaged: %w", name, gleann.ErrRebuildRequired)
 		} else {
 			env.skipDamaged = !opts.DamagedFatal
+			env.pluginRetry = pluginRetry
 			pDocs, incErr = env.incremental(ctx, name, absDocsDir, allChanged)
 		}
 		if incErr != nil {
@@ -523,6 +543,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 				return nil, fmt.Errorf("full rebuild (previous index restored): %w", err)
 			}
 			emptySources, noText, states = env.empty, env.noText, env.states
+			fallbacks, readAll = env.fallbacks, true
 			// meta.json still knows of the graph that a damaged database held.
 			lostGraph := meta.HasGraph && !hasGraph
 			graphRebuilt := buildGraph || env.dbRecreated || lostGraph
@@ -542,6 +563,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			up := env.lastUpdate
 			res.Update = &up
 			res.Skipped, emptySources, noText, states = env.skipped, env.empty, env.noText, env.states
+			fallbacks = env.fallbacks
 			allChanged = withoutSkipped(allChanged, env.skipped)
 			graphOpts.ChangedFiles = allChanged
 			p.Printf("⚡ %s index updated in %s\n", kind, time.Since(start).Round(time.Millisecond))
@@ -578,6 +600,9 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 	// A file without text (an empty __init__.py) has no passages to carry its
 	// manifest row; without one every later sync would call it changed.
 	if err := gleann.RecordEmptySourcesRead(ctx, cfg.IndexDir, name, absDocsDir, emptySources, states); err != nil {
+		p.Warnf("warning: %v\n", err)
+	}
+	if err := updateFallbacks(ctx, cfg.IndexDir, name, absDocsDir, readAll, slices.Concat(changedFiles, deletedFiles), fallbacks); err != nil {
 		p.Warnf("warning: %v\n", err)
 	}
 	if err := skips.update(ctx, cfg.IndexDir, name, slices.Concat(changedFiles, deletedFiles), slices.Concat(res.Skipped, noText), states); err != nil {

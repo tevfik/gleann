@@ -90,6 +90,10 @@ func RecordEmptySourcesRead(ctx context.Context, indexDir, name, sourceDir strin
 // records as JSON.
 const metaSkippedSources = "skipped_sources"
 
+// metaFallbackSources holds the files read without their document plugin, see
+// LoadFallbackSources.
+const metaFallbackSources = "fallback_sources"
+
 // SkippedSource remembers a source file a sync left out because its content
 // cannot be converted, so that later syncs do not convert it again for the
 // same result.
@@ -104,13 +108,28 @@ type SkippedSource struct {
 // LoadSkippedSources returns the skipped files of an index, keyed by source
 // path. The record only saves work: an unreadable one is an empty one.
 func LoadSkippedSources(ctx context.Context, indexDir, name string) map[string]SkippedSource {
+	return loadSourceRecord(ctx, indexDir, name, metaSkippedSources)
+}
+
+// LoadFallbackSources returns the files that were read without their document
+// plugin because it was not available, keyed by source path. Only At is set.
+func LoadFallbackSources(ctx context.Context, indexDir, name string) map[string]SkippedSource {
+	return loadSourceRecord(ctx, indexDir, name, metaFallbackSources)
+}
+
+// SaveFallbackSources replaces the record LoadFallbackSources returns.
+func SaveFallbackSources(ctx context.Context, indexDir, name string, sources map[string]SkippedSource) error {
+	return saveSourceRecord(ctx, indexDir, name, metaFallbackSources, sources)
+}
+
+func loadSourceRecord(ctx context.Context, indexDir, name, key string) map[string]SkippedSource {
 	out := map[string]SkippedSource{}
 	st, err := openFormat2Store(filepath.Join(indexDir, name, name))
 	if err != nil {
 		return out
 	}
 	defer st.Close()
-	if v, err := st.Meta(ctx, metaSkippedSources); err == nil && v != "" {
+	if v, err := st.Meta(ctx, key); err == nil && v != "" {
 		if json.Unmarshal([]byte(v), &out) != nil || out == nil {
 			return map[string]SkippedSource{}
 		}
@@ -120,6 +139,10 @@ func LoadSkippedSources(ctx context.Context, indexDir, name string) map[string]S
 
 // SaveSkippedSources replaces the record LoadSkippedSources returns.
 func SaveSkippedSources(ctx context.Context, indexDir, name string, skipped map[string]SkippedSource) error {
+	return saveSourceRecord(ctx, indexDir, name, metaSkippedSources, skipped)
+}
+
+func saveSourceRecord(ctx context.Context, indexDir, name, key string, skipped map[string]SkippedSource) error {
 	v, err := json.Marshal(skipped)
 	if err != nil {
 		return fmt.Errorf("recording skipped files: %w", err)
@@ -129,7 +152,7 @@ func SaveSkippedSources(ctx context.Context, indexDir, name string, skipped map[
 		return fmt.Errorf("recording skipped files: %w", err)
 	}
 	defer st.Close()
-	if err := st.SetMeta(ctx, metaSkippedSources, string(v)); err != nil {
+	if err := st.SetMeta(ctx, key, string(v)); err != nil {
 		return fmt.Errorf("recording skipped files: %w", err)
 	}
 	return nil

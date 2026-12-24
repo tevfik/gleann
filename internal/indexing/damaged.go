@@ -1,6 +1,7 @@
 package indexing
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"io/fs"
@@ -45,7 +46,9 @@ func nativeRejectsFile(err error) bool {
 }
 
 // readableWithoutPlugin reports whether a file that the document plugin did not
-// convert still yields text: through the native reader or as a text file.
+// convert still yields its text: through the native reader or as a text file.
+// The bytes of an RTF file are text too, but markup that would only fill the
+// index with noise.
 func readableWithoutPlugin(native *gleann.NativeExtractor, path string) bool {
 	if native.CanHandle(strings.ToLower(filepath.Ext(path))) {
 		return true
@@ -57,7 +60,7 @@ func readableWithoutPlugin(native *gleann.NativeExtractor, path string) bool {
 	defer f.Close()
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
-	return n > 0 && !looksBinary(head[:n])
+	return n > 0 && !looksBinary(head[:n]) && !bytes.HasPrefix(head[:n], []byte(`{\rtf`))
 }
 
 // shortReason is the part of err worth a warning line: a plugin's own message
