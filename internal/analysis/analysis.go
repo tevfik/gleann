@@ -96,9 +96,10 @@ func (a Analyzer) Tokens(text string, kind Kind) []string {
 
 // QueryTokens returns the query-side terms of text. Each query term is a
 // group of alternative forms: the base form first, then, when the language
-// is "tr", the Turkish-folded form if it differs. A query has no kind, so
-// both forms are emitted and OR-ed by MatchExpr: the query ID then matches
-// "id" in code and "ıd" in Turkish prose (RFC 003 section 4.1 item 3).
+// is "tr" or the query has a letter only Turkish uses, the form without
+// Turkish letters if it differs. A query has no kind, so both are emitted:
+// "ışık" is held by code as "ışık" and by Turkish prose as "isik" too. The last
+// form of a Turkish word is its beginning, marked with PrefixMark. Readings turns the groups into the queries to run.
 // A CJK run of two or more characters is queried by its bigrams only (a
 // single character by its unigram): OR-ing the unigrams of a query would
 // match every passage that contains any common character of it.
@@ -108,6 +109,9 @@ func (a Analyzer) QueryTokens(text string) [][]string {
 	if turkish {
 		text = dropApostropheSuffixes(text)
 	}
+	// Text typed without the letters does not make an index Turkish, but a
+	// query with them says what it is looking for.
+	turkish = turkish || strings.ContainsAny(text, "ışğİŞĞ")
 	words := strings.FieldsFunc(text, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
@@ -125,6 +129,50 @@ func (a Analyzer) QueryTokens(text string) [][]string {
 		}
 	}
 	return groups
+}
+
+// PrefixMark ends a form that stands for every word starting with it. Tokens
+// hold letters and digits only, so no other form ends with it.
+const PrefixMark = "*"
+
+// Readings splits groups into the queries that find them: the terms as code
+// holds them (the first forms) and, when that differs, as Turkish prose holds
+// them. A passage's score is the better of the two. OR-ing all forms in one
+// query instead would count every word with a Turkish letter twice in prose,
+// which holds both forms, and rank the passages worse.
+func Readings(groups [][]string) [][][]string {
+	code, prose := make([][]string, 0, len(groups)), make([][]string, 0, len(groups))
+	differ := false
+	for _, g := range groups {
+		if len(g) == 0 {
+			continue
+		}
+		code = append(code, g[:1])
+		if len(g) > 1 {
+			differ = true
+			if !strings.HasSuffix(g[1], PrefixMark) {
+				g = g[1:]
+			}
+		}
+		prose = append(prose, g)
+	}
+	switch {
+	case len(code) == 0:
+		return nil
+	case differ:
+		return [][][]string{code, prose}
+	}
+	return [][][]string{code}
+}
+
+// matchForm quotes one form for a MATCH expression.
+func matchForm(form string) string {
+	word, prefix := strings.CutSuffix(form, PrefixMark)
+	q := `"` + strings.ReplaceAll(word, `"`, `""`) + `"`
+	if prefix {
+		q += "*"
+	}
+	return q
 }
 
 // MatchExpr builds the FTS5 MATCH expression for QueryTokens output: forms
@@ -146,7 +194,7 @@ func MatchExpr(groups [][]string) string {
 				continue
 			}
 			seen[form] = true
-			parts = append(parts, `"`+strings.ReplaceAll(form, `"`, `""`)+`"`)
+			parts = append(parts, matchForm(form))
 		}
 	}
 	return strings.Join(parts, " OR ")
@@ -172,7 +220,7 @@ func MatchExprAND(groups [][]string) string {
 				continue
 			}
 			seenForms[form] = true
-			forms = append(forms, `"`+strings.ReplaceAll(form, `"`, `""`)+`"`)
+			forms = append(forms, matchForm(form))
 		}
 		if len(forms) == 0 {
 			continue

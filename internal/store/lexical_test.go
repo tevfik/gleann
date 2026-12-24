@@ -485,3 +485,114 @@ func TestLexicalSearchDocFreqCut(t *testing.T) {
 		}
 	}
 }
+
+// TestLexicalTurkishLetters: a Turkish query finds text that lost its Turkish
+// letters (a scan, an author without them) and code that kept them, and a word
+// with a Turkish letter weighs no more than one without.
+func TestLexicalTurkishLetters(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	tr := analysis.New("tr")
+	var ps []NewPassage
+	for i, p := range []struct {
+		text string
+		kind analysis.Kind
+	}{
+		{"Okul Cezayirli Hasan tarafindan kuruldu, Komutanliğı burada", analysis.KindProse},
+		{"Yeni parola kaydeder // şifre üretir", analysis.KindCode},
+		{"yalnız gömlek burada duruyor", analysis.KindProse},
+		{"yalniz kalem burada duruyor", analysis.KindProse},
+		{"başka bir parça daha duruyor", analysis.KindProse},
+		{"son parça burada duruyor", analysis.KindProse},
+	} {
+		ps = append(ps, NewPassage{Text: p.text, Kind: string(p.kind), Tokens: tr.TokenString(p.text, p.kind), VecSlot: slot(int64(i))})
+	}
+	ids, err := s.ApplySource(ctx, SourceDelta{Source: "a.md", File: FileRow{Hash: "h"}, Passages: ps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range []LexQueryOptions{{}, {ANDFirst: true}, {DocFreqCut: 0.9}} {
+		for query, want := range map[string]int{"tarafından": 0, "Komutanlığı": 0, "KOMUTANLIĞI": 0, "tarafından kuruldu": 0, "şifre üretir": 1, "ŞİFRE": 1} {
+			q := LexQuery{Text: query, Analyzer: tr, Options: opts}
+			hits, err := s.Search(ctx, q, 3)
+			if err != nil || len(hits) == 0 || hits[0].ID != ids[want] {
+				t.Errorf("Search(%q, %+v) = %v, %v; want passage %d first", query, opts, hits, err, ids[want])
+				continue
+			}
+			scores, err := s.ScoreIDs(ctx, q, ids)
+			if err != nil || scores[ids[want]] != hits[0].Score {
+				t.Errorf("ScoreIDs(%q)[%d] = %v, %v; Search scored it %v", query, ids[want], scores, err, hits[0].Score)
+			}
+		}
+	}
+	hits, err := s.Search(ctx, LexQuery{Text: "gömlek kalem", Analyzer: tr}, 5)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("Search(gömlek kalem) = %v, %v; want two hits", hits, err)
+	}
+	if r := hits[0].Score / hits[1].Score; r > 1.2 {
+		t.Errorf("a word with a Turkish letter scores %.2f times one without", r)
+	}
+	terms, err := s.ExplainTerms(ctx, LexQuery{Text: "gömlek", Analyzer: tr}, ids[2])
+	if err != nil || len(terms) != 1 || terms[0].TF != 1 || terms[0].Term != "gömlek" || terms[0].Score <= 0 {
+		t.Errorf("ExplainTerms(gömlek) = %+v, %v; want one occurrence", terms, err)
+	}
+}
+
+// TestLexicalTurkishEndings: a Turkish word finds its other forms, and
+// identifiers are not widened.
+func TestLexicalTurkishEndings(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	tr := analysis.New("tr")
+	var ps []NewPassage
+	for i, text := range []string{
+		"okullar pazartesi açılıyor",
+		"okulun bahçesi geniş bir alan",
+		"bakanlık yeni bir karar aldı",
+		"parseConfig parser içinde çağrılır",
+		"hava bugün çok güzel olacak",
+		"yarın deniz biraz dalgalı",
+	} {
+		ps = append(ps, NewPassage{Text: text, Kind: string(analysis.KindProse), Tokens: tr.TokenString(text, analysis.KindProse), VecSlot: slot(int64(i))})
+	}
+	ids, err := s.ApplySource(ctx, SourceDelta{Source: "a.md", File: FileRow{Hash: "h"}, Passages: ps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string][]int{
+		"okul":            {0, 1},
+		"okulun":          {1},
+		"bahçeler":        {1},
+		"bakanlığın":      {2},
+		"kararı":          {2},
+		"parseConfigFile": {3},
+	} {
+		hits, err := s.Search(ctx, LexQuery{Text: query, Analyzer: tr}, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[int64]bool)
+		for _, h := range hits {
+			got[h.ID] = true
+		}
+		for _, w := range want {
+			if !got[ids[w]] {
+				t.Errorf("Search(%q) misses passage %d", query, ids[w])
+			}
+		}
+		if len(hits) != len(want) {
+			t.Errorf("Search(%q) = %v; want passages %v", query, hits, want)
+		}
+	}
+	df, rows, err := s.RarestTerm(ctx, LexQuery{Text: "okulda", Analyzer: tr})
+	if err != nil || rows != 6 || df != 0 {
+		t.Errorf("RarestTerm(okulda) = %d of %d, %v; want 0: the index holds no word that starts with okuld", df, rows, err)
+	}
+	if df, _, err := s.RarestTerm(ctx, LexQuery{Text: "okul", Analyzer: tr}); err != nil || df != 2 {
+		t.Errorf("RarestTerm(okul) = %d, %v; want 2, its forms counted together", df, err)
+	}
+	terms, err := s.ExplainTerms(ctx, LexQuery{Text: "okul", Analyzer: tr}, ids[0])
+	if err != nil || len(terms) != 1 || terms[0].TF != 1 || terms[0].Score <= 0 {
+		t.Errorf("ExplainTerms(okul) = %+v, %v; want one occurrence", terms, err)
+	}
+}

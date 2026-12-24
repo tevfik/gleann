@@ -128,47 +128,57 @@ func appendDocToken(out []string, tok string, turkish bool) []string {
 }
 
 // appendQueryWord appends the query groups of one non-CJK word. It mirrors
-// appendDocWord's emission sites (whole word, then sub-words) so each base
-// form pairs with the Turkish-folded form of the same source word. Folding
-// must start from the original case: the query ID folds to "ıd", which
-// lowercasing the base form "id" first could never produce.
+// appendDocWord's emission sites (whole word, then sub-words). The Turkish
+// form must start from the original case: "IŞIK" is "ışık" only when I becomes
+// ı before the rest is lowercased.
 func appendQueryWord(groups [][]string, w string, turkish bool) [][]string {
 	lower := strings.ToLower(w)
-	folded := ""
-	if turkish {
-		folded = turkishLower(w)
-	}
-	groups = appendQueryGroup(groups, lower, folded)
-
 	parts := splitCamelWords(w)
+	groups = appendQueryGroup(groups, w, turkish, len(parts) <= 1)
 	if len(parts) > 1 {
 		for _, part := range parts {
-			partLower := strings.ToLower(part)
-			partFolded := ""
-			if turkish {
-				partFolded = turkishLower(part)
-			}
-			if partLower != lower {
-				groups = appendQueryGroup(groups, partLower, partFolded)
+			if strings.ToLower(part) != lower {
+				groups = appendQueryGroup(groups, part, turkish, false)
 			}
 		}
 	}
 	return groups
 }
 
-// appendQueryGroup adds one query term as a group of alternative forms: the
-// base form first, then the Turkish-folded form when it differs. Each form
-// passes the same length/stop-word filter as the document side, so a form
-// that only exists after folding (the query "IS" folds to "ıs", while the
-// base "is" is a stop word) still gets emitted. A group with no surviving
-// form is skipped.
-func appendQueryGroup(groups [][]string, base, folded string) [][]string {
+// stemLen is how many letters of a Turkish word stand for all its forms:
+// "okulda", "okulun" and "okullar" are found by "okul*". Cutting words to about
+// five letters is the usual cheap stemmer for Turkish, whose endings follow a
+// stem that hardly changes. minStem is the shortest word that is widened.
+const (
+	stemLen = 5
+	minStem = 4
+)
+
+// appendQueryGroup adds one query term as a group of forms. The first is the
+// word as code and other base-rule passages hold it. For Turkish these follow:
+// the word without its Turkish letters ("ışık" is "isik"), if that differs,
+// and, for a word that is no identifier, its beginning as a prefix ("isik*").
+// Every prose passage holds the word without Turkish letters next to the word
+// itself; asking for that one also finds text that lost the letters, in scans
+// ("tarafindan") or because the author typed without them. Each form passes
+// the length and stop-word filter of the document side, so the query "IS"
+// still asks for the "ıs" of prose while the base "is" is a stop word. A group
+// with no surviving form is skipped.
+func appendQueryGroup(groups [][]string, w string, turkish, stem bool) [][]string {
 	var group []string
-	if len(base) > 1 && !isStopWord(base) {
+	if base := strings.ToLower(w); len(base) > 1 && !isStopWord(base) {
 		group = append(group, base)
 	}
-	if folded != "" && folded != base && longEnough(folded, true) && !isStopWord(folded) {
-		group = append(group, folded)
+	if turkish {
+		if tok := turkishLower(w); longEnough(tok, true) && !isStopWord(tok) {
+			plain := asciiFold(tok)
+			if len(group) == 0 || plain != group[0] {
+				group = append(group, plain)
+			}
+			if r := []rune(plain); stem && len(r) >= minStem {
+				group = append(group, string(r[:min(stemLen, len(r))])+PrefixMark)
+			}
+		}
 	}
 	if len(group) > 0 {
 		groups = append(groups, group)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/tevfik/gleann/internal/analysis"
 )
@@ -107,7 +108,7 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 	for i, group := range groups {
 		var maxDoc int64
 		for _, form := range group {
-			if form == "" {
+			if form == "" || strings.HasSuffix(form, analysis.PrefixMark) {
 				continue
 			}
 			var doc int64
@@ -135,6 +136,43 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 		}
 	}
 	return kept, nil
+}
+
+// searchGroups returns the top k passages for the term groups, joined by match
+// (analysis.MatchExpr or MatchExprAND). Each reading of the groups is one
+// query and a passage keeps its better score.
+func (s *Store) searchGroups(ctx context.Context, groups [][]string, match func([][]string) string, k int) ([]ScoredID, error) {
+	var out []ScoredID
+	at := make(map[int64]int)
+	readings := analysis.Readings(groups)
+	for _, r := range readings {
+		expr := match(r)
+		if expr == "" {
+			continue
+		}
+		hits, err := s.searchExpr(ctx, expr, k)
+		if err != nil {
+			return nil, err
+		}
+		if len(readings) == 1 {
+			return hits, nil
+		}
+		for _, h := range hits {
+			if i, ok := at[h.ID]; ok {
+				out[i].Score = max(out[i].Score, h.Score)
+				continue
+			}
+			at[h.ID] = len(out)
+			out = append(out, h)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out[:min(k, len(out))], nil
 }
 
 // searchExpr executes a single FTS5 MATCH query and returns the scored hits.
@@ -205,11 +243,7 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 	}
 
 	if q.Options.ANDFirst {
-		andExpr := analysis.MatchExprAND(groups)
-		if andExpr == "" {
-			return nil, nil
-		}
-		andHits, err := s.searchExpr(ctx, andExpr, k)
+		andHits, err := s.searchGroups(ctx, groups, analysis.MatchExprAND, k)
 		if err != nil {
 			return nil, fmt.Errorf("lexical search (AND): %w", err)
 		}
@@ -219,11 +253,10 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 
 		// Fewer than k hits returned: fill up with the OR query (deduped,
 		// keeping AND hits first in their bm25 order, then OR hits).
-		orExpr := analysis.MatchExpr(groups)
-		if orExpr == "" || orExpr == andExpr {
+		if len(groups) == 1 {
 			return andHits, nil
 		}
-		orHits, err := s.searchExpr(ctx, orExpr, k)
+		orHits, err := s.searchGroups(ctx, groups, analysis.MatchExpr, k)
 		if err != nil {
 			return nil, fmt.Errorf("lexical search (OR fill): %w", err)
 		}
@@ -259,11 +292,7 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 		return append(out, fill...), nil
 	}
 
-	expr := analysis.MatchExpr(groups)
-	if expr == "" {
-		return nil, nil
-	}
-	out, err := s.searchExpr(ctx, expr, k)
+	out, err := s.searchGroups(ctx, groups, analysis.MatchExpr, k)
 	if err != nil {
 		return nil, fmt.Errorf("lexical search: %w", err)
 	}
@@ -288,9 +317,19 @@ func (s *Store) ScoreIDs(ctx context.Context, q LexQuery, ids []int64) (map[int6
 			return nil, fmt.Errorf("scoring passage ids: %w", err)
 		}
 	}
-	expr := analysis.MatchExpr(groups)
+	for _, r := range analysis.Readings(groups) {
+		if err := s.scoreExpr(ctx, analysis.MatchExpr(r), ids, out); err != nil {
+			return nil, fmt.Errorf("scoring passage ids: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// scoreExpr scores ids against one MATCH expression and keeps in out the
+// better of the new score and the one already there.
+func (s *Store) scoreExpr(ctx context.Context, expr string, ids []int64, out map[int64]float32) error {
 	if expr == "" {
-		return out, nil
+		return nil
 	}
 	for start := 0; start < len(ids); start += maxInParams {
 		chunk := ids[start:min(start+maxInParams, len(ids))]
@@ -313,14 +352,17 @@ func (s *Store) ScoreIDs(ctx context.Context, q LexQuery, ids []int64) (map[int6
 				if err := rows.Scan(&id, &bm25); err != nil {
 					return err
 				}
-				out[id] = float32(-bm25)
+				score := float32(-bm25)
+				if old, ok := out[id]; !ok || score > old {
+					out[id] = score
+				}
 			}
 			return rows.Err()
 		}(); err != nil {
-			return nil, fmt.Errorf("scoring passage ids: %w", err)
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // TermScore is one query term's share of a passage's lexical score.
@@ -333,7 +375,7 @@ type TermScore struct {
 // ExplainTerms breaks the lexical score of passage id down by query term. Each
 // term group (a term with its folded forms) is scored on its own, which is its
 // exact contribution because FTS5's bm25 is a sum over the query's phrases;
-// TF counts the group's forms among the passage's tokens. The groups are the
+// TF counts the group's more frequent form among the passage's tokens. The groups are the
 // ones Search and ScoreIDs use (after the document frequency cut). Terms that
 // do not occur in the passage come last with score 0.
 func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermScore, error) {
@@ -368,7 +410,15 @@ func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermS
 		}
 		ts := TermScore{Term: forms[0]}
 		for _, f := range forms {
-			ts.TF += counts[f]
+			tf := counts[f]
+			if start, ok := strings.CutSuffix(f, analysis.PrefixMark); ok {
+				for tok, n := range counts {
+					if strings.HasPrefix(tok, start) {
+						tf += n
+					}
+				}
+			}
+			ts.TF = max(ts.TF, tf)
 		}
 		scores, err := s.scoreGroup(ctx, forms, id)
 		if err != nil {
@@ -394,10 +444,9 @@ func (s *Store) RarestTerm(ctx context.Context, q LexQuery) (df, rows int64, err
 			if form == "" {
 				continue
 			}
-			var doc int64
-			err := s.reader.QueryRowContext(ctx, `SELECT doc FROM lex_vocab WHERE term = ?`, form).Scan(&doc)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return 0, 0, fmt.Errorf("querying term doc frequency for %q: %w", form, err)
+			doc, err := s.docFreq(ctx, form)
+			if err != nil {
+				return 0, 0, err
 			}
 			most = max(most, doc)
 		}
@@ -406,6 +455,21 @@ func (s *Store) RarestTerm(ctx context.Context, q LexQuery) (df, rows int64, err
 		}
 	}
 	return df, rows, nil
+}
+
+// docFreq is how many passages hold a form. For a prefix it is the sum over
+// the words that start with it, so a passage with two of them counts twice.
+func (s *Store) docFreq(ctx context.Context, form string) (doc int64, err error) {
+	if start, ok := strings.CutSuffix(form, analysis.PrefixMark); ok {
+		err = s.reader.QueryRowContext(ctx, `SELECT coalesce(sum(doc), 0) FROM lex_vocab WHERE term >= ? AND term < ?`,
+			start, start+string(unicode.MaxRune)).Scan(&doc)
+	} else {
+		err = s.reader.QueryRowContext(ctx, `SELECT doc FROM lex_vocab WHERE term = ?`, form).Scan(&doc)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("querying term doc frequency for %q: %w", form, err)
+	}
+	return doc, nil
 }
 
 // lexRowCount is the number of passages in the lexical index.
@@ -420,22 +484,16 @@ func (s *Store) lexRowCount(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// scoreGroup scores one term group (forms OR-ed) against one passage; 0 when
-// the passage does not match.
+// scoreGroup scores one term group (its better reading) against one passage;
+// 0 when the passage does not match.
 func (s *Store) scoreGroup(ctx context.Context, forms []string, id int64) (float32, error) {
-	expr := analysis.MatchExpr([][]string{forms})
-	if expr == "" {
-		return 0, nil
+	scores := make(map[int64]float32, 1)
+	for _, r := range analysis.Readings([][]string{forms}) {
+		if err := s.scoreExpr(ctx, analysis.MatchExpr(r), []int64{id}, scores); err != nil {
+			return 0, err
+		}
 	}
-	var bm25 float64
-	err := s.reader.QueryRowContext(ctx, `SELECT bm25(lex) FROM lex WHERE lex MATCH ? AND rowid = ?`, expr, id).Scan(&bm25)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return float32(-bm25), nil
+	return scores[id], nil
 }
 
 // Rebuild deletes every lex row and re-inserts tokens computed from

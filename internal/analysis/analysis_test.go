@@ -173,11 +173,12 @@ func TestTurkishCodeStaysBase(t *testing.T) {
 		}
 	}
 	// The same word in prose does fold (and the folded form carries ı, so
-	// it also gets its ASCII variant), and the query emits both forms.
+	// it also gets its ASCII variant); the query asks for that variant, which
+	// is what code holds too.
 	if got, want := a.Tokens("ID", KindProse), []string{"ıd", "id"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Tokens(ID, prose) = %q, want %q", got, want)
 	}
-	if got, want := a.QueryTokens("ID"), [][]string{{"id", "ıd"}}; !reflect.DeepEqual(got, want) {
+	if got, want := a.QueryTokens("ID"), [][]string{{"id"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("QueryTokens(ID) = %q, want %q", got, want)
 	}
 }
@@ -213,7 +214,7 @@ func TestTurkishFoldingGolden(t *testing.T) {
 }
 
 // TestQueryTokens pins the query-side emission: base groups for non-tr,
-// two-form groups for tr (base first, folded second when it differs), and
+// for tr also the word without Turkish letters and its beginning, and
 // empty output for queries without terms.
 func TestQueryTokens(t *testing.T) {
 	cases := []struct {
@@ -223,9 +224,11 @@ func TestQueryTokens(t *testing.T) {
 		want [][]string
 	}{
 		{"base", "", "openStore the sha256", [][]string{{"openstore"}, {"open"}, {"store"}, {"sha256"}, {"sha"}, {"256"}}},
-		{"trTwoForm", "tr", "ID IŞIKLARI isiklari", [][]string{{"id", "ıd"}, {"işiklari", "ışıkları"}, {"isiklari"}}},
-		{"trCamel", "tr", "InfoID", [][]string{{"infoid", "ınfoıd"}, {"info", "ınfo"}, {"id", "ıd"}}},
-		{"trFoldedOnlySurvives", "tr", "IS", [][]string{{"ıs"}}},
+		{"trTwoForm", "tr", "ID IŞIKLARI isiklari", [][]string{{"id"}, {"işiklari", "isiklari", "isikl*"}, {"isiklari", "isikl*"}}},
+		{"trCamel", "tr", "InfoID", [][]string{{"infoid"}, {"info"}, {"id"}}},
+		{"trFoldedOnlySurvives", "tr", "IS", [][]string{{"is"}}},
+		{"trLettersInAnyIndex", "", "şifre", [][]string{{"şifre", "sifre", "sifre*"}}},
+		{"otherAccentsStay", "", "über garçon", [][]string{{"über"}, {"garçon"}}},
 		{"stopWordsOnly", "", "the and of", nil},
 		{"punctuationOnly", "tr", "!!! ---", nil},
 	}
@@ -328,7 +331,7 @@ func TestMatchExpr(t *testing.T) {
 	if got := MatchExpr(New("tr").QueryTokens("the and of")); got != "" {
 		t.Errorf("stop-word query expression = %q, want empty", got)
 	}
-	if got, want := MatchExpr(New("tr").QueryTokens("ID")), `"id" OR "ıd"`; got != want {
+	if got, want := MatchExpr(New("tr").QueryTokens("ID")), `"id"`; got != want {
 		t.Errorf("MatchExpr(QueryTokens(ID)) = %q, want %q", got, want)
 	}
 }
@@ -369,10 +372,10 @@ func TestMatchExprAND(t *testing.T) {
 	if got := MatchExprAND(New("tr").QueryTokens("the and of")); got != "" {
 		t.Errorf("stop-word query expression = %q, want empty", got)
 	}
-	if got, want := MatchExprAND(New("tr").QueryTokens("ID")), `("id" OR "ıd")`; got != want {
+	if got, want := MatchExprAND(New("tr").QueryTokens("ID")), `"id"`; got != want {
 		t.Errorf("MatchExprAND(QueryTokens(ID)) = %q, want %q", got, want)
 	}
-	if got, want := MatchExprAND(New("tr").QueryTokens("ID search")), `("id" OR "ıd") AND "search"`; got != want {
+	if got, want := MatchExprAND(New("tr").QueryTokens("ID search")), `"id" AND ("search" OR "searc"*)`; got != want {
 		t.Errorf("MatchExprAND(QueryTokens(ID search)) = %q, want %q", got, want)
 	}
 }
@@ -422,7 +425,7 @@ func TestTurkishApostropheSuffix(t *testing.T) {
 	if got := tr.Tokens("İş Kanunu'na göre", KindProse); !reflect.DeepEqual(got, []string{"iş", "is", "kanunu", "göre", "gore"}) {
 		t.Errorf("tr prose tokens = %q", got)
 	}
-	if got := tr.QueryTokens("Kanunu'na göre"); !reflect.DeepEqual(got, [][]string{{"kanunu"}, {"göre"}}) {
+	if got := tr.QueryTokens("Kanunu'na göre"); !reflect.DeepEqual(got, [][]string{{"kanunu", "kanun*"}, {"göre", "gore", "gore*"}}) {
 		t.Errorf("tr query = %q", got)
 	}
 	// Code passages and other languages keep the base rules.
@@ -460,6 +463,22 @@ func TestDecomposedLetters(t *testing.T) {
 		}
 		if got, want := a.QueryTokens(decomposed), a.QueryTokens(composed); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: QueryTokens = %q, want %q", lang, got, want)
+		}
+	}
+}
+
+// TestReadings: one query when the forms agree, else one as code holds the
+// words and one as Turkish prose does.
+func TestReadings(t *testing.T) {
+	tr := New("tr")
+	for text, want := range map[string][][][]string{
+		"":           nil,
+		"ID ev":      {{{"id"}, {"ev"}}},
+		"okulda":     {{{"okulda"}}, {{"okulda", "okuld*"}}},
+		"şifre ekle": {{{"şifre"}, {"ekle"}}, {{"sifre", "sifre*"}, {"ekle", "ekle*"}}},
+	} {
+		if got := Readings(tr.QueryTokens(text)); !reflect.DeepEqual(got, want) {
+			t.Errorf("Readings(%q) = %q, want %q", text, got, want)
 		}
 	}
 }

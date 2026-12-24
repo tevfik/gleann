@@ -55,6 +55,33 @@ the two-word queries went from MRR 0.30 to 0.85 (35 tasks). Lowering the weight
 for all queries to 0.5 does the same for rare words, but gave less than 0.7 on
 questions with nomic-embed-text (docs/benchmarks.md).
 
+### Turkish word forms
+
+Turkish puts its grammar into endings ("okul", "okulda", "okullarımızdan"),
+and scans or hurried typing lose its letters ("tarafindan"). For a Turkish
+query, keyword search therefore also asks for each word without its Turkish
+letters and for the words that share its first five letters. Words that are
+identifiers are not widened. Only the query changes; indexes need no rebuild.
+
+Measured with multilingual-e5-small, one passage per file, top 10
+(**before** → **after**):
+
+| Set | Keyword MRR | Hybrid MRR | Hybrid R@10 |
+|---|---|---|---|
+| XQuAD-tr, 1190 questions, 240 passages | 0.877 → 0.937 | 0.930 → 0.954 | 0.982 → 0.995 |
+| the same, text with scan errors | 0.858 → 0.937 | 0.918 → 0.951 | 0.974 → 0.994 |
+| TurHistQuad, 1024 questions, 1213 passages | 0.647 → 0.701 | 0.733 → 0.756 | 0.960 → 0.970 |
+
+- **Letters to keep:** 4 and 5 are equal within noise, 6 and 7 are worse
+  (XQuAD-tr keyword MRR 0.929 and 0.924).
+- **One query with all forms** ranks worse than before (0.836 on clean text),
+  because prose holds a word with and without its Turkish letters and counts
+  twice. Code and prose forms are separate queries, and a passage keeps the
+  better score.
+- **The same for English and code** was measured and left out: on SciFact the
+  hybrid MRR stays at 0.689, and on code two rare words fall from 0.747 to
+  0.696.
+
 ### HyDE details
 
 - **Prompt:** the prompt asks for a short code snippet (signatures,
