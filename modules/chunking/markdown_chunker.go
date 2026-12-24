@@ -108,7 +108,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 
 	for _, section := range doc.Sections {
 		if !hasSubstantiveSectionContent(section.Content) {
-			if _, lastPage, _ := scanPageMarkers(section.Content); lastPage > 0 {
+			if _, lastPage, _, _ := scanPageMarkers(section.Content); lastPage > 0 {
 				currentPage = lastPage
 			}
 			continue
@@ -121,16 +121,34 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		// Split section content into sub-chunks using table-aware splitter.
 		textPieces := mc.under(contextHeader).chunkSectionContent(section.Content)
 
-		for i, piece := range textPieces {
+		// A piece that holds only page marks (a page ends where a table or the
+		// section ends) moves the page on, but is not a passage of its own.
+		kept := 0
+		for _, piece := range textPieces {
+			if hasSubstantiveSectionContent(piece.text) {
+				kept++
+			}
+		}
+		i := -1
+		for _, piece := range textPieces {
 			text := piece.text
-			firstPage, lastPage, startsWithMarker := scanPageMarkers(text)
+			firstPage, lastPage, textPage, startsWithMarker := scanPageMarkers(text)
+			if !hasSubstantiveSectionContent(text) {
+				if lastPage > 0 {
+					currentPage = lastPage
+				}
+				continue
+			}
+			i++
 			chunkStartPage := currentPage
 			if firstPage > 0 && (chunkStartPage == 0 || startsWithMarker) {
 				chunkStartPage = firstPage
 			}
+			// The passage ends on the last page that has text in it: a mark at
+			// its very end starts a page whose text is in the next passage.
 			chunkEndPage := chunkStartPage
-			if lastPage > chunkEndPage {
-				chunkEndPage = lastPage
+			if textPage > chunkEndPage {
+				chunkEndPage = textPage
 			}
 			if lastPage > 0 {
 				currentPage = lastPage
@@ -150,7 +168,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 				"section_path":  strings.Join(path, " > "),
 				"heading_level": section.Level,
 				"chunk_index":   i,
-				"total_chunks":  len(textPieces),
+				"total_chunks":  kept,
 				"kind":          "docs",
 				"is_test":       false,
 				"is_vendor":     false,
@@ -350,8 +368,9 @@ func withoutPageMarkers(text string) string {
 }
 
 // scanPageMarkers finds the first and last "--- Page N ---" marker numbers in s,
-// and reports whether the first non-empty line in s is itself a page marker.
-func scanPageMarkers(s string) (first, last int, startsWithMarker bool) {
+// the last one that has text after it (textPage), and reports whether the
+// first non-empty line in s is itself a page marker.
+func scanPageMarkers(s string) (first, last, textPage int, startsWithMarker bool) {
 	seenNonEmpty := false
 	for _, line := range strings.Split(s, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -366,10 +385,12 @@ func scanPageMarkers(s string) (first, last int, startsWithMarker bool) {
 				first = p
 			}
 			last = p
+		} else {
+			textPage = last
 		}
 		seenNonEmpty = true
 	}
-	return first, last, startsWithMarker
+	return first, last, textPage, startsWithMarker
 }
 
 // IsMarkdownFile checks if a filename is a markdown file.

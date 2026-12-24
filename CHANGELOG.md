@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **No empty passage where a PDF page ends with a table or a section.** The mark of the next page was left as a piece of its own and became a passage holding only the section heading, with the number of the next page. A passage that ended exactly at a page break also named the following page as its last page. Rebuild an index of PDFs to benefit.
+
 ## [v1.29.4] — 2026-12-24
 
 ### Fixed
