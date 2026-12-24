@@ -208,7 +208,7 @@ Read by the install script only, not by `gleann`.
 |----------|---------|-------------|
 | `GLEANN_VARIANT` | `lite` | Build to install: `lite` (pure Go) or `bitllm` (alias `eif`: in-process embeddings and reranking; linux-amd64, linux-arm64 and darwin-arm64) |
 | `GLEANN_BITLLM` / `GLEANN_EIF` | — | `1` is the same as `GLEANN_VARIANT=bitllm` |
-| `GLEANN_VERSION` | latest release | Version to install, for example `v1.29.3` |
+| `GLEANN_VERSION` | latest release | Version to install, for example `v1.29.4` |
 | `GLEANN_INSTALL_DIR` | `~/.local/bin` | Directory for the binary |
 | `GLEANN_SKIP_CHECKSUM` | — | `1` installs without verifying the SHA-256 checksum |
 | `GLEANN_REPO` / `GLEANN_RELEASES_URL` | `tevfik/gleann` / its GitHub releases | Another repository or a release mirror; `GLEANN_GITHUB_API` applies too |

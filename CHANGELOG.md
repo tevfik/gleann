@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.29.4] — 2026-12-24
+
 ### Fixed
 - **Page marks no longer end up in passages.** When a long section of a PDF was split, a line such as `--- Page 4 ---` could be joined to the text around it or cut in half. It then stayed in the passage, and where pages were not separated by blank lines the page numbers after it were wrong. Rebuild an index of PDFs to benefit.
 
