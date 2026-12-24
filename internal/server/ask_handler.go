@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -103,6 +104,22 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	// Also support ?stream=true query param.
 	if r.URL.Query().Get("stream") == "true" {
 		req.Stream = true
+	}
+
+	// A restricted client may only continue a conversation it can also read;
+	// starting one under a made-up ID would tell which IDs are taken.
+	var conv *conversations.Conversation
+	if req.ConversationID != "" {
+		var err error
+		conv, err = conversations.DefaultStore().LoadWhere(req.ConversationID, s.conversationFilter(r))
+		if errors.Is(err, conversations.ErrAmbiguous) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err != nil && clientRestricted(r) {
+			writeError(w, http.StatusNotFound, "conversation not found: "+req.ConversationID)
+			return
+		}
 	}
 
 	searcher, release, err := s.acquireSearcher(r.Context(), name)
@@ -218,13 +235,9 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	chat := gleann.NewChat(searcher, chatConfig)
 
 	// Restore conversation history if continuing.
-	if req.ConversationID != "" {
-		convStore := conversations.DefaultStore()
-		conv, err := convStore.Load(req.ConversationID)
-		if err == nil {
-			for _, m := range conv.Messages {
-				chat.AppendHistory(gleann.ChatMessage{Role: m.Role, Content: m.Content})
-			}
+	if conv != nil {
+		for _, m := range conv.Messages {
+			chat.AppendHistory(gleann.ChatMessage{Role: m.Role, Content: m.Content})
 		}
 	}
 
@@ -506,7 +519,7 @@ func (s *Server) handleAskStream(w http.ResponseWriter, r *http.Request, chat *g
 		createdAt := time.Now()
 		if req.ConversationID != "" {
 			convID = req.ConversationID
-			if existing, lerr := convStore.Load(convID); lerr == nil {
+			if existing, lerr := convStore.LoadWhere(convID, s.conversationFilter(r)); lerr == nil {
 				// The reference may be an ID prefix or the title.
 				convID = existing.ID
 				title = existing.Title

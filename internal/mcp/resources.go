@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -18,26 +17,12 @@ func (s *Server) handleIndexListResource(ctx context.Context, request mcp.ReadRe
 		return nil, fmt.Errorf("error listing indexes: %v", err)
 	}
 
-	tagEnv := os.Getenv("GLEANN_TAGS")
-
 	var sb strings.Builder
 	sb.WriteString("Available Gleann Indexes:\n")
 	count := 0
 	for _, idx := range indexes {
-		if !idx.IsMCPExposed() {
+		if docIndexAllowed(ctx, &idx) != nil {
 			continue
-		}
-		if tagEnv != "" {
-			matched := false
-			for _, t := range strings.Split(tagEnv, ",") {
-				if idx.HasTag(t) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
 		}
 		count++
 		sb.WriteString(fmt.Sprintf("- %s: %d passages, backend=%s", idx.Name, idx.NumPassages, idx.Backend))
@@ -83,7 +68,7 @@ func (s *Server) handleReadResource(ctx context.Context, request mcp.ReadResourc
 	// The index must be one MCP may see (exposed, matching GLEANN_TAGS).
 	// Only for binary files (PDF, scan, office file, recording); text files
 	// keep the passage join below.
-	if metas, aerr := s.docIndexes(indexName); aerr == nil {
+	if metas, aerr := s.docIndexes(ctx, indexName); aerr == nil {
 		if text, _, _, _, ok := s.indexedDocument(ctx, locateDocs(filePath, metas)); ok {
 			return []mcp.ResourceContents{mcp.TextResourceContents{URI: uri, MIMEType: "text/plain", Text: text}}, nil
 		}

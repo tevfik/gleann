@@ -171,7 +171,7 @@ func (sc *securityConfig) browserGuard(w http.ResponseWriter, r *http.Request) b
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mt, _, err := mime.ParseMediaType(ct)
-		isUpload := strings.HasPrefix(r.URL.Path, "/api/indexes/") && strings.HasSuffix(r.URL.Path, "/upload")
+		isUpload := isUploadRoute(r)
 		ok := err == nil && (mt == "application/json" || mt == "application/x-www-form-urlencoded" ||
 			(isUpload && mt == "multipart/form-data"))
 		if isUpload && mt != "multipart/form-data" {
@@ -183,6 +183,17 @@ func (sc *securityConfig) browserGuard(w http.ResponseWriter, r *http.Request) b
 		}
 	}
 	return true
+}
+
+// isUploadRoute reports whether r is POST /api/indexes/{name}/upload. An
+// index may itself be called "upload".
+func isUploadRoute(r *http.Request) bool {
+	name, ok := strings.CutPrefix(r.URL.Path, "/api/indexes/")
+	if !ok || r.Method != http.MethodPost {
+		return false
+	}
+	name, ok = strings.CutSuffix(name, "/upload")
+	return ok && name != "" && !strings.Contains(name, "/")
 }
 
 func deny(w http.ResponseWriter, code int, msg string) {

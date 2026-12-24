@@ -689,7 +689,7 @@ func TestSessionLogNoSession(t *testing.T) {
 	s.session.mu.Unlock()
 
 	// Should not panic even without an active session.
-	s.sessionLog("search", "testidx", "query", 5)
+	s.sessionLog(context.Background(), "search", "testidx", "query", 5)
 }
 
 func TestMemoryAutoRepoScopeAndIsolation(t *testing.T) {
@@ -1044,8 +1044,8 @@ func TestSessionEndPromotion_MCP(t *testing.T) {
 	}
 
 	// 2. Log events
-	s.sessionLog("search", "myidx", "memory architecture", 3)
-	s.sessionLog("ask", "myidx", "how does dedup work", 1)
+	s.sessionLog(context.Background(), "search", "myidx", "memory architecture", 3)
+	s.sessionLog(context.Background(), "ask", "myidx", "how does dedup work", 1)
 
 	// 3. End session
 	endRes, err := s.handleSessionEnd(ctx, makeCallToolReq(map[string]any{

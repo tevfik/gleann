@@ -568,6 +568,15 @@ An index that `gleann_sync` or `gleann_index_file` creates on such a server gets
 allowed tags, as above, nothing says which one is meant, so both tools refuse to create an index: build it with
 `gleann index build <name> --docs <dir> --tag <tag>`. Existing indexes are synced as usual.
 
+The same rule holds for memory: the `memory_*` tools leave out blocks whose scope belongs to an index with other tags. Such
+a server reads the memory store itself instead of asking a running `gleann serve`, so give both the same `GLEANN_TAGS`
+and let the agent use the server's `/mcp` when both run at once. An index that does not exist is refused in the same words
+as one with other tags.
+
+Over HTTP (`/mcp`), a request with an `X-Gleann-Target` or `X-Gleann-Index` header is pinned to that index: every tool,
+prompt and resource works on it alone, and the memory tools use its scope. The session tools are not available to a
+pinned client, because a session belongs to the whole server. See [Restricted Clients](api.md#restricted-clients).
+
 #### 4. Federated Multi-Index Search via `@tag`
 Agents can search across all indexes tagged with a collection by prefixing the tag name with `@`:
 ```json

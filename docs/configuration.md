@@ -144,7 +144,7 @@ Location: `~/.gleann/config.json`
 | `proxy_mode` | — | `passthrough` makes `POST /v1/chat/completions` forward the client's request unchanged (plus the retrieved context) and stream the LLM server's reply back byte for byte; empty uses gleann's chat client. `GLEANN_PROXY_MODE` overrides it. See [REST API](api.md) |
 | `auth` | `on` | REST API authentication: `on` (token required) or `off` (accepted only on a loopback address). `GLEANN_AUTH` overrides it |
 | `cors_origins` | — | Origins whose web pages may call the API, e.g. `["https://app.example.com"]`. `GLEANN_CORS_ORIGINS` adds more. These origins are also the only foreign ones allowed to send `POST`/`PUT`/`PATCH`/`DELETE` requests; any other `Origin` gets `403` |
-| `allowed_roots` | home directory | Directories a REST client may have the server index or read: `index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`. Other paths get `403`. `GLEANN_ALLOWED_ROOTS` (path-list separated) overrides it. The command line is not restricted. See [REST API](api.md) |
+| `allowed_roots` | home directory | Directories a REST client may have the server index or read: `index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`. Other paths and gleann's own data get `403`. `GLEANN_ALLOWED_ROOTS` (path-list separated) overrides it. The command line is not restricted. See [REST API](api.md) |
 | `rate_limit` / `rate_burst` | `60` / `120` | Requests per second / burst per client address (loopback clients are not limited). `GLEANN_RATE_LIMIT` / `GLEANN_RATE_BURST` override them |
 | `server_enabled` | `false` | Include the REST API server in the installation: `gleann setup` prints the start command for `gleann serve` (web UI and REST API) with `server_addr`. Install-time choice (`gleann setup` → All Settings, Services) |
 | `server_addr` | `127.0.0.1:8081` | host:port that `gleann serve` binds when neither `--addr` nor `--port` is given; the service unit and the remote memory client use it too. `0.0.0.0` exposes it to the network (a token is required). CLI: `serve --addr` / `--port` |
@@ -605,6 +605,7 @@ Per-IP token-bucket rate limiter. Requests exceeding the limit receive `429 Too 
 |----------|---------|-------------|
 | `GLEANN_RATE_LIMIT` | `60` | Sustained rate (requests/second per IP). Config key: `rate_limit` |
 | `GLEANN_RATE_BURST` | `120` | Burst capacity per IP. Config key: `rate_burst` |
+| `GLEANN_TRUSTED_PROXIES` | — | Reverse proxies whose `X-Forwarded-For` is believed (addresses or networks, comma separated). See [Rate Limiting](api.md#rate-limiting) |
 
 The `/health` and `/metrics` endpoints and clients on the same machine (loopback) are exempt from rate limiting.
 
@@ -685,6 +686,6 @@ See [Multimodal Processing](multimodal.md) for supported models and media types.
 
 | Env Var | Default | Description |
 |---------|---------|-------------|
-| `GLEANN_TAGS` | — | Comma-separated list of tags to expose over MCP. When set, only indexes possessing one of these tags are accessible by AI agents. |
+| `GLEANN_TAGS` | — | Comma-separated list of tags to expose over MCP. When set, only indexes possessing one of these tags are accessible by AI agents; memory and conversations of the other indexes are hidden too. |
 | `GLEANN_AUTO_INDEX_DIRS` | — | Comma-separated pairs `name:dir` to automatically watch and index in the background. |
 

@@ -47,7 +47,7 @@ func (s *Server) handleGraphNeighbors(ctx context.Context, request mcp.CallToolR
 	}
 
 	if indexName == "" {
-		indexName = s.resolveIndexName()
+		indexName = s.resolveIndexNameCtx(ctx)
 	}
 	if indexName == "" || nodeFqn == "" {
 		return mcp.NewToolResultError("index and node_fqn are required"), nil
@@ -201,7 +201,7 @@ func (s *Server) handleImpact(ctx context.Context, request mcp.CallToolRequest) 
 	}
 
 	if indexName == "" {
-		indexName = s.resolveIndexName()
+		indexName = s.resolveIndexNameCtx(ctx)
 	}
 	if indexName == "" || symbol == "" {
 		return mcp.NewToolResultError("index and symbol are required"), nil

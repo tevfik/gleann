@@ -41,7 +41,7 @@ func TestHTTPRuntimeIgnoresClientRootsAndWorkspaceDir(t *testing.T) {
 	srv.rootMu.Unlock()
 
 	// readRoots must NOT contain secretDir or process cwd in HTTP/embedded mode.
-	for _, root := range srv.readRoots() {
+	for _, root := range srv.readRoots(context.Background()) {
 		if filepath.Clean(root) == filepath.Clean(secretDir) {
 			t.Fatalf("readRoots leaked workspaceRoot %q in HTTP/embedded mode", root)
 		}
@@ -64,10 +64,10 @@ func TestHTTPRuntimeIgnoresClientRootsAndWorkspaceDir(t *testing.T) {
 	// docsDirAllowed must NOT treat client workspaceRoot as allowed when allowed_roots is restrictive.
 	allowedRoot := t.TempDir()
 	t.Setenv("GLEANN_ALLOWED_ROOTS", allowedRoot)
-	if srv.docsDirAllowed(secretDir, nil) {
+	if srv.docsDirAllowed(context.Background(), secretDir, nil) {
 		t.Fatalf("docsDirAllowed allowed workspaceRoot %q outside GLEANN_ALLOWED_ROOTS in HTTP mode", secretDir)
 	}
-	if !srv.docsDirAllowed(filepath.Join(allowedRoot, "sub"), nil) {
+	if !srv.docsDirAllowed(context.Background(), filepath.Join(allowedRoot, "sub"), nil) {
 		t.Fatalf("docsDirAllowed rejected path inside GLEANN_ALLOWED_ROOTS")
 	}
 

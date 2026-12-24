@@ -124,6 +124,7 @@ func openAPIPathsBlockCompact() map[string]any {
 				"operationId": "compactBlocks",
 				"parameters": []map[string]any{
 					{"name": "min_validity", "in": "query", "required": false, "schema": map[string]any{"type": "number", "default": 0.2}, "description": "Validity threshold; blocks below it are pruned"},
+					{"name": "scope", "in": "query", "required": false, "schema": map[string]any{"type": "string"}, "description": "Only the blocks of this scope (alias: target; also X-Gleann-Target)"},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -140,6 +141,7 @@ func openAPIPathsBlockCompact() map[string]any {
 							},
 						},
 					},
+					"403": map[string]any{"description": "Target scope mismatch, or the scope belongs to an index outside GLEANN_TAGS"},
 					"500": map[string]any{"description": "Failed to open the store or compact it"},
 				},
 			},

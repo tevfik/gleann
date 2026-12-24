@@ -685,8 +685,15 @@ func openAPISchemasProxy() map[string]any {
 			"type":     "object",
 			"required": []string{"role", "content"},
 			"properties": map[string]any{
-				"role":    map[string]any{"type": "string", "enum": []string{"system", "user", "assistant"}},
-				"content": map[string]any{"type": "string"},
+				"role": map[string]any{"type": "string", "enum": []string{"system", "user", "assistant"}},
+				"content": map[string]any{
+					"description": "Text, or a list of parts. Outside pass-through mode only text parts are accepted",
+					"oneOf": []map[string]any{
+						{"type": "string"},
+						{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{
+							"type": map[string]any{"type": "string"}, "text": map[string]any{"type": "string"}}}},
+					},
+				},
 			},
 		},
 		"ChatCompletionResponse": map[string]any{
@@ -703,7 +710,7 @@ func openAPISchemasProxy() map[string]any {
 						"properties": map[string]any{
 							"index":         map[string]any{"type": "integer"},
 							"message":       refSchema("ChatMessage"),
-							"finish_reason": map[string]any{"type": "string"},
+							"finish_reason": map[string]any{"type": "string", "description": "As the LLM server reported it, e.g. stop or length"},
 						},
 					},
 				},
@@ -1015,6 +1022,7 @@ func openAPISchemasTasks() map[string]any {
 			"properties": map[string]any{
 				"id":         map[string]any{"type": "string"},
 				"type":       map[string]any{"type": "string", "enum": []string{"SleepTimeCompute", "AutoIndex", "MemoryConsolidate", "HealthCheck", "ReIndex", "Custom"}},
+				"index":      map[string]any{"type": "string", "description": "The index the task works on, if it is about one"},
 				"status":     map[string]any{"type": "string", "enum": []string{"queued", "running", "completed", "failed", "cancelled"}},
 				"progress":   map[string]any{"type": "number", "description": "Completion percentage 0.0 – 1.0"},
 				"message":    map[string]any{"type": "string", "description": "Human-readable status message"},

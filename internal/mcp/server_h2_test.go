@@ -214,7 +214,7 @@ func TestH2SyncBranches(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GLEANN_ALLOWED_ROOTS", dir)
 	t.Setenv("GLEANN_MEMORY_DIR", t.TempDir())
-	srv := NewServer(Config{IndexDir: dir, EmbeddingProvider: "custom"})
+	srv := NewServer(Config{IndexDir: filepath.Join(dir, "indexes"), EmbeddingProvider: "custom"})
 	defer srv.Close()
 	src := filepath.Join(dir, "src")
 	if err := os.MkdirAll(src, 0o755); err != nil {
@@ -271,7 +271,11 @@ func TestH2SyncFinishedBackgroundTaskOutcome(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GLEANN_ALLOWED_ROOTS", dir)
 	t.Setenv("GLEANN_MEMORY_DIR", t.TempDir())
-	srv := NewServer(Config{IndexDir: dir, EmbeddingProvider: "custom"})
+	srv := NewServer(Config{IndexDir: filepath.Join(dir, "indexes"), EmbeddingProvider: "custom"})
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	defer srv.Close()
 	srv.syncWaitTimeout = 10 * time.Millisecond
 
@@ -294,7 +298,7 @@ func TestH2SyncFinishedBackgroundTaskOutcome(t *testing.T) {
 				<-release
 				return "log line", tc.err
 			}
-			args := map[string]any{"index": index, "docs_dir": dir}
+			args := map[string]any{"index": index, "docs_dir": src}
 			if out := extractText(h2Call(t, srv.handleSync, args)); !strings.Contains(out, `"in_progress"`) {
 				t.Fatalf("first call: %s", out)
 			}
@@ -325,13 +329,13 @@ func TestH2DocsDirAllowed(t *testing.T) {
 	srv := NewServer(Config{IndexDir: t.TempDir(), EmbeddingProvider: "custom", BuildConfig: &gleann.Config{AllowedRoots: []string{root}}})
 	defer srv.Close()
 	inRoot := filepath.Join(root, "repo")
-	if !srv.docsDirAllowed(inRoot, nil) {
+	if !srv.docsDirAllowed(context.Background(), inRoot, nil) {
 		t.Errorf("%s under the configured allowed root was refused", inRoot)
 	}
-	if !srv.docsDirAllowed(filepath.Join(other, "x"), &gleann.IndexMeta{SourceDir: other}) {
+	if !srv.docsDirAllowed(context.Background(), filepath.Join(other, "x"), &gleann.IndexMeta{SourceDir: other}) {
 		t.Error("the index's own source dir was refused")
 	}
-	if srv.docsDirAllowed(filepath.Join(other, "x"), nil) {
+	if srv.docsDirAllowed(context.Background(), filepath.Join(other, "x"), nil) {
 		t.Error("a directory outside every root was allowed")
 	}
 }

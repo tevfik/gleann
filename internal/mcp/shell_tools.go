@@ -159,7 +159,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	// A binary file (PDF, scan, office file, recording) is served as the text
 	// the index extracted from it, never as raw bytes. Text files take the
 	// path below, unchanged.
-	if metas, mErr := s.docIndexes(""); mErr == nil {
+	if metas, mErr := s.docIndexes(ctx, ""); mErr == nil {
 		if text, info, ref, blocked, ok := s.indexedDocument(ctx, locateDocs(path, metas)); ok {
 			if section != "" {
 				if sec, found, err := gleann.ReadIndexedSection(ctx, s.currentConfig().IndexDir, ref.Index, ref.Source, section); err == nil && found {
@@ -186,7 +186,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	var resolvedFull string
 	err := errors.New("file not found in any indexed source directory")
 	binaryMsg := ""
-	for _, root := range s.readRoots() {
+	for _, root := range s.readRoots(ctx) {
 		full, ok := containedSourcePath(root, path)
 		if !ok {
 			continue
@@ -292,7 +292,7 @@ func (s *Server) handleGain(ctx context.Context, request mcp.CallToolRequest) (*
 // directory, then every MCP-exposed index. The working directory is skipped
 // when it is a file-system root or the home directory itself, where it would
 // expose everything below it.
-func (s *Server) readRoots() []string {
+func (s *Server) readRoots(ctx context.Context) []string {
 	var roots []string
 	seen := map[string]bool{}
 	add := func(dir string) {
@@ -309,14 +309,14 @@ func (s *Server) readRoots() []string {
 			}
 		}
 	}
-	if idxName := s.resolveIndexName(); idxName != "" {
-		if meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, idxName); err == nil && docIndexAllowed(meta) == nil {
+	if idxName := s.resolveIndexNameCtx(ctx); idxName != "" {
+		if meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, idxName); err == nil && docIndexAllowed(ctx, meta) == nil {
 			add(meta.SourceDir)
 		}
 	}
 	if indexes, err := gleann.ListIndexes(s.currentConfig().IndexDir); err == nil {
 		for i := range indexes {
-			if docIndexAllowed(&indexes[i]) == nil {
+			if docIndexAllowed(ctx, &indexes[i]) == nil {
 				add(indexes[i].SourceDir)
 			}
 		}

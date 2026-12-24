@@ -3,12 +3,15 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -39,80 +42,90 @@ type docRef struct {
 	Full   string
 }
 
-// docIndexAllowed applies the access rules of acquireSearcher to an index: it
-// must be exposed to MCP and match GLEANN_TAGS when that is set.
-func docIndexAllowed(meta *gleann.IndexMeta) error {
+// docIndexAllowed applies the access rules to an index: it must be the one the
+// client is pinned to, if any, be exposed to MCP and match GLEANN_TAGS when
+// that is set. Under GLEANN_TAGS every refusal reads the same.
+func docIndexAllowed(ctx context.Context, meta *gleann.IndexMeta) error {
+	if err := clientpin.FromContext(ctx).Check(meta.Name); err != nil {
+		return fmt.Errorf("%w%s", indexadmin.ErrAccessDenied, strings.TrimPrefix(err.Error(), indexadmin.ErrAccessDenied.Error()))
+	}
+	allowed := indexadmin.AllowedTags()
+	if len(allowed) > 0 && !(meta.IsMCPExposed() && meta.HasAnyTag(allowed)) {
+		return indexadmin.ErrIndexForbidden(meta.Name)
+	}
 	if !meta.IsMCPExposed() {
 		return fmt.Errorf("%w: index %q is private and not exposed to MCP", indexadmin.ErrAccessDenied, meta.Name)
-	}
-	if tagEnv := os.Getenv("GLEANN_TAGS"); tagEnv != "" {
-		for _, t := range strings.Split(tagEnv, ",") {
-			if meta.HasTag(t) {
-				return nil
-			}
-		}
-		return fmt.Errorf("%w: index %q does not match required tags (%s)", indexadmin.ErrAccessDenied, meta.Name, tagEnv)
 	}
 	return nil
 }
 
-// authorizeIndex verifies that indexName is valid, exists in IndexDir, is
-// exposed to MCP, and matches GLEANN_TAGS.
-func (s *Server) authorizeIndex(indexName string) (*gleann.IndexMeta, error) {
-	if err := gleann.ValidateName(indexName); err != nil {
-		return nil, err
-	}
-	dir := s.config.IndexDir
-	if dir == "" && s.gPool != nil {
-		dir = s.gPool.dir
+// indexMetaFor reads the metadata of the index a client names and checks it
+// with docIndexAllowed. An index that is missing or cannot be read gives the
+// error of GetIndexMeta, except under GLEANN_TAGS: there it is refused like one
+// of another group, so the client cannot find out which names exist.
+func indexMetaFor(ctx context.Context, dir, indexName string) (*gleann.IndexMeta, error) {
+	if err := clientpin.FromContext(ctx).Check(indexName); err != nil {
+		return nil, fmt.Errorf("%w%s", indexadmin.ErrAccessDenied, strings.TrimPrefix(err.Error(), indexadmin.ErrAccessDenied.Error()))
 	}
 	meta, err := gleann.GetIndexMeta(dir, indexName)
 	if err != nil {
-		return nil, err
+		if len(indexadmin.AllowedTags()) == 0 {
+			return nil, err
+		}
+		if !indexadmin.IndexMissing(err) {
+			log.Printf("access check for index %q: %v", indexName, err)
+		}
+		return nil, indexadmin.ErrIndexForbidden(indexName)
 	}
-	if err := docIndexAllowed(meta); err != nil {
+	if err := docIndexAllowed(ctx, meta); err != nil {
 		return nil, err
 	}
 	return meta, nil
 }
 
-// authorizeIndexIfPresent enforces MCP exposure and GLEANN_TAGS when index
-// metadata exists (used by graph/KG handlers whose pools may also run on
-// standalone or mock stores), and rejects missing indexes when GLEANN_TAGS
-// restricts access.
-func (s *Server) authorizeIndexIfPresent(indexName string) error {
+func (s *Server) accessDir() string {
+	if s.config.IndexDir == "" && s.gPool != nil {
+		return s.gPool.dir
+	}
+	return s.config.IndexDir
+}
+
+// authorizeIndex verifies that indexName is valid, exists in IndexDir and may
+// be used by the client (see docIndexAllowed).
+func (s *Server) authorizeIndex(ctx context.Context, indexName string) (*gleann.IndexMeta, error) {
 	if err := gleann.ValidateName(indexName); err != nil {
+		return nil, err
+	}
+	return indexMetaFor(ctx, s.accessDir(), indexName)
+}
+
+// authorizeIndexIfPresent is authorizeIndex that accepts an index without
+// metadata when GLEANN_TAGS is not set (used by graph/KG handlers whose pools
+// may also run on standalone or mock stores).
+func (s *Server) authorizeIndexIfPresent(ctx context.Context, indexName string) error {
+	_, err := s.authorizeIndex(ctx, indexName)
+	if err == nil || errors.Is(err, indexadmin.ErrAccessDenied) || gleann.ValidateName(indexName) != nil {
 		return err
 	}
-	dir := s.config.IndexDir
-	if dir == "" && s.gPool != nil {
-		dir = s.gPool.dir
-	}
-	meta, err := gleann.GetIndexMeta(dir, indexName)
-	if err != nil {
-		if os.Getenv("GLEANN_TAGS") != "" {
-			return indexadmin.ErrIndexForbidden(indexName)
-		}
-		return nil
-	}
-	return docIndexAllowed(meta)
+	return nil
 }
 
 // authorizeIndexCreate checks a request that creates the index, or writes it
 // when it exists. Metadata that cannot be read is not a missing index: whether
 // the client may write that index is unknown, so it is refused.
-func (s *Server) authorizeIndexCreate(indexName string) error {
-	meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, indexName)
-	switch {
-	case err == nil:
-		return docIndexAllowed(meta)
-	case indexadmin.IndexMissing(err):
-		return nil
-	case len(indexadmin.AllowedTags()) > 0:
-		return indexadmin.ErrIndexForbidden(indexName)
-	default:
-		return fmt.Errorf("the metadata of index %q cannot be read; rebuild it with `gleann index rebuild %s --docs <dir>`", indexName, indexName)
+func (s *Server) authorizeIndexCreate(ctx context.Context, indexName string) error {
+	dir := s.currentConfig().IndexDir
+	_, err := indexMetaFor(ctx, dir, indexName)
+	if err == nil || clientpin.FromContext(ctx).Check(indexName) != nil {
+		return err
 	}
+	if _, merr := gleann.GetIndexMeta(dir, indexName); indexadmin.IndexMissing(merr) {
+		return nil
+	}
+	if errors.Is(err, indexadmin.ErrAccessDenied) {
+		return err
+	}
+	return fmt.Errorf("the metadata of index %q cannot be read; rebuild it with `gleann index rebuild %s --docs <dir>`", indexName, indexName)
 }
 
 // newIndexTags returns the tags a new index gets: under GLEANN_TAGS an
@@ -131,30 +144,30 @@ func newIndexTags(indexName string) ([]string, error) {
 // docIndexes returns the indexes a document tool may look at: the named one
 // (refused when private, unknown or filtered out), or the resolved index
 // followed by every other index exposed to MCP.
-func (s *Server) docIndexes(explicit string) ([]gleann.IndexMeta, error) {
+func (s *Server) docIndexes(ctx context.Context, explicit string) ([]gleann.IndexMeta, error) {
 	dir := s.currentConfig().IndexDir
 	if explicit != "" {
 		if err := gleann.ValidateName(explicit); err != nil {
 			return nil, err
 		}
-		meta, err := gleann.GetIndexMeta(dir, explicit)
+		meta, err := indexMetaFor(ctx, dir, explicit)
+		if errors.Is(err, indexadmin.ErrAccessDenied) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, fmt.Errorf("index %q not found (%s)", explicit, s.listIndexHint())
-		}
-		if err := docIndexAllowed(meta); err != nil {
-			return nil, err
 		}
 		return []gleann.IndexMeta{*meta}, nil
 	}
 	var out []gleann.IndexMeta
 	seen := map[string]bool{}
 	add := func(m *gleann.IndexMeta) {
-		if m != nil && !seen[m.Name] && docIndexAllowed(m) == nil {
+		if m != nil && !seen[m.Name] && docIndexAllowed(ctx, m) == nil {
 			seen[m.Name] = true
 			out = append(out, *m)
 		}
 	}
-	if name := s.resolveIndexName(); name != "" {
+	if name := s.resolveIndexNameCtx(ctx); name != "" {
 		if m, err := gleann.GetIndexMeta(dir, name); err == nil {
 			add(m)
 		}
@@ -340,11 +353,11 @@ func humanBytes(n int64) string {
 
 // docListIndex picks the index a listing runs on: the named one, else the
 // resolved workspace index (never leaking an unrelated project's index).
-func (s *Server) docListIndex(metas []gleann.IndexMeta, explicit string) (string, error) {
+func (s *Server) docListIndex(ctx context.Context, metas []gleann.IndexMeta, explicit string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
-	if name := s.resolveIndexName(); name != "" {
+	if name := s.resolveIndexNameCtx(ctx); name != "" {
 		for _, m := range metas {
 			if m.Name == name {
 				return name, nil
@@ -366,7 +379,7 @@ func (s *Server) handleDocInfo(ctx context.Context, request mcp.CallToolRequest)
 	explicit := strings.TrimSpace(request.GetString("index", ""))
 	asJSON := request.GetString("format", "text") == "json"
 
-	metas, err := s.docIndexes(explicit)
+	metas, err := s.docIndexes(ctx, explicit)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -374,7 +387,7 @@ func (s *Server) handleDocInfo(ctx context.Context, request mcp.CallToolRequest)
 		return s.docInfoOne(ctx, metas, path, asJSON), nil
 	}
 
-	index, err := s.docListIndex(metas, explicit)
+	index, err := s.docListIndex(ctx, metas, explicit)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}

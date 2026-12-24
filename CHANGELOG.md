@@ -4,7 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Conversations and memory follow the tenant rules.** On servers that separate tenants with `GLEANN_TAGS` or pin clients to an index, conversations, memory blocks (REST, A2A and the MCP memory tools), background tasks, the storage report and the server log showed the data of others. A client now sees and changes only what belongs to its own indexes; the log answers 403. Servers without tags and pins behave as before.
+- **A pin holds on every surface.** `X-Gleann-Target`, `X-Gleann-Index`, `?target=` and `?index=` mean the same for REST, the OpenAI proxy, A2A and `/mcp`, and a request whose pins disagree gets 403. `/mcp` ignored them before. In the proxy, `X-Gleann-Index` and `?index=` still choose the indexes to search.
+- **MCP tools under `GLEANN_TAGS` refuse a missing index in the same words as a forbidden one,** so index names cannot be probed.
+- **Clients cannot have gleann index its own data** (settings, tokens, indexes, memory, conversations), whatever `allowed_roots` says. To index a directory below them, list that directory.
+- **The rate limit cannot be avoided with made-up client addresses.** Name your reverse proxies in the new `GLEANN_TRUSTED_PROXIES`. Without it, forwarded addresses are believed from private networks as before, up to ten clients' worth of requests per sender.
+- **A2A: choosing the model needs the admin scope,** and the task store no longer keeps attached files, which could fill the memory.
+
 ### Changed
+- **Deleting or renaming a conversation over REST needs its full ID,** and an ID prefix or title that fits several conversations is refused, also on the command line. Before, one of them was picked.
+- **`DELETE /api/blocks?scope=x` clears that scope only.** It cleared the whole memory. The same goes for `/api/blocks/{id}` and `/api/blocks/compact`.
 - **`gleann index rebuild` keeps the old index until the new one is there.** It deleted the index first, so a source directory that was moved or empty, an embedding server that was down or a cancelled run left nothing behind. The old index now comes back when the build fails, also after a crash. `gleann index build` over an index with vectors computes the new vectors first, so a failing embedder no longer turns it into a keyword-only index. During a rebuild both copies need disk space.
 - **Files from a release are installed only with a matching checksum.** `gleann update`, `gleann plugin install` and `gleann plugin update` installed a file "unverified" when the release did not list it, and plugin installation checked nothing at all. They now refuse it; `GLEANN_SKIP_CHECKSUM=1` allows a file without a checksum, never one with a wrong checksum. An update also starts the new binary before it replaces the old one.
 - **`gleann search --all` and `@tag` search every index,** also those hidden from MCP agents, which were left out without a word. `GLEANN_TAGS` still limits the search.
@@ -14,6 +24,9 @@ All notable changes to this project will be documented in this file.
 - **Releases contain `THIRD_PARTY_NOTICES.txt`** with the licences of everything built into the program and the web UI.
 
 ### Fixed
+- **The OpenAI proxy reports cut and failed answers.** `finish_reason` was always `stop`; it is now what the LLM server said, such as `length`. An LLM error is an HTTP error or an error event in the stream, and in pass-through mode an answer that breaks off no longer looks complete.
+- **The OpenAI proxy accepts `content` as a list of text parts,** as many clients send it. Images are refused with a clear message outside pass-through mode.
+- **An index named `upload` can be edited over REST.** Its requests were taken for uploads and answered with 415.
 - **`gleann uninstall --all` deletes only gleann's own directory.** With `GLEANN_CONFIG_DIR` set to `~` or to a project directory it deleted all of it, while the prompt named `~/.gleann`. It now names the real directory and refuses, before anything is removed, one that contains your home directory or files gleann did not write.
 - **`index sync` picks up a file you saved while it was being indexed.** The edit was recorded as indexed and stayed out of the search results until the next change of that file.
 - **`index sync` repairs a damaged or empty index database** and builds the code graph again; it reported "already up to date". An index that lost all its files for a while gets its graph back when they return.

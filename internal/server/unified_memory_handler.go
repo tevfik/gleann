@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -95,15 +96,10 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve target / client constraint
-	clientTarget := r.Header.Get("X-Gleann-Target")
-	if clientTarget == "" {
-		clientTarget = r.Header.Get("X-Gleann-Index")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("target")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("index")
+	clientTarget, err := clientpin.FromRequest(r).Name()
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	}
 
 	if req.Target != "" && req.Project == "" {
@@ -139,6 +135,10 @@ func (s *Server) handleUnifiedIngest(w http.ResponseWriter, r *http.Request) {
 				req.Relationships[i].Index = req.Project
 			}
 		}
+	}
+
+	if s.denyMemoryScope(w, req.Scope) {
+		return
 	}
 
 	resp := UnifiedIngestResponse{}
@@ -309,15 +309,10 @@ func (s *Server) handleUnifiedRecall(w http.ResponseWriter, r *http.Request) {
 		req.Depth = 2
 	}
 
-	clientTarget := r.Header.Get("X-Gleann-Target")
-	if clientTarget == "" {
-		clientTarget = r.Header.Get("X-Gleann-Index")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("target")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("index")
+	clientTarget, err := clientpin.FromRequest(r).Name()
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	}
 
 	if req.Target != "" && req.Project == "" {
@@ -349,6 +344,10 @@ func (s *Server) handleUnifiedRecall(w http.ResponseWriter, r *http.Request) {
 		if req.Index == "" {
 			req.Index = req.Project
 		}
+	}
+
+	if req.Project != "" && s.denyMemoryScope(w, req.Scope) {
+		return
 	}
 
 	layers := layerSet(req.Layers)
@@ -416,12 +415,7 @@ func (s *Server) recallBlocks(req UnifiedRecallRequest) []RecallBlock {
 		return nil
 	}
 
-	var blocks []memory.Block
-	if req.Scope != "" {
-		blocks, err = mgr.SearchScoped(req.Scope, req.Query)
-	} else {
-		blocks, err = mgr.Search(req.Query)
-	}
+	blocks, err := s.blockView(mgr).Search(req.Scope, req.Query)
 	if err != nil {
 		return nil
 	}

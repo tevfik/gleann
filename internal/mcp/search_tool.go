@@ -3,11 +3,11 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -153,7 +153,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 
 	// Auto-resolve index if empty (never implicitly expand to @all across unrelated projects).
 	if indexName == "" {
-		indexName = s.resolveIndexName()
+		indexName = s.resolveIndexNameCtx(ctx)
 		if indexName == "" {
 			return mcp.NewToolResultError("index is required (no matching workspace index found; pass an explicit index name or \"@all\" to search all exposed indexes)"), nil
 		}
@@ -219,27 +219,14 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Error listing indexes: %v", err)), nil
 		}
-		if len(matchingIndexes) == 0 {
+		if len(matchingIndexes) == 0 && len(indexadmin.AllowedTags()) == 0 {
 			return mcp.NewToolResultText("No indexes found. Create an index first with: gleann index build <name> --docs <dir>"), nil
 		}
 
-		tagEnv := os.Getenv("GLEANN_TAGS")
 		var targetNames []string
 		for _, idx := range matchingIndexes {
-			if !idx.IsMCPExposed() {
+			if docIndexAllowed(ctx, &idx) != nil {
 				continue
-			}
-			if tagEnv != "" {
-				matched := false
-				for _, t := range strings.Split(tagEnv, ",") {
-					if idx.HasTag(t) {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					continue
-				}
 			}
 			targetNames = append(targetNames, idx.Name)
 		}
@@ -372,7 +359,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	}
 
 	// Log to active session if one is running.
-	s.sessionLog("search", indexName, query, len(results))
+	s.sessionLog(ctx, "search", indexName, query, len(results))
 
 	return mcp.NewToolResultText(output), nil
 }

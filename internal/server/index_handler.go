@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -22,15 +23,10 @@ func (s *Server) handleListIndexes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientTarget := r.Header.Get("X-Gleann-Target")
-	if clientTarget == "" {
-		clientTarget = r.Header.Get("X-Gleann-Index")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("target")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("index")
+	clientTarget, err := clientpin.FromRequest(r).Name()
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	}
 	if clientTarget != "" {
 		if err := gleann.ValidateName(clientTarget); err != nil {

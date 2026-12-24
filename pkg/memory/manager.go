@@ -233,13 +233,13 @@ const minBlockIDPrefix = 8
 // all when the caller asked for that explicitly (CLI --all, REST ?all=true,
 // MCP "all": true, TUI /forget --all).
 func (m *Manager) Forget(idOrQuery string) (int, error) {
-	return m.forget(idOrQuery, false)
+	return m.forget(idOrQuery, false, nil)
 }
 
 // ForgetAll is Forget that also deletes every block of a multi-block content
 // match. An ID or ID prefix still addresses exactly one block.
 func (m *Manager) ForgetAll(idOrQuery string) (int, error) {
-	return m.forget(idOrQuery, true)
+	return m.forget(idOrQuery, true, nil)
 }
 
 // ForgetMatch is one block a refused Forget would have deleted.
@@ -282,13 +282,22 @@ func forgetExcerpt(content string) string {
 	return content
 }
 
-func (m *Manager) forget(idOrQuery string, all bool) (int, error) {
+// forget deletes among the blocks keep accepts (nil: all); the others are not
+// found.
+func (m *Manager) forget(idOrQuery string, all bool, keep func(*Block) bool) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	// Try exact ID match first.
-	if err := m.store.Delete(idOrQuery); err == nil {
-		return 1, nil
+	visible := true
+	if keep != nil {
+		b, err := m.store.Get(idOrQuery)
+		visible = err == nil && keep(b)
+	}
+	if visible {
+		if err := m.store.Delete(idOrQuery); err == nil {
+			return 1, nil
+		}
 	}
 
 	// Then a unique ID prefix of at least minBlockIDPrefix characters (the
@@ -301,6 +310,7 @@ func (m *Manager) forget(idOrQuery string, all bool) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+		blocks = keepBlocks(blocks, keep)
 		prefix := strings.ToLower(idOrQuery)
 		var matches []string
 		for _, b := range blocks {
@@ -316,6 +326,7 @@ func (m *Manager) forget(idOrQuery string, all bool) (int, error) {
 			if err != nil {
 				return 0, err
 			}
+			phrase = keepBlocks(phrase, keep)
 			if len(phrase) > 0 {
 				return 0, fmt.Errorf("%q matches block %s by ID and %d block(s) by content; pass the full 16-character ID to delete that block, or reword the text", idOrQuery, matches[0], len(phrase))
 			}
@@ -335,6 +346,7 @@ func (m *Manager) forget(idOrQuery string, all bool) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	blocks = keepBlocks(blocks, keep)
 
 	if len(blocks) > 1 && !all {
 		amb := &ForgetAmbiguousError{Query: idOrQuery}

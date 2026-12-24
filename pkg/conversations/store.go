@@ -5,9 +5,11 @@ package conversations
 import (
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -122,13 +124,26 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// Load reads a conversation by ID or title.
+// ErrAmbiguous is returned for an ID prefix, or for a title to delete, that
+// several conversations share.
+var ErrAmbiguous = errors.New("ambiguous conversation reference")
+
+// Get reads a conversation by its full ID.
+func (s *Store) Get(id string) (*Conversation, error) { return s.loadByID(id) }
+
+// Load reads a conversation by ID, unique ID prefix or title.
 func (s *Store) Load(idOrTitle string) (*Conversation, error) {
+	return s.LoadWhere(idOrTitle, nil)
+}
+
+// LoadWhere is Load among the conversations keep accepts (nil: all); the
+// others behave as if they did not exist.
+func (s *Store) LoadWhere(idOrTitle string, keep func(*Conversation) bool) (*Conversation, error) {
 	if strings.TrimSpace(idOrTitle) == "" {
 		return nil, fmt.Errorf("conversation id or title is required")
 	}
 	// Try direct ID first.
-	if conv, err := s.loadByID(idOrTitle); err == nil {
+	if conv, err := s.loadByID(idOrTitle); err == nil && (keep == nil || keep(conv)) {
 		return conv, nil
 	}
 
@@ -138,10 +153,21 @@ func (s *Store) Load(idOrTitle string) (*Conversation, error) {
 		return nil, err
 	}
 
+	if keep != nil {
+		convs = slices.DeleteFunc(convs, func(c Conversation) bool { return !keep(&c) })
+	}
+
+	match := ""
 	for _, c := range convs {
 		if strings.HasPrefix(c.ID, idOrTitle) {
-			return s.loadByID(c.ID)
+			if match != "" {
+				return nil, fmt.Errorf("%w: %q starts several ids, give more of it", ErrAmbiguous, idOrTitle)
+			}
+			match = c.ID
 		}
+	}
+	if match != "" {
+		return s.loadByID(match)
 	}
 
 	// Try title match (exact, case-insensitive).
@@ -192,7 +218,7 @@ func (s *Store) List() ([]Conversation, error) {
 	return convs, nil
 }
 
-// Delete removes a conversation by ID or title.
+// Delete removes a conversation by ID, unique ID prefix or unique title.
 func (s *Store) Delete(idOrTitle string) error {
 	if strings.TrimSpace(idOrTitle) == "" {
 		return fmt.Errorf("conversation id or title is required")
@@ -200,6 +226,17 @@ func (s *Store) Delete(idOrTitle string) error {
 	conv, err := s.Load(idOrTitle)
 	if err != nil {
 		return err
+	}
+	if !strings.HasPrefix(conv.ID, idOrTitle) { // found by its title
+		convs, err := s.List()
+		if err != nil {
+			return err
+		}
+		for _, c := range convs {
+			if c.ID != conv.ID && strings.EqualFold(c.Title, idOrTitle) {
+				return fmt.Errorf("%w: several conversations have the title %q, use the id", ErrAmbiguous, idOrTitle)
+			}
+		}
 	}
 	return os.Remove(s.path(conv.ID))
 }

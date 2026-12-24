@@ -58,11 +58,11 @@ func (s *Server) registerPrompts() {
 	}, s.handleBugHunterPrompt)
 }
 
-func (s *Server) resolvePromptIndex(request mcp.GetPromptRequest) (string, error) {
+func (s *Server) resolvePromptIndex(ctx context.Context, request mcp.GetPromptRequest) (string, error) {
 	if indexName := strings.TrimSpace(request.Params.Arguments["index"]); indexName != "" {
 		return indexName, nil
 	}
-	if resolved := s.resolveIndexName(); resolved != "" {
+	if resolved := s.resolveIndexNameCtx(ctx); resolved != "" {
 		return resolved, nil
 	}
 	hint := s.listIndexHint()
@@ -224,7 +224,7 @@ func (s *Server) handleDeepRefactorPrompt(ctx context.Context, request mcp.GetPr
 	if !ok || component == "" {
 		return nil, fmt.Errorf("component argument is required")
 	}
-	indexName, err := s.resolvePromptIndex(request)
+	indexName, err := s.resolvePromptIndex(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (s *Server) handleBugHunterPrompt(ctx context.Context, request mcp.GetPromp
 	if !ok || errorDesc == "" {
 		return nil, fmt.Errorf("error_description argument is required")
 	}
-	indexName, err := s.resolvePromptIndex(request)
+	indexName, err := s.resolvePromptIndex(ctx, request)
 	if err != nil {
 		return nil, err
 	}

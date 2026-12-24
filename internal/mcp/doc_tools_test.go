@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -455,6 +456,17 @@ func TestDocumentSummary(t *testing.T) {
 		docSeed{source: "b.flac", passages: []store.NewPassage{{Text: "t", Meta: `{}`}}},
 		docSeed{source: "c.flac"}, // no text: not counted
 	)
+	// The instructions of a client pinned to one index leave the counts out.
+	docSrv := NewServer(Config{IndexDir: srv.config.IndexDir, EmbeddingProvider: "mock"})
+	defer docSrv.Close()
+	ts := httptest.NewServer(docSrv.HTTPHandler())
+	defer ts.Close()
+	for _, h := range []map[string]string{nil, {"X-Gleann-Target": "other"}} {
+		_, body := mustPostMCP(t, ts.URL+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`, h)
+		if strings.Contains(body, "src: 1 pdf") != (h == nil) || !strings.Contains(body, "gleann_search") {
+			t.Errorf("instructions with %v: %s", h, body)
+		}
+	}
 	if got := documentSummary(srv.config.IndexDir); got != "src: 1 pdf, 1 audio" {
 		t.Errorf("summary = %q", got)
 	}

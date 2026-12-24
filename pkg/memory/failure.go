@@ -220,6 +220,12 @@ func (m *Manager) BuildTaskContext(scope, command string, paths []string) (*Cont
 // paths or symbols it returns the plain scoped context (no failure section).
 // The scope is normalized like ListFailuresScoped.
 func (m *Manager) BuildTaskContextFor(scope, command string, paths, symbols []string) (*ContextWindow, error) {
+	return m.buildTaskContext(scope, command, paths, symbols, nil)
+}
+
+// buildTaskContext is BuildTaskContextFor over the blocks keep accepts (nil:
+// all, and the conversation summaries).
+func (m *Manager) buildTaskContext(scope, command string, paths, symbols []string, keep func(*Block) bool) (*ContextWindow, error) {
 	scope = NormalizeScope(scope)
 	if IsAllScopesSentinel(scope) {
 		scope = ""
@@ -241,6 +247,13 @@ func (m *Manager) BuildTaskContextFor(scope, command string, paths, symbols []st
 		if err != nil {
 			return nil, err
 		}
+	}
+	if keep != nil {
+		cw.ShortTerm = keepBlocks(cw.ShortTerm, keep)
+		cw.MediumTerm = keepBlocks(cw.MediumTerm, keep)
+		cw.LongTerm = keepBlocks(cw.LongTerm, keep)
+		cw.Failures = keepBlocks(cw.Failures, keep)
+		cw.Summaries = nil
 	}
 	m.applyBudget(cw)
 	return cw, nil

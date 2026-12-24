@@ -34,5 +34,10 @@ func (b *LogBuffer) GetLogs() []string {
 }
 
 func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
+	if clientRestricted(r) {
+		// The lines name the indexes and paths of every client.
+		writeError(w, http.StatusForbidden, "access denied: the server log is not available to a client that is restricted to some indexes")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"logs": s.logBuffer.GetLogs()})
 }

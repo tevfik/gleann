@@ -65,7 +65,7 @@ func TestA2ASearch_TagFilterHidesIndexes(t *testing.T) {
 
 func TestA2AAsk_AnswersFromLLM(t *testing.T) {
 	s, _, rec := newAskServer(t)
-	out, err := s.a2aAskHandler(a2a.SkillContext{Query: "what is alpha?", Metadata: map[string]any{"index": "idx", "llm_model": "m2"}})
+	out, err := s.a2aAskHandler(a2a.SkillContext{Query: "what is alpha?", Scope: "admin", Metadata: map[string]any{"index": "idx", "llm_model": "m2"}})
 	if err != nil || out != "the answer" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}

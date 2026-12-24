@@ -218,6 +218,9 @@ type LeannChat struct {
 	// thinkingHandler, when set, receives streamed reasoning tokens.
 	thinkingHandler StreamCallback
 
+	// finishHandler, when set, receives why the model stopped.
+	finishHandler func(reason string)
+
 	// resultsHandler, when set, receives the retrieved passages as soon as the
 	// search finishes, before generation starts.
 	resultsHandler func([]SearchResult)
@@ -395,6 +398,25 @@ func (c *LeannChat) notifyResults(results []SearchResult) {
 // to the conversation history. Pass nil to stop receiving them.
 func (c *LeannChat) SetThinkingHandler(h StreamCallback) {
 	c.thinkingHandler = h
+}
+
+// SetFinishHandler registers a callback for the reason the model stopped, in
+// OpenAI's words: "stop", "length" (cut at the token limit), ... It is not
+// called when the server gives none, nor for an answer that failed.
+func (c *LeannChat) SetFinishHandler(h func(reason string)) {
+	c.finishHandler = h
+}
+
+func (c *LeannChat) noteFinish(reason string) {
+	switch reason { // Anthropic's words
+	case "end_turn", "stop_sequence":
+		reason = "stop"
+	case "max_tokens":
+		reason = "length"
+	}
+	if reason != "" && c.finishHandler != nil {
+		c.finishHandler(reason)
+	}
 }
 
 func (c *LeannChat) getStreamClient() *http.Client {
@@ -1051,6 +1073,7 @@ func (c *LeannChat) chatOllama(ctx context.Context, messages []ChatMessage) (str
 	if err := openaichat.CheckAnswer(result.Message.Content, result.DoneReason, result.Message.Thinking != ""); err != nil {
 		return "", err
 	}
+	c.noteFinish(result.DoneReason)
 	return result.Message.Content, nil
 }
 
@@ -1213,6 +1236,7 @@ func (c *LeannChat) chatOpenAI(ctx context.Context, messages []ChatMessage) (str
 	if err := openaichat.CheckAnswer(choice.Message.Content, choice.FinishReason, choice.Message.Thinking() != ""); err != nil {
 		return "", err
 	}
+	c.noteFinish(choice.FinishReason)
 	return choice.Message.Content, nil
 }
 
@@ -1249,7 +1273,8 @@ type anthropicImageSource struct {
 }
 
 type anthropicResponse struct {
-	Content []struct {
+	StopReason string `json:"stop_reason"`
+	Content    []struct {
 		Text string `json:"text"`
 	} `json:"content"`
 }
@@ -1368,6 +1393,7 @@ func (c *LeannChat) chatAnthropic(ctx context.Context, messages []ChatMessage) (
 	for _, c := range result.Content {
 		parts = append(parts, c.Text)
 	}
+	c.noteFinish(result.StopReason)
 	return strings.Join(parts, ""), nil
 }
 
@@ -1445,6 +1471,7 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 			if chunk.Message.Content != "" {
 				callback(chunk.Message.Content)
 			}
+			c.noteFinish(chunk.DoneReason)
 			return nil
 		}
 	}
@@ -1484,6 +1511,7 @@ func (c *LeannChat) chatOllamaStream(ctx context.Context, messages []ChatMessage
 		if chunk.Done {
 			done = true
 			finish = chunk.DoneReason
+			c.noteFinish(finish)
 			break
 		}
 	}
@@ -1556,6 +1584,7 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 				if err := openaichat.CheckAnswer(choice.Message.Content, choice.FinishReason, choice.Message.Thinking() != ""); err != nil {
 					return err
 				}
+				c.noteFinish(choice.FinishReason)
 			}
 			return nil
 		}
@@ -1599,6 +1628,7 @@ func (c *LeannChat) chatOpenAIStream(ctx context.Context, messages []ChatMessage
 				callback(choice.Delta.Content)
 			}
 			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				c.noteFinish(*choice.FinishReason)
 				finish = *choice.FinishReason
 				done = true
 			}
@@ -1629,8 +1659,9 @@ func sseData(line string) (string, bool) {
 type anthropicStreamEvent struct {
 	Type  string `json:"type"`
 	Delta struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		StopReason string `json:"stop_reason"` // of "message_delta"
+		Type       string `json:"type"`
+		Text       string `json:"text"`
 	} `json:"delta"`
 	// Error comes with an event of type "error" (overloaded, ...).
 	Error json.RawMessage `json:"error,omitempty"`
@@ -1692,7 +1723,8 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "application/json") && !strings.Contains(contentType, "text/event-stream") {
 		var response struct {
-			Content []struct {
+			StopReason string `json:"stop_reason"`
+			Content    []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
@@ -1703,6 +1735,7 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 					callback(item.Text)
 				}
 			}
+			c.noteFinish(response.StopReason)
 			return nil
 		}
 	}
@@ -1722,6 +1755,7 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 			continue
 		}
 
+		c.noteFinish(event.Delta.StopReason)
 		switch event.Type {
 		case "content_block_delta":
 			if event.Delta.Text != "" {

@@ -607,7 +607,7 @@ func TestWithMiddleware_OptionsRequest(t *testing.T) {
 func TestClientIP_DirectConnectionCov(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "203.0.113.50:12345"
-	got := clientIP(req)
+	got := clientIP(req, nil)
 	if got != "203.0.113.50" {
 		t.Errorf("expected 203.0.113.50, got %s", got)
 	}
@@ -617,7 +617,7 @@ func TestClientIP_TrustsXFFFromPrivate(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("X-Forwarded-For", "198.51.100.1, 10.0.0.1")
-	got := clientIP(req)
+	got := clientIP(req, nil)
 	if got != "198.51.100.1" {
 		t.Errorf("expected 198.51.100.1 from XFF, got %s", got)
 	}
@@ -627,7 +627,7 @@ func TestClientIP_IgnoresXFFFromPublic(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "203.0.113.50:12345"
 	req.Header.Set("X-Forwarded-For", "198.51.100.1")
-	got := clientIP(req)
+	got := clientIP(req, nil)
 	if got != "203.0.113.50" {
 		t.Errorf("expected 203.0.113.50 (ignore XFF from public), got %s", got)
 	}
@@ -637,7 +637,7 @@ func TestClientIP_XRealIPFromLoopback(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("X-Real-IP", "192.168.1.100")
-	got := clientIP(req)
+	got := clientIP(req, nil)
 	if got != "192.168.1.100" {
 		t.Errorf("expected 192.168.1.100 from X-Real-IP, got %s", got)
 	}

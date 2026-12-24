@@ -88,7 +88,7 @@ func TestClientIP(t *testing.T) {
 				r.Header.Set("X-Real-IP", tt.xri)
 			}
 
-			got := clientIP(r)
+			got := clientIP(r, nil)
 			if got != tt.want {
 				t.Errorf("clientIP() = %q, want %q", got, tt.want)
 			}

@@ -17,9 +17,9 @@ import (
 
 	"github.com/tevfik/gleann/internal/a2a"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/multimodal"
-	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -213,6 +213,15 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 
 	// Build LLM config from server settings.
 	chatCfg := s.proxyLLMConfig()
+	if ctx.Scope != string(auth.ScopeAdmin) {
+		// The operator chose which model, and which paid service, answers a
+		// query token.
+		for key, configured := range map[string]string{"llm_model": chatCfg.Model, "llm_provider": string(chatCfg.Provider)} {
+			if v, _ := ctx.Metadata[key].(string); v != "" && v != configured {
+				return "", fmt.Errorf("choosing %s requires an admin token; leave it out to use the configured one", key)
+			}
+		}
+	}
 	if model, ok := ctx.Metadata["llm_model"].(string); ok && model != "" {
 		chatCfg.Model = model
 	}
@@ -281,6 +290,9 @@ func (s *Server) a2aMemoryHandler(ctx a2a.SkillContext) (string, error) {
 	if ctx.ClientTarget != "" {
 		memScope = "project:" + ctx.ClientTarget
 	}
+	if err := indexadmin.CheckMemoryScope(s.cfg().IndexDir, memScope); err != nil {
+		return "", err
+	}
 
 	// Detect write intent strictly from leading imperative verbs so read
 	// questions like "what do you remember about X?" stay read-only.
@@ -323,12 +335,7 @@ func (s *Server) a2aMemoryHandler(ctx a2a.SkillContext) (string, error) {
 		}
 	}
 
-	var blocks []memory.Block
-	if memScope != "" {
-		blocks, err = mgr.SearchScoped(memScope, searchQuery)
-	} else {
-		blocks, err = mgr.Search(searchQuery)
-	}
+	blocks, err := s.blockView(mgr).Search(memScope, searchQuery)
 	if err != nil {
 		return "", fmt.Errorf("memory search failed: %v", err)
 	}
@@ -519,7 +526,7 @@ func (s *Server) a2aMultimodalHandler(ctx a2a.SkillContext) (string, error) {
 
 	// The query names a file the server reads and sends to the model, so it
 	// is held to allowed_roots like any other client-supplied path.
-	resolved, cerr := pathpolicy.Contain(filePath, s.allowedRoots())
+	resolved, cerr := s.resolveClientPath(filePath, false)
 	if cerr != nil {
 		return "", fmt.Errorf("path %q is not inside the directories this server may read (allowed_roots)", filePath)
 	}

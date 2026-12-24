@@ -9,15 +9,19 @@
 //
 //	GLEANN_RATE_LIMIT   — tokens/second sustained (default 60)
 //	GLEANN_RATE_BURST   — burst capacity         (default 120)
+//	GLEANN_TRUSTED_PROXIES — addresses or networks whose X-Forwarded-For and
+//	                      X-Real-IP name the client (default: see clientIP)
 //
 // Skipped: /health, /metrics (monitoring always allowed) and loopback clients
 // (the machine's own agents and scripts; see middleware).
 package server
 
 import (
+	"log"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +47,58 @@ type rateLimiter struct {
 	// cleanup: drop buckets inactive for this long.
 	ttl     time.Duration
 	cleaned time.Time
+
+	// trusted are the reverse proxies named by GLEANN_TRUSTED_PROXIES; nil
+	// when it is not set.
+	trusted []*net.IPNet
+	// peers limits an address that names clients without being in trusted.
+	// The limiter makes it on first use.
+	peers     *rateLimiter
+	peersOnce sync.Once
+}
+
+// unlistedPeerFactor is how many clients' worth of requests an address on the
+// private network may send in the name of others when GLEANN_TRUSTED_PROXIES is
+// not set: a real proxy keeps working, and a client that makes up a new
+// X-Forwarded-For for every request is still limited.
+const unlistedPeerFactor = 10
+
+// allowPeer is allow for the address that sent the request, whatever client
+// it names.
+func (rl *rateLimiter) allowPeer(host string) bool {
+	rl.peersOnce.Do(func() {
+		rl.peers = &rateLimiter{buckets: map[string]*bucket{}, ttl: rl.ttl, cleaned: time.Now()}
+	})
+	rl.mu.Lock()
+	rate, burst := rl.rate, rl.burst
+	rl.mu.Unlock()
+	rl.peers.mu.Lock()
+	rl.peers.rate, rl.peers.burst = rate*unlistedPeerFactor, burst*unlistedPeerFactor
+	rl.peers.mu.Unlock()
+	return rl.peers.allow(host)
+}
+
+// parseTrustedProxies reads a comma-separated list of addresses and CIDR
+// networks. An invalid entry is logged and trusts nobody; the result is not
+// nil when the list is set, so a mistake does not fall back to the default.
+func parseTrustedProxies(list string) []*net.IPNet {
+	if strings.TrimSpace(list) == "" {
+		return nil
+	}
+	nets := []*net.IPNet{}
+	for _, e := range splitList(list) {
+		if _, n, err := net.ParseCIDR(e); err == nil {
+			nets = append(nets, n)
+		} else if ip := net.ParseIP(e); ip != nil {
+			if v4 := ip.To4(); v4 != nil {
+				ip = v4
+			}
+			nets = append(nets, &net.IPNet{IP: ip, Mask: net.CIDRMask(8*len(ip), 8*len(ip))})
+		} else {
+			log.Printf("GLEANN_TRUSTED_PROXIES: %q is not an address or a network, skipped", e)
+		}
+	}
+	return nets
 }
 
 func newRateLimiter() *rateLimiter {
@@ -66,6 +122,7 @@ func newRateLimiter() *rateLimiter {
 		burst:   burst,
 		ttl:     10 * time.Minute,
 		cleaned: time.Now(),
+		trusted: parseTrustedProxies(os.Getenv("GLEANN_TRUSTED_PROXIES")),
 	}
 }
 
@@ -156,7 +213,7 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ip := clientIP(r)
+		ip := clientIP(r, rl.trusted)
 		remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
 			remoteHost = r.RemoteAddr
@@ -170,7 +227,7 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !rl.allow(ip) {
+		if (rl.trusted == nil && ip != remoteHost && !isLoopbackIP(remoteHost) && !rl.allowPeer(remoteHost)) || !rl.allow(ip) {
 			w.Header().Set("Retry-After", "1")
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded — slow down")
 			return
@@ -179,15 +236,27 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 	})
 }
 
-// clientIP extracts the real client IP, respecting X-Forwarded-For from trusted
-// proxies. It parses X-Forwarded-For from the RIGHT (skipping trusted private
-// or loopback proxy hops) so a remote client cannot spoof a leading 127.0.0.1
-// to bypass rate limiting.
-func clientIP(r *http.Request) string {
-	// Only trust X-Real-IP / X-Forwarded-For if the immediate peer is a
-	// loopback/private address (i.e. a local proxy/load-balancer).
-	if isPrivate(r.RemoteAddr) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+// clientIP returns the address a request is counted for. X-Forwarded-For and
+// X-Real-IP are read only when the direct peer is a proxy: one of trusted, or,
+// when that is nil (GLEANN_TRUSTED_PROXIES not set), a loopback or private
+// address. X-Forwarded-For is read from the RIGHT, skipping such hops, because
+// a client can put anything on its left.
+func clientIP(r *http.Request, trusted []*net.IPNet) string {
+	isProxy := isPrivate
+	if trusted != nil {
+		isProxy = func(addr string) bool {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				host = addr
+			}
+			ip := net.ParseIP(host)
+			return ip != nil && slices.ContainsFunc(trusted, func(n *net.IPNet) bool { return n.Contains(ip) })
+		}
+	}
+	if isProxy(r.RemoteAddr) {
+		// A proxy may add a header line of its own instead of extending the
+		// one the client sent.
+		if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
 			parts := strings.Split(xff, ",")
 			var fallback string
 			for i := len(parts) - 1; i >= 0; i-- {
@@ -198,8 +267,8 @@ func clientIP(r *http.Request) string {
 				if fallback == "" {
 					fallback = ip
 				}
-				// Stop at the rightmost non-private/non-loopback hop.
-				if !isPrivate(ip) {
+				// Stop at the rightmost hop that is not a proxy.
+				if !isProxy(ip) {
 					return ip
 				}
 			}

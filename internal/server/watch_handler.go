@@ -16,7 +16,6 @@ import (
 	"github.com/tevfik/gleann/internal/background"
 	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/indexing"
-	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -98,7 +97,7 @@ func (s *Server) recordedDir(dir string) (string, error) {
 	if filepath.IsAbs(dir) {
 		return dir, nil
 	}
-	resolved, err := pathpolicy.Contain(dir, s.allowedRoots())
+	resolved, err := s.resolveClientPath(dir, false)
 	if err != nil {
 		return "", fmt.Errorf("the recorded directory is relative and does not resolve inside allowed_roots: %w", err)
 	}
@@ -298,7 +297,7 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 		// is pointed elsewhere later. The index's own recorded SourceDir is
 		// only checked when it is relative.
 		if req.Dir != "" || !filepath.IsAbs(dirToWatch) {
-			resolved, ok := s.containClientPath(w, dirToWatch)
+			resolved, ok := s.containClientPath(w, r, dirToWatch)
 			if !ok {
 				return
 			}

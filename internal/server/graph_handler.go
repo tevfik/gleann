@@ -524,7 +524,7 @@ func (s *Server) handleGraphIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	docsDir, ok := s.containClientPath(w, req.DocsDir)
+	docsDir, ok := s.containClientPath(w, r, req.DocsDir)
 	if !ok {
 		return
 	}

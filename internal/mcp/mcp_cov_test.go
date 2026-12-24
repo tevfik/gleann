@@ -52,8 +52,8 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 
 	// Log some events.
-	s.sessionLog("search", "myidx", "hello", 5)
-	s.sessionLog("ask", "myidx", "what", 1)
+	s.sessionLog(context.Background(), "search", "myidx", "hello", 5)
+	s.sessionLog(context.Background(), "ask", "myidx", "what", 1)
 
 	// Check status.
 	res, err = s.handleSessionStatus(ctx, mcpsdk.CallToolRequest{})

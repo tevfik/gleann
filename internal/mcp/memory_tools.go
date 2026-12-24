@@ -146,8 +146,8 @@ func (s *Server) buildInjectKGTool() mcpsdk.Tool {
 
 // authorizeMemoryWrite checks the index whose memory store a tool writes and
 // the index that mirrors its entities, which the write changes as well.
-func (s *Server) authorizeMemoryWrite(indexName string) error {
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+func (s *Server) authorizeMemoryWrite(ctx context.Context, indexName string) error {
+	if err := s.authorizeIndexIfPresent(ctx, indexName); err != nil {
 		return err
 	}
 	return indexadmin.CheckMemoryVectorsAccess(s.currentConfig().IndexDir, indexName)
@@ -163,7 +163,7 @@ func (s *Server) handleInjectKG(ctx context.Context, req mcpsdk.CallToolRequest)
 	if indexName == "" {
 		return mcpsdk.NewToolResultError("index is required"), nil
 	}
-	if err := s.authorizeMemoryWrite(indexName); err != nil {
+	if err := s.authorizeMemoryWrite(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
@@ -241,7 +241,7 @@ func (s *Server) handleDeleteEntity(ctx context.Context, req mcpsdk.CallToolRequ
 	if indexName == "" || entityID == "" {
 		return mcpsdk.NewToolResultError("index and id are required"), nil
 	}
-	if err := s.authorizeMemoryWrite(indexName); err != nil {
+	if err := s.authorizeMemoryWrite(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
@@ -301,7 +301,7 @@ func (s *Server) handleTraverseKG(ctx context.Context, req mcpsdk.CallToolReques
 	if indexName == "" || startID == "" {
 		return mcpsdk.NewToolResultError("index and start_id are required"), nil
 	}
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeIndexIfPresent(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 

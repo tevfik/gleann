@@ -27,6 +27,8 @@ import (
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/internal/clientpin"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/memory"
 )
 
@@ -70,11 +72,56 @@ func (p *blockMemPool) close() {
 // a client if reachable. This prevents lock contention when gleann serve
 // is running in the background. When embedded inside gleann serve (s.runtime != nil),
 // return nil so tools share the host server directly instead of looping back over HTTP.
-func (s *Server) remoteMemoryClient() *memory.RemoteClient {
-	if s.runtime != nil {
+// A restricted client gets nil too: the running server may have other limits
+// than this one, so the local store is read and filtered here.
+func (s *Server) remoteMemoryClient(ctx context.Context) *memory.RemoteClient {
+	if s.runtime != nil || clientRestricted(ctx) {
 		return nil
 	}
 	return memory.Remote()
+}
+
+// clientRestricted reports whether GLEANN_TAGS or the request's own pin limits
+// what this client may use.
+func clientRestricted(ctx context.Context) bool {
+	return len(indexadmin.AllowedTags()) > 0 || !clientpin.FromContext(ctx).Empty()
+}
+
+// readScope returns the scope a memory tool reads: the one the client names,
+// "" for all of them, or the current repository when it names none. A client
+// pinned to a target reads that target and nothing else.
+func readScope(ctx context.Context, scope string) (string, error) {
+	target, err := pinnedScope(ctx, scope)
+	if err != nil || target != "" {
+		return target, err
+	}
+	scope = memory.NormalizeScope(scope)
+	if scope == "" {
+		return memory.DetectRepoScope(), nil
+	}
+	if memory.IsAllScopesSentinel(scope) {
+		return "", nil
+	}
+	return scope, nil
+}
+
+// pinnedScope returns the target the client is pinned to ("" without one) and
+// refuses a scope that names anything else.
+func pinnedScope(ctx context.Context, scope string) (string, error) {
+	target, err := indexadmin.MemoryTarget(clientpin.FromContext(ctx))
+	if err != nil || target == "" {
+		return "", err
+	}
+	if sc := memory.NormalizeScope(scope); sc != "" && sc != target {
+		return "", fmt.Errorf("access denied: scope %q is outside the restricted target %q", scope, target)
+	}
+	return target, nil
+}
+
+// memoryView returns the blocks this server may show under GLEANN_TAGS (all of
+// them when that is not set).
+func (s *Server) memoryView(mgr *memory.Manager) memory.View {
+	return mgr.View(indexadmin.MemoryFilter(s.currentConfig().IndexDir))
 }
 
 func (s *Server) getBlockManager() (*memory.Manager, error) {
@@ -201,6 +248,14 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 
 	scope, _ := args["scope"].(string)
 	repo, _ := args["repo"].(string)
+	target, err := pinnedScope(ctx, scope)
+	if err == nil && target != "" {
+		scope = target
+		_, err = pinnedScope(ctx, repo)
+	}
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 	// Normalize before defaulting/comparing; a sentinel scope is global and
 	// must never be stored literally or trigger repo auto-detection (v3
 	// repair, finding 1).
@@ -219,6 +274,11 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 	}
 	if memory.IsGlobalScope(repo) {
 		repo = ""
+	}
+	for _, sc := range []string{scope, repo} {
+		if err := indexadmin.CheckMemoryScope(s.currentConfig().IndexDir, sc); err != nil {
+			return mcpsdk.NewToolResultError(err.Error()), nil
+		}
 	}
 
 	var paths []string
@@ -270,7 +330,7 @@ func (s *Server) handleMemoryRemember(ctx context.Context, req mcpsdk.CallToolRe
 		prov += fmt.Sprintf(" [files: %s]", strings.Join(paths, ", "))
 	}
 
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		created, err := rc.AddBlock(block)
 		if err == nil {
 			dedupNotice := ""
@@ -357,8 +417,12 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 	}
 
 	all, _ := args["all"].(bool)
+	target, err := pinnedScope(ctx, "")
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		n, err := rc.Forget(idOrQuery, all)
 		if err == nil {
 			return mcpsdk.NewToolResultText(fmt.Sprintf("Forgot %d block(s) matching %q.", n, idOrQuery)), nil
@@ -375,12 +439,8 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 		return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 	}
 
-	var n int
-	if all {
-		n, err = mgr.ForgetAll(idOrQuery)
-	} else {
-		n, err = mgr.Forget(idOrQuery)
-	}
+	own := indexadmin.OwnMemoryFilter(target, indexadmin.MemoryFilter(s.currentConfig().IndexDir))
+	n, err := mgr.View(own).Forget(idOrQuery, all)
 	if err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
@@ -427,16 +487,14 @@ func (s *Server) handleMemorySearch(ctx context.Context, req mcpsdk.CallToolRequ
 	}
 
 	scope, _ := args["scope"].(string)
-	scope = memory.NormalizeScope(scope)
-	if scope == "" {
-		scope = memory.DetectRepoScope()
-	} else if memory.IsAllScopesSentinel(scope) {
-		scope = ""
+	scope, err := readScope(ctx, scope)
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
 	var blocks []memory.Block
 	var remoteDone bool
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		var b []memory.Block
 		var err error
 		if scope != "" {
@@ -455,14 +513,8 @@ func (s *Server) handleMemorySearch(ctx context.Context, req mcpsdk.CallToolRequ
 			return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 		}
 
-		var searchErr error
-		if scope != "" {
-			blocks, searchErr = mgr.SearchScoped(scope, query)
-		} else {
-			blocks, searchErr = mgr.Search(query)
-		}
-		if searchErr != nil {
-			return mcpsdk.NewToolResultError("search failed: " + searchErr.Error()), nil
+		if blocks, err = s.memoryView(mgr).Search(scope, query); err != nil {
+			return mcpsdk.NewToolResultError("search failed: " + err.Error()), nil
 		}
 	}
 
@@ -520,16 +572,14 @@ func (s *Server) handleMemoryList(ctx context.Context, req mcpsdk.CallToolReques
 		scope, _ = args["scope"].(string)
 	}
 
-	scope = memory.NormalizeScope(scope)
-	if scope == "" {
-		scope = memory.DetectRepoScope()
-	} else if memory.IsAllScopesSentinel(scope) {
-		scope = ""
+	scope, err := readScope(ctx, scope)
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
 	var blocks []memory.Block
 	var remoteDone bool
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		var b []memory.Block
 		var err error
 		if scope != "" {
@@ -548,14 +598,8 @@ func (s *Server) handleMemoryList(ctx context.Context, req mcpsdk.CallToolReques
 			return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 		}
 
-		var listErr error
-		if scope != "" {
-			blocks, listErr = mgr.ListScoped(scope, tier)
-		} else {
-			blocks, listErr = mgr.List(tier)
-		}
-		if listErr != nil {
-			return mcpsdk.NewToolResultError("list failed: " + listErr.Error()), nil
+		if blocks, err = s.memoryView(mgr).List(scope, tier); err != nil {
+			return mcpsdk.NewToolResultError("list failed: " + err.Error()), nil
 		}
 	}
 
@@ -636,11 +680,9 @@ func (s *Server) handleMemoryContext(ctx context.Context, req mcpsdk.CallToolReq
 		symbols = stringSliceArg(args, "symbols")
 	}
 
-	scope = memory.NormalizeScope(scope)
-	if scope == "" {
-		scope = memory.DetectRepoScope()
-	} else if memory.IsAllScopesSentinel(scope) {
-		scope = ""
+	scope, err := readScope(ctx, scope)
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
 	var rendered string
@@ -649,7 +691,7 @@ func (s *Server) handleMemoryContext(ctx context.Context, req mcpsdk.CallToolReq
 	// Failures are looked up locally (the running server cannot pass its
 	// manager), so a task-scoped context always builds against the local store.
 	if command == "" && len(paths) == 0 && len(symbols) == 0 {
-		if rc := s.remoteMemoryClient(); rc != nil {
+		if rc := s.remoteMemoryClient(ctx); rc != nil {
 			r, err := rc.Context(scope)
 			if err == nil {
 				rendered = r
@@ -665,15 +707,10 @@ func (s *Server) handleMemoryContext(ctx context.Context, req mcpsdk.CallToolReq
 
 		// Only run stale-block write-back for local or admin callers so ScopeQuery
 		// HTTP /mcp calls stay strictly read-only.
-		if scopeTok, hasScope := auth.ScopeFromContext(ctx); !hasScope || scopeTok == auth.ScopeAdmin {
+		if scopeTok, hasScope := auth.ScopeFromContext(ctx); (!hasScope || scopeTok == auth.ScopeAdmin) && !clientRestricted(ctx) {
 			s.checkStaleBlocks(mgr, scope)
 		}
-		var cw *memory.ContextWindow
-		if command != "" || len(paths) > 0 || len(symbols) > 0 {
-			cw, err = mgr.BuildTaskContextFor(scope, command, paths, symbols)
-		} else {
-			cw, err = mgr.BuildScopedContext(scope)
-		}
+		cw, err := s.memoryView(mgr).Context(scope, command, paths, symbols)
 		if err != nil {
 			return mcpsdk.NewToolResultError("build context: " + err.Error()), nil
 		}
@@ -778,11 +815,20 @@ func (s *Server) handleMemoryFailureAdd(ctx context.Context, req mcpsdk.CallTool
 	paths := stringSliceArg(args, "paths")
 	symbols := stringSliceArg(args, "symbols")
 	scope, _ := args["scope"].(string)
+	target, err := pinnedScope(ctx, scope)
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
+	}
 	scope = memory.NormalizeScope(scope)
-	if memory.IsGlobalScope(scope) {
+	if target != "" {
+		scope = target
+	} else if memory.IsGlobalScope(scope) {
 		scope = "" // "all"/"*"/"global" records a global failure, never a scope of that name
 	} else if scope == "" {
 		scope = memory.DetectRepoScope()
+	}
+	if err := indexadmin.CheckMemoryScope(s.currentConfig().IndexDir, scope); err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
 	mgr, err := s.getBlockManager()
@@ -832,11 +878,9 @@ func (s *Server) buildMemoryFailureListTool() mcpsdk.Tool {
 func (s *Server) handleMemoryFailureList(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	args, _ := req.Params.Arguments.(map[string]any)
 	scope, _ := args["scope"].(string)
-	scope = memory.NormalizeScope(scope)
-	if scope == "" {
-		scope = memory.DetectRepoScope()
-	} else if memory.IsAllScopesSentinel(scope) {
-		scope = ""
+	scope, err := readScope(ctx, scope)
+	if err != nil {
+		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
 	mgr, err := s.getBlockManager()
@@ -844,7 +888,7 @@ func (s *Server) handleMemoryFailureList(ctx context.Context, req mcpsdk.CallToo
 		return mcpsdk.NewToolResultError("open memory store: " + err.Error()), nil
 	}
 
-	failures, err := mgr.ListFailuresScoped(scope)
+	failures, err := s.memoryView(mgr).Failures(scope, "", nil, nil)
 	if err != nil {
 		return mcpsdk.NewToolResultError("list failures: " + err.Error()), nil
 	}

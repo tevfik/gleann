@@ -18,6 +18,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/a2a"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/retrieval"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -30,6 +31,45 @@ import (
 type oaiMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+}
+
+// UnmarshalJSON reads a message whose content is a string or a list of parts.
+// The text parts are joined; any other part is refused, because this mode
+// sends text only and would drop it.
+func (m *oaiMessage) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return errors.New("a message is null")
+	}
+	var raw struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*m = oaiMessage{Role: raw.Role}
+	if len(raw.Content) == 0 || raw.Content[0] != '[' {
+		if len(raw.Content) == 0 {
+			return nil
+		}
+		return json.Unmarshal(raw.Content, &m.Content)
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw.Content, &parts); err != nil {
+		return err
+	}
+	var texts []string
+	for _, p := range parts {
+		if p.Type != "text" {
+			return fmt.Errorf("content part of type %q is not supported (only text is; proxy_mode passthrough forwards every part)", p.Type)
+		}
+		texts = append(texts, p.Text)
+	}
+	m.Content = strings.Join(texts, "\n")
+	return nil
 }
 
 type oaiChatRequest struct {
@@ -152,12 +192,10 @@ func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 func (s *Server) checkProxyModelAccess(r *http.Request, indexNames []string) error {
 	// X-Gleann-Index selects the model on the pass-through path, so only an
 	// explicit X-Gleann-Target (or ?target=) pins the client here.
-	pinned := r.Header.Get("X-Gleann-Target") != "" || r.URL.Query().Get("target") != ""
+	pin := clientpin.ExplicitTarget(r)
 	for _, n := range indexNames {
-		if pinned {
-			if err := s.checkClientTarget(r, n); err != nil {
-				return err
-			}
+		if err := pin.Check(n); err != nil {
+			return err
 		}
 		if strings.HasPrefix(n, "@") {
 			continue
@@ -281,7 +319,10 @@ func (s *Server) syncChatCompletions(
 	chatCfg gleann.ChatConfig, messages []gleann.ChatMessage,
 	model, reqID string, created int64,
 ) {
-	answer, err := gleann.NewChat(gleann.NullSearcher{}, chatCfg).Complete(r.Context(), messages)
+	chat := gleann.NewChat(gleann.NullSearcher{}, chatCfg)
+	finish := "stop" // unless the LLM server says otherwise
+	chat.SetFinishHandler(func(reason string) { finish = reason })
+	answer, err := chat.Complete(r.Context(), messages)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "LLM error: "+err.Error())
 		return
@@ -295,7 +336,7 @@ func (s *Server) syncChatCompletions(
 		Choices: []oaiChoice{{
 			Index:        0,
 			Message:      oaiMessage{Role: "assistant", Content: answer},
-			FinishReason: "stop",
+			FinishReason: finish,
 		}},
 	})
 }
@@ -315,12 +356,6 @@ func (s *Server) streamChatCompletions(
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-
 	sendChunk := func(content string, finishReason *string) {
 		chunk := oaiChunk{
 			ID:      reqID,
@@ -338,34 +373,56 @@ func (s *Server) streamChatCompletions(
 		flusher.Flush()
 	}
 
-	// Send role chunk first.
-	roleChunk := oaiChunk{
-		ID:      reqID,
-		Object:  "chat.completion.chunk",
-		Created: created,
-		Model:   model,
-		Choices: []oaiStreamChoice{{
-			Index: 0,
-			Delta: oaiDelta{Role: "assistant"},
-		}},
+	// The answer starts with the first token (or thought), so that a request
+	// the LLM server refuses still gets an error status.
+	started := false
+	start := func() {
+		if started {
+			return
+		}
+		started = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		data, _ := json.Marshal(oaiChunk{
+			ID:      reqID,
+			Object:  "chat.completion.chunk",
+			Created: created,
+			Model:   model,
+			Choices: []oaiStreamChoice{{
+				Index: 0,
+				Delta: oaiDelta{Role: "assistant"},
+			}},
+		})
+		fmt.Fprintf(w, "data: %s\n\n", data)
+		flusher.Flush()
 	}
-	data, _ := json.Marshal(roleChunk)
-	fmt.Fprintf(w, "data: %s\n\n", data)
-	flusher.Flush()
 
 	// Stream tokens.
 	chat := gleann.NewChat(gleann.NullSearcher{}, chatCfg)
+	finish := "stop" // unless the LLM server says otherwise
+	chat.SetFinishHandler(func(reason string) { finish = reason })
+	chat.SetThinkingHandler(func(string) { start() })
 	err := chat.CompleteStream(r.Context(), messages, func(token string) {
+		start()
 		sendChunk(token, nil)
 	})
-
-	stop := "stop"
 	if err != nil {
-		errStr := "error"
-		sendChunk("[error: "+err.Error()+"]", &errStr)
-	} else {
-		sendChunk("", &stop)
+		if !started {
+			writeError(w, http.StatusInternalServerError, "LLM error: "+err.Error())
+			return
+		}
+		// As OpenAI does: an error object, and no finish reason or [DONE],
+		// which would mark the answer as complete.
+		data, _ := json.Marshal(map[string]any{"error": map[string]string{"message": "LLM error: " + err.Error(), "type": "server_error"}})
+		fmt.Fprintf(w, "data: %s\n\n", data)
+		flusher.Flush()
+		return
 	}
+	start()
+	sendChunk("", &finish)
 
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	flusher.Flush()

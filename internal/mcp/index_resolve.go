@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -12,7 +14,15 @@ import (
 // resolveIndexName tries to auto-detect an exposed index name if none is provided.
 // It checks GLEANN_INDEX, exact/ancestor SourceDir match for cwd, basename match,
 // and single exposed index fallback.
-func (s *Server) resolveIndexName() string {
+func (s *Server) resolveIndexName() string { return s.resolveIndexNameCtx(context.Background()) }
+
+// resolveIndexNameCtx is resolveIndexName for a request: the index the client
+// is pinned to comes first.
+func (s *Server) resolveIndexNameCtx(ctx context.Context) string {
+	if pin := clientpin.FromContext(ctx); !pin.Empty() {
+		name, _ := pin.Name() // contradicting pins resolve to nothing
+		return name
+	}
 	if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
 		return envIdx
 	}
@@ -22,7 +32,7 @@ func (s *Server) resolveIndexName() string {
 	}
 	var exposed []gleann.IndexMeta
 	for i := range indexes {
-		if docIndexAllowed(&indexes[i]) == nil {
+		if docIndexAllowed(ctx, &indexes[i]) == nil {
 			exposed = append(exposed, indexes[i])
 		}
 	}

@@ -40,10 +40,10 @@ func TestAuthorizeIndex_DeniesPrivateAndOutOfTag(t *testing.T) {
 	s := NewServer(Config{IndexDir: dir, EmbeddingProvider: "mock"})
 	defer s.Close()
 
-	if _, err := s.authorizeIndex("pub"); err != nil {
+	if _, err := s.authorizeIndex(context.Background(), "pub"); err != nil {
 		t.Fatalf("expected pub allowed: %v", err)
 	}
-	if _, err := s.authorizeIndex("priv"); err == nil {
+	if _, err := s.authorizeIndex(context.Background(), "priv"); err == nil {
 		t.Fatal("expected priv denied")
 	}
 
@@ -67,13 +67,13 @@ func TestAuthorizeIndex_DeniesPrivateAndOutOfTag(t *testing.T) {
 
 	// GLEANN_TAGS restriction must also block authorizeIndex and authorizeIndexIfPresent.
 	t.Setenv("GLEANN_TAGS", "team-a")
-	if _, err := s.authorizeIndex("pub"); err == nil {
+	if _, err := s.authorizeIndex(context.Background(), "pub"); err == nil {
 		t.Error("expected pub denied under GLEANN_TAGS=team-a")
 	}
-	if err := s.authorizeIndexIfPresent("pub"); err == nil {
+	if err := s.authorizeIndexIfPresent(context.Background(), "pub"); err == nil {
 		t.Error("expected authorizeIndexIfPresent(pub) denied under GLEANN_TAGS=team-a")
 	}
-	if err := s.authorizeIndexIfPresent("nonexistent"); err == nil {
+	if err := s.authorizeIndexIfPresent(context.Background(), "nonexistent"); err == nil {
 		t.Error("expected authorizeIndexIfPresent(nonexistent) denied under GLEANN_TAGS=team-a")
 	}
 }

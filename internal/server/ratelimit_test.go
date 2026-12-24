@@ -98,7 +98,7 @@ func TestRateLimiter_IsolatesIPs(t *testing.T) {
 func TestClientIP_DirectConnection(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req.RemoteAddr = "203.0.113.10:54321"
-	ip := clientIP(req)
+	ip := clientIP(req, nil)
 	if ip != "203.0.113.10" {
 		t.Fatalf("expected 203.0.113.10, got %s", ip)
 	}
@@ -108,7 +108,7 @@ func TestClientIP_XForwardedForFromPrivate(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req.RemoteAddr = "10.0.0.1:1234" // private proxy
 	req.Header.Set("X-Forwarded-For", "1.2.3.4")
-	ip := clientIP(req)
+	ip := clientIP(req, nil)
 	if ip != "1.2.3.4" {
 		t.Fatalf("expected 1.2.3.4, got %s", ip)
 	}
@@ -119,7 +119,7 @@ func TestClientIP_XForwardedForFromPublic_Ignored(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req.RemoteAddr = "203.0.113.10:54321" // public peer
 	req.Header.Set("X-Forwarded-For", "9.9.9.9")
-	ip := clientIP(req)
+	ip := clientIP(req, nil)
 	if ip != "203.0.113.10" {
 		t.Fatalf("expected RemoteAddr IP, got %s", ip)
 	}

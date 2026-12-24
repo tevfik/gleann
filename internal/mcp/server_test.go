@@ -586,7 +586,7 @@ func TestHandleSync(t *testing.T) {
 	// 3. Non-existent index WITH explicit docs_dir (auto-builds with mode=code)
 	// Under the allowed root (the temp directory); "/tmp/new-repo" is outside
 	// it on macOS (TMPDIR is under /var/folders) and Windows.
-	newRepo := filepath.Join(tmpDir, "new-repo")
+	newRepo := filepath.Join(t.TempDir(), "new-repo")
 	if err := os.MkdirAll(newRepo, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -810,7 +810,7 @@ func TestHandleSync_ProgressReporting(t *testing.T) {
 	req := mcp.CallToolRequest{}
 	req.Params.Arguments = map[string]interface{}{
 		"index":    "progress_test_idx",
-		"docs_dir": tmpDir,
+		"docs_dir": t.TempDir(),
 	}
 
 	// First call starts background sync and times out (returns in_progress)

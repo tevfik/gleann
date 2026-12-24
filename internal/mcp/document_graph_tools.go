@@ -130,7 +130,7 @@ func (s *Server) handleReadFullDocument(ctx context.Context, request mcp.CallToo
 	// gets the same answer as a missing one. A binary file (PDF, scan, office
 	// file, recording) is served as the text the index extracted from it, and
 	// never as raw bytes.
-	if meta, mErr := gleann.GetIndexMeta(s.config.IndexDir, indexName); mErr == nil && docIndexAllowed(meta) == nil {
+	if meta, mErr := gleann.GetIndexMeta(s.config.IndexDir, indexName); mErr == nil && docIndexAllowed(ctx, meta) == nil {
 		refs := locateDocs(vpath, []gleann.IndexMeta{*meta})
 		if text, info, ref, blocked, ok := s.indexedDocument(ctx, refs); ok {
 			return s.renderDocument(ref.Source, text, info, "full", "", "", 0), nil

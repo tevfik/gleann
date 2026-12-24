@@ -2,13 +2,14 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
-	"strings"
 	"sync"
 
 	"github.com/tevfik/gleann/internal/embedding"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -32,7 +33,7 @@ func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.L
 	}
 	// Auto-resolve index name if empty using the single SourceDir-aware helper.
 	if name == "" {
-		name = s.resolveIndexName()
+		name = s.resolveIndexNameCtx(ctx)
 	}
 	if name == "" {
 		return nil, nil, fmt.Errorf("index name required (%s)", s.listIndexHint())
@@ -41,24 +42,10 @@ func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.L
 		return nil, nil, err
 	}
 
-	// Verify index is exposed to MCP
-	meta, err := gleann.GetIndexMeta(s.config.IndexDir, name)
-	if err == nil {
-		if !meta.IsMCPExposed() {
-			return nil, nil, fmt.Errorf("access denied: index %q is private and not exposed to MCP", name)
-		}
-		if tagEnv := os.Getenv("GLEANN_TAGS"); tagEnv != "" {
-			matched := false
-			for _, t := range strings.Split(tagEnv, ",") {
-				if meta.HasTag(t) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return nil, nil, fmt.Errorf("access denied: index %q does not match required tags (%s)", name, tagEnv)
-			}
-		}
+	// An index without readable metadata is left to the loader, which says what
+	// is wrong with it, except under GLEANN_TAGS (see indexMetaFor).
+	if _, err := indexMetaFor(ctx, s.config.IndexDir, name); errors.Is(err, indexadmin.ErrAccessDenied) {
+		return nil, nil, err
 	}
 	if s.runtime != nil {
 		return s.runtime.AcquireSearcher(ctx, name)

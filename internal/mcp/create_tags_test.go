@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ func TestCreatingToolsTagNewIndexes(t *testing.T) {
 			if err != nil || !slices.Equal(m.Tags, []string{"team"}) {
 				t.Fatalf("meta = %+v, %v, want the tag team", m, err)
 			}
-			if _, err := srv.authorizeIndex("x"); err != nil {
+			if _, err := srv.authorizeIndex(context.Background(), "x"); err != nil {
 				t.Errorf("the client cannot use its own index: %v", err)
 			}
 		})

@@ -11,6 +11,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -94,7 +95,10 @@ func (s *Server) HTTPHandler() http.Handler {
 		mcpserver.WithEndpointPath("/mcp"),
 		mcpserver.WithMaxRequestBodyBytes(0),
 		mcpserver.WithDisableLocalhostProtection(true),
-		mcpserver.WithHTTPContextFunc(func(ctx context.Context, _ *http.Request) context.Context {
+		mcpserver.WithHTTPContextFunc(func(ctx context.Context, r *http.Request) context.Context {
+			// What the request is pinned to holds for every tool, prompt
+			// and resource it calls.
+			ctx = clientpin.NewContext(ctx, clientpin.FromRequest(r))
 			return s.isolateSessionlessRequest(ctx)
 		}),
 	)

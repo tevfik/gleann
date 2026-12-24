@@ -109,3 +109,89 @@ func DefaultRoots(configured []string) []string {
 	}
 	return nil
 }
+
+// ErrPrivate is returned by ContainOutside for a path that belongs to gleann.
+var ErrPrivate = errors.New("path holds gleann's own data")
+
+// ContainOutside is Contain for a path a client names: it must also stay out
+// of the private paths, where gleann keeps its settings, indexes and memory.
+// A root that lies strictly below a private path was allowed on purpose, so
+// what is inside it stays allowed. With tree set, a directory from which a
+// walk would reach a private path (hidden directories are not walked) is
+// refused as well.
+func ContainOutside(p string, roots, private []string, tree bool) (string, error) {
+	resolved, err := Contain(p, roots)
+	if err != nil {
+		return "", err
+	}
+	for _, priv := range private {
+		if priv == "" {
+			continue
+		}
+		pr, err := Resolve(priv)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrPrivate, err)
+		}
+		if sameOrBelow(pr, resolved) && !rootBelow(pr, resolved, roots) {
+			return "", ErrPrivate
+		}
+		if tree && walkReaches(resolved, pr) {
+			return "", ErrPrivate
+		}
+	}
+	return resolved, nil
+}
+
+// sameOrBelow is Within that also compares the files themselves, so another
+// spelling (a case-insensitive file system, a bind mount) does not hide dir.
+func sameOrBelow(dir, p string) bool {
+	if Within(dir, p) {
+		return true
+	}
+	di, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if pi, err := os.Stat(p); err == nil && os.SameFile(di, pi) {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
+}
+
+// rootBelow reports whether one of roots lies strictly below private and
+// contains p.
+func rootBelow(private, p string, roots []string) bool {
+	for _, r := range roots {
+		if r == "" {
+			continue
+		}
+		rr, err := Resolve(r)
+		if err == nil && Within(rr, p) && sameOrBelow(private, rr) && !sameOrBelow(rr, private) {
+			return true
+		}
+	}
+	return false
+}
+
+// walkReaches reports whether private lies strictly below dir without a hidden
+// directory in between.
+func walkReaches(dir, private string) bool {
+	hidden := false
+	for p := private; ; {
+		hidden = hidden || strings.HasPrefix(filepath.Base(p), ".")
+		parent := filepath.Dir(p)
+		if parent == p || hidden {
+			return false
+		}
+		if sameOrBelow(dir, parent) && sameOrBelow(parent, dir) {
+			return true
+		}
+		p = parent
+	}
+}

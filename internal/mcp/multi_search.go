@@ -85,7 +85,7 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			return mcp.NewToolResultError(fmt.Sprintf("multi-search failed: %v", err)), nil
 		}
 		for i := range all {
-			if docIndexAllowed(&all[i]) == nil {
+			if docIndexAllowed(ctx, &all[i]) == nil {
 				names = append(names, all[i].Name)
 			}
 		}

@@ -26,7 +26,8 @@ the `gleannBearer` scheme).
   (`memory-management` messages that start with `remember`, `hatırla`, `store` or `save`,
   such as `remember: <fact>` or `please remember that <fact>`) and to
   **analyze a server-local file path** with `multimodal-analyze` (the query is then a path
-  on the server, held to `allowed_roots`).
+  on the server, held to `allowed_roots`) and to **choose the model** with `llm_model` or `llm_provider`
+  (a value other than the configured one).
 
 With a query token these privileged operations fail the task (`TASK_STATE_FAILED`) with a
 message naming the admin scope; nothing is written and no local file is read. When the
@@ -88,11 +89,14 @@ curl -X POST http://127.0.0.1:8081/a2a/v1/message:send \
 ```
 
 The optional top-level `metadata` object, next to `message`, takes `skill`, the index as `index`, `target` or
-`project` (the `X-Gleann-Target` header works too), `symbol`, `llm_model` and `llm_provider`. Without an index,
+`project` (the `X-Gleann-Target` and `X-Gleann-Index` headers work too, and pin the request: a body that names another
+index is refused), `symbol`, `llm_model` and `llm_provider`. Without an index,
 `semantic-search` searches every accessible index, and `ask-rag` and `code-analysis` use the first accessible one.
 A part is `{"text": "..."}` or `{"file": {"name", "mimeType", "bytes"}}` with base64 `bytes`.
 
 The answer is `{"task": {...}}`; the text of the result is in `task.artifacts[0].parts[0].text`.
+The stored task keeps the text of a message, not the bytes of attached files, and old tasks are dropped when the store is
+full.
 
 ## Skill Routing
 

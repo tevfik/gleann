@@ -108,7 +108,7 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 
 	indexName, _ := args["index"].(string)
 	if indexName == "" {
-		indexName = s.resolveIndexName()
+		indexName = s.resolveIndexNameCtx(ctx)
 	}
 	query, _ := args["query"].(string)
 	topK := 10
@@ -181,7 +181,7 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 	}
 
 	// Log to active session if one is running.
-	s.sessionLog("search_ids", indexName, query, len(results))
+	s.sessionLog(ctx, "search_ids", indexName, query, len(results))
 
 	b, _ := json.MarshalIndent(compact, "", "  ")
 	return mcp.NewToolResultText(string(b)), nil

@@ -609,7 +609,7 @@ func (a *AutoIndexer) flushPending() {
 
 	for _, l := range launches {
 		name, f := l.name, l.f
-		a.manager.Submit(TaskTypeAutoIndex, func(progress func(float64, string)) error {
+		a.manager.SubmitFor(name, TaskTypeAutoIndex, func(progress func(float64, string)) error {
 			return a.runFlight(name, f, progress)
 		})
 	}

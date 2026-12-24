@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -31,7 +32,7 @@ func (s *Server) handleList(ctx context.Context, request mcp.CallToolRequest) (*
 			all = b
 		}
 	}
-	raw, indexes, err := s.listIndexesForMCP(all)
+	raw, indexes, err := s.listIndexesForMCP(ctx, all)
 	if err != nil {
 		return structuredError(err, "Error listing indexes"), nil
 	}
@@ -39,7 +40,7 @@ func (s *Server) handleList(ctx context.Context, request mcp.CallToolRequest) (*
 	if indexes == nil {
 		payload.Indexes = []gleann.IndexMeta{}
 	}
-	if len(raw) == 0 {
+	if len(raw) == 0 && len(indexadmin.AllowedTags()) == 0 {
 		return mcp.NewToolResultStructured(payload, "No indexes found."), nil
 	}
 	var sb strings.Builder

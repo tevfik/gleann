@@ -8,28 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
-// checkClientTarget validates whether a request with a client target constraint
-// (via X-Gleann-Target / X-Gleann-Index header or ?target= / ?index= query parameter)
-// is permitted to access the requested index.
+// checkClientTarget refuses an index the request is not restricted to (see
+// clientpin.FromRequest: the headers and query parameters must all agree).
 func (s *Server) checkClientTarget(r *http.Request, indexName string) error {
-	clientTarget := r.Header.Get("X-Gleann-Target")
-	if clientTarget == "" {
-		clientTarget = r.Header.Get("X-Gleann-Index")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("target")
-	}
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("index")
-	}
-	if clientTarget != "" && !strings.EqualFold(clientTarget, indexName) {
-		return fmt.Errorf("access denied: client target is restricted to %q, cannot access index %q", clientTarget, indexName)
-	}
-	return nil
+	return clientpin.FromRequest(r).Check(indexName)
 }
 
 // isIndexAccessibleMeta returns true if an index is public (MCP exposed) and matches GLEANN_TAGS if configured.

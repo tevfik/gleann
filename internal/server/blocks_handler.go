@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann/internal/clientpin"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/memory"
 )
 
@@ -51,54 +53,66 @@ type blockAddRequest struct {
 	StaleReason string            `json:"stale_reason,omitempty"` // reason for staleness/suspicion
 }
 
-// resolveTargetScope extracts scope from ?scope=, ?target=, or X-Gleann-Target
-// header. All spellings are normalized (memory.NormalizeScope), so "repo-a",
-// "repo-a/" and "/repo-a" name the same target. If both header and query target
-// are specified and mismatch, it returns an error.
-//
-// The "all"/"*" scope sentinel may never bypass a restricted target: when a
-// non-wildcard X-Gleann-Target or ?target= pins a repo, a sentinel ?scope= is
-// rejected. A wildcard header/target counts as unrestricted. When unrestricted,
-// the sentinel is mapped to the empty (all-scope) scope here, so header and
-// query sentinels behave identically on every block route (v3 repair,
-// finding 4).
+// requestTarget returns the target a block request is pinned to, normalized
+// (memory.NormalizeScope), so "repo-a", "repo-a/" and "/repo-a" name the same
+// one. "all" and "*" pin to nothing. The headers and query parameters that name
+// a target (see clientpin) must agree.
+func requestTarget(r *http.Request) (string, error) {
+	target, err := indexadmin.MemoryTarget(clientpin.FromRequest(r))
+	if err != nil {
+		return "", err
+	}
+	if q := r.URL.Query().Get("target"); target != "" && memory.IsAllScopesSentinel(memory.NormalizeScope(q)) {
+		return "", fmt.Errorf("access denied: target %q cannot bypass restricted target %q", q, target)
+	}
+	return target, nil
+}
+
+// resolveTargetScope returns the scope of a block request: ?scope=, or the
+// target the request is pinned to, which ?scope= must not contradict. The
+// "all"/"*" scope selects every scope (""), but may never bypass a pinned
+// target.
 func resolveTargetScope(r *http.Request) (string, error) {
-	headerTarget := r.Header.Get("X-Gleann-Target")
-	if headerTarget == "" {
-		headerTarget = r.Header.Get("X-Gleann-Index")
+	target, err := requestTarget(r)
+	if err != nil {
+		return "", err
 	}
-	headerTarget = memory.NormalizeScope(headerTarget)
-	if memory.IsAllScopesSentinel(headerTarget) {
-		headerTarget = "" // wildcard header = unrestricted
+	raw := r.URL.Query().Get("scope")
+	scope := memory.NormalizeScope(raw)
+	all := memory.IsAllScopesSentinel(scope)
+	switch {
+	case target == "" && all:
+		return "", nil
+	case target == "":
+		return scope, nil
+	case all:
+		return "", fmt.Errorf("access denied: scope %q cannot bypass restricted target %q", raw, target)
+	case scope != "" && scope != target:
+		return "", fmt.Errorf("access denied: target mismatch between the target (%q) and ?scope= (%q)", target, scope)
 	}
+	return target, nil
+}
 
-	q := r.URL.Query()
-	scope := memory.NormalizeScope(q.Get("scope"))
-	queryTarget := memory.NormalizeScope(q.Get("target"))
-	if scope == "" {
-		scope = queryTarget
-	}
+// blockView returns the memory the server may show or change under
+// GLEANN_TAGS (all of it when that is not set).
+func (s *Server) blockView(mgr *memory.Manager) memory.View {
+	return mgr.View(indexadmin.MemoryFilter(s.cfg().IndexDir))
+}
 
-	if memory.IsAllScopesSentinel(scope) &&
-		(headerTarget != "" || (queryTarget != "" && !memory.IsAllScopesSentinel(queryTarget))) {
-		return "", fmt.Errorf("access denied: scope %q cannot bypass restricted target (header %q, target %q)",
-			q.Get("scope"), headerTarget, queryTarget)
-	}
+// ownBlockView is blockView for a request that deletes: of a request that
+// names a scope or target, only the blocks of that one.
+func (s *Server) ownBlockView(mgr *memory.Manager, scope string) memory.View {
+	return mgr.View(indexadmin.OwnMemoryFilter(scope, indexadmin.MemoryFilter(s.cfg().IndexDir)))
+}
 
-	if headerTarget != "" {
-		if scope != "" && scope != headerTarget {
-			return "", fmt.Errorf("access denied: target mismatch between header (%q) and query (%q)", headerTarget, scope)
-		}
-		if scope == "" {
-			scope = headerTarget
-		}
+// denyMemoryScope answers 403 and reports true when GLEANN_TAGS keeps the
+// client from writing to scope.
+func (s *Server) denyMemoryScope(w http.ResponseWriter, scope string) bool {
+	if err := indexadmin.CheckMemoryScope(s.cfg().IndexDir, scope); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return true
 	}
-	if memory.IsAllScopesSentinel(scope) {
-		// Unrestricted (the guard above rejected every restricted case):
-		// the sentinel selects every scope, exactly like a wildcard header.
-		scope = ""
-	}
-	return scope, nil
+	return false
 }
 
 // ── lazy blockMem accessor ────────────────────────────────────────────────────
@@ -161,12 +175,7 @@ func (s *Server) handleListBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var blocks []memory.Block
-	if scope != "" {
-		blocks, err = mgr.ListScoped(scope, tier)
-	} else {
-		blocks, err = mgr.List(tier)
-	}
+	blocks, err := s.blockView(mgr).List(scope, tier)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list blocks: "+err.Error())
 		return
@@ -198,17 +207,13 @@ func (s *Server) handleAddBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	headerTarget := r.Header.Get("X-Gleann-Target")
-	if headerTarget == "" {
-		headerTarget = r.Header.Get("X-Gleann-Index")
-	}
-	// Normalize both sides before comparing so padded spellings agree, and a
-	// sentinel header imposes no restriction (same semantics as the read
-	// routes). A sentinel body scope is global when unrestricted and can
-	// never bypass a restricted header (v3 repair, finding 1).
-	headerTarget = memory.NormalizeScope(headerTarget)
-	if memory.IsAllScopesSentinel(headerTarget) {
-		headerTarget = ""
+	// Both sides are normalized before they are compared, so padded spellings
+	// agree. A sentinel body scope is global when unrestricted and can never
+	// bypass a restricted target.
+	headerTarget, err := requestTarget(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	}
 	if req.Scope == "" && req.Target != "" {
 		req.Scope = req.Target
@@ -233,6 +238,9 @@ func (s *Server) handleAddBlock(w http.ResponseWriter, r *http.Request) {
 		if req.Scope == "" {
 			req.Scope = headerTarget
 		}
+	}
+	if s.denyMemoryScope(w, req.Scope) {
+		return
 	}
 
 	mgr, err := s.blockManager()
@@ -302,10 +310,17 @@ func (s *Server) handleAddBlock(w http.ResponseWriter, r *http.Request) {
 // handleDeleteBlock forgets a specific block by ID (or content query).
 //
 //	DELETE /api/blocks/{id}
+//	DELETE /api/blocks/{id}?scope=x — only when it is a block of that scope
 func (s *Server) handleDeleteBlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "block id is required")
+		return
+	}
+
+	scope, err := resolveTargetScope(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
 
@@ -315,12 +330,7 @@ func (s *Server) handleDeleteBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var n int
-	if r.URL.Query().Get("all") == "true" {
-		n, err = mgr.ForgetAll(id)
-	} else {
-		n, err = mgr.Forget(id)
-	}
+	n, err := s.ownBlockView(mgr, scope).Forget(id, r.URL.Query().Get("all") == "true")
 	if err != nil {
 		var amb *memory.ForgetAmbiguousError
 		if errors.As(err, &amb) {
@@ -341,8 +351,14 @@ func (s *Server) handleDeleteBlock(w http.ResponseWriter, r *http.Request) {
 //
 //	DELETE /api/blocks            — clear all tiers
 //	DELETE /api/blocks?tier=long  — clear only long-term
+//	DELETE /api/blocks?scope=x    — clear only the blocks of that scope
 func (s *Server) handleClearBlocks(w http.ResponseWriter, r *http.Request) {
 	tierStr := r.URL.Query().Get("tier")
+	scope, err := resolveTargetScope(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 
 	mgr, err := s.blockManager()
 	if err != nil {
@@ -350,18 +366,14 @@ func (s *Server) handleClearBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var n int
-	if tierStr == "" {
-		n, err = mgr.ClearAll()
-	} else {
-		t, parseErr := memory.ParseTier(tierStr)
-		if parseErr != nil {
-			writeError(w, http.StatusBadRequest, parseErr.Error())
+	var tier memory.Tier
+	if tierStr != "" {
+		if tier, err = memory.ParseTier(tierStr); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		n, err = mgr.Clear(t)
 	}
-
+	n, err := s.ownBlockView(mgr, scope).Clear(tier)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "clear blocks: "+err.Error())
 		return
@@ -394,12 +406,7 @@ func (s *Server) handleSearchBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var blocks []memory.Block
-	if scope != "" {
-		blocks, err = mgr.SearchScoped(scope, q)
-	} else {
-		blocks, err = mgr.Search(q)
-	}
+	blocks, err := s.blockView(mgr).Search(scope, q)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "search blocks: "+err.Error())
 		return
@@ -446,14 +453,7 @@ func (s *Server) handleBlockContext(w http.ResponseWriter, r *http.Request) {
 	paths := csvQueryParam(q, "paths", "path")
 	symbols := csvQueryParam(q, "symbols", "symbol")
 
-	var cw *memory.ContextWindow
-	if command != "" || len(paths) > 0 || len(symbols) > 0 {
-		cw, err = mgr.BuildTaskContextFor(scope, command, paths, symbols)
-	} else if scope != "" {
-		cw, err = mgr.BuildScopedContext(scope)
-	} else {
-		cw, err = mgr.BuildContext()
-	}
+	cw, err := s.blockView(mgr).Context(scope, command, paths, symbols)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "build context: "+err.Error())
 		return
@@ -484,7 +484,16 @@ func (s *Server) handleBlockStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stats, err := mgr.Stats()
+	view := s.blockView(mgr)
+	target, err := requestTarget(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if target != "" {
+		view = s.ownBlockView(mgr, target)
+	}
+	stats, err := view.Stats()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "get stats: "+err.Error())
 		return
@@ -550,6 +559,9 @@ func (s *Server) handleAddFailure(w http.ResponseWriter, r *http.Request) {
 		}
 		scope = reqTarget
 	}
+	if s.denyMemoryScope(w, scope) {
+		return
+	}
 
 	mgr, err := s.blockManager()
 	if err != nil {
@@ -612,12 +624,7 @@ func (s *Server) handleListFailures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var failures []memory.Block
-	if command != "" || len(paths) > 0 || len(symbols) > 0 {
-		failures, err = mgr.FailuresForScoped(scope, command, paths, symbols)
-	} else {
-		failures, err = mgr.ListFailuresScoped(scope)
-	}
+	failures, err := s.blockView(mgr).Failures(scope, command, paths, symbols)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list failures: "+err.Error())
 		return
@@ -653,7 +660,13 @@ func csvQueryParam(q url.Values, plural, singular string) []string {
 //
 //	POST /api/blocks/compact
 //	POST /api/blocks/compact?min_validity=0.3
+//	POST /api/blocks/compact?scope=x — only the blocks of that scope
 func (s *Server) handleCompactBlocks(w http.ResponseWriter, r *http.Request) {
+	scope, err := resolveTargetScope(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	mgr, err := s.blockManager()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "open memory store: "+err.Error())
@@ -680,7 +693,7 @@ func (s *Server) handleCompactBlocks(w http.ResponseWriter, r *http.Request) {
 		minVal = defaultMinValidity
 	}
 
-	pruned, err := mgr.Compact(minVal)
+	pruned, err := s.ownBlockView(mgr, scope).Compact(minVal)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "compact memory: "+err.Error())
 		return

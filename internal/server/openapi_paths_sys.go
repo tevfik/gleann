@@ -27,6 +27,7 @@ func openAPIPathsSystem() map[string]any {
 							},
 						},
 					},
+					"403": map[string]any{"description": "The client is restricted by GLEANN_TAGS or a target"},
 				},
 			},
 		},

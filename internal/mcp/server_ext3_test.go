@@ -781,7 +781,7 @@ func TestSessionLogNoActiveSessionExt3(t *testing.T) {
 	s.session.mu.Unlock()
 
 	// Should not panic.
-	s.sessionLog("search", "idx", "query", 5)
+	s.sessionLog(context.Background(), "search", "idx", "query", 5)
 }
 
 // ── handleFetch / handleGet invalid args ───────

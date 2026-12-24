@@ -157,6 +157,7 @@ func TestA2AAskHandler_WithMetadataOverride(t *testing.T) {
 	}
 	ctx := a2a.SkillContext{
 		Query: "test question",
+		Scope: "admin",
 		Metadata: map[string]interface{}{
 			"index":        "testidx",
 			"llm_model":    "gpt-4",

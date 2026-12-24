@@ -287,7 +287,7 @@ func (s *Server) handleCommunities(ctx context.Context, request mcpsdk.CallToolR
 	if indexName == "" {
 		return mcpsdk.NewToolResultError("index is required"), nil
 	}
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeIndexIfPresent(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
@@ -381,7 +381,7 @@ func (s *Server) handleRiskAnalysis(ctx context.Context, request mcpsdk.CallTool
 
 	indexName, _ := args["index"].(string)
 	if indexName == "" {
-		indexName = s.resolveIndexName()
+		indexName = s.resolveIndexNameCtx(ctx)
 		if indexName == "" {
 			return mcpsdk.NewToolResultError("index is required"), nil
 		}
@@ -393,7 +393,7 @@ func (s *Server) handleRiskAnalysis(ctx context.Context, request mcpsdk.CallTool
 	}
 
 	byFile, _ := args["by_file"].(bool)
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeIndexIfPresent(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
@@ -537,7 +537,7 @@ func (s *Server) handleRepoMap(ctx context.Context, request mcpsdk.CallToolReque
 
 	indexName, _ := args["index"].(string)
 	if indexName == "" {
-		indexName = s.resolveIndexName()
+		indexName = s.resolveIndexNameCtx(ctx)
 		if indexName == "" {
 			return mcpsdk.NewToolResultError("index is required"), nil
 		}
@@ -551,7 +551,7 @@ func (s *Server) handleRepoMap(ctx context.Context, request mcpsdk.CallToolReque
 	if mt, ok := args["max_tokens"].(float64); ok && mt > 0 {
 		maxTokens = int(mt)
 	}
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeIndexIfPresent(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 
@@ -785,7 +785,7 @@ func (s *Server) handleNavigateSymbol(ctx context.Context, request mcpsdk.CallTo
 	if d, ok := args["depth"].(float64); ok && d >= 1 && d <= 3 {
 		depth = int(d)
 	}
-	if err := s.authorizeIndexIfPresent(indexName); err != nil {
+	if err := s.authorizeIndexIfPresent(ctx, indexName); err != nil {
 		return mcpsdk.NewToolResultError(err.Error()), nil
 	}
 

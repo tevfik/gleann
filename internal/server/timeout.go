@@ -187,13 +187,20 @@ func timeoutHandler(next http.Handler, extra func(path string) time.Duration) ht
 		// with the 504 (same approach as http.TimeoutHandler).
 		tw := &timeoutWriter{w: w, h: make(http.Header)}
 		done := make(chan struct{})
+		// broken: the handler gave up on a response that has begun. Read only
+		// after done.
+		broken := false
 
 		go func() {
 			defer func() {
 				if rec := recover(); rec != nil {
-					log.Printf("panic serving %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+					if rec != http.ErrAbortHandler {
+						log.Printf("panic serving %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+					}
 					if tw.timeout() {
 						writeError(w, http.StatusInternalServerError, "internal server error")
+					} else {
+						broken = true
 					}
 				}
 				close(done)
@@ -218,6 +225,10 @@ func timeoutHandler(next http.Handler, extra func(path string) time.Duration) ht
 					"request timed out — try a shorter query or increase GLEANN_TIMEOUT_*_S")
 			}
 			<-done // wait for handler goroutine to finish
+		}
+		if broken && !tw.expired() {
+			// End the connection, so that half an answer does not look whole.
+			panic(http.ErrAbortHandler)
 		}
 	})
 }
@@ -258,11 +269,18 @@ func (tw *timeoutWriter) Unwrap() http.ResponseWriter { return tw.w }
 func (tw *timeoutWriter) timeout() bool {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	if tw.wroteHeader || tw.claimed {
+	if tw.wroteHeader || tw.claimed || tw.timedOut {
 		return false
 	}
 	tw.timedOut = true
 	return true
+}
+
+// expired reports whether the middleware has answered instead of the handler.
+func (tw *timeoutWriter) expired() bool {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	return tw.timedOut
 }
 
 func (tw *timeoutWriter) WriteHeader(code int) {

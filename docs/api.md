@@ -94,7 +94,7 @@ a token, but they are deliberately outside the spec.
 | GET | `/api/indexes/{name}` | Get index metadata. `400` invalid name, `403` access denied (client target or tag isolation), `404` unknown index, `409` old store format or the index was built with another embedding model than the server uses (`model mismatch: ...`), `500` index cannot be loaded (corrupt or unreadable), `503` index kept changing while loading (`Retry-After`) |
 | GET | `/api/indexes/{name}/passages` | List stored passages in internal ID order (`?limit=`, default 100, max 1000; `?offset=`). One SQLite page per request (`ORDER BY id LIMIT/OFFSET`); no vector file or embedder is loaded. `id` is the internal passage ID (the sort key), `vec_slot` the ID search results carry (null for a lexical-only passage). `400` invalid name/limit/offset, `403` client-target or tag isolation, `404` missing index, `409` old store format (run `gleann index migrate <name>`) |
 | GET | `/api/indexes/{name}/sections` | List document sections grouped from passage metadata (`section_id`, `section_title`, `section_path`, `section_summary`, falling back to `heading`/`title`) with the heading `level` (the chunker's `heading_level`, 0 when unknown), `passage_count` and the chunk and passage-ID ranges of each section. Passages without section metadata are not listed. Same `?limit=`/`?offset=` bounds and status codes as `/passages` |
-| GET | `/api/storage` | Disk space of the index directory: `index_dir`, `indexes`, `passages`, `bytes` (every file under it) and the file system's `disk_total_bytes` / `disk_free_bytes` (0 where the platform does not report it); also the whole gleann data folder (`GLEANN_CONFIG_DIR`, default `~/.gleann`): `data_dir`, `data_bytes` and `data_folders` (bytes per top-level entry, e.g. `models`). The data-folder walk is cached for 60 s |
+| GET | `/api/storage` | Disk space of the index directory: `index_dir`, `indexes`, `passages`, `bytes` (every file under it) and the file system's `disk_total_bytes` / `disk_free_bytes` (0 where the platform does not report it); also the whole gleann data folder (`GLEANN_CONFIG_DIR`, default `~/.gleann`): `data_dir`, `data_bytes` and `data_folders` (bytes per top-level entry, e.g. `models`). The data-folder walk is cached for 60 s. A [restricted client](#restricted-clients) gets the count and bytes of its own indexes only |
 | POST | `/api/indexes/{name}/storage` | Convert the index between `store` and `recompute` vector storage (body `{"mode":"store"\|"recompute"}`); `202 {"task_id"}` while it re-indexes in the background (see Background Tasks), `200 {"unchanged":true}` when it already uses that mode, `409` when the index cannot be switched, `501` when the server was started without the converter |
 | PATCH | `/api/indexes/{name}` | Update index governance (`tags`, `description`, `mcp_exposed`); only fields present in the body change. `400` invalid name/body, `403` access denied (client target or tag isolation, as on `GET`; the tags are checked again after waiting for a lock), `404` unknown index (unrestricted clients), `500` metadata update failure |
 | POST | `/api/indexes/{name}/build` | Build index from texts/items; optional `backend`, `tags`, `description`, `mcp_exposed`. An existing index keeps its embedding model, by the same rule as `/update` (`400` otherwise). `400` also for a reserved name: a new index may not have the name of another index's companion file (ending in `.lock`, `.sync-bak`, `.sync.json`, `_graph.wal`, `_graph.shadow` or `_graph_file_hashes.db`); an existing one stays usable. `409` while another process builds or syncs it |
@@ -198,6 +198,15 @@ the `gleann/` entry (the empty index name), which routes a completion straight
 to the LLM with no index retrieval (pass-through, no RAG). The index entries and `gleann/` carry
 a `description` field; the `gleann/` entry's says exactly that. The id stays
 `gleann/` so existing clients keep working.
+
+**Messages**: `content` is a string or a list of parts; the text parts are joined. A part that is not text (an image) is
+`400` here, because the default proxy sends text only; pass-through mode forwards it.
+
+**Errors and finish_reason**: `finish_reason` is what the LLM server reported (`length` when the answer was cut at the
+token limit). An LLM error before the first token is an HTTP error, also with `"stream": true`. An error in the middle
+of a stream is sent as `data: {"error": {"message", "type"}}` and the stream ends without a `finish_reason` or `[DONE]`.
+In pass-through mode the connection is closed abruptly when the LLM server's reply breaks off, so a cut answer does not
+look complete.
 
 **Custom headers**: `X-Gleann-Top-K` (RAG result count, at most 100 in pass-through mode), `X-Gleann-Min-Score` (score threshold), `X-Gleann-Hybrid-Alpha` (vector against lexical weight, a number from 0 to 1; `0` = lexical (BM25) search only, no query embedding; a value outside the range or not a number is ignored, like the other two; works in both proxy modes and, with several indexes, in the cross-index ranking).
 
@@ -1096,11 +1105,11 @@ Manage saved conversation history:
 # List all conversations
 curl http://localhost:8080/api/conversations
 
-# Get a specific conversation by ID (full or prefix)
+# Get a specific conversation by ID (a prefix works when it is unique; an ambiguous one is 400)
 curl http://localhost:8080/api/conversations/a1b2c3d4
 
-# Delete a conversation
-curl -X DELETE http://localhost:8080/api/conversations/a1b2c3d4
+# Delete a conversation (or change its title with PUT): the full ID from the list
+curl -X DELETE http://localhost:8080/api/conversations/$ID
 
 # Ask with a role
 curl -X POST http://localhost:8080/api/indexes/my-code/ask \
@@ -1112,6 +1121,9 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
   -H 'Content-Type: application/json' \
   -d '{"question": "What about error handling?", "conversation_id": "a1b2c3d4..."}'
 ```
+
+A [restricted client](#restricted-clients) sees, continues and deletes only conversations about indexes it may use;
+any other one is `404`, as if it did not exist.
 
 ## Authentication
 
@@ -1209,7 +1221,7 @@ Common HTTP status codes:
 | 201 / 202 | Created (blocks, failures, webhooks) / background task started |
 | 400 | Bad request (missing required fields, invalid values, a JSON body over `GLEANN_MAX_BODY_BYTES`) |
 | 401 | Missing or invalid token |
-| 403 | Scope too low, or a client-supplied path (`index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`) is outside `allowed_roots` (see below) |
+| 403 | Scope too low, or a client-supplied path (`index-path`, `update` `docs_root`, `watch` `dir`, graph `docs_dir`) is outside `allowed_roots` or holds gleann's own data (see below), or the index, memory scope or log is not open to a [restricted client](#restricted-clients) |
 | 404 | Index or graph not found. `GLEANN_TAGS` restricts every index route, reads and writes (build, update, index-path, watch, upload, storage, delete, graph, memory, multi-index search, the OpenAI proxy); a missing (or unreadable) index looks like a forbidden one to a restricted client: the same `403`, so index names cannot be probed. Exception: with `GLEANN_TAGS` set, `build` creates a new index when its `tags` include an allowed tag (stored with the index); `upload` does the same with its `tags` form field. Under `GLEANN_TAGS`, `build`, `PATCH` and `index-path` accept only tags inside the allowed set (`build` and `PATCH` also at least one of them; `403` otherwise); `index-path` creates one under the same rule as `build`. `index-path` with both `code_model` and `doc_model` writes `<name>-code` and `<name>-docs`: the client must be allowed to write each of them (also under `X-Gleann-Target`), and the check is repeated when the background build starts. Memory writes (`inject`, node delete, `ingest`) also answer `403` when the mirror index `<name>_memory_vectors` carries other tags |
 | 409 | Conflict: `upload` into an index that already has passages, an index busy with a build or sync, an index in the old store format or built with another embedding model, a request id already in flight, a settings `revision` that is out of date |
 | 413 | `upload` over `GLEANN_MAX_UPLOAD_BYTES`; a chat completion over 64 MiB |
@@ -1223,6 +1235,22 @@ Common HTTP status codes:
 | 503 | Feature unavailable, or an index that keeps changing while it loads; for `upload`, the document reader plugin is not available (carries `Retry-After`, see [Upload a document](#upload-a-document)) |
 | 504 | Gateway timeout — request exceeded its deadline (see `GLEANN_TIMEOUT_*_S` env vars); for `upload`, the build was cancelled and no index was created (see [Upload a document](#upload-a-document)) |
 
+## Restricted Clients
+
+A client is restricted when the server runs with `GLEANN_TAGS`, or when the request is pinned to one index with the
+`X-Gleann-Target` or `X-Gleann-Index` header or the `?target=` or `?index=` parameter. A gateway can add the header for its
+clients. REST, `/a2a/*` and `/mcp` treat a pin alike; on `/v1/chat/completions` `X-Gleann-Index` and `?index=` choose the
+indexes to search, and only `X-Gleann-Target` and `?target=` pin. Pins that name different indexes contradict each other:
+the request is `403`, so a client cannot replace the pin a gateway set. A restricted client
+
+- uses only its own indexes (`403` for others), and sees only the conversations, background tasks and storage of those;
+- reads the memory blocks of its own scopes and the global ones. Under `GLEANN_TAGS` a scope belongs to an index when it
+  is `project:<index>`, or when it starts with the name of an index; other scopes are open to all. A pinned client
+  uses the scope of its target;
+- does not get `GET /api/logs` (`403`), whose lines name the indexes of everybody.
+
+Without tags and pin nothing is hidden.
+
 ## Allowed Paths
 
 Routes that make the server read or index a directory named by the client (`index-path`, `update` with
@@ -1234,6 +1262,11 @@ cannot leave a root. Anything else gets `403`:
 ```json
 { "error": "path \"/etc\" is not inside the directories this server may read; add its parent to allowed_roots in config.json (or GLEANN_ALLOWED_ROOTS)" }
 ```
+
+gleann's own data is refused too, whatever the roots are: the index directory, the memory store, saved conversations and
+`~/.gleann` (with `GLEANN_CONFIG_DIR`, the files gleann keeps there). A [restricted client](#restricted-clients) may not
+name a directory around them either. To index something below such a directory, list exactly that directory in
+`allowed_roots`.
 
 `gleann index build` on the command line is not restricted. The MCP tools `gleann_read` and
 `gleann_read_full_document` read only inside the index's source directory, and `gleann_sync` holds an explicit
@@ -1249,6 +1282,11 @@ Bodies of `POST`, `PUT` and `PATCH` are capped at `GLEANN_MAX_BODY_BYTES` (defau
 ## Rate Limiting
 
 The server applies per-IP token-bucket rate limiting (default: 60 req/s sustained, 120 burst). The `/health` and `/metrics` endpoints and clients on the same machine (loopback) are exempt. Configure via the `GLEANN_RATE_LIMIT` and `GLEANN_RATE_BURST` environment variables, or `rate_limit` and `rate_burst` in `config.json` (the environment wins).
+
+Behind a reverse proxy, list the proxy's address in `GLEANN_TRUSTED_PROXIES` (addresses or networks such as
+`198.51.100.0/24`, comma separated). `X-Forwarded-For` and `X-Real-IP` are then believed only from there. When it is not set,
+they are believed from loopback and private addresses, and such an address (loopback excepted) may send at most ten
+clients' worth of requests in the name of others.
 
 ## Request Timeouts
 
@@ -1380,10 +1418,18 @@ curl 'http://localhost:8080/api/blocks/context?paths=pkg/a.go,pkg/b.go'
 curl 'http://localhost:8080/api/blocks/context?symbols=pkg.Foo&symbol=pkg.Bar'
 ```
 
-### Delete a specific block
+### Delete blocks
+
+`DELETE /api/blocks/{id}`, `DELETE /api/blocks` and `POST /api/blocks/compact` with `?scope=`, `?target=` or the
+`X-Gleann-Target` header touch only the blocks of that scope, not the global ones. Without a scope they work on the whole
+store.
 
 ```bash
+# One block
 curl -X DELETE http://localhost:8080/api/blocks/abc123
+
+# Every block of one scope
+curl -X DELETE 'http://localhost:8080/api/blocks?scope=conv-abc123'
 ```
 
 ### Record a command failure

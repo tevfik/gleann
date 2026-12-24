@@ -47,7 +47,7 @@ func TestHTTPMCPRBACStorageAndMemoryContext(t *testing.T) {
 	})
 	t.Cleanup(srv.Close)
 
-	if rc := srv.remoteMemoryClient(); rc != nil {
+	if rc := srv.remoteMemoryClient(context.Background()); rc != nil {
 		t.Fatal("embedded HTTP MCP server must not probe memory.Remote()")
 	}
 

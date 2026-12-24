@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/retrieval"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -110,7 +111,7 @@ func parseRetrieveIndexes(args map[string]any) ([]string, error) {
 	return out, nil
 }
 
-func (s *Server) expandRetrieveIndexes(raw []string) ([]string, error) {
+func (s *Server) expandRetrieveIndexes(ctx context.Context, raw []string) ([]string, error) {
 	var out []string
 	seen := make(map[string]bool)
 	for _, name := range raw {
@@ -122,7 +123,7 @@ func (s *Server) expandRetrieveIndexes(raw []string) ([]string, error) {
 			}
 			found := false
 			for _, idx := range indexes {
-				if docIndexAllowed(&idx) == nil && idx.HasTag(tag) {
+				if docIndexAllowed(ctx, &idx) == nil && idx.HasTag(tag) {
 					found = true
 					if !seen[idx.Name] {
 						seen[idx.Name] = true
@@ -342,7 +343,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 	if strings.TrimSpace(retrievalQuery) == "" {
 		retrievalQuery = query
 	}
-	resolved, err := s.expandRetrieveIndexes(rawIndexes)
+	resolved, err := s.expandRetrieveIndexes(ctx, rawIndexes)
 	if err != nil {
 		return structuredError(err, "resolving indexes"), nil
 	}
@@ -371,15 +372,15 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 	perIndex := make(map[string][]gleann.SearchResult)
 	var skipped []retrieveSkip
 	for _, name := range resolved {
-		meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name)
-		if merr != nil || docIndexAllowed(meta) != nil {
+		if _, merr := indexMetaFor(ctx, cfg.IndexDir, name); merr != nil {
+			denied := errors.Is(merr, indexadmin.ErrAccessDenied)
 			if single {
-				if merr != nil {
+				if !denied {
 					return structuredError(merr, fmt.Sprintf("index %q", name)), nil
 				}
-				return newStructuredError(mcpErrUnauthorized, docIndexAllowed(meta).Error(), 0), nil
+				return newStructuredError(mcpErrUnauthorized, merr.Error(), 0), nil
 			}
-			if merr != nil {
+			if !denied {
 				skipped = append(skipped, retrieveSkip{Index: name, Reason: retrieveSkipReason(merr, false)})
 			}
 			continue

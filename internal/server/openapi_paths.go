@@ -41,6 +41,7 @@ func openAPIPathsIndexes() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"indexes"},
 				"summary":     "Disk space of the indexes (admin)",
+				"description": "A client restricted by GLEANN_TAGS or a target gets the count, passages and bytes of its own indexes; the disk and data folder fields are then empty.",
 				"operationId": "getStorage",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -753,7 +754,7 @@ func openAPIPathsBlocks() map[string]any {
 			"delete": map[string]any{
 				"tags":        []string{"blocks"},
 				"summary":     "Clear memory blocks",
-				"description": "Removes all blocks from a specific tier, or all tiers if `tier` is omitted.",
+				"description": "Removes all blocks from a specific tier, or all tiers if `tier` is omitted; with a scope or target only the blocks of that scope.",
 				"operationId": "clearBlocks",
 				"parameters": []map[string]any{
 					{
@@ -762,6 +763,13 @@ func openAPIPathsBlocks() map[string]any {
 						"required":    false,
 						"description": "Tier to clear (omit to clear all)",
 						"schema":      map[string]any{"type": "string", "enum": []string{"short", "medium", "long"}},
+					},
+					{
+						"name":        "scope",
+						"in":          "query",
+						"required":    false,
+						"description": "Only the blocks of this scope, not the global ones (alias: target; also X-Gleann-Target).",
+						"schema":      map[string]any{"type": "string"},
 					},
 				},
 				"responses": map[string]any{
@@ -777,6 +785,7 @@ func openAPIPathsBlocks() map[string]any {
 						},
 					},
 					"400": map[string]any{"description": "Invalid tier value"},
+					"403": map[string]any{"description": "Target scope mismatch, or the scope belongs to an index outside GLEANN_TAGS"},
 					"500": map[string]any{"description": "Internal server error"},
 				},
 			},
@@ -802,6 +811,13 @@ func openAPIPathsBlocks() map[string]any {
 						"description": "Set to true to delete every block of a multi-block content match",
 						"schema":      map[string]any{"type": "boolean"},
 					},
+					{
+						"name":        "scope",
+						"in":          "query",
+						"required":    false,
+						"description": "Only the blocks of this scope, not the global ones (alias: target; also X-Gleann-Target).",
+						"schema":      map[string]any{"type": "string"},
+					},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -815,6 +831,7 @@ func openAPIPathsBlocks() map[string]any {
 							},
 						},
 					},
+					"403": map[string]any{"description": "Target scope mismatch, or the scope belongs to an index outside GLEANN_TAGS"},
 					"404": map[string]any{"description": "Block not found"},
 					"409": map[string]any{
 						"description": "The content query matches several blocks and all=true was not given; nothing was deleted",
@@ -993,7 +1010,7 @@ func openAPIPathsBlocks() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"blocks"},
 				"summary":     "Memory storage statistics",
-				"description": "Returns block counts per tier and total disk usage of the SQLite memory store.",
+				"description": "Returns block counts per tier and total disk usage of the memory store. A client restricted by GLEANN_TAGS or a target gets the counts of its own blocks.",
 				"operationId": "blockStats",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -1249,7 +1266,7 @@ func openAPIPathsConversations() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"conversations"},
 				"summary":     "List saved conversations",
-				"description": "Returns summaries of all saved conversations, sorted by most recently updated.",
+				"description": "Returns summaries of all saved conversations, sorted by most recently updated. A client restricted by GLEANN_TAGS or a target sees only the conversations about its own indexes.",
 				"operationId": "listConversations",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -1274,7 +1291,7 @@ func openAPIPathsConversations() map[string]any {
 			"delete": map[string]any{
 				"tags":        []string{"conversations"},
 				"summary":     "Clear all conversations",
-				"description": "Permanently deletes all saved conversations.",
+				"description": "Permanently deletes all saved conversations (of a restricted client: those about its own indexes).",
 				"operationId": "clearConversations",
 				"responses": map[string]any{
 					"200": map[string]any{
@@ -1298,9 +1315,10 @@ func openAPIPathsConversations() map[string]any {
 				"description": "Returns the full conversation including all messages.",
 				"operationId": "getConversation",
 				"parameters": []map[string]any{
-					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Conversation ID or prefix"},
+					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Conversation ID, or a prefix that fits only one"},
 				},
 				"responses": map[string]any{
+					"400": map[string]any{"description": "The prefix fits several conversations"},
 					"200": map[string]any{"description": "Full conversation with messages", "content": map[string]any{"application/json": map[string]any{"schema": refSchema("Conversation")}}},
 					"404": map[string]any{"description": "Conversation not found"},
 				},
@@ -1311,7 +1329,7 @@ func openAPIPathsConversations() map[string]any {
 				"description": "Permanently deletes a saved conversation.",
 				"operationId": "deleteConversation",
 				"parameters": []map[string]any{
-					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Conversation ID or prefix"},
+					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Full conversation ID"},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{"description": "Conversation deleted"},
@@ -1324,7 +1342,7 @@ func openAPIPathsConversations() map[string]any {
 				"description": "Updates the title of a saved conversation.",
 				"operationId": "updateConversation",
 				"parameters": []map[string]any{
-					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Conversation ID or prefix"},
+					{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}, "description": "Full conversation ID"},
 				},
 				"requestBody": map[string]any{
 					"required": true,
@@ -1552,7 +1570,7 @@ func openAPIPathsTasks() map[string]any {
 			"get": map[string]any{
 				"tags":        []string{"tasks"},
 				"summary":     "List background tasks",
-				"description": "Returns all background tasks. Use status query param to filter.",
+				"description": "Returns all background tasks. Use status query param to filter. A client restricted by GLEANN_TAGS or a target does not see the tasks of other indexes.",
 				"operationId": "listTasks",
 				"parameters": []map[string]any{
 					{"name": "status", "in": "query", "required": false, "schema": map[string]any{"type": "string", "enum": []string{"queued", "running", "completed", "failed", "cancelled"}}, "description": "Filter by task status"},

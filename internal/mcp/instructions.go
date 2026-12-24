@@ -378,7 +378,7 @@ func documentSummaryCtx(ctx context.Context, indexDir string) string {
 		if len(parts) >= 8 || ctx.Err() != nil {
 			break
 		}
-		if docIndexAllowed(&idx) != nil {
+		if docIndexAllowed(ctx, &idx) != nil {
 			continue
 		}
 		counts, err := gleann.StoredDocumentCounts(ctx, indexDir, idx.Name)

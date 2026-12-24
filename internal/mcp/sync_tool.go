@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -143,7 +144,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 
 	// Auto-resolve indexName if omitted (prefer workspace-matched existing index).
 	if indexName == "" {
-		if resolved := s.resolveIndexName(); resolved != "" {
+		if resolved := s.resolveIndexNameCtx(ctx); resolved != "" {
 			indexName = resolved
 		} else if envIdx := os.Getenv("GLEANN_INDEX"); envIdx != "" {
 			indexName = envIdx
@@ -162,9 +163,16 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 
 	meta, metaErr := gleann.GetIndexMeta(s.config.IndexDir, indexName)
 	isNew := (metaErr != nil)
+	// Any sync of an existing index must respect MCP exposure, GLEANN_TAGS and
+	// the client's pin, whatever its other arguments are.
+	if !isNew {
+		if err := docIndexAllowed(ctx, meta); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+	}
 	var newTags []string
 	if isNew {
-		if err := s.authorizeIndexCreate(indexName); err != nil {
+		if err := s.authorizeIndexCreate(ctx, indexName); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if err := gleann.CheckNewIndexName(s.config.IndexDir, indexName); err != nil {
@@ -180,8 +188,8 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 	// A docs_dir the client names is held to the allowed roots (allowed_roots,
 	// GLEANN_ALLOWED_ROOTS, else the home directory), the index's own source
 	// directory and the working directory.
-	if docsDir != "" && !s.docsDirAllowed(docsDir, meta) {
-		return mcp.NewToolResultError(fmt.Sprintf("docs_dir %q is not inside the allowed roots; add its parent to allowed_roots in config.json (or GLEANN_ALLOWED_ROOTS)", docsDir)), nil
+	if docsDir != "" && !s.docsDirAllowed(ctx, docsDir, meta) {
+		return mcp.NewToolResultError(fmt.Sprintf("docs_dir %q is not inside the allowed roots (add its parent to allowed_roots in config.json or GLEANN_ALLOWED_ROOTS) or holds gleann's own data", docsDir)), nil
 	}
 	if docsDir == "" && meta != nil {
 		docsDir = meta.SourceDir
@@ -192,6 +200,9 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		// not a workspace to index without being asked to.
 		if home, err := os.UserHomeDir(); isNew && (filepath.Dir(cwd) == cwd || (err == nil && sameDir(cwd, home))) {
 			return mcp.NewToolResultError(fmt.Sprintf("the working directory is %s, not a project: pass 'docs_dir' to build index %q", cwd, indexName)), nil
+		}
+		if clientRestricted(ctx) && !s.docsDirAllowed(ctx, cwd, meta) {
+			return mcp.NewToolResultError("the server's working directory holds gleann's own data: pass 'docs_dir'"), nil
 		}
 		docsDir = cwd
 	}
@@ -268,13 +279,6 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 	}
 	if len(docFiles) > 0 && isNew {
 		return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist, so there is nothing to add the document to (%s with files only extends an existing index; %s, or build the index first)", indexName, s.toolDisplayName("gleann_sync"), s.listIndexHint())), nil
-	}
-	// Any sync against an existing index must respect MCP exposure and
-	// GLEANN_TAGS regardless of mode/plugins/files.
-	if !isNew {
-		if err := docIndexAllowed(meta); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
 	}
 	// A sync that can convert documents (document files, a mode other than
 	// code, or plugins on) extends an index MCP may see, in its own source
@@ -580,7 +584,7 @@ func (s *Server) defaultSyncRunner(ctx context.Context, opts SyncOptions) (strin
 			Tags:    opts.Tags,
 			// Checked again under the index lock: someone else may have
 			// created the index meanwhile.
-			Authorize: s.authorizeIndexCreate,
+			Authorize: func(n string) error { return s.authorizeIndexCreate(ctx, n) },
 		}
 		// New builds honour the specialised per-mode models from config
 		// (code_embedding_model / doc_embedding_model). The model chosen here
@@ -650,8 +654,8 @@ func dedupStrings(ss []string) []string {
 
 // docsDirAllowed reports whether a client-supplied docs_dir may be built or
 // synced: it must lie inside the allowed roots, the index's recorded source
-// directory or the working directory.
-func (s *Server) docsDirAllowed(docsDir string, meta *gleann.IndexMeta) bool {
+// directory or the working directory, and outside gleann's own data.
+func (s *Server) docsDirAllowed(ctx context.Context, docsDir string, meta *gleann.IndexMeta) bool {
 	var configured []string
 	if env := strings.TrimSpace(os.Getenv("GLEANN_ALLOWED_ROOTS")); env != "" {
 		configured = filepath.SplitList(env)
@@ -667,6 +671,6 @@ func (s *Server) docsDirAllowed(docsDir string, meta *gleann.IndexMeta) bool {
 			roots = append(roots, cwd)
 		}
 	}
-	_, err := pathpolicy.Contain(docsDir, roots)
+	_, err := pathpolicy.ContainOutside(docsDir, roots, indexadmin.PrivatePaths(s.config.IndexDir), clientRestricted(ctx))
 	return err == nil
 }

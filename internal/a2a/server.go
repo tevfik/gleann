@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/qmuntal/stateless"
+	"github.com/tevfik/gleann/internal/clientpin"
 )
 
 // ── A2A Data Model (HTTP+JSON binding, v1.0) ───────────────────
@@ -99,6 +100,9 @@ type Task struct {
 
 	// fsm governs lifecycle transitions (not serialized).
 	fsm *stateless.StateMachine `json:"-"`
+
+	seq  uint64 // order in which tasks were stored
+	size int    // bytes of text the store keeps for it
 }
 
 // TaskStatus holds the current state and optional status message.
@@ -177,7 +181,7 @@ type SkillContext struct {
 	// unknown; handlers must treat it as unprivileged.
 	Scope string
 	// ClientTarget is the caller's tenant/index pinning header
-	// (X-Gleann-Target or ?target=). When non-empty, handlers must confine
+	// (X-Gleann-Target or X-Gleann-Index, ?target= or ?index=). When non-empty, handlers must confine
 	// index and memory access to this target.
 	ClientTarget string
 }
@@ -187,8 +191,13 @@ type Server struct {
 	card     AgentCard
 	handlers map[string]SkillHandler // skill ID → handler
 	tasks    map[string]*Task
+	seq      uint64
+	bytes    int // sum of the sizes of tasks
 	mu       sync.RWMutex
 }
+
+// maxTaskBytes bounds the text (messages and results) of the stored tasks.
+var maxTaskBytes = 32 << 20
 
 // NewServer creates an A2A server with the given agent card.
 func NewServer(card AgentCard) *Server {
@@ -247,6 +256,13 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Every place a request names its target in must agree; none is ignored.
+	clientTarget, err := clientpin.FromRequest(r).Name()
+	if err != nil {
+		writeA2AError(w, http.StatusForbidden, "PERMISSION_DENIED", err.Error())
+		return
+	}
+
 	// Create task with FSM-validated lifecycle.
 	now := time.Now().UTC().Format(time.RFC3339)
 	task := &Task{
@@ -256,7 +272,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 			State:     TaskStateSubmitted,
 			Timestamp: now,
 		},
-		History: []Message{req.Message},
+		History: []Message{withoutFileBytes(req.Message)},
 		fsm:     NewTaskFSM(TaskStateSubmitted),
 	}
 
@@ -270,10 +286,6 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	clientTarget := r.Header.Get("X-Gleann-Target")
-	if clientTarget == "" {
-		clientTarget = r.URL.Query().Get("target")
-	}
 	// Execute synchronously (blocking mode — default per spec).
 	result, err := handler(SkillContext{
 		Context:      r.Context(),
@@ -311,13 +323,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Store task for later retrieval.
-	s.mu.Lock()
-	s.tasks[task.ID] = task
-	// Simple eviction: keep only last 1000 tasks.
-	if len(s.tasks) > 1000 {
-		s.evictOldTasks()
-	}
-	s.mu.Unlock()
+	s.storeTask(task)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(SendMessageResponse{Task: task})
@@ -461,28 +467,89 @@ func splitWords(s string) []string {
 	})
 }
 
-// evictOldTasks removes the oldest completed/failed tasks first so a newly
-// created task is never evicted immediately due to random map order.
+// storeTask keeps a finished task for GET /tasks/{id}: the last 1000 of them
+// and at most maxTaskBytes of text. The newest task is always kept.
+func (s *Server) storeTask(task *Task) {
+	task.size = taskSize(task)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	task.seq = s.seq
+	s.tasks[task.ID] = task
+	s.bytes += task.size
+	if len(s.tasks) > 1000 {
+		s.evictOldTasks()
+	}
+	if s.bytes > maxTaskBytes {
+		s.evictWhile(func() bool { return s.bytes > maxTaskBytes && len(s.tasks) > 1 })
+	}
+}
+
+// withoutFileBytes copies a message without the content of its attachments:
+// the client has them, and a task must not keep them in memory.
+func withoutFileBytes(m Message) Message {
+	m.Parts = slices.Clone(m.Parts)
+	for i, p := range m.Parts {
+		if p.File != nil {
+			f := *p.File
+			f.Bytes = ""
+			m.Parts[i].File = &f
+		}
+	}
+	return m
+}
+
+func taskSize(t *Task) int {
+	n := 0
+	count := func(parts []Part) {
+		for _, p := range parts {
+			n += len(p.Text) + len(p.MediaType)
+			if p.File != nil {
+				n += len(p.File.Name) + len(p.File.MimeType) + len(p.File.Bytes)
+			}
+		}
+	}
+	for _, m := range t.History {
+		n += len(m.MessageID) + len(m.Role)
+		count(m.Parts)
+	}
+	for _, a := range t.Artifacts {
+		count(a.Parts)
+	}
+	if t.Status.Message != nil {
+		count(t.Status.Message.Parts)
+	}
+	return n
+}
+
+// evictOldTasks removes the oldest finished tasks until 500 remain.
 // Must be called with s.mu held.
 func (s *Server) evictOldTasks() {
-	type candidate struct {
-		id string
-		ts string
-	}
-	var done []candidate
+	s.evictWhile(func() bool { return len(s.tasks) > 500 })
+}
+
+// evictWhile removes finished tasks, oldest first, while more says so.
+func (s *Server) evictWhile(more func() bool) {
+	var done []*Task
+	ids := make(map[*Task]string, len(s.tasks))
 	for id, t := range s.tasks {
 		if t.Status.State == TaskStateCompleted || t.Status.State == TaskStateFailed {
-			done = append(done, candidate{id: id, ts: t.Status.Timestamp})
+			done = append(done, t)
+			ids[t] = id
 		}
 	}
 	sort.Slice(done, func(i, j int) bool {
-		return done[i].ts < done[j].ts
+		if a, b := done[i].Status.Timestamp, done[j].Status.Timestamp; a != b {
+			return a < b
+		}
+		return done[i].seq < done[j].seq
 	})
-	for _, c := range done {
-		if len(s.tasks) <= 500 {
+	for _, t := range done {
+		if !more() {
 			return
 		}
-		delete(s.tasks, c.id)
+		s.bytes -= t.size
+		delete(s.tasks, ids[t])
 	}
 }
 

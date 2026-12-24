@@ -38,6 +38,7 @@ const (
 type Task struct {
 	ID        string     `json:"id"`
 	Type      TaskType   `json:"type"`
+	Index     string     `json:"index,omitempty"` // the index the task works on
 	Status    TaskStatus `json:"status"`
 	Progress  float64    `json:"progress"` // 0.0 - 1.0
 	Message   string     `json:"message"`  // Human-readable status
@@ -135,12 +136,18 @@ func (m *Manager) EvictionAge() time.Duration {
 
 // Submit adds a new task to the queue and returns its ID.
 func (m *Manager) Submit(taskType TaskType, fn TaskFunc) string {
+	return m.SubmitFor("", taskType, fn)
+}
+
+// SubmitFor is Submit for a task that works on one index.
+func (m *Manager) SubmitFor(index string, taskType TaskType, fn TaskFunc) string {
 	m.mu.Lock()
 	m.nextID++
 	id := fmt.Sprintf("bg-%d", m.nextID)
 	task := &Task{
 		ID:        id,
 		Type:      taskType,
+		Index:     index,
 		Status:    StatusQueued,
 		Message:   "Waiting in queue",
 		CreatedAt: time.Now(),

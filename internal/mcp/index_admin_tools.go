@@ -55,10 +55,8 @@ func (s *Server) handleIndexDelete(ctx context.Context, request mcp.CallToolRequ
 	}
 	// An existing metadata row must be visible to MCP before deletion.
 	indexDir := s.currentConfig().IndexDir
-	if meta, err := gleann.GetIndexMeta(indexDir, index); err == nil {
-		if err := docIndexAllowed(meta); err != nil {
-			return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
-		}
+	if _, err := indexMetaFor(ctx, indexDir, index); errors.Is(err, indexadmin.ErrAccessDenied) {
+		return newStructuredError(mcpErrUnauthorized, err.Error(), 0), nil
 	}
 	if s.isSyncRunning(index) {
 		return newStructuredError(mcpErrBusy, fmt.Sprintf("index %q is currently being built or synced; retry shortly", index), 5), nil
@@ -71,7 +69,7 @@ func (s *Server) handleIndexDelete(ctx context.Context, request mcp.CallToolRequ
 		existed, err = deleter.DeleteIndex(ctx, index)
 	} else {
 		hooks := indexadmin.DeleteHooks{
-			Authorize:  func() error { return s.authorizeIndexIfPresent(index) },
+			Authorize:  func() error { return s.authorizeIndexIfPresent(ctx, index) },
 			Invalidate: func() { s.evictIndex(index) },
 		}
 		if dh, ok := s.runtime.(DeleteHookRuntime); ok {
@@ -142,7 +140,7 @@ func (s *Server) handleIndexFile(ctx context.Context, request mcp.CallToolReques
 	if hasB64 == hasPath {
 		return newStructuredError(mcpErrInvalidArgument, "provide exactly one of content_base64 or path", 0), nil
 	}
-	if err := s.authorizeIndexCreate(index); err != nil {
+	if err := s.authorizeIndexCreate(ctx, index); err != nil {
 		code := mcpErrInternal
 		if errors.Is(err, indexadmin.ErrAccessDenied) {
 			code = mcpErrUnauthorized

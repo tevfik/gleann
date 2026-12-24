@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -262,5 +263,31 @@ func TestStore_RejectsTraversalIDs(t *testing.T) {
 		if err := s.Save(&Conversation{ID: id, Title: "t"}); err == nil {
 			t.Errorf("Save(%q) must fail", id)
 		}
+	}
+}
+
+func TestAmbiguousReferences(t *testing.T) {
+	st := NewStore(t.TempDir())
+	for _, id := range []string{"abc1", "abc2"} {
+		if err := st.Save(&Conversation{ID: id, Title: "same"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ref := range []string{"abc", "same"} {
+		if err := st.Delete(ref); !errors.Is(err, ErrAmbiguous) {
+			t.Errorf("Delete(%q) = %v, want ErrAmbiguous", ref, err)
+		}
+	}
+	if _, err := st.Load("abc"); !errors.Is(err, ErrAmbiguous) {
+		t.Errorf("Load of a shared prefix: %v", err)
+	}
+	if _, err := st.Get("abc"); err == nil {
+		t.Error("Get accepts a prefix")
+	}
+	if err := st.Delete("abc1"); err != nil {
+		t.Error(err)
+	}
+	if err := st.Delete("same"); err != nil {
+		t.Errorf("a title that is unique again: %v", err)
 	}
 }

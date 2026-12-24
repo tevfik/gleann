@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -126,6 +127,12 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 	if err := json.Unmarshal(req["messages"], &messages); err != nil || len(messages) == 0 {
 		writeError(w, http.StatusBadRequest, "messages array is required")
 		return
+	}
+	for i, m := range messages {
+		if m == nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: messages[%d] is null", i))
+			return
+		}
 	}
 	var model string
 	_ = json.Unmarshal(req["model"], &model)
@@ -344,12 +351,18 @@ func (s *Server) forwardPassthroughCtx(ctx context.Context, w http.ResponseWrite
 		return
 	}
 	defer resp.Body.Close()
-	s.copyPassthroughResponse(w, resp)
+	if err := s.copyPassthroughResponse(w, resp); err != nil && context.Cause(ctx) != errRequestStopped && r.Context().Err() != context.Canceled {
+		// The status is out, so breaking the connection is the only way to
+		// tell the client that the answer is incomplete.
+		log.Printf("proxy: the answer of the LLM server broke off: %v", err)
+		panic(http.ErrAbortHandler)
+	}
 }
 
 // copyPassthroughResponse writes the upstream's status, the headers pass-through mode relays (Content-Type,
-// Cache-Control, X-Request-Id and proxy_response_headers) and its body as it arrives.
-func (s *Server) copyPassthroughResponse(w http.ResponseWriter, resp *http.Response) {
+// Cache-Control, X-Request-Id and proxy_response_headers) and its body as it arrives. The error is why the
+// upstream's body ended early; a client that no longer reads is not one.
+func (s *Server) copyPassthroughResponse(w http.ResponseWriter, resp *http.Response) error {
 	names, _ := s.passthroughResponseHeaders()
 	for _, h := range append(gleann.ProxyAlwaysCopiedHeaders(), names...) {
 		if vals := resp.Header.Values(h); len(vals) > 0 {
@@ -367,14 +380,17 @@ func (s *Server) copyPassthroughResponse(w http.ResponseWriter, resp *http.Respo
 		n, err := resp.Body.Read(buf)
 		if n > 0 {
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
+				return nil
 			}
 			if flusher != nil {
 				flusher.Flush()
 			}
 		}
+		if err == io.EOF {
+			return nil
+		}
 		if err != nil {
-			return
+			return err
 		}
 	}
 }

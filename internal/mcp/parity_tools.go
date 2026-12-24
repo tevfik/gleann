@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/clientpin"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -18,29 +19,20 @@ type indexListPayload struct {
 
 // listIndexesForMCP returns the raw index list and the MCP-visible subset.
 // all skips the mcp_exposed filter; GLEANN_TAGS remains an operator boundary
-// and is applied in both modes.
-func (s *Server) listIndexesForMCP(all bool) (raw, visible []gleann.IndexMeta, err error) {
+// and is applied in both modes, as is what the client is pinned to.
+func (s *Server) listIndexesForMCP(ctx context.Context, all bool) (raw, visible []gleann.IndexMeta, err error) {
 	raw, err = gleann.ListIndexes(s.currentConfig().IndexDir)
 	if err != nil {
 		return nil, nil, err
 	}
-	tagEnv := os.Getenv("GLEANN_TAGS")
+	allowed, pin := indexadmin.AllowedTags(), clientpin.FromContext(ctx)
 	visible = make([]gleann.IndexMeta, 0, len(raw))
 	for _, idx := range raw {
 		if !all && !idx.IsMCPExposed() {
 			continue
 		}
-		if tagEnv != "" {
-			matched := false
-			for _, t := range strings.Split(tagEnv, ",") {
-				if idx.HasTag(t) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
+		if len(allowed) > 0 && !idx.HasAnyTag(allowed) || !pin.Allows(idx.Name) {
+			continue
 		}
 		visible = append(visible, idx)
 	}
@@ -72,7 +64,9 @@ func (s *Server) handleStorage(ctx context.Context, request mcp.CallToolRequest)
 		rep gleann.StorageReport
 		err error
 	)
-	if sr, ok := s.runtime.(StorageReporter); ok {
+	if clientRestricted(ctx) {
+		rep, err = indexadmin.VisibleStorage(s.currentConfig().IndexDir, func(m *gleann.IndexMeta) bool { return docIndexAllowed(ctx, m) == nil })
+	} else if sr, ok := s.runtime.(StorageReporter); ok {
 		rep, err = sr.StorageReport()
 	} else {
 		rep, err = gleann.MeasureStorageReport(s.currentConfig().IndexDir)
@@ -109,7 +103,7 @@ func (s *Server) buildPassagesTool() mcp.Tool {
 	)
 }
 
-func (s *Server) checkIndexForMCP(index string) (*gleann.IndexMeta, *mcp.CallToolResult) {
+func (s *Server) checkIndexForMCP(ctx context.Context, index string) (*gleann.IndexMeta, *mcp.CallToolResult) {
 	index = strings.TrimSpace(index)
 	if index == "" {
 		return nil, newStructuredError(mcpErrInvalidArgument, "index is required", 0)
@@ -117,16 +111,16 @@ func (s *Server) checkIndexForMCP(index string) (*gleann.IndexMeta, *mcp.CallToo
 	if err := gleann.ValidateName(index); err != nil {
 		return nil, newStructuredError(mcpErrInvalidArgument, err.Error(), 0)
 	}
-	meta, err := gleann.GetIndexMeta(s.currentConfig().IndexDir, index)
+	meta, err := indexMetaFor(ctx, s.currentConfig().IndexDir, index)
+	if errors.Is(err, indexadmin.ErrAccessDenied) {
+		return nil, newStructuredError(mcpErrUnauthorized, err.Error(), 0)
+	}
 	if err != nil {
 		what := fmt.Sprintf("index %q", index)
 		if errors.Is(err, gleann.ErrIndexNotFound) {
 			what = "" // the error names the index
 		}
 		return nil, structuredError(err, what)
-	}
-	if err := docIndexAllowed(meta); err != nil {
-		return nil, newStructuredError(mcpErrUnauthorized, err.Error(), 0)
 	}
 	return meta, nil
 }
@@ -138,7 +132,7 @@ func (s *Server) handlePassages(ctx context.Context, request mcp.CallToolRequest
 	}
 	index, _ := args["index"].(string)
 	index = strings.TrimSpace(index)
-	if _, errRes := s.checkIndexForMCP(index); errRes != nil {
+	if _, errRes := s.checkIndexForMCP(ctx, index); errRes != nil {
 		return errRes, nil
 	}
 	limit, offset, err := parseListingArgs(args)
@@ -181,7 +175,7 @@ func (s *Server) handleSections(ctx context.Context, request mcp.CallToolRequest
 	}
 	index, _ := args["index"].(string)
 	index = strings.TrimSpace(index)
-	if _, errRes := s.checkIndexForMCP(index); errRes != nil {
+	if _, errRes := s.checkIndexForMCP(ctx, index); errRes != nil {
 		return errRes, nil
 	}
 	limit, offset, err := parseListingArgs(args)

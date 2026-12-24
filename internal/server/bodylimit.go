@@ -73,7 +73,7 @@ func mcpBodyBytes(general int64) int64 {
 func bodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if (strings.HasPrefix(p, "/api/indexes/") && strings.HasSuffix(p, "/upload")) ||
+		if isUploadRoute(r) ||
 			strings.HasSuffix(p, "/chat/completions") {
 			next.ServeHTTP(w, r)
 			return

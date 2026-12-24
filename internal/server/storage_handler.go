@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/background"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -79,7 +80,7 @@ func (s *Server) handleSetStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switcher := s.storageSwitcher
-	taskID := s.bgManager.Submit(background.TaskTypeReIndex, func(progress func(float64, string)) error {
+	taskID := s.bgManager.SubmitFor(name, background.TaskTypeReIndex, func(progress func(float64, string)) error {
 		progress(0, fmt.Sprintf("Switching %s to %s storage (re-indexing from stored passages)", name, body.Mode))
 		s.invalidateSearcher(name) // release the open index files first
 		err := switcher(cfg, name, body.Mode)
@@ -144,7 +145,15 @@ func (s *Server) storageReport() (gleann.StorageReport, error) {
 }
 
 func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
-	rep, err := s.storageReport()
+	var rep gleann.StorageReport
+	var err error
+	if clientRestricted(r) {
+		rep, err = indexadmin.VisibleStorage(s.cfg().IndexDir, func(m *gleann.IndexMeta) bool {
+			return s.checkClientTarget(r, m.Name) == nil && s.isIndexAccessibleMeta(m)
+		})
+	} else {
+		rep, err = s.storageReport()
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

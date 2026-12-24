@@ -91,7 +91,7 @@ func (s *Server) handleAsk(ctx context.Context, request mcp.CallToolRequest) (*m
 	}
 
 	// Log to active session if one is running.
-	s.sessionLog("ask", indexName, question, 1)
+	s.sessionLog(ctx, "ask", indexName, question, 1)
 
 	return mcp.NewToolResultText(answer), nil
 }

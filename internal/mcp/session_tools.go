@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/clientpin"
+	"github.com/tevfik/gleann/internal/indexadmin"
 	"github.com/tevfik/gleann/pkg/memory"
 )
 
@@ -35,7 +37,7 @@ type activeSession struct {
 // sessionLog records a search or ask event to block memory if a session is active.
 // It is intentionally fire-and-forget (errors are silently dropped) so that
 // session tracking never disrupts the primary tool call.
-func (s *Server) sessionLog(action, index, query string, resultCount int) {
+func (s *Server) sessionLog(ctx context.Context, action, index, query string, resultCount int) {
 	s.session.mu.Lock()
 	name := s.session.name
 	if name == "" {
@@ -49,7 +51,7 @@ func (s *Server) sessionLog(action, index, query string, resultCount int) {
 	content := fmt.Sprintf("[%s] %s on index=%q query=%q → %d results",
 		time.Now().Format("15:04:05"), action, index, query, resultCount)
 
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		_, _ = rc.AddScopedNote(name, memory.TierShort, fmt.Sprintf("log#%d", count), content)
 		return
 	}
@@ -60,6 +62,19 @@ func (s *Server) sessionLog(action, index, query string, resultCount int) {
 	}
 
 	_, _ = mgr.AddScopedNote(name, memory.TierShort, fmt.Sprintf("log#%d", count), content)
+}
+
+// sessionDenied refuses the session tools to a client pinned to one index: the
+// session belongs to the whole server and logs the searches of every client. A
+// session name is a memory scope, so GLEANN_TAGS applies to it.
+func (s *Server) sessionDenied(ctx context.Context, name string) *mcp.CallToolResult {
+	if !clientpin.FromContext(ctx).Empty() {
+		return mcp.NewToolResultError("access denied: sessions are shared by all clients of this server and are not available to a client restricted to one index")
+	}
+	if err := indexadmin.CheckMemoryScope(s.currentConfig().IndexDir, name); err != nil {
+		return mcp.NewToolResultError(err.Error())
+	}
+	return nil
 }
 
 // ── gleann_session_start ──────────────────────────────────────────────────────
@@ -84,7 +99,7 @@ func (s *Server) buildSessionStartTool() mcp.Tool {
 	}
 }
 
-func (s *Server) handleSessionStart(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) handleSessionStart(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args, ok := request.Params.Arguments.(map[string]interface{})
 	if !ok {
 		return mcp.NewToolResultError("invalid arguments format"), nil
@@ -93,6 +108,9 @@ func (s *Server) handleSessionStart(_ context.Context, request mcp.CallToolReque
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return mcp.NewToolResultError("name must not be empty"), nil
+	}
+	if res := s.sessionDenied(ctx, name); res != nil {
+		return res, nil
 	}
 
 	s.session.mu.Lock()
@@ -103,7 +121,7 @@ func (s *Server) handleSessionStart(_ context.Context, request mcp.CallToolReque
 	s.session.mu.Unlock()
 
 	note := fmt.Sprintf("Session started at %s", time.Now().Format(time.RFC3339))
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		_, _ = rc.AddScopedNote(name, memory.TierMedium, "session_start", note)
 	} else if mgr, err := s.getBlockManager(); err == nil {
 		_, _ = mgr.AddScopedNote(name, memory.TierMedium, "session_start", note)
@@ -136,7 +154,10 @@ func (s *Server) buildSessionEndTool() mcp.Tool {
 	}
 }
 
-func (s *Server) handleSessionEnd(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) handleSessionEnd(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	if res := s.sessionDenied(ctx, ""); res != nil {
+		return res, nil
+	}
 	s.session.mu.Lock()
 	name := s.session.name
 	started := s.session.startedAt
@@ -158,7 +179,7 @@ func (s *Server) handleSessionEnd(_ context.Context, request mcp.CallToolRequest
 		content += "\n\nSummary: " + userSummary
 	}
 
-	if rc := s.remoteMemoryClient(); rc != nil {
+	if rc := s.remoteMemoryClient(ctx); rc != nil {
 		_, _ = rc.AddScopedNote(name, memory.TierLong, "session_summary", content)
 	} else if mgr, err := s.getBlockManager(); err == nil {
 		_, _ = mgr.AddScopedNote(name, memory.TierLong, "session_summary", content)
@@ -178,7 +199,10 @@ func (s *Server) buildSessionStatusTool() mcp.Tool {
 	}
 }
 
-func (s *Server) handleSessionStatus(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) handleSessionStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	if res := s.sessionDenied(ctx, ""); res != nil {
+		return res, nil
+	}
 	s.session.mu.Lock()
 	name := s.session.name
 	started := s.session.startedAt

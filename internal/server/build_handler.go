@@ -19,7 +19,6 @@ import (
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/internal/eventbus"
 	"github.com/tevfik/gleann/internal/indexing"
-	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -295,7 +294,7 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 
 	// If no explicit items were provided, read sources from disk under DocsRoot
 	if len(items) == 0 && req.DocsRoot != "" {
-		docsRoot, ok := s.containClientPath(w, req.DocsRoot)
+		docsRoot, ok := s.containClientPath(w, r, req.DocsRoot)
 		if !ok {
 			return
 		}
@@ -306,13 +305,15 @@ func (s *Server) handleUpdateIndex(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid source path %q: must be relative to docs_root and stay inside it", src))
 				return
 			}
-			fullPath := filepath.Join(docsRoot, src)
-			// A symlink below docs_root must not lead out of the allowed roots.
-			if _, cerr := pathpolicy.Contain(fullPath, s.allowedRoots()); cerr != nil {
+			// A symlink below docs_root must not lead out of the allowed
+			// roots. What is read is the path that was checked: a symlink
+			// changed after the check no longer matters.
+			fullPath, cerr := s.resolveClientPath(filepath.Join(docsRoot, src), false)
+			if cerr != nil {
 				writeError(w, http.StatusForbidden, fmt.Sprintf("source %q resolves outside the directories this server may read (allowed_roots)", src))
 				return
 			}
-			content, err := os.ReadFile(fullPath)
+			content, err := readSourceFile(fullPath)
 			if err != nil {
 				writeError(w, http.StatusBadRequest, fmt.Sprintf("read source file %s: %s", src, stripAbsPaths(err.Error())))
 				return
@@ -464,7 +465,7 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 	opts.Authorize = func(n string) error { return s.checkIndexCreateTags(n, req.Tags) }
 
 	// A client may only have the server index what is inside allowed_roots.
-	docsDir, ok := s.containClientPath(w, req.Path)
+	docsDir, ok := s.containClientPath(w, r, req.Path)
 	if !ok {
 		return
 	}
@@ -509,7 +510,7 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 	// cancels it instead of leaving it running behind.
 	ctx := s.lifetime()
 	if s.bgManager != nil {
-		s.bgManager.Submit(background.TaskTypeAutoIndex, func(progress func(pct float64, msg string)) error {
+		s.bgManager.SubmitFor(name, background.TaskTypeAutoIndex, func(progress func(pct float64, msg string)) error {
 			progress(0.1, fmt.Sprintf("Building index '%s' from '%s'", name, req.Path))
 			if err := s.runBuild(ctx, opts); err != nil {
 				// The task result is shown to clients: no build log or paths.

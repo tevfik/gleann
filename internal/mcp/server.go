@@ -16,6 +16,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/embedding"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -242,7 +243,23 @@ func NewServer(cfg Config) *Server {
 		log.Printf("warning: unknown tools in the tool list: %s (use core, full or tool names such as gleann_search)", strings.Join(unknown, ", "))
 	}
 
+	// The document counts name the indexes, so a client that is pinned to one
+	// gets the instructions without them.
+	pinnedInstructions := serverInstructionsWithDocsClean(toolsProfile, "", cfg.CleanToolNames)
+	hooks := &server.Hooks{}
+	hooks.AddAfterInitialize(func(ctx context.Context, _ any, _ *mcp.InitializeRequest, res *mcp.InitializeResult) {
+		if res != nil && !clientpin.FromContext(ctx).Empty() {
+			res.Instructions = pinnedInstructions
+		}
+	})
+	hooks.AddAfterDiscover(func(ctx context.Context, _ any, _ *mcp.DiscoverRequest, res *mcp.DiscoverResult) {
+		if res != nil && !clientpin.FromContext(ctx).Empty() {
+			res.Instructions = pinnedInstructions
+		}
+	})
+
 	s := server.NewMCPServer("gleann-mcp", version,
+		server.WithHooks(hooks),
 		server.WithRoots(),
 		server.WithInstructions(serverInstructionsWithDocsClean(toolsProfile, documentSummary(cfg.IndexDir), cfg.CleanToolNames)),
 	)

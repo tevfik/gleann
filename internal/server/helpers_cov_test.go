@@ -214,7 +214,7 @@ func TestClientIPCov_Direct(t *testing.T) {
 	r := &http.Request{
 		RemoteAddr: "203.0.113.50:12345",
 	}
-	ip := clientIP(r)
+	ip := clientIP(r, nil)
 	if ip != "203.0.113.50" {
 		t.Fatalf("expected 203.0.113.50, got %q", ip)
 	}
@@ -225,7 +225,7 @@ func TestClientIPCov_Loopback_XFF(t *testing.T) {
 		RemoteAddr: "127.0.0.1:12345",
 		Header:     http.Header{"X-Forwarded-For": {"1.2.3.4, 5.6.7.8"}},
 	}
-	ip := clientIP(r)
+	ip := clientIP(r, nil)
 	if ip != "5.6.7.8" {
 		t.Fatalf("expected 5.6.7.8 (rightmost non-private), got %q", ip)
 	}
@@ -237,7 +237,7 @@ func TestClientIPCov_Loopback_XRealIP(t *testing.T) {
 		Header:     make(http.Header),
 	}
 	r.Header.Set("X-Real-IP", "9.8.7.6")
-	ip := clientIP(r)
+	ip := clientIP(r, nil)
 	if ip != "9.8.7.6" {
 		t.Fatalf("expected 9.8.7.6, got %q", ip)
 	}
@@ -247,7 +247,7 @@ func TestClientIPCov_BadRemoteAddr(t *testing.T) {
 	r := &http.Request{
 		RemoteAddr: "not-valid",
 	}
-	ip := clientIP(r)
+	ip := clientIP(r, nil)
 	if ip != "not-valid" {
 		t.Fatalf("expected raw RemoteAddr, got %q", ip)
 	}
