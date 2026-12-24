@@ -112,7 +112,7 @@ func TestReadersAndWritesOverPoisonedColumns(t *testing.T) {
 		},
 		"HasData":   func(g *SQLite) error { _, err := g.HasData(); return err },
 		"CodeFiles": func(g *SQLite) error { _, err := g.CodeFileCount(); return err },
-		"Members":   func(g *SQLite) error { _, err := g.PackageMembers("a"); return err },
+		"Members":   func(g *SQLite) error { _, err := g.SymbolsInDir("."); return err },
 		"DocContext": func(g *SQLite) error {
 			_, err := g.DocumentContext("docs/guide.md")
 			return err

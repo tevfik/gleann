@@ -148,6 +148,29 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	return nil
 }
 
+// RenameDeclaration gives the declaration from the FQN to; its edges stay with
+// it. The files of the edges that point at it are marked graph_dirty: they were
+// resolved against the old name, which another declaration is about to take.
+func (g *SQLite) RenameDeclaration(ctx context.Context, from, to string) error {
+	tx, err := g.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("renaming %q: beginning transaction: %w", from, err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE files SET graph_dirty = 1 WHERE path IN (
+  SELECT ss.file FROM symbols ds JOIN graph_edges e ON e.dst = ds.id JOIN symbols ss ON ss.id = e.src
+  WHERE ds.fqn = ? AND ss.file <> ds.file)`, from); err != nil {
+		return fmt.Errorf("renaming %q: marking its callers: %w", from, err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE symbols SET fqn = ? WHERE fqn = ?`, to, from); err != nil {
+		return fmt.Errorf("renaming %q to %q: %w", from, to, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("renaming %q: committing: %w", from, err)
+	}
+	return nil
+}
+
 // MarkFileDirty sets graph_dirty on a file outside a delta transaction. The
 // format-2 write path uses it best-effort when a file's graph write failed,
 // so the next sync re-extracts the file even though its hash did not advance.

@@ -22,6 +22,17 @@ All notable changes to this project will be documented in this file.
 - **`--openai-base-url` wins over a saved `embedding_base_url`** when an index is built, synced or searched. For `ask`, `chat` and `serve` the flag names the chat server and embeddings stay on the saved server.
 - **A refused request is no longer repeated** because its address or text contained digits such as `500`; other server errors (504, 507, ...) now are.
 - **`--tree-search` no longer cuts a long section in the middle of a character** such as "ş".
+- **Code graphs need a rebuild** (`gleann graph build <name>`) to benefit from the graph fixes below; `gleann doctor` lists the indexes concerned. Two kinds of symbols have new FQNs: a name that several files of a directory declare (`<package>/util.c.helper` beside `<package>.helper`), and the symbols of Go external test packages (`<package>_test.helper`).
+
+### Fixed
+- **`graph callers`, `explain`, `path` and `gleann_impact` no longer answer for another function.** Asked for a function nobody calls, they fell back to its bare name and showed the callers of a function of the same name in another package. A method can now also be asked for without its class in every language (`getUser` for `UserService::getUser`), when only one has that name.
+- **Functions of the same name in different files are kept apart.** Of two `static helper` functions in C, two `helper` functions in Python modules of one directory, or two `init` functions of a Go package, only the first was in the graph; the calls in the others were lost. The same happened to a name declared in both a Go package and its external test package.
+- **`index sync` keeps calls to methods of other files.** In Python, TypeScript, Java and the other tree-sitter languages, editing a file dropped its calls to methods declared in other files of the directory until the next full build.
+- **Every name of a grouped Go declaration is in the graph.** Of `type ( … )`, `const ( … )` and `var ( … )` blocks, only the first name was, so interfaces declared further down had no implementers.
+- **More callers are known:** the functions called in the initialiser of a package-level Go variable (such as the `Run` function of a command table), in a JavaScript or TypeScript constant that holds a function (`const load = () => …`) and in a Java or C# constructor.
+- **More declarations of other languages are in the graph:** `enum`, `abstract class`, `namespace` and generator functions in TypeScript, `typedef` names and unions in C and C++, records in Java and C#, and enums with their methods in PHP and Java. A decorated or annotated declaration is reported at its own line, not at that of its first decorator, and `struct x` in the declaration of a variable no longer counts as a declaration of `x`.
+- **The text between declarations is no longer a symbol** (`gap_3`, `trailing`).
+- **`gleann def` without a code graph finds the declaration,** not a line that only mentions the name (`func Make() p.Gamma` for `Gamma`).
 - **No empty passage where a PDF page ends with a table or a section.** The mark of the next page was left as a piece of its own and became a passage holding only the section heading, with the number of the next page. A passage that ended exactly at a page break also named the following page as its last page. Rebuild an index of PDFs to benefit.
 
 ## [v1.29.4] — 2026-12-24

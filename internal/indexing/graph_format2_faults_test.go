@@ -268,7 +268,7 @@ func TestApplyFileGraphLookupFailures(t *testing.T) {
 	mustContain(t, err, "resolving graph targets for a.go")
 }
 
-func TestApplyFileGraphPackageMembersFailure(t *testing.T) {
+func TestApplyFileGraphMemberLookupFailure(t *testing.T) {
 	f := newFaultIndex(t)
 	py := filepath.Join(f.docs, "tool.py")
 	writeFile(t, py, "def run():\n    return 1\n")

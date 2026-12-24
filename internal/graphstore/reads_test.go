@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"testing"
@@ -192,39 +193,32 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
-func TestPackageMembers(t *testing.T) {
+func TestSymbolsInDir(t *testing.T) {
 	g, _ := openTestGraph(t)
-	seedReadGraph(t, g)
-	other := mkSym("r.U.Run", "r/u.go", 1)
-	other.Name = "U::Run"
-	mustApply(t, g, FileDelta{File: "r/u.go", Symbols: []Symbol{other}})
-	// "pp" shares the string prefix "p" but is another package.
-	sibling := mkSym("pp.V.X", "pp/v.go", 1)
-	sibling.Name = "V::X"
-	mustApply(t, g, FileDelta{File: "pp/v.go", Symbols: []Symbol{sibling}})
+	for fqn, file := range map[string]string{"r.A": "a.go", "p.B": "p/b.go", "p.C": "p/c.go", "p/q.D": "p/q/d.go", "pp.E": "pp/e.go"} {
+		mustApply(t, g, FileDelta{File: file, Symbols: []Symbol{mkSym(fqn, file, 1)}})
+	}
+	for dir, want := range map[string][]string{".": {"r.A"}, "": {"r.A"}, "p": {"p.B", "p.C"}, "p/q": {"p/q.D"}, "x": {}} {
+		got, err := g.SymbolsInDir(dir)
+		if err != nil || !slices.Equal(fqnsOf(got), want) {
+			t.Errorf("SymbolsInDir(%q) = %v, %v; want %v", dir, fqnsOf(got), err, want)
+		}
+	}
+}
 
-	got, err := g.PackageMembers("p")
-	if err != nil {
-		t.Fatalf("PackageMembers: %v", err)
+// The renamed declaration keeps its own edges; its callers are resolved again.
+func TestRenameDeclaration(t *testing.T) {
+	g, _ := openTestGraph(t)
+	mustApply(t, g, FileDelta{File: "h.hpp", Symbols: []Symbol{mkSym("p.f", "h.hpp", 1)}})
+	mustApply(t, g, FileDelta{File: "u.cpp", Symbols: []Symbol{mkSym("p.u", "u.cpp", 1)}, Edges: []Edge{{Src: "p.u", Dst: "p.f"}}})
+	if err := g.RenameDeclaration(context.Background(), "p.f", "p/h.hpp.f"); err != nil {
+		t.Fatal(err)
 	}
-	if want := []string{"p.T.Method"}; !reflect.DeepEqual(fqnsOf(got), want) {
-		t.Fatalf("PackageMembers(p) = %v, want %v (plain declarations and package pp are not members of p)", fqnsOf(got), want)
+	if syms, err := g.SymbolsInFile("h.hpp"); err != nil || !slices.Equal(fqnsOf(syms), []string{"p/h.hpp.f"}) {
+		t.Errorf("declarations of h.hpp = %v, %v", fqnsOf(syms), err)
 	}
-	all, err := g.PackageMembers("")
-	if err != nil {
-		t.Fatalf("PackageMembers(\"\"): %v", err)
-	}
-	if want := []string{"p.T.Method", "pp.V.X", "r.U.Run"}; !reflect.DeepEqual(fqnsOf(all), want) {
-		t.Fatalf("PackageMembers(\"\") = %v, want %v", fqnsOf(all), want)
-	}
-	// A type-qualified prefix narrows to that type's members.
-	none, err := g.PackageMembers("r.U")
-	if err != nil || len(none) != 1 {
-		t.Fatalf("PackageMembers(r.U) = %v, %v; want r.U.Run", fqnsOf(none), err)
-	}
-	none, err = g.PackageMembers("x")
-	if err != nil || len(none) != 0 {
-		t.Fatalf("PackageMembers(x) = %v, %v; want none", fqnsOf(none), err)
+	if dirty, err := g.DirtyFiles(); err != nil || !slices.Equal(dirty, []string{"u.cpp"}) {
+		t.Errorf("dirty files = %v, %v; want the caller", dirty, err)
 	}
 }
 

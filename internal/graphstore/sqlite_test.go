@@ -580,6 +580,30 @@ func resolveFixture(t *testing.T) *SQLite {
 			sym("crate::mod::Caller", "Caller", "crate/mod.rs", 9),
 		}, edges: []Edge{{Src: "crate::mod::Caller", Dst: "crate::mod::Thing"}}},
 	}
+	files["x/x.go"] = struct {
+		syms  []Symbol
+		edges []Edge
+	}{syms: []Symbol{sym("m/x.helper", "helper", "x/x.go", 1)}}
+	files["y/y.go"] = struct {
+		syms  []Symbol
+		edges []Edge
+	}{syms: []Symbol{sym("m/y.helper", "helper", "y/y.go", 1), sym("m/y.RunY", "RunY", "y/y.go", 3)},
+		edges: []Edge{{Src: "m/y.RunY", Dst: "m/y.helper"}}}
+	files["c/m.c"] = struct {
+		syms  []Symbol
+		edges []Edge
+	}{syms: []Symbol{sym("m/c.dup", "dup", "c/m.c", 1), sym("m/c.main", "main", "c/m.c", 3)},
+		edges: []Edge{{Src: "m/c.main", Dst: "m/c.dup"}}}
+	files["c/util.c"] = struct {
+		syms  []Symbol
+		edges []Edge
+	}{syms: []Symbol{sym("m/c/util.c.dup", "dup", "c/util.c", 1), sym("m/c.shared", "shared", "c/util.c", 3)},
+		edges: []Edge{{Src: "m/c.shared", Dst: "m/c/util.c.dup"}}}
+	files["ts/s.ts"] = struct {
+		syms  []Symbol
+		edges []Edge
+	}{syms: []Symbol{sym("m/ts.Svc::getUser", "Svc::getUser", "ts/s.ts", 1), sym("m/ts.page", "page", "ts/s.ts", 5)},
+		edges: []Edge{{Src: "m/ts.page", Dst: "m/ts.Svc::getUser"}}}
 	names := make([]string, 0, len(files))
 	for f := range files {
 		names = append(names, f)
@@ -623,6 +647,12 @@ func TestResolveSymbols(t *testing.T) {
 		{"method of several types", "Twice", DirectionCallers, nil},
 		{"method without callees", "Only", DirectionCallees, nil},
 		{"no match", "NoSuchSymbol", DirectionCallers, nil},
+		{"declared, called by nobody", "m/x.helper", DirectionCallers, nil},
+		{"declared suffix, called by nobody", "x.helper", DirectionCallers, nil},
+		{"package before file extension", "c.dup", DirectionCallers, []string{"m/c.dup"}},
+		{"twin by its file", "util.c.dup", DirectionCallers, []string{"m/c/util.c.dup"}},
+		{"the namesake", "m/y.helper", DirectionCallers, []string{"m/y.helper"}},
+		{"member without its class", "getUser", DirectionCallers, []string{"m/ts.Svc::getUser"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

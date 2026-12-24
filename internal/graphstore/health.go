@@ -20,8 +20,13 @@ import (
 // exported TypeScript class is one symbol (Square, not Square::Square), and
 // calls in split declarations are charged to the declaration. 3: a Go function
 // used as a value (a registered handler, a goroutine) has a caller, and files
-// without exact resolution are resolved from the sources of the tree.
-const GraphExtractorVersion = "3"
+// without exact resolution are resolved from the sources of the tree. 4: a
+// second declaration of a name in a package is a symbol of its own
+// ("c/util.c.helper" beside "c.helper"), Go external test packages have the
+// prefix "<package>_test", every name of a grouped Go declaration is a symbol,
+// package-level initialisers and functions held by constants are callers, and
+// the text between declarations is no symbol.
+const GraphExtractorVersion = "4"
 
 // Resolver modes recorded in store.MetaGraphResolver.
 const (

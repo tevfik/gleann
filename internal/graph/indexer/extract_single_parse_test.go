@@ -32,7 +32,7 @@ func extractFileSeparateParses(module, root, absPath, source string) FileGraph {
 	} else {
 		chunks = chunker.ChunkGoFile(fsetChunk, fileChunk, source, absPath)
 	}
-	chunks = mergeSplitChunks(chunks)
+	chunks = append(mergeSplitChunks(chunks), goGroupedSpecs(parseGoSyntax(relPath, source))...)
 
 	// Separate parse 2: declaration anchors
 	fsetAnchors := token.NewFileSet()
@@ -44,11 +44,15 @@ func extractFileSeparateParses(module, root, absPath, source string) FileGraph {
 
 	rationaleByLine := extractRationale(source)
 	fg := FileGraph{File: gtypes.FileNode{Path: relPath, Lang: lang}}
+	fqnModule, fqnRel := module, relPath
+	if errAnchors == nil && isExternalTest(relPath, fileAnchors.Name.Name) {
+		fqnModule, fqnRel = externalTestFile(module, relPath, fileAnchors.Name.Name)
+	}
 	for _, ch := range chunks {
-		if ch.Name == "" || ch.NodeType == "preamble" {
+		if ch.Name == "" || ch.NodeType == "preamble" || ch.NodeType == "block" {
 			continue
 		}
-		fqn := buildFQNOf(module, relPath, ch.Name)
+		fqn := buildFQNOf(fqnModule, fqnRel, ch.Name)
 		doc := attachRationale(rationaleByLine, ch.StartLine, ch.EndLine)
 
 		hint := ch.NodeType
@@ -84,7 +88,7 @@ func extractFileSeparateParses(module, root, absPath, source string) FileGraph {
 	fsetCalls := token.NewFileSet()
 	fileCalls, errCalls := parser.ParseFile(fsetCalls, relPath, source, 0)
 	synCalls := &goSyntax{fset: fsetCalls, file: fileCalls, err: errCalls}
-	nodes, edges, nodeErr := collectGoCallQueriesOf(synCalls, module, relPath, chunks)
+	nodes, edges, nodeErr := collectGoCallQueriesOf(synCalls, fqnModule, fqnRel, chunks)
 	if nodeErr == nil {
 		fg.Symbols = append(fg.Symbols, nodes...)
 		fg.Calls = append(fg.Calls, edges...)
@@ -94,7 +98,7 @@ func extractFileSeparateParses(module, root, absPath, source string) FileGraph {
 	fsetImpl := token.NewFileSet()
 	fileImpl, errImpl := parser.ParseFile(fsetImpl, relPath, source, 0)
 	synImpl := &goSyntax{fset: fsetImpl, file: fileImpl, err: errImpl}
-	implEdges, refEdges, extraSyms := collectGoImplementsEdgesOf(synImpl, module, relPath, chunks)
+	implEdges, refEdges, extraSyms := collectGoImplementsEdgesOf(synImpl, fqnModule, fqnRel, chunks)
 	fg.Implements = append(fg.Implements, implEdges...)
 	fg.References = append(fg.References, refEdges...)
 	fg.Symbols = append(fg.Symbols, extraSyms...)

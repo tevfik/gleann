@@ -130,18 +130,20 @@ func baseName(q string) string {
 // kuzu.Callees and kuzu.Callers apply to their argument (query.go):
 //
 //  1. exact FQN match on fqn;
-//  2. when q contains '.', ':' or '/', an fqn suffix match for "::"+q,
-//     "."+q and "/"+q;
+//  2. when q contains '.', ':' or '/', an fqn suffix match for "/"+q, then for
+//     "::"+q and "."+q;
 //  3. the base name matched on name, plus an exact fqn match on q;
-//  4. a bare method name ("Close" for "File.Close"), when it names exactly one
-//     symbol: the union over unrelated types would answer another question.
+//  4. a bare method name ("Close" for "File.Close", "getUser" for
+//     "UserService::getUser"), when it names exactly one symbol: the union over
+//     unrelated types would answer another question.
 //
 // A step only accepts a match when the symbol has at least one CALLS edge on
-// the side dir selects: kuzu's MATCH (a:Symbol)-[:CALLS]->(b:Symbol) is empty
-// for an isolated symbol, so an exact FQN whose symbol has no such neighbour
-// falls through to the next step. The first non-empty step wins; a winning
-// step that matches several symbols returns all of them (kuzu's union),
-// ordered by FQN. Steps 1 and 3 hit indexed columns (fqn is the PRIMARY KEY,
+// the side dir selects. When q names a declared symbol, by its FQN (step 1) or
+// by a qualified suffix (step 2), and none of the symbols it names has such an
+// edge, the answer is empty: a function nobody calls has no callers, and the
+// base name would give those of another function (y.helper for x.helper). The
+// first non-empty step wins; a winning step that matches several symbols
+// returns all of them (kuzu's union), ordered by FQN. Steps 1 and 3 hit indexed columns (fqn is the PRIMARY KEY,
 // name has symbols_name); step 2 is a bounded scan over symbols — it cannot
 // use an index without a reversed-fqn column, and its cost on the 200K-symbol
 // fixture is measured by BenchmarkResolveSuffix.
@@ -168,16 +170,23 @@ func (g *SQLite) ResolveSymbols(q string, dir Direction) ([]string, error) {
  ORDER BY s.fqn`, q); err != nil || len(seeds) > 0 {
 		return seeds, err
 	}
+	if declared, err := g.resolveSeedRows(`SELECT fqn FROM symbols WHERE fqn = ?`, q); err != nil || len(declared) > 0 {
+		return nil, err
+	}
 
-	// Step 2: qualified suffix, only when q carries a qualifier. The three
-	// ENDS WITH clauses become literal substr() suffix checks (case-sensitive,
-	// like kuzu's ENDS WITH; LIKE would fold ASCII case).
+	// Step 2: qualified suffix, only when q carries a qualifier.
 	if strings.ContainsAny(q, ".:/") {
-		if seeds, err := g.resolveSeedRows(`SELECT s.fqn FROM symbols s
- WHERE (substr(s.fqn, -length(?)) = ? OR substr(s.fqn, -length(?)) = ? OR substr(s.fqn, -length(?)) = ?)
+		for _, w := range suffixSteps {
+			args := w.args(q)
+			if seeds, err := g.resolveSeedRows(`SELECT s.fqn FROM symbols s
+ WHERE (`+w.where+`)
    AND EXISTS (SELECT 1 FROM graph_edges e WHERE e.kind = `+labelCalls+` AND `+edgePred+`)
- ORDER BY s.fqn`, "::"+q, "::"+q, "."+q, "."+q, "/"+q, "/"+q); err != nil || len(seeds) > 0 {
-			return seeds, err
+ ORDER BY s.fqn`, args...); err != nil || len(seeds) > 0 {
+				return seeds, err
+			}
+			if declared, err := g.resolveSeedRows(`SELECT s.fqn FROM symbols s WHERE `+w.where+` LIMIT 1`, args...); err != nil || len(declared) > 0 {
+				return nil, err
+			}
 		}
 	}
 
@@ -191,13 +200,38 @@ func (g *SQLite) ResolveSymbols(q string, dir Direction) ([]string, error) {
 	}
 
 	// Step 4: a method name without its type.
-	named, err := g.resolveSeedRows(`SELECT fqn FROM symbols WHERE substr(fqn, -length(?)) = ? LIMIT 2`, "."+q, "."+q)
+	named, err := g.resolveSeedRows(`SELECT fqn FROM symbols
+ WHERE substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ? LIMIT 2`, "."+q, "."+q, "::"+q, "::"+q)
 	if err != nil || len(named) != 1 {
 		return nil, err
 	}
 	return g.resolveSeedRows(`SELECT s.fqn FROM symbols s
  WHERE s.fqn = ?
    AND EXISTS (SELECT 1 FROM graph_edges e WHERE e.kind = `+labelCalls+` AND `+edgePred+`)`, named[0])
+}
+
+// suffixStep matches the symbols whose FQN ends in a separator and a query.
+type suffixStep struct {
+	where string // over symbols s; two parameters per separator
+	seps  []string
+}
+
+// suffixSteps are the ENDS WITH clauses of a qualified query, as literal
+// substr() checks (case-sensitive, like kuzu's ENDS WITH; LIKE would fold ASCII
+// case). A package path goes first: "c.helper" is the helper of package c, not
+// that of a file util.c ("c/util.c.helper", see internal/indexing
+// graph_twins.go).
+var suffixSteps = []suffixStep{
+	{`substr(s.fqn, -length(?)) = ?`, []string{"/"}},
+	{`substr(s.fqn, -length(?)) = ? OR substr(s.fqn, -length(?)) = ?`, []string{"::", "."}},
+}
+
+func (w suffixStep) args(q string) []any {
+	out := make([]any, 0, 2*len(w.seps))
+	for _, sep := range w.seps {
+		out = append(out, sep+q, sep+q)
+	}
+	return out
 }
 
 // SymbolsNamed returns the declared symbols q names: the one whose FQN is q,
@@ -239,8 +273,8 @@ func (g *SQLite) resolveSeedRows(query string, args ...any) ([]string, error) {
 }
 
 // ResolveDeclarationFiles returns the declaration file paths for symbol q
-// following the exact same 3-step hierarchy as ResolveSymbols (exact FQN,
-// qualified suffix, base name) but without requiring CALLS edges.
+// following the same hierarchy as ResolveSymbols (exact FQN, qualified suffix,
+// base name, unique bare method name) but without requiring CALLS edges.
 func (g *SQLite) ResolveDeclarationFiles(q string) ([]string, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -255,16 +289,27 @@ func (g *SQLite) ResolveDeclarationFiles(q string) ([]string, error) {
 
 	// Step 2: qualified suffix (if q contains . or : or /)
 	if strings.ContainsAny(q, ".:/") {
-		files, err := g.resolveDeclarationRows(`SELECT DISTINCT file FROM symbols
- WHERE (substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ?)
- ORDER BY file`, "::"+q, "::"+q, "."+q, "."+q, "/"+q, "/"+q)
-		if err != nil || len(files) > 0 {
-			return files, err
+		for _, w := range suffixSteps {
+			files, err := g.resolveDeclarationRows(`SELECT DISTINCT s.file FROM symbols s WHERE `+w.where+` ORDER BY s.file`, w.args(q)...)
+			if err != nil || len(files) > 0 {
+				return files, err
+			}
 		}
 	}
 
 	// Step 3: base name
-	return g.resolveDeclarationRows(`SELECT DISTINCT file FROM symbols WHERE (name = ? OR fqn = ?) ORDER BY file`, baseName(q), q)
+	files, err = g.resolveDeclarationRows(`SELECT DISTINCT file FROM symbols WHERE (name = ? OR fqn = ?) ORDER BY file`, baseName(q), q)
+	if err != nil || len(files) > 0 {
+		return files, err
+	}
+
+	// Step 4: a method name without its type, when it names one symbol.
+	named, err := g.resolveSeedRows(`SELECT fqn FROM symbols
+ WHERE substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ? LIMIT 2`, "."+q, "."+q, "::"+q, "::"+q)
+	if err != nil || len(named) != 1 {
+		return nil, err
+	}
+	return g.resolveDeclarationRows(`SELECT DISTINCT file FROM symbols WHERE fqn = ?`, named[0])
 }
 
 func (g *SQLite) resolveDeclarationRows(query string, args ...any) ([]string, error) {

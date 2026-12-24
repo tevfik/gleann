@@ -533,7 +533,7 @@ func TestReadsOnClosedStore(t *testing.T) {
 		"DeclaredFQNs":     func() error { _, err := g.DeclaredFQNs([]string{"a.One"}); return err },
 		"HasData":          func() error { _, err := g.HasData(); return err },
 		"CodeFileCount":    func() error { _, err := g.CodeFileCount(); return err },
-		"PackageMembers":   func() error { _, err := g.PackageMembers("a"); return err },
+		"SymbolsInDir":     func() error { _, err := g.SymbolsInDir("a"); return err },
 		"FilesWithExt":     func() error { _, err := g.FilesWithExternalCalls([]string{"fmt.Println"}); return err },
 		"DocumentContext":  func() error { _, err := g.DocumentContext("docs/guide.md"); return err },
 		"DocumentTOC":      func() error { _, err := g.DocumentTOC("docs/guide.md"); return err },
@@ -565,13 +565,9 @@ func TestCorruptRowsAreErrors(t *testing.T) {
 		"Symbols":         func() error { _, err := g.Symbols(""); return err },
 		"SymbolsInFile":   func() error { _, err := g.SymbolsInFile("a.go"); return err },
 		"AllSymbols":      func() error { _, err := g.AllSymbols(); return err },
-		"PackageMembers":  func() error { _, err := g.PackageMembers(""); return err },
+		"SymbolsInDir":    func() error { _, err := g.SymbolsInDir(""); return err },
 		"Callees":         func() error { _, err := g.Callees("b.Caller", 1); return err },
 		"DocumentSymbols": func() error { _, err := g.DocumentSymbols("docs/guide.md"); return err },
-	}
-	// PackageMembers selects only "Type::member" names: make a.One one.
-	if _, err := s.WriterDB().ExecContext(ctx, `UPDATE symbols SET name = 'T::One' WHERE fqn = 'a.One'`); err != nil {
-		t.Fatal(err)
 	}
 	for name, r := range reads {
 		if err := r(); err == nil {

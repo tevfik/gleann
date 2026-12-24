@@ -6,17 +6,15 @@ import (
 	"strings"
 )
 
-// PackageMembers lists the member declarations ("Type::member" names, the
-// naming of the tree-sitter languages) whose FQN starts with prefix+".".
-// prefix is a package FQN prefix; "" selects every member. It is the lookup the
-// incremental write path uses to resolve a call to a method declared in
-// another file of the same package.
-func (g *SQLite) PackageMembers(prefix string) ([]Symbol, error) {
-	if prefix == "" {
-		return g.symbolsQuery(`SELECT ` + symbolCols + ` FROM symbols WHERE instr(name, '::') > 0 ORDER BY fqn`)
+// SymbolsInDir lists the declarations of the files directly in dir (slash
+// separated, "." or "" for the root), ordered by file and FQN.
+func (g *SQLite) SymbolsInDir(dir string) ([]Symbol, error) {
+	p := ""
+	if dir != "" && dir != "." {
+		p = strings.TrimSuffix(slashPath(dir), "/") + "/"
 	}
-	p := prefix + "."
-	return g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols WHERE substr(fqn, 1, length(?)) = ? AND instr(name, '::') > 0 ORDER BY fqn`, p, p)
+	return g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols
+WHERE substr(file, 1, length(?)) = ? AND instr(substr(file, length(?) + 1), '/') = 0 ORDER BY file, fqn`, p, p, p)
 }
 
 // FilesWithExternalCalls returns the files (sorted) that hold an external

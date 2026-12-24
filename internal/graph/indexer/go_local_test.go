@@ -99,7 +99,7 @@ func (s *S) loop() { undefinedName() }
 		"gen.go":            {".main > .helper"},
 		"cycle/cycle.go":    {"/cycle.F > /store.DB.Get"},
 		"broken/ok.go":      {"/broken.T.A > /broken.T.B"},
-		"store/x/x_test.go": {"/store/x.h > /store.DB.Get"},
+		"store/x/x_test.go": {"/store/x_test.h > /store.DB.Get"},
 	} {
 		if got := localCalls(t, root, "ex.com/m", rel); !slices.Equal(got, want) {
 			t.Errorf("%s:\n got %q\nwant %q", rel, got, want)

@@ -169,7 +169,11 @@ func (l *LocalTypes) check(dir, name, path string, bodies bool, info *types.Info
 	}
 	pkg, _ = conf.Check(path, l.r.fset, files, info)
 	if pkg != nil {
-		l.r.pkgPrefix[pkg] = l.prefixOf(rels[0])
+		prefix := l.prefixOf(rels[0])
+		if isExternalTest(rels[0], name) {
+			prefix = externalTestPrefix(prefix, name)
+		}
+		l.r.pkgPrefix[pkg] = prefix
 	}
 	return pkg, rels
 }

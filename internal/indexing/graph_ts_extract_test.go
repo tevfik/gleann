@@ -147,6 +147,12 @@ WHERE e.kind = 'CALLS' AND (s.file LIKE '%.py' OR s.file LIKE '%.ts' OR s.file L
 		if fqn == "example.com/fixture/ts.Square::Square" {
 			continue
 		}
+		if g.Kind == "block" { // the text between declarations is no symbol
+			if n := countRows(t, db, `SELECT count(*) FROM symbols WHERE fqn = ?`, fqn); n != 0 {
+				t.Errorf("%s: a filler passage is a symbol", fqn)
+			}
+			continue
+		}
 		fqn = strings.Replace(fqn, ".Square::Square::", ".Square::", 1)
 		var kind, file string
 		var line int64

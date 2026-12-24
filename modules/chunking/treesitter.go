@@ -134,6 +134,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 	},
 	LangJavaScript: {
 		{Type: "function_declaration", ChunkType: "function"},
+		{Type: "generator_function_declaration", ChunkType: "function"},
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"}, // const/let
@@ -141,12 +142,18 @@ var nodeTypeRules = map[Language][]nodeRule{
 	},
 	LangTypeScript: {
 		{Type: "function_declaration", ChunkType: "function"},
+		{Type: "generator_function_declaration", ChunkType: "function"},
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
 		{Type: "export_statement", ChunkType: "export"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "type_alias_declaration", ChunkType: "type"},
+		{Type: "enum_declaration", ChunkType: "enum"},
+		{Type: "abstract_class_declaration", ChunkType: "class"},
+		{Type: "abstract_method_signature", ChunkType: "method"},
+		{Type: "internal_module", ChunkType: "namespace"}, // namespace N {}
+		{Type: "module", ChunkType: "namespace"},          // module N {}
 	},
 	LangJava: {
 		{Type: "class_declaration", ChunkType: "class"},
@@ -154,10 +161,12 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "method_declaration", ChunkType: "method"},
 		{Type: "constructor_declaration", ChunkType: "constructor"},
 		{Type: "enum_declaration", ChunkType: "enum"},
+		{Type: "record_declaration", ChunkType: "class"},
 	},
 	LangC: {
 		{Type: "function_definition", ChunkType: "function"},
 		{Type: "struct_specifier", ChunkType: "struct"},
+		{Type: "union_specifier", ChunkType: "struct"},
 		{Type: "enum_specifier", ChunkType: "enum"},
 		{Type: "preproc_function_def", ChunkType: "macro"},
 		{Type: "preproc_def", ChunkType: "macro"},
@@ -167,12 +176,13 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "function_definition", ChunkType: "function"},
 		{Type: "class_specifier", ChunkType: "class"},
 		{Type: "struct_specifier", ChunkType: "struct"},
+		{Type: "union_specifier", ChunkType: "struct"},
 		{Type: "namespace_definition", ChunkType: "namespace"},
 		{Type: "enum_specifier", ChunkType: "enum"},
 		{Type: "template_declaration", ChunkType: "template"},
 		{Type: "declaration", ChunkType: "declaration"},
 		{Type: "type_definition", ChunkType: "type"},
-		{Type: "type_definition", ChunkType: "type"},
+		{Type: "alias_declaration", ChunkType: "type"},
 	},
 	LangRust: {
 		{Type: "function_item", ChunkType: "function"},
@@ -185,6 +195,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 	},
 	LangCSharp: {
 		{Type: "class_declaration", ChunkType: "class"},
+		{Type: "record_declaration", ChunkType: "class"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "method_declaration", ChunkType: "method"},
 		{Type: "constructor_declaration", ChunkType: "constructor"},
@@ -205,6 +216,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "method_declaration", ChunkType: "method"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "trait_declaration", ChunkType: "trait"},
+		{Type: "enum_declaration", ChunkType: "enum"},
 	},
 	LangKotlin: {
 		{Type: "function_declaration", ChunkType: "function"},
@@ -246,6 +258,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 	},
 	LangVue: {
 		{Type: "function_declaration", ChunkType: "function"},
+		{Type: "generator_function_declaration", ChunkType: "function"},
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
@@ -254,6 +267,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 	LangObjectiveC: {
 		{Type: "function_definition", ChunkType: "function"},
 		{Type: "struct_specifier", ChunkType: "struct"},
+		{Type: "union_specifier", ChunkType: "struct"},
 		{Type: "enum_specifier", ChunkType: "enum"},
 		{Type: "preproc_function_def", ChunkType: "macro"},
 		{Type: "type_definition", ChunkType: "type"},
@@ -281,17 +295,25 @@ var nameFieldByNodeType = map[string]string{
 	"interface_declaration":  "name",
 	"type_alias_declaration": "name",
 
+	"generator_function_declaration": "name",
+	"abstract_class_declaration":     "name",
+	"abstract_method_signature":      "name",
+	"internal_module":                "name",
+
 	// Java / C#
 	"class_declaration_java":  "name",
 	"method_declaration":      "name",
 	"constructor_declaration": "name",
 	"enum_declaration":        "name",
 	"struct_declaration":      "name",
+	"record_declaration":      "name",
 	"namespace_declaration":   "name",
 	"property_declaration":    "name",
 
 	// C / C++
 	"struct_specifier":     "name",
+	"union_specifier":      "name",
+	"alias_declaration":    "name",
 	"enum_specifier":       "name",
 	"class_specifier":      "name",
 	"namespace_definition": "name",
@@ -406,11 +428,13 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 	type astChunkInfo struct {
 		startLine int
 		endLine   int
+		declLine  int // line of the declaration below its decorators
 		nodeType  string
 		name      string
 		text      string
 		parentCtx string   // parent scope context for expansion
 		calls     []string // outbound function calls
+		callable  bool     // a constant that holds a function
 	}
 
 	var collected []astChunkInfo
@@ -424,6 +448,10 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 
 		nodeType := node.Type()
 		chunkType, isTarget := targetTypes[nodeType]
+		// A keyword token can share the name of the node it opens ("class" in
+		// Ruby, "module" in TypeScript), and "struct x" without a body only
+		// mentions a type.
+		isTarget = isTarget && node.IsNamed() && !isBodilessSpecifier(node)
 
 		if isTarget {
 			startLine := int(node.StartPoint().Row) + 1
@@ -530,17 +558,21 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 			collected = append(collected, astChunkInfo{
 				startLine: startLine,
 				endLine:   endLine,
+				declLine:  max(startLine, declarationLine(node)),
 				nodeType:  chunkType,
 				name:      name,
 				text:      text,
 				parentCtx: scopeCtx,
 				calls:     calls,
+				callable:  chunkType == "declaration" && holdsFunction(bodyNode),
 			})
 
 			// For class-like nodes, recurse to find nested methods/functions.
 			if isClassLike(chunkType) {
-				scope := name
-				if parentScope != "" {
+				scope := parentScope
+				if parentScope == "" {
+					scope = name
+				} else if name != "" {
 					scope = parentScope + "::" + name
 				}
 				for i := 0; i < int(bodyNode.ChildCount()); i++ {
@@ -625,10 +657,12 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 			Text:          text,
 			StartLine:     info.startLine,
 			EndLine:       info.endLine,
+			DeclLine:      info.declLine,
 			NodeType:      info.nodeType,
 			Name:          name,
 			Metadata:      meta,
 			OutboundCalls: info.calls,
+			Callable:      info.callable,
 		})
 	}
 
@@ -708,9 +742,14 @@ func extractNodeName(node *sitter.Node, nodeType string, lang Language, source [
 	// Try the known field name first.
 	if fieldName, ok := nameFieldByNodeType[nodeType]; ok && fieldName != "" {
 		child := node.ChildByFieldName(fieldName)
-		if child != nil {
+		// declare module "pkg" {} names a package, not a declaration.
+		if child != nil && child.Type() != "string" {
 			return child.Content(source)
 		}
+	}
+
+	if nodeType == "type_definition" {
+		return typedefName(node, source)
 	}
 
 	// Kotlin's bundled grammar exposes no field names at all, so the name node
@@ -783,6 +822,90 @@ func extractNodeName(node *sitter.Node, nodeType string, lang Language, source [
 	}
 
 	return ""
+}
+
+// typedefName returns the name a C typedef declares. It sits in the declarator
+// at any depth: "node" in "typedef struct {...} node", but also in
+// "typedef int (*cb)(int)" and "typedef int vec[4]".
+func typedefName(node *sitter.Node, source []byte) string {
+	decl := node.ChildByFieldName("declarator")
+	for decl != nil && decl.Type() != "type_identifier" {
+		next := decl.ChildByFieldName("declarator")
+		if next == nil {
+			next = firstNamedChild(decl) // parenthesized_declarator has no field
+		}
+		decl = next
+	}
+	if decl == nil {
+		return ""
+	}
+	return decl.Content(source)
+}
+
+// isBodilessSpecifier reports whether node is a C or C++ type specifier
+// without a body: "struct x" in "struct x *p;" or a forward declaration.
+func isBodilessSpecifier(node *sitter.Node) bool {
+	switch node.Type() {
+	case "struct_specifier", "union_specifier", "class_specifier", "enum_specifier":
+		return node.ChildByFieldName("body") == nil
+	}
+	return false
+}
+
+// declarationLine returns the line on which a declaration starts below the
+// decorators, annotations and attributes written in front of it.
+func declarationLine(node *sitter.Node) int {
+	for i := 0; i < int(node.ChildCount()); i++ {
+		child := node.Child(i)
+		if isDecoration(child) {
+			continue
+		}
+		if child.Type() == "modifiers" {
+			if line := declarationLine(child); line > 0 {
+				return line
+			}
+			continue // annotations only
+		}
+		return int(child.StartPoint().Row) + 1
+	}
+	return 0
+}
+
+func isDecoration(node *sitter.Node) bool {
+	switch node.Type() {
+	case "decorator", "annotation", "marker_annotation", "attribute", "attribute_list", "comment", "line_comment", "block_comment":
+		return true
+	}
+	return false
+}
+
+// holdsFunction reports whether a JavaScript or TypeScript lexical_declaration
+// binds its first name to a function: written there (const f = () => {}) or
+// passed through a wrapper (const Row = memo(() => {})).
+func holdsFunction(decl *sitter.Node) bool {
+	if decl == nil || decl.Type() != "lexical_declaration" {
+		return false
+	}
+	d := firstChildOfType(decl, "variable_declarator")
+	if d == nil {
+		return false
+	}
+	value := d.ChildByFieldName("value")
+	for value != nil {
+		switch value.Type() {
+		case "arrow_function", "function", "function_expression", "generator_function":
+			return true
+		case "call_expression":
+			args := value.ChildByFieldName("arguments")
+			if args == nil {
+				return false
+			}
+			value = firstNamedChild(args)
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // SvelteScript is one inline <script> block of a Svelte component.
@@ -899,7 +1022,7 @@ func findDescendantOfType(node *sitter.Node, nodeType string, maxDepth int) *sit
 // whose children should be individually chunked.
 func isClassLike(chunkType string) bool {
 	switch chunkType {
-	case "class", "struct", "impl", "namespace", "module", "trait", "interface", "object":
+	case "class", "struct", "enum", "impl", "namespace", "module", "trait", "interface", "object":
 		return true
 	}
 	return false

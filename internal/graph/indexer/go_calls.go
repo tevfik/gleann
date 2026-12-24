@@ -3,6 +3,7 @@ package indexer
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"path/filepath"
 	"strings"
 
@@ -30,15 +31,10 @@ func collectGoCallQueriesOf(syn *goSyntax, module, relPath string, chunks []chun
 
 	seen := make(map[string]bool) // avoid duplicate edges in same file
 
-	for _, decl := range file.Decls {
-		funcDecl, ok := decl.(*ast.FuncDecl)
-		if !ok || funcDecl.Body == nil {
-			continue
-		}
+	for _, site := range goCallSites(file, localFQN, pkgPrefix) {
+		callerFQN := site.caller
 
-		callerFQN := goCallerFQN(funcDecl, localFQN, pkgPrefix)
-
-		ast.Inspect(funcDecl.Body, func(n ast.Node) bool {
+		ast.Inspect(site.body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -59,6 +55,104 @@ func collectGoCallQueriesOf(syn *goSyntax, module, relPath string, chunks []chun
 		})
 	}
 	return nodes, edges, nil
+}
+
+// goCallSite is code that runs on behalf of a declared symbol.
+type goCallSite struct {
+	caller string // FQN
+	body   ast.Node
+}
+
+// goCallSites lists the function bodies and the initialisers of package-level
+// variables of a file. Calls in an initialiser are the variable's: that is
+// where command tables and registrations live (var cmd = &Command{Run: func()
+// { run() }}).
+func goCallSites(file *ast.File, localFQN map[string]string, pkgPrefix string) []goCallSite {
+	var sites []goCallSite
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				sites = append(sites, goCallSite{goCallerFQN(d, localFQN, pkgPrefix), d.Body})
+			}
+		case *ast.GenDecl:
+			if d.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range d.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, v := range vs.Values {
+					name := vs.Names[0]
+					if len(vs.Values) == len(vs.Names) {
+						name = vs.Names[i]
+					}
+					sites = append(sites, goCallSite{resolveFQN(name.Name, localFQN, pkgPrefix), v})
+				}
+			}
+		}
+	}
+	return sites
+}
+
+// goGroupedSpecs returns a declaration for every name of a var, const or type
+// declaration the chunker does not name: it keeps a group in one passage,
+// named after its first name. A blank variable is listed when its initialiser
+// calls something, as the caller of that call.
+func goGroupedSpecs(syn *goSyntax) []chunking.CodeChunk {
+	if syn == nil || syn.err != nil {
+		return nil
+	}
+	var out []chunking.CodeChunk
+	add := func(name, kind string, n ast.Node) {
+		out = append(out, chunking.CodeChunk{Name: name, NodeType: kind,
+			StartLine: syn.fset.Position(n.Pos()).Line, EndLine: syn.fset.Position(n.End()).Line})
+	}
+	for _, decl := range syn.file.Decls {
+		d, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for i, spec := range d.Specs {
+			switch s := spec.(type) {
+			case *ast.TypeSpec:
+				if i == 0 {
+					continue
+				}
+				kind := "type"
+				switch s.Type.(type) {
+				case *ast.InterfaceType:
+					kind = "interface"
+				case *ast.StructType:
+					kind = "struct"
+				}
+				add(s.Name.Name, kind, s)
+			case *ast.ValueSpec:
+				for j, name := range s.Names {
+					if i == 0 && j == 0 || name.Name == "_" && !callsSomething(s.Values) {
+						continue
+					}
+					add(name.Name, d.Tok.String(), s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func callsSomething(values []ast.Expr) bool {
+	found := false
+	for _, v := range values {
+		ast.Inspect(v, func(n ast.Node) bool {
+			if _, ok := n.(*ast.CallExpr); ok {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
 }
 
 // goImportMap maps the names a file uses for its imports to their paths. An

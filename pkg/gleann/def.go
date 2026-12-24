@@ -1,7 +1,6 @@
 package gleann
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -57,6 +56,8 @@ func ExtractSignature(content string, targetLine int) (string, string) {
 		} else if strings.HasPrefix(line, "#") {
 			trimmed := strings.TrimSpace(strings.TrimPrefix(line, "#"))
 			docLines = append([]string{trimmed}, docLines...)
+		} else if strings.HasPrefix(line, "@") {
+			continue // a decorator between the comment and the declaration
 		} else {
 			// Stop at empty line or non-comment
 			break
@@ -257,58 +258,44 @@ func definitionFromMetadata(md map[string]any, text, query, source string) *Defi
 	return nil
 }
 
-// scanPassageForSymbol scans lines of passage text for common declaration patterns
+// declarationLine matches a line that declares a name, after its indentation:
+// the keyword, the receiver of a Go method, and the name.
+var declarationLine = regexp.MustCompile(`(?i)^(?:(func)\s+(?:(\([^)]*\))\s*)?|(type|def|class)\s+(?:self\.)?)([\pL_][\pL\pN_]*)`)
+
+// scanPassageForSymbol scans lines of passage text for common declaration
+// patterns. Only the declared name counts: "func Make() p.Gamma {" is not a
+// definition of Gamma.
 func scanPassageForSymbol(text, query, source string) *DefinitionResult {
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	lineNum := 1
-	lowerQuery := strings.ToLower(query)
-
-	for scanner.Scan() {
-		line := scanner.Text()
+	for i, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
-		lowerTrimmed := strings.ToLower(trimmed)
-
-		// Check function, type, struct, class, interface definitions
-		isDef := false
-		kind := "symbol"
-
-		if strings.HasPrefix(lowerTrimmed, "func ") && containsIdent(lowerTrimmed, lowerQuery) {
-			isDef = true
-			kind = "function"
-			if p := strings.Index(lowerTrimmed, ")"); p >= 0 && p < indexIdent(lowerTrimmed, lowerQuery) {
-				kind = "method"
-			}
-		} else if strings.HasPrefix(lowerTrimmed, "type ") && containsIdent(lowerTrimmed, lowerQuery) {
-			isDef = true
-			if strings.Contains(lowerTrimmed, "struct") {
-				kind = "struct"
-			} else if strings.Contains(lowerTrimmed, "interface") {
-				kind = "interface"
-			} else {
-				kind = "type"
-			}
-		} else if strings.HasPrefix(lowerTrimmed, "def ") && containsIdent(lowerTrimmed, lowerQuery) {
-			isDef = true
-			kind = "function"
-		} else if strings.HasPrefix(lowerTrimmed, "class ") && containsIdent(lowerTrimmed, lowerQuery) {
-			isDef = true
+		m := declarationLine.FindStringSubmatch(trimmed)
+		if m == nil || !strings.EqualFold(m[4], query) {
+			continue
+		}
+		kind := "function"
+		switch lower := strings.ToLower(trimmed); {
+		case m[2] != "":
+			kind = "method"
+		case strings.EqualFold(m[3], "class"):
 			kind = "class"
+		case strings.EqualFold(m[3], "type") && strings.Contains(lower, "struct"):
+			kind = "struct"
+		case strings.EqualFold(m[3], "type") && strings.Contains(lower, "interface"):
+			kind = "interface"
+		case strings.EqualFold(m[3], "type"):
+			kind = "type"
 		}
-
-		if isDef {
-			sig, doc := ExtractSignature(text, lineNum)
-			return &DefinitionResult{
-				Name:      query,
-				FQN:       query,
-				Kind:      kind,
-				File:      source,
-				Line:      int64(lineNum),
-				Signature: sig,
-				Doc:       doc,
-				Score:     0.80,
-			}
+		sig, doc := ExtractSignature(text, i+1)
+		return &DefinitionResult{
+			Name:      query,
+			FQN:       query,
+			Kind:      kind,
+			File:      source,
+			Line:      int64(i + 1),
+			Signature: sig,
+			Doc:       doc,
+			Score:     0.80,
 		}
-		lineNum++
 	}
 	return nil
 }

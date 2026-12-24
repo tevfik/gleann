@@ -150,22 +150,18 @@ type (
 )
 `
 	a := goDeclAnchors("p.go", src)
-	for _, name := range []string{"T", "T.M", "T.V", "F", "F2", "A", "C", "I"} {
+	for _, name := range []string{"T", "T.M", "T.V", "F", "F2", "A", "B", "C", "I", "J"} {
 		if _, ok := a[name]; !ok {
 			t.Errorf("anchor %q missing: %v", name, a)
 		}
 	}
-	if _, ok := a["B"]; ok {
-		t.Error("only the first spec names a var group")
-	}
-	if _, ok := a["J"]; ok {
-		t.Error("only the first spec names a type group")
-	}
 	if m := a["T.M"]; m.line != 5 || m.endLine != 5 || m.col != 1 || m.offset == 0 {
 		t.Errorf("T.M anchor = %+v", m)
 	}
-	if grp := a["A"]; grp.line != 13 || grp.endLine != 16 {
-		t.Errorf("var group should span the whole decl: %+v", grp)
+	for name, line := range map[string]int64{"A": 14, "B": 15, "C": 18, "J": 22} {
+		if g := a[name]; g.line != line || g.endLine != line {
+			t.Errorf("%s anchor = %+v, want its own line %d", name, g, line)
+		}
 	}
 	if goDeclAnchors("bad.go", "package p\nfunc (") != nil {
 		t.Error("unparsable source must yield no anchors")

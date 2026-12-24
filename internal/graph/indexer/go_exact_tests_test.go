@@ -185,34 +185,34 @@ func TestLoadExactTypeChecksInternalTestFiles(t *testing.T) {
 	}
 }
 
-// An external _test package (package app_test) is a separate package whose
-// files share the directory's FQN prefix: its calls into the production
-// package and its own helper methods must resolve exactly too.
+// An external _test package (package app_test) is a package of its
+// own beside app: its symbols get the prefix app_test, and its calls into the
+// production package and to its own helper methods must resolve exactly too.
 func TestLoadExactTypeChecksExternalTestPackage(t *testing.T) {
 	r, root := loadExactTestFixture(t)
 	fg := ExtractFileExact(exactModule, root, filepath.Join(root, "ext_test.go"), exactTestFixture["ext_test.go"], r)
 
-	caller := exactModule + ".TestExternalCalls"
+	caller := exactModule + "_test.TestExternalCalls"
 	for _, want := range []string{
-		exactModule + ".Service.Run",     // receiver variable: svc.Run()
-		exactModule + ".Runner.Run",      // interface variable: r.Run()
-		exactModule + ".testRunner.call", // method value/call on a test-local type
-		exactModule + ".Use",             // package-qualified call: exact too
+		exactModule + ".Service.Run",          // receiver variable: svc.Run()
+		exactModule + ".Runner.Run",           // interface variable: r.Run()
+		exactModule + "_test.testRunner.call", // method value/call on a test-local type
+		exactModule + ".Use",                  // package-qualified call: exact too
 	} {
 		if !hasExactEdge(fg, caller, want) {
 			t.Errorf("external test: no exact CALLS %s -> %s; calls: %v", caller, want, callsOf(fg, caller))
 		}
 	}
 	// The external test's helper method calls its own receiver's method.
-	if !hasExactEdge(fg, exactModule+".testRunner.call", exactModule+".testRunner.Run") {
+	if !hasExactEdge(fg, exactModule+"_test.testRunner.call", exactModule+"_test.testRunner.Run") {
 		t.Errorf("external test helper: no exact CALLS testRunner.call -> testRunner.Run; calls: %v",
-			callsOf(fg, exactModule+".testRunner.call"))
+			callsOf(fg, exactModule+"_test.testRunner.call"))
 	}
-	// The helper is declared by the external test file with the directory
-	// prefix, the same one its calls are charged to.
+	// The helper is declared with the prefix of the external test
+	// package, the same one its calls are charged to.
 	var helper *gtypes.SymbolNode
 	for i := range fg.Symbols {
-		if fg.Symbols[i].FQN == exactModule+".testRunner.call" {
+		if fg.Symbols[i].FQN == exactModule+"_test.testRunner.call" {
 			helper = &fg.Symbols[i]
 		}
 	}
@@ -251,7 +251,7 @@ func TestLoadExactTestVariantsKeepImplementsClean(t *testing.T) {
 	for _, e := range r.ImplementsFor("ext_test.go") {
 		ext = append(ext, e.ImplFQN+"→"+e.IfaceFQN+" "+e.Confidence)
 	}
-	if want := exactModule + ".testRunner→" + exactModule + ".Runner exact"; !strings.Contains(strings.Join(ext, "\n"), want) {
+	if want := exactModule + "_test.testRunner→" + exactModule + ".Runner exact"; !strings.Contains(strings.Join(ext, "\n"), want) {
 		t.Errorf("external test IMPLEMENTS of ext_test.go = %q, want %q", ext, want)
 	}
 }
@@ -598,7 +598,7 @@ type Doer interface{ Do() int }
 			t.Fatalf("svc not covered: %v", sortedFileKeys(r))
 		}
 		fg := ExtractFileExact(mod, root, filepath.Join(root, "svc", "client_test.go"), svcTestSrc, r)
-		caller := mod + "/svc.TestClient"
+		caller := mod + "/svc_test.TestClient"
 		for _, want := range []string{mod + "/svc.Client.Do", mod + "/svc.Doer.Do"} {
 			if !hasExactEdge(fg, caller, want) {
 				t.Errorf("nested external test: no exact CALLS %s -> %s; calls: %v", caller, want, callsOf(fg, caller))

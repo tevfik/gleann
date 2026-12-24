@@ -20,7 +20,9 @@ import (
 // languages contribute CALLS edges in treesitter builds and declarations only
 // otherwise.
 type FileGraph struct {
-	File       gtypes.FileNode
+	File gtypes.FileNode
+	// Package is the FQN prefix of the file's package.
+	Package    string
 	Symbols    []gtypes.SymbolNode
 	Declares   []gtypes.EdgeDeclares
 	Calls      []gtypes.EdgeCalls
@@ -98,6 +100,9 @@ func extractFileWithModules(module, root, absPath, source string, r *ExactResolv
 	var syn *goSyntax
 	if langEnum == chunking.LangGo {
 		syn = parseGoSyntax(relPath, source)
+		if syn.file != nil && syn.file.Name != nil && isExternalTest(relPath, syn.file.Name.Name) {
+			fqnModule, fqnRel = externalTestFile(fqnModule, fqnRel, syn.file.Name.Name)
+		}
 	}
 	// Non-Go tree-sitter languages are parsed once for declarations and CALLS
 	// (treesitter builds); everything else uses the chunker alone.
@@ -114,7 +119,7 @@ func extractFileWithModules(module, root, absPath, source string, r *ExactResolv
 
 	// One declaration is one symbol: the pieces of an oversized declaration
 	// the chunker split for search become a single logical chunk here.
-	chunks = mergeSplitChunks(chunks)
+	chunks = append(mergeSplitChunks(chunks), goGroupedSpecs(syn)...)
 
 	rationaleByLine := extractRationale(source)
 
@@ -125,9 +130,11 @@ func extractFileWithModules(module, root, absPath, source string, r *ExactResolv
 	// The lines of the file, split once for the source hints of all symbols.
 	lines := strings.Split(source, "\n")
 
-	fg := FileGraph{File: gtypes.FileNode{Path: relPath, Lang: lang}}
+	fg := FileGraph{File: gtypes.FileNode{Path: relPath, Lang: lang}, Package: buildPkgPrefixOf(fqnModule, fqnRel)}
 	for _, ch := range chunks {
-		if ch.Name == "" || ch.NodeType == "preamble" {
+		// The preamble and the code between declarations ("gap_3", "trailing",
+		// "block_1") are passages, not declarations.
+		if ch.Name == "" || ch.NodeType == "preamble" || ch.NodeType == "block" {
 			continue
 		}
 		fqn := buildFQNOf(fqnModule, fqnRel, ch.Name)
@@ -144,7 +151,7 @@ func extractFileWithModules(module, root, absPath, source string, r *ExactResolv
 			FQN:     fqn,
 			Kind:    ch.NodeType,
 			File:    relPath,
-			Line:    int64(ch.StartLine),
+			Line:    int64(max(ch.StartLine, ch.DeclLine)),
 			EndLine: int64(ch.EndLine),
 			Name:    ch.Name,
 			Doc:     doc,
@@ -248,7 +255,7 @@ func parseGoSyntaxIn(fset *token.FileSet, relPath, source string) *goSyntax {
 
 // goDeclAnchors maps chunk symbol names to their declaration positions.
 // Naming mirrors the chunker's chunkGo: functions as Name / Receiver.Name,
-// type/var/const groups after their first spec.
+// type/var/const declarations by the names they declare.
 func goDeclAnchors(relPath, source string) map[string]goAnchor {
 	return goDeclAnchorsOf(parseGoSyntax(relPath, source))
 }
@@ -286,15 +293,23 @@ func goDeclAnchorsOf(syn *goSyntax) map[string]goAnchor {
 		case *ast.GenDecl:
 			switch d.Tok {
 			case token.TYPE:
-				if len(d.Specs) > 0 {
-					if ts, ok := d.Specs[0].(*ast.TypeSpec); ok {
+				for _, spec := range d.Specs {
+					if ts, ok := spec.(*ast.TypeSpec); ok {
 						put(ts.Name.Name, ts.Pos(), ts.End())
 					}
 				}
 			case token.VAR, token.CONST:
-				if len(d.Specs) > 0 {
-					if vs, ok := d.Specs[0].(*ast.ValueSpec); ok && len(vs.Names) > 0 {
-						put(vs.Names[0].Name, d.Pos(), d.End())
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					var at ast.Node = vs
+					if len(d.Specs) == 1 {
+						at = d // with its keyword
+					}
+					for _, name := range vs.Names {
+						put(name.Name, at.Pos(), at.End())
 					}
 				}
 			}

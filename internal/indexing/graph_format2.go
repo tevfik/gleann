@@ -255,17 +255,14 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 		}
 	}
 
-	// First declaration wins across files (build-tag variants declare the
-	// same FQN in several files); a later duplicate contributes neither its
-	// declaration nor its outgoing edges.
-	owner := make(map[string]string)
-	for _, fg := range graphs {
-		for _, s := range fg.Symbols {
-			if s.File == "" {
-				continue // callee/type stub, never a declaration
-			}
-			if _, ok := owner[s.FQN]; !ok {
-				owner[s.FQN] = fg.File.Path
+	// One file owns a plain FQN; the declarations of the same name in other
+	// files of the directory get an FQN of their own (graph_twins.go).
+	owner := declarationOwners(graphs, resolver.HasFile)
+	for i := range graphs {
+		file := graphs[i].File.Path
+		for _, fqn := range renameTwins(&graphs[i], func(fqn string) bool { return owner[fqn] != file }) {
+			if _, ok := owner[fqn]; !ok {
+				owner[fqn] = file
 			}
 		}
 	}
@@ -274,7 +271,7 @@ func fullGraphSQLite(ctx context.Context, g *graphstore.SQLite, module, root str
 	for _, fg := range graphs {
 		for _, s := range fg.Symbols {
 			if s.File != "" && owner[s.FQN] == fg.File.Path {
-				members.add(s.FQN, s.Name)
+				members.addSymbol(s.FQN, s.Name, s.File, s.Kind)
 			}
 		}
 	}
@@ -453,22 +450,11 @@ func incrementalGraphSQLite(ctx context.Context, g *graphstore.SQLite, changedFi
 	// delta (graph_dirty). Files that failed this run are skipped so a
 	// broken database is not hammered once per file; the next sync retries
 	// them. A dirty file that disappeared is retracted.
-	dirty, err := g.DirtyFiles()
-	if err != nil {
-		errs = append(errs, fmt.Errorf("listing dirty graph files: %w", err))
-	}
-	if len(dirty) > 0 {
-		p.Printf("🔁 Re-applying %d dirty graph file(s)\n", len(dirty))
-		// The dirty files of packages the first load did not cover (callers
-		// in other packages of a declaration that appeared or went away).
-		if err := exact.load(ctx, dirty); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	for _, rel := range dirty {
-		if failed[rel] {
-			continue
-		}
+	//
+	// A twin that takes over a plain name marks its callers again; a second
+	// round settles those. A file without exact resolution stays dirty on
+	// purpose (applyOne) and is not repeated.
+	reapply := func(rel string) {
 		absPath := filepath.Join(root, filepath.FromSlash(rel))
 		if _, statErr := os.Stat(absPath); statErr != nil {
 			if os.IsNotExist(statErr) {
@@ -476,9 +462,39 @@ func incrementalGraphSQLite(ctx context.Context, g *graphstore.SQLite, changedFi
 					errs = append(errs, rerr)
 				}
 			}
-			continue
+			return
 		}
 		applyOne(absPath, true)
+	}
+	for round := 0; round < 3; round++ {
+		listed, err := g.DirtyFiles()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("listing dirty graph files: %w", err))
+			break
+		}
+		dirty := listed[:0]
+		for _, rel := range listed {
+			if !failed[rel] && (round == 0 || !exact.failed(rel)) {
+				dirty = append(dirty, rel)
+			}
+		}
+		if len(dirty) == 0 {
+			break
+		}
+		p.Printf("🔁 Re-applying %d dirty graph file(s)\n", len(dirty))
+		// The dirty files of packages the first load did not cover (callers
+		// in other packages of a declaration that appeared or went away).
+		if err := exact.load(ctx, dirty); err != nil {
+			errs = append(errs, err)
+		}
+		if ordered, err := promotedFirst(g, dirty); err != nil {
+			errs = append(errs, fmt.Errorf("ordering dirty graph files: %w", err))
+		} else {
+			dirty = ordered
+		}
+		for _, rel := range dirty {
+			reapply(rel)
+		}
 	}
 	if err := updateTreeSitterMeta(ctx, g); err != nil {
 		errs = append(errs, fmt.Errorf("updating graph treesitter metadata: %w", err))
@@ -503,8 +519,8 @@ func updateTreeSitterMeta(ctx context.Context, g *graphstore.SQLite) error {
 // applyFileGraph extracts one file and applies its delta. Edge targets are
 // classified against the declarations already in the graph: a target declared
 // in another file is internal, anything else (third-party, standard library)
-// is external. A declaration already owned by another file is dropped together
-// with its outgoing edges (first declaration wins, as in the full build).
+// is external. A declaration whose FQN another file holds gets an FQN of its
+// own, as in the full build (graph_twins.go).
 //
 // resolver is the sync's type-checked view of the file's package, or nil for
 // the syntactic resolver. A resolver from a partial load re-derives the
@@ -522,6 +538,26 @@ func applyFileGraph(ctx context.Context, g *graphstore.SQLite, module, root, abs
 func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *indexer.ModuleIndex, module, root, absPath, source string, batch map[string]string, resolver *indexer.ExactResolver, local *indexer.LocalTypes) error {
 	fg := indexer.ExtractFileExactInModules(modules, module, root, absPath, source, resolver, local)
 	rel := fg.File.Path
+
+	// Names another file of the directory already holds (graph_twins.go).
+	var plain []string
+	for _, s := range fg.Symbols {
+		if s.File != "" {
+			plain = append(plain, s.FQN)
+		}
+	}
+	owners, err := g.DeclaredFQNs(plain)
+	if err != nil {
+		return fmt.Errorf("resolving graph targets for %s: %w", rel, err)
+	}
+	if err := claimPlainFQNs(ctx, g, &fg, owners, resolver.HasFile); err != nil {
+		return fmt.Errorf("naming the declarations of %s: %w", rel, err)
+	}
+	renameTwins(&fg, func(fqn string) bool {
+		owner, ok := owners[fqn]
+		return ok && owner != rel
+	})
+
 	carried, err := carryImplements(g, rel, resolver)
 	if err != nil {
 		return err
@@ -564,24 +600,27 @@ func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *i
 	// Members for call resolution: this file's own declarations, the rest of
 	// the sync batch and the package's members already in the graph.
 	members := make(memberIndex)
+	declared := make(map[string]bool) // by this file or, for a member call, by its directory
 	for _, s := range fg.Symbols {
 		if s.File != "" {
-			members.add(s.FQN, s.Name)
+			members.addSymbol(s.FQN, s.Name, s.File, s.Kind)
+			declared[s.FQN] = true
 		}
 	}
-	for fqn, name := range batch {
-		members.add(fqn, name)
-	}
 	if fg.File.Lang != "go" {
-		stored, err := g.PackageMembers(indexer.PackagePrefix(module, rel))
+		stored, err := g.SymbolsInDir(path.Dir(rel))
 		if err != nil {
 			return fmt.Errorf("resolving member calls for %s: %w", rel, err)
 		}
 		for _, s := range stored {
 			if s.File != rel {
-				members.add(s.FQN, s.Name)
+				members.addSymbol(s.FQN, s.Name, s.File, s.Kind)
+				declared[s.FQN] = true
 			}
 		}
+	}
+	for fqn, name := range batch {
+		members.add(fqn, name, "")
 	}
 
 	// The file's current declarations, read before the delta replaces them:
@@ -597,7 +636,7 @@ func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *i
 	}, func(fqn string) bool {
 		_, ok := existing[fqn]
 		_, inBatch := batch[fqn]
-		return ok || inBatch
+		return ok || inBatch || declared[fqn]
 	}, members)
 	var metaMutations map[string]*string
 	if isNonGoFile(rel) {
@@ -619,6 +658,21 @@ func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *i
 		return err
 	}
 
+	now := make(map[string]string, len(d.Symbols)) // FQN to kind
+	for _, s := range d.Symbols {
+		now[s.FQN] = s.Kind
+	}
+	var gone []string
+	for _, s := range previous {
+		// A definition that shrank to a prototype gives up the plain name too.
+		if kind, ok := now[s.FQN]; !ok || isForward(rel, kind) && !isForward(rel, s.Kind) {
+			gone = append(gone, s.FQN)
+		}
+	}
+	if err := markTwinsDirty(ctx, g, rel, gone); err != nil {
+		return err
+	}
+
 	// A declaration that is new to the graph can turn an external edge of an
 	// unchanged file internal (a call to a function or method that did not
 	// exist yet). Mark those files dirty; the dirty pass of the same sync
@@ -632,7 +686,8 @@ func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *i
 			continue
 		}
 		appeared = append(appeared, s.FQN)
-		if key, _, ok := memberKey(s.FQN, s.Name); ok {
+		plain, _ := plainFQN(s.FQN, rel)
+		if key, _, ok := memberKey(plain, s.Name); ok {
 			appeared = append(appeared, key)
 		}
 	}
@@ -700,6 +755,13 @@ func retractDeletedFile(ctx context.Context, g *graphstore.SQLite, rel string) e
 	if err := g.RemoveFileWithMeta(ctx, rel, metaMutations); err != nil {
 		return fmt.Errorf("removing graph rows of %s: %w", rel, err)
 	}
+	gone := make([]string, len(syms))
+	for i, s := range syms {
+		gone[i] = s.FQN
+	}
+	if err := markTwinsDirty(ctx, g, rel, gone); err != nil {
+		return err
+	}
 	return markMethodOwnersDirty(ctx, g, rel, syms)
 }
 
@@ -719,8 +781,9 @@ func markMethodOwnersDirty(ctx context.Context, g *graphstore.SQLite, rel string
 		if s.Kind != "method" {
 			continue
 		}
-		if i := strings.LastIndex(s.FQN, "."); i > 0 {
-			types = append(types, s.FQN[:i])
+		fqn, _ := plainFQN(s.FQN, rel)
+		if i := strings.LastIndex(fqn, "."); i > 0 {
+			types = append(types, fqn[:i])
 		}
 	}
 	if len(types) == 0 {
@@ -904,8 +967,8 @@ func fileGraphToDeltaModules(fg indexer.FileGraph, modules *indexer.ModuleIndex,
 		}
 	}
 	for _, e := range fg.Calls {
-		if members != nil && fg.File.Lang != "go" && !internal(e.CalleeFQN) {
-			if targets, conf := members.resolve(srcName[e.CallerFQN], e.CalleeFQN); len(targets) > 0 {
+		if members != nil && fg.File.Lang != "go" && !kept[e.CalleeFQN] {
+			if targets, conf := members.resolve(srcName[e.CallerFQN], fg.File.Path, e.CalleeFQN, internal(e.CalleeFQN)); len(targets) > 0 {
 				for _, t := range targets {
 					addEdge(e.CallerFQN, t, "CALLS", conf)
 				}

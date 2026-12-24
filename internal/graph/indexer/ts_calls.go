@@ -209,8 +209,12 @@ func callersOf(chunks []chunking.CodeChunk) []chunking.CodeChunk {
 			continue
 		}
 		switch ch.NodeType {
-		case "function", "method", "class":
+		case "function", "method", "class", "constructor":
 			callers = append(callers, ch)
+		default:
+			if ch.Callable {
+				callers = append(callers, ch)
+			}
 		}
 	}
 	return callers
@@ -392,18 +396,18 @@ func svelteBlockGraph(module, relPath string, block chunking.SvelteScript, calls
 		shifted := ch
 		shifted.StartLine += block.StartRow
 		shifted.EndLine += block.StartRow
+		if shifted.DeclLine > 0 {
+			shifted.DeclLine += block.StartRow
+		}
 		nodes = append(nodes, gtypes.SymbolNode{
 			FQN:     buildFQNOf(module, relPath, ch.Name),
 			Kind:    ch.NodeType,
 			File:    relPath,
 			Name:    ch.Name,
-			Line:    int64(shifted.StartLine),
+			Line:    int64(max(shifted.StartLine, shifted.DeclLine)),
 			EndLine: int64(shifted.EndLine),
 		})
-		switch ch.NodeType {
-		case "function", "method", "class":
-			callers = append(callers, shifted)
-		}
+		callers = append(callers, callersOf([]chunking.CodeChunk{shifted})...)
 	}
 	*calls = append(*calls, chargeCalls(block.Lang, tree, src, callers, block.StartRow)...)
 	return nodes

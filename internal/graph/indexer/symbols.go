@@ -40,7 +40,8 @@ func isTestSymbol(filePath, name string) bool {
 
 // dedupeSymbols keeps one node per FQN. A callee stub (no File) must never
 // shadow the real declaration, whatever order the workers finished in, so a
-// declared symbol replaces an earlier stub (C-03).
+// declared symbol replaces an earlier stub (C-03). A C++ function is anchored
+// at its definition, not at a prototype further up in the file.
 func dedupeSymbols(in []gtypes.SymbolNode) []gtypes.SymbolNode {
 	pos := make(map[string]int, len(in))
 	out := make([]gtypes.SymbolNode, 0, len(in))
@@ -49,7 +50,7 @@ func dedupeSymbols(in []gtypes.SymbolNode) []gtypes.SymbolNode {
 			continue
 		}
 		if i, ok := pos[sym.FQN]; ok {
-			if out[i].File == "" && sym.File != "" {
+			if out[i].File == "" && sym.File != "" || out[i].Kind == "declaration" && sym.Kind == "function" && sym.File != "" {
 				out[i] = sym
 			}
 			continue

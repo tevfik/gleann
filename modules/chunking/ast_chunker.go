@@ -98,6 +98,14 @@ type CodeChunk struct {
 	// retrieval; the code graph uses LogicalName so one declaration stays one
 	// symbol. Empty for every chunk that is not a piece of a split declaration.
 	LogicalName string `json:"logical_name,omitempty"`
+	// Callable is set on a JavaScript or TypeScript constant that holds a
+	// function (const load = () => {...}): the code graph charges the calls in
+	// it to its name, as for a function declaration.
+	Callable bool `json:"callable,omitempty"`
+	// DeclLine is the line of the declaration itself when decorators or
+	// annotations come first; StartLine is the line of the first of them. 0
+	// means StartLine.
+	DeclLine int `json:"decl_line,omitempty"`
 }
 
 // ASTChunkerConfig holds configuration for the AST chunker.
@@ -771,6 +779,8 @@ func (c *ASTChunker) splitOversizedChunk(chunk CodeChunk) []CodeChunk {
 				NodeType:    chunk.NodeType,
 				Name:        fmt.Sprintf("%s_part%d", chunk.Name, partNum),
 				LogicalName: chunk.Name,
+				Callable:    chunk.Callable,
+				DeclLine:    chunk.DeclLine,
 				Metadata:    copyMetadata(chunk.Metadata),
 			})
 		}

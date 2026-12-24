@@ -52,6 +52,41 @@ func TestScanPassageForSymbol_Kinds(t *testing.T) {
 	}
 }
 
+// A line that only mentions the name declares something else.
+func TestScanPassageForSymbol_OnlyTheDeclaredName(t *testing.T) {
+	for _, tt := range []struct{ line, query string }{
+		{"func Make() p.Gamma {", "Gamma"},
+		{"func (g *Gamma) Run() {", "Gamma"},
+		{"func Use(Gamma int) {", "Gamma"},
+		{"type Alpha struct{ Gamma }", "Gamma"},
+		{"type Alias = p.Gamma", "Gamma"},
+		{"class Child(Gamma):", "Gamma"},
+		{"def build(gamma):", "gamma"},
+	} {
+		if def := scanPassageForSymbol(tt.line, tt.query, "f"); def != nil {
+			t.Errorf("%q reported as the definition of %s (%s)", tt.line, tt.query, def.Kind)
+		}
+	}
+	for _, tt := range []struct{ line, query, kind string }{
+		{"func Gamma[T any](x T) p.Gamma {", "Gamma", "function"},
+		{"func (g Gamma[K, V]) Gamma() {", "Gamma", "method"},
+		{"type Gamma[T any] struct {", "Gamma", "struct"},
+		{"def self.gamma(x)", "gamma", "function"},
+		{"def ölç():", "ölç", "function"},
+	} {
+		if def := scanPassageForSymbol("x := Gamma{}\n"+tt.line, tt.query, "f"); def == nil || def.Kind != tt.kind || def.Line != 2 {
+			t.Errorf("%q: got %+v, want a %s on line 2", tt.line, def, tt.kind)
+		}
+	}
+}
+
+func TestExtractSignatureCommentAboveDecorator(t *testing.T) {
+	sig, doc := ExtractSignature("# Shows it.\n@cached\ndef view():\n    pass\n", 3)
+	if sig != "def view():" || doc != "Shows it." {
+		t.Errorf("sig = %q, doc = %q", sig, doc)
+	}
+}
+
 func TestIndexIdent(t *testing.T) {
 	tests := []struct {
 		s, id string

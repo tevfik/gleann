@@ -32,6 +32,33 @@ func buildFQNOf(module, relPath, symbolName string) string {
 	return prefix + "." + symbolName
 }
 
+// externalTestSuffix ends the name of a Go external test package.
+const externalTestSuffix = "_test"
+
+// isExternalTest reports whether the Go file relPath of package pkgName
+// belongs to the external test package of its directory (package a_test beside
+// package a): a package of its own that can declare the names of a again.
+func isExternalTest(relPath, pkgName string) bool {
+	return strings.HasSuffix(relPath, "_test.go") && strings.HasSuffix(pkgName, externalTestSuffix) && pkgName != externalTestSuffix
+}
+
+// externalTestPrefix is the FQN prefix of the external test package beside
+// the package with prefix: "m/a_test" for "m/a", as the Go tool names it. A
+// package at the root of a tree without a module has no prefix; its external
+// test package is known by its name.
+func externalTestPrefix(prefix, pkgName string) string {
+	if prefix == "" {
+		return pkgName
+	}
+	return prefix + externalTestSuffix
+}
+
+// externalTestFile gives a file of an external test package the module and
+// path from which buildFQNOf and buildPkgPrefixOf derive its own prefix.
+func externalTestFile(module, relPath, pkgName string) (string, string) {
+	return externalTestPrefix(buildPkgPrefixOf(module, relPath), pkgName), path.Base(filepath.ToSlash(relPath))
+}
+
 // buildPkgPrefixOf derives the FQN prefix for the package containing relPath,
 // exactly as buildFQNOf does (so IMPLEMENTS/REFERENCES sources match the
 // DECLARES rows): a file in the root directory gets the bare module, a path

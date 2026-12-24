@@ -706,7 +706,11 @@ func (r *ExactResolver) prefixOf(p *packages.Package) string {
 	for _, f := range p.GoFiles {
 		rel := relPathOf(r.root, f)
 		if !strings.HasPrefix(rel, "..") {
-			return buildPkgPrefixOf(r.module, rel)
+			prefix := buildPkgPrefixOf(r.module, rel)
+			if p.ForTest != "" && p.PkgPath != p.ForTest && isExternalTest(rel, p.Name) {
+				prefix = externalTestPrefix(prefix, p.Name)
+			}
+			return prefix
 		}
 	}
 	return p.PkgPath
@@ -868,18 +872,15 @@ func collectGoCallQueriesLocal(module, relPath string, chunks []chunking.CodeChu
 	})
 }
 
-// collectTypedCalls walks the functions of a type-checked file and records an
-// edge to every function or method they call or use as a value: a handler that
-// is only registered or started in a goroutine has a caller too.
+// collectTypedCalls walks the functions and the package-level variables of a
+// type-checked file and records an edge to every function or method they call
+// or use as a value: a handler that is only registered or started in a
+// goroutine has a caller too.
 func collectTypedCalls(ef *exactFile, localFQN map[string]string, pkgPrefix, confidence string, callee func(ast.Expr) string) (nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls) {
 	seen := make(map[string]bool)
-	for _, decl := range ef.file.Decls {
-		funcDecl, ok := decl.(*ast.FuncDecl)
-		if !ok || funcDecl.Body == nil {
-			continue
-		}
-		callerFQN := goCallerFQN(funcDecl, localFQN, pkgPrefix)
-		ast.Inspect(funcDecl.Body, func(n ast.Node) bool {
+	for _, site := range goCallSites(ef.file, localFQN, pkgPrefix) {
+		callerFQN := site.caller
+		ast.Inspect(site.body, func(n ast.Node) bool {
 			var calleeFQN string
 			switch e := n.(type) {
 			case *ast.CallExpr:
