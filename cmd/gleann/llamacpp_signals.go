@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +28,12 @@ func init() {
 	gleann.OnPluginStart = func() { guardedLlamaContext() }
 }
 
+// stopSignals are the signals that end a command: Ctrl-C, kill and a closed
+// terminal, without those this process was told to ignore (nohup).
+func stopSignals() []os.Signal {
+	return slices.DeleteFunc([]os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}, signal.Ignored)
+}
+
 // signalStopGrace is how long the plugins get to finish on a signal.
 const signalStopGrace = 3 * time.Second
 
@@ -44,11 +51,7 @@ func guardedLlamaContext() context.Context {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan os.Signal, 1)
-	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
-		if !signal.Ignored(sig) { // nohup: stay alive
-			signal.Notify(ch, sig)
-		}
-	}
+	signal.Notify(ch, stopSignals()...)
 	llamaGuard.ctx, llamaGuard.ch = ctx, ch
 	go func() {
 		sig, ok := <-ch

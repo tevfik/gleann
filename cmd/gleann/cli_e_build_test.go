@@ -223,6 +223,11 @@ func TestCLIEWatchFailures(t *testing.T) {
 	e.Ollama.mu.Lock()
 	e.Ollama.failEmb = true
 	e.Ollama.mu.Unlock()
+	origReady := watchReady
+	t.Cleanup(func() { watchReady = origReady })
+	ready := make(chan struct{})
+	watchReady = func() { close(ready) }
+	watchNotify = func(stop chan<- os.Signal) { go func() { <-ready; stop <- os.Interrupt }() }
 	r = e.run("index", "watch", "w", "--docs", e.Docs)
 	wantExit(t, r, 0)
 	mustContain(t, "failed initial sync", r.Err, "initial sync failed", "gleann index rebuild w")

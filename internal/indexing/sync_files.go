@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/pkg/gleann"
+	"github.com/tevfik/gleann/pkg/walker"
 )
 
 // namedFiles turns the paths a caller named into absolute paths below docsDir,
@@ -50,6 +51,22 @@ func namedFiles(docsDir string, files []string) (named, outside []string) {
 		}
 	}
 	return named, outside
+}
+
+// ignoredBelow reports whether the full walk of docsDir leaves out the file
+// path: by its own name or because it does not enter one of its directories.
+func ignoredBelow(m *walker.Matcher, docsDir, path string) bool {
+	rel, err := filepath.Rel(docsDir, path)
+	if err != nil || rel == "." {
+		return false
+	}
+	rel = filepath.ToSlash(rel)
+	for i, c := range rel {
+		if c == '/' && m.ShouldIgnore(rel[:i], true) {
+			return true
+		}
+	}
+	return m.ShouldIgnore(rel, false)
 }
 
 // realPath resolves the symlinks of path; of a path that does not exist, those

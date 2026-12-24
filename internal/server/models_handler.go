@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -128,6 +129,10 @@ var modelDownloadClient = &http.Client{
 
 var modelPartSeq atomic.Uint64
 
+// modelStallTimeout ends a download whose server sends nothing more; it would
+// occupy a background worker for good. A seam for tests.
+var modelStallTimeout = 2 * time.Minute
+
 // handleDownloadModel initiates a background download of a GGUF model into
 // the gleann models dir (modelcatalog.Dir, GLEANN_CONFIG_DIR aware).
 func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
@@ -173,9 +178,12 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 	// same filename never corrupt each other or race on rename/remove, and
 	// grab never treats an empty pre-created file as a resume candidate.
 	partPath := fmt.Sprintf("%s.%d.%d.part", destPath, os.Getpid(), modelPartSeq.Add(1))
-	ctx := s.lifetime()
+	lifetime := s.lifetime()
 
 	taskID := s.bgManager.Submit(background.TaskTypeCustom, func(progress func(pct float64, msg string)) error {
+		// A killed server can have left a file of this name, in a container
+		// even with the same PID; grab would continue it.
+		_ = os.Remove(partPath)
 		progress(0.01, fmt.Sprintf("Starting download for %s", req.Filename))
 
 		client := grab.NewClient()
@@ -186,6 +194,8 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 			_ = os.Remove(partPath)
 			return fmt.Errorf("failed to create download request: %w", err)
 		}
+		ctx, cancel := context.WithCancel(lifetime)
+		defer cancel()
 		reqGrab = reqGrab.WithContext(ctx)
 
 		// Start download
@@ -195,10 +205,19 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
 
+		stalled := false
+		received, since := int64(0), time.Now()
+
 	Loop:
 		for {
 			select {
 			case <-ticker.C:
+				if n := resp.BytesComplete(); n != received {
+					received, since = n, time.Now()
+				} else if time.Since(since) > modelStallTimeout {
+					stalled = true
+					cancel()
+				}
 				pct := resp.Progress()
 				msg := fmt.Sprintf("Downloading %s: %.1f%% (%.2f MB / %.2f MB)",
 					req.Filename,
@@ -214,6 +233,9 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 
 		if err := resp.Err(); err != nil {
 			os.Remove(partPath)
+			if stalled {
+				err = fmt.Errorf("the server sent no data for %s", modelStallTimeout)
+			}
 			return fmt.Errorf("download failed: %w", err)
 		}
 		if err := os.Rename(partPath, destPath); err != nil {

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -258,5 +260,57 @@ func TestHandleDownloadModel_ReportsProgressAndFailsOnFinalize(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(models, "m.gguf.part")); !os.IsNotExist(err) {
 		t.Errorf("part file must be cleaned up (err=%v)", err)
+	}
+}
+
+// A partial file of a killed server is not continued: in a container the next
+// server has the same PID and so the same name for its first download.
+func TestHandleDownloadModel_IgnoresLeftoverPart(t *testing.T) {
+	models := isolateModelsDir(t)
+	body := []byte("GGUF-the-new-model")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "m.gguf", time.Time{}, bytes.NewReader(body)) // answers Range requests
+	}))
+	defer ts.Close()
+	bg := background.NewManager(1)
+	defer bg.Stop()
+	s := &Server{bgManager: bg}
+	if err := os.MkdirAll(models, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	left := fmt.Sprintf("m.gguf.%d.%d.part", os.Getpid(), modelPartSeq.Load()+1)
+	if err := os.WriteFile(filepath.Join(models, left), []byte("OLD-OLD"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	id := startDownload(t, s, ts.URL+"/m.gguf", "m.gguf")
+	if task := waitTask(t, bg, id, terminal); task.Status != background.StatusCompleted {
+		t.Fatalf("task = %+v", task)
+	}
+	got, err := os.ReadFile(filepath.Join(models, "m.gguf"))
+	if err != nil || !bytes.Equal(got, body) {
+		t.Errorf("model = %q, %v, want %q", got, err, body)
+	}
+}
+
+func TestHandleDownloadModel_StalledServer(t *testing.T) {
+	isolateModelsDir(t)
+	defer func(d time.Duration) { modelStallTimeout = d }(modelStallTimeout)
+	modelStallTimeout = 200 * time.Millisecond
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("12345"))
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer ts.Close()
+	defer close(release)
+	bg := background.NewManager(1)
+	defer bg.Stop()
+	s := &Server{bgManager: bg}
+	task := waitTask(t, bg, startDownload(t, s, ts.URL+"/m.gguf", "m.gguf"), terminal)
+	if task.Status != background.StatusFailed || !strings.Contains(task.Error, "sent no data") {
+		t.Errorf("task = %+v", task)
 	}
 }

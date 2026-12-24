@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/tevfik/gleann/internal/store"
 	"github.com/tevfik/gleann/pkg/configpath"
 )
 
@@ -36,6 +38,28 @@ func gleannDir() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".gleann")
+}
+
+// pidRecord is the content of the PID file.
+type pidRecord struct {
+	PID     int    `json:"pid"`
+	Addr    string `json:"addr"`
+	Started string `json:"started"`
+	// StartID tells the server from a later process that got the same PID,
+	// after a reboot for example. Files of older versions do not have it.
+	StartID string `json:"start_id,omitempty"`
+}
+
+// alive reports whether the recorded server is still running.
+func (r pidRecord) alive() bool {
+	if !isProcessAlive(r.PID) {
+		return false
+	}
+	if r.StartID == "" {
+		return true
+	}
+	id := processStartID(r.PID)
+	return id == "" || id == r.StartID
 }
 
 // pidFile returns the path to the PID file.
@@ -120,7 +144,7 @@ func validateServiceAddr(addr string) error {
 
 func systemdQuote(s string) string {
 	s = strings.ReplaceAll(s, "%", "%%")
-	if strings.ContainsAny(s, " \t\"\\") {
+	if strings.ContainsAny(s, " \t\"'\\") {
 		s = strings.ReplaceAll(s, `\`, `\\`)
 		s = strings.ReplaceAll(s, `"`, `\"`)
 		return `"` + s + `"`
@@ -128,9 +152,41 @@ func systemdQuote(s string) string {
 	return s
 }
 
+// absoluteBin returns the full path of bin: the service manager starts it from
+// another directory, and without the PATH of this shell.
+func absoluteBin(bin string) (string, error) {
+	if !strings.ContainsAny(bin, `/\`) {
+		if p, err := exec.LookPath(bin); err == nil {
+			bin = p
+		}
+	}
+	abs, err := filepath.Abs(bin)
+	if err != nil {
+		return "", fmt.Errorf("invalid binary path %q: %w", bin, err)
+	}
+	return abs, nil
+}
+
+// serviceConfigDir is the directory in GLEANN_CONFIG_DIR, which the service has
+// to be told about because it does not inherit the environment of this shell.
+// It is "" when the variable is not set.
+func serviceConfigDir() (string, error) {
+	if os.Getenv("GLEANN_CONFIG_DIR") == "" {
+		return "", nil
+	}
+	dir, err := filepath.Abs(gleannDir())
+	if err == nil && strings.ContainsAny(dir, "\r\n") {
+		err = fmt.Errorf("invalid GLEANN_CONFIG_DIR %q: contains newline", dir)
+	}
+	return dir, err
+}
+
 // Install creates the platform-appropriate service configuration.
 func Install(gleannBin, addr string) error {
-	gleannBin = resolveServiceBin(gleannBin)
+	gleannBin, err := absoluteBin(resolveServiceBin(gleannBin))
+	if err != nil {
+		return err
+	}
 	addr = normalizeAddr(addr)
 	if strings.ContainsAny(gleannBin, "\r\n") {
 		return fmt.Errorf("invalid binary path %q: contains newline", gleannBin)
@@ -170,6 +226,16 @@ func Start(gleannBin, addr string) error {
 	gleannBin = resolveServiceBin(gleannBin)
 	addr = normalizeAddr(addr)
 
+	if err := os.MkdirAll(gleannDir(), 0o755); err != nil {
+		return err
+	}
+	// Two starts at the same time would both find nothing running.
+	lock, err := store.AcquireLockWait(filepath.Join(gleannDir(), "server.lock"), 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("another gleann service command is running: %w", err)
+	}
+	defer lock.ReleaseAndRemove()
+
 	// Check if already running.
 	if st := GetStatus(); st.Running {
 		return fmt.Errorf("gleann server already running (PID %d)", st.PID)
@@ -181,9 +247,6 @@ func Start(gleannBin, addr string) error {
 	}
 
 	// Open log file.
-	if err := os.MkdirAll(gleannDir(), 0o755); err != nil {
-		return err
-	}
 	logF, err := os.OpenFile(logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("cannot open log file: %w", err)
@@ -200,14 +263,11 @@ func Start(gleannBin, addr string) error {
 	}
 
 	// Write PID file.
-	pidInfo := struct {
-		PID     int    `json:"pid"`
-		Addr    string `json:"addr"`
-		Started string `json:"started"`
-	}{
+	pidInfo := pidRecord{
 		PID:     cmd.Process.Pid,
 		Addr:    addr,
 		Started: time.Now().Format(time.RFC3339),
+		StartID: processStartID(cmd.Process.Pid),
 	}
 	pidData, _ := json.Marshal(pidInfo)
 	if err := os.WriteFile(pidFile(), pidData, 0o644); err != nil {
@@ -225,6 +285,11 @@ func Start(gleannBin, addr string) error {
 
 	return nil
 }
+
+// stopGrace is how long Stop waits before it kills the server. `gleann serve`
+// gives open requests 5 seconds and then still has to close its databases and
+// stop its llama-server.
+var stopGrace = 15 * time.Second
 
 // Stop stops the running gleann server.
 func Stop() error {
@@ -275,7 +340,7 @@ func Stop() error {
 	}
 
 	// Poll for process exit instead of Wait() (which only works for child processes).
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(stopGrace)
 	for time.Now().Before(deadline) {
 		if !isProcessAlive(st.PID) {
 			os.Remove(pidFile())
@@ -309,13 +374,9 @@ func GetStatus() Status {
 	// Check PID file.
 	data, err := os.ReadFile(pidFile())
 	if err == nil {
-		var pidInfo struct {
-			PID     int    `json:"pid"`
-			Addr    string `json:"addr"`
-			Started string `json:"started"`
-		}
+		var pidInfo pidRecord
 		if json.Unmarshal(data, &pidInfo) == nil {
-			if pidInfo.PID > 0 && isProcessAlive(pidInfo.PID) {
+			if pidInfo.alive() {
 				st.PID = pidInfo.PID
 				st.Addr = pidInfo.Addr
 				st.Running = true
@@ -336,7 +397,7 @@ func GetStatus() Status {
 			if spid := systemdMainPID(); spid > 0 && isProcessAlive(spid) {
 				st.Running = true
 				st.PID = spid
-				st.Addr = DefaultAddr()
+				st.Addr = installedAddr(systemdUnitPath())
 			}
 		}
 	case "darwin":
@@ -344,12 +405,26 @@ func GetStatus() Status {
 			if lpid := launchdPID(); lpid > 0 && isProcessAlive(lpid) {
 				st.Running = true
 				st.PID = lpid
-				st.Addr = DefaultAddr()
+				st.Addr = installedAddr(launchdPlistPath())
 			}
 		}
 	}
 
 	return st
+}
+
+// installedAddrRE finds the address in a systemd unit or a launchd plist.
+var installedAddrRE = regexp.MustCompile(`--addr(?:</string>\s*<string>|\s+)([^\s<]+)`)
+
+// installedAddr returns the address the installed service listens on, which is
+// not the configured one when it was installed with --addr or --port.
+func installedAddr(path string) string {
+	if data, err := os.ReadFile(path); err == nil {
+		if m := installedAddrRE.FindSubmatch(data); m != nil {
+			return string(m[1])
+		}
+	}
+	return DefaultAddr()
 }
 
 func systemdMainPID() int {
@@ -390,11 +465,15 @@ func Logs(n int) (string, error) {
 	}
 	// Normalize CRLF → LF for Windows compatibility.
 	content := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(content, "\n")
+	// The newline that ends the last line does not start another one.
+	lines := strings.SplitAfter(content, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines, ""), nil
 }
 
 // FormatStatus returns a human-readable status string.
@@ -432,6 +511,26 @@ func systemdInstalled() bool {
 }
 
 func installSystemd(gleannBin, addr string) error {
+	// systemd refuses such a path however it is quoted, and only when it starts
+	// the unit.
+	if strings.ContainsAny(gleannBin, `"'\`) {
+		return fmt.Errorf("systemd cannot start a program whose path contains a quote or a backslash: %s (install gleann elsewhere, or name it with --bin)", gleannBin)
+	}
+	env := ""
+	if dir, err := serviceConfigDir(); err != nil {
+		return err
+	} else if dir != "" {
+		env = "Environment=" + systemdQuote("GLEANN_CONFIG_DIR="+dir) + "\n"
+	}
+	// systemd does not create the directory of the log file.
+	if err := os.MkdirAll(gleannDir(), 0o755); err != nil {
+		return err
+	}
+	logPath, err := filepath.Abs(logFile())
+	if err != nil {
+		return err
+	}
+	logPath = strings.ReplaceAll(logPath, "%", "%%")
 	unit := fmt.Sprintf(`[Unit]
 Description=gleann server — semantic search, RAG & memory engine
 After=network-online.target
@@ -443,10 +542,12 @@ ExecStart=%s serve --addr %s --quiet
 Restart=on-failure
 RestartSec=5
 Environment=HOME=%%h
+%sStandardOutput=append:%s
+StandardError=append:%s
 
 [Install]
 WantedBy=default.target
-`, systemdQuote(gleannBin), addr)
+`, systemdQuote(gleannBin), addr, env, logPath, logPath)
 
 	dir := filepath.Dir(systemdUnitPath())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -488,7 +589,25 @@ func launchdInstalled() bool {
 }
 
 func installLaunchd(gleannBin, addr string) error {
-	logPath := logFile()
+	logPath, err := filepath.Abs(logFile())
+	if err != nil {
+		return err
+	}
+	env := ""
+	if dir, err := serviceConfigDir(); err != nil {
+		return err
+	} else if dir != "" {
+		env = fmt.Sprintf(`    <key>EnvironmentVariables</key>
+    <dict>
+        <key>GLEANN_CONFIG_DIR</key>
+        <string>%s</string>
+    </dict>
+`, xmlEscape(dir))
+	}
+	// launchd does not create the directory of the log file.
+	if err := os.MkdirAll(gleannDir(), 0o755); err != nil {
+		return err
+	}
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -511,9 +630,9 @@ func installLaunchd(gleannBin, addr string) error {
     <string>%s</string>
     <key>StandardErrorPath</key>
     <string>%s</string>
-</dict>
+%s</dict>
 </plist>
-`, xmlEscape(gleannBin), xmlEscape(addr), xmlEscape(logPath), xmlEscape(logPath))
+`, xmlEscape(gleannBin), xmlEscape(addr), xmlEscape(logPath), xmlEscape(logPath), env)
 
 	dir := filepath.Dir(launchdPlistPath())
 	if err := os.MkdirAll(dir, 0o755); err != nil {

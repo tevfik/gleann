@@ -2,8 +2,10 @@ package background
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -484,6 +486,7 @@ func (a *AutoIndexer) eventLoop(ctx context.Context) {
 				}
 				if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
 					a.markLost(event.Name)
+					a.forgetTree(event.Name)
 				}
 				a.recordChange(event.Name)
 			}
@@ -492,7 +495,50 @@ func (a *AutoIndexer) eventLoop(ctx context.Context) {
 				return
 			}
 			log.Printf("auto-index watcher error: %v", err)
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				a.rescan()
+			}
 		}
+	}
+}
+
+// forgetTree ends the watches of a directory that was moved away and of those
+// below it. They would follow the directories to their new place and go on
+// reporting the old paths. The new name arrives as a Create event.
+func (a *AutoIndexer) forgetTree(path string) {
+	canon := canonicalLeaf(path)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, e := range a.entries {
+		if rel, ok := within(canon, e.realDir); ok && rel != "." {
+			e.lost = true // it moved with a directory another index watches
+		} else if !e.dirs[canon] {
+			continue
+		}
+		for d := range e.dirs {
+			if _, ok := within(canon, d); ok {
+				_ = a.watcher.Remove(d) // the watch of canon itself may be gone already
+				delete(e.dirs, d)
+			}
+		}
+	}
+}
+
+// rescan makes up for events the system dropped because too many came at once:
+// every watched directory is watched anew and synced as a whole.
+func (a *AutoIndexer) rescan() {
+	a.mu.Lock()
+	entries := maps.Clone(a.entries)
+	a.mu.Unlock()
+	for _, e := range entries {
+		// A rename among the lost events leaves watches with old paths.
+		a.forgetTree(e.realDir)
+	}
+	for name, e := range entries {
+		if err := a.addDirRecursive(e, e.realDir, false); err != nil {
+			log.Printf("auto-index: watching %s: %v", e.realDir, err)
+		}
+		a.Resync(name)
 	}
 }
 

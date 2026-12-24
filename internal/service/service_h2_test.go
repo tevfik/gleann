@@ -104,6 +104,8 @@ func TestLogs_DefaultLineCount(t *testing.T) {
 
 // A server that ignores the interrupt is killed after the grace period.
 func TestStop_ForceKillsServerIgnoringInterrupt(t *testing.T) {
+	defer func(d time.Duration) { stopGrace = d }(stopGrace)
+	stopGrace = 2 * time.Second
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script as the server")
 	}

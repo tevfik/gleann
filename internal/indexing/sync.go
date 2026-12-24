@@ -243,6 +243,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			}
 		}
 		var dirs []string
+		matcher := walker.NewMatcher(absDocsDir, opts.IncludeSubmodules, nil)
 		for _, absF := range named {
 			if fi, err := os.Stat(absF); err == nil && fi.IsDir() {
 				dirs = append(dirs, absF)
@@ -257,6 +258,8 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 					return nil, fmt.Errorf("checking %s: %w", absF, err)
 				}
 				deletedFiles = append(deletedFiles, absF)
+			} else if opts.watched && ignoredBelow(matcher, absDocsDir, absF) {
+				continue // a watcher reports every file of a directory
 			} else if !followExternal && walker.IsExternalSymlink(absDocsDir, absF) {
 				// Same rule as the full walk, so a watched or named file does
 				// not enter the index only to be dropped by the next sync.

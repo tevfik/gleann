@@ -265,6 +265,8 @@ gleann doctor
 source <(gleann completion bash)
 ```
 
+On Windows, a directory that has subdirectories cannot be renamed while it is watched; stop the watcher first.
+
 ## Quick Reference
 
 | Task | Command |

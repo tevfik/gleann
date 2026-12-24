@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/tevfik/gleann/internal/autosetup"
@@ -259,7 +258,7 @@ Options:
 // serveNotify routes the shutdown signals to stop. Tests replace it to keep
 // the channel and stop the server without sending a process signal.
 var serveNotify = func(stop chan<- os.Signal) {
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(stop, stopSignals()...)
 }
 
 func bindIsLoopbackAddr(addr string) bool {

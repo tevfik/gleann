@@ -431,3 +431,35 @@ func TestSyncSourceDirectoryBecameFile(t *testing.T) {
 		t.Errorf("sync of a one-file index: %v", err)
 	}
 }
+
+// A watcher reports every file of a directory; those the full walk leaves out
+// stay out of the index.
+func TestSyncChangedLeavesOutIgnoredFiles(t *testing.T) {
+	env := newEnv(t)
+	docs := fixture(t)
+	if _, err := Build(context.Background(), BuildOptions{Options: env.options(nil), Name: "p", DocsDir: docs}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(docs, ".gitignore"), "gen/\nsecret.txt\n")
+	files := []string{
+		filepath.Join(docs, "gen", "deep", "out.txt"),
+		filepath.Join(docs, "node_modules", "pkg", "readme.txt"),
+		filepath.Join(docs, "secret.txt"),
+		filepath.Join(docs, "wanted.txt"),
+	}
+	for _, f := range files {
+		writeFile(t, f, "Text of "+filepath.Base(f)+" to be found.\n")
+	}
+	if _, err := SyncChanged(context.Background(), SyncOptions{Options: env.options(nil), Name: "p"}, files); err != nil {
+		t.Fatal(err)
+	}
+	text := passageText(t, env, "p")
+	for _, f := range []string{"out.txt", "readme.txt", "secret.txt"} {
+		if strings.Contains(text, "Text of "+f) {
+			t.Errorf("ignored file %s is in the index", f)
+		}
+	}
+	if !strings.Contains(text, "Text of wanted.txt") {
+		t.Error("wanted.txt is not in the index")
+	}
+}

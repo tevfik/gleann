@@ -11,12 +11,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 func mkdirs(t *testing.T, paths ...string) {
@@ -733,4 +736,60 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// Below a renamed directory, changes are recorded under the new path.
+func TestEventLoop_FollowsRenamedTree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not rename a directory while one below it is watched")
+	}
+	root := t.TempDir()
+	mkdirs(t, filepath.Join(root, "old", "deep"))
+	ai := newTestIndexer(t, time.Hour)
+	if err := ai.Watch("idx", root); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ai.Start(ctx)
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: not seen; pending %v, watches %v", what, pendingFor(ai, "idx"), ai.watcher.WatchList())
+			}
+		}
+	}
+
+	if err := os.Rename(filepath.Join(root, "old"), filepath.Join(root, "new")); err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(canonicalDir(root), "new", "deep")
+	wait("rename", func() bool { return slices.Contains(ai.watcher.WatchList(), deep) })
+	file := filepath.Join(root, "new", "deep", "b.md")
+	writeFile(t, file, "x")
+	wait(file, func() bool { return slices.Contains(pendingFor(ai, "idx"), file) })
+}
+
+// When the system drops events, every index is synced as a whole.
+func TestEventLoop_RescansAfterOverflow(t *testing.T) {
+	root := t.TempDir()
+	mkdirs(t, filepath.Join(root, "sub"))
+	ai := newTestIndexer(t, time.Hour)
+	if err := ai.Watch("idx", root); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ai.Start(ctx)
+	ai.watcher.Errors <- fsnotify.ErrEventOverflow
+	sub := filepath.Join(canonicalDir(root), "sub")
+	for end := time.Now().Add(10 * time.Second); !slices.Contains(pendingFor(ai, "idx"), root); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("pending = %v, want %s", pendingFor(ai, "idx"), root)
+		}
+	}
+	if !slices.Contains(ai.watcher.WatchList(), sub) {
+		t.Errorf("watches = %v", ai.watcher.WatchList())
+	}
 }

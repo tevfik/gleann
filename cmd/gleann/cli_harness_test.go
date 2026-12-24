@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"hash/fnv"
 	"io"
@@ -42,6 +43,9 @@ type fakeOllama struct {
 	bodies   map[string]string // path -> last request body
 	failChat bool              // /api/chat returns 500
 	failEmb  bool              // /api/embed returns 500
+	onEmbed  func()            // runs before /api/embed answers
+
+	embStatus int // the status of a failing /api/embed instead of 500
 }
 
 func newFakeOllama(t *testing.T) *fakeOllama {
@@ -111,13 +115,17 @@ func (f *fakeOllama) serve(w http.ResponseWriter, r *http.Request) {
 	f.requests[r.URL.Path]++
 	f.bodies[r.URL.Path] = string(body)
 	reply, models, failChat, failEmb, dim := f.reply, f.models, f.failChat, f.failEmb, f.dim
+	onEmbed, embStatus := f.onEmbed, f.embStatus
 	f.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/api/embed":
+		if onEmbed != nil {
+			onEmbed()
+		}
 		if failEmb {
-			http.Error(w, "embedding backend down", http.StatusInternalServerError)
+			http.Error(w, "embedding backend down", cmp.Or(embStatus, http.StatusInternalServerError))
 			return
 		}
 		var req struct {

@@ -48,7 +48,7 @@ func ensureLlamaCPPModels(ctx context.Context, config *gleann.Config, quiet bool
 	if config.LLMProvider == "llamacpp" && config.LLMModel != "" {
 		models = append(models, config.LLMModel)
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	ctx, stop := signal.NotifyContext(ctx, stopSignals()...)
 	defer stop()
 	o := llamaModelOptions(config, quiet)
 	for _, m := range models {

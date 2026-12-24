@@ -10,7 +10,7 @@ Useful for Docker, CI/CD, and environments where editing config files is impract
 |----------|-----------|---------|-------------|
 | `GLEANN_INDEX_DIR` | `index_dir` | `~/.gleann/indexes` | Root directory for all index data |
 | `GLEANN_FOLLOW_EXTERNAL_SYMLINKS` | — | off | `1` or `true` also indexes files that are symbolic links to a target outside the indexed directory. By default they are skipped and the build or sync prints how many, because a link in a checked-out repository could otherwise pull in any file you can read. Links to directories are never followed. Set it for `gleann serve` too when the server builds or syncs the index |
-| `GLEANN_CONFIG_DIR` | — | `~/.gleann` | Directory that holds `config.json` and the other gleann state files (read by `configpath.GetConfigDir`); downloaded models live in `<config dir>/models` |
+| `GLEANN_CONFIG_DIR` | — | `~/.gleann` | Directory that holds `config.json` and the other gleann state files (read by `configpath.GetConfigDir`); downloaded models live in `<config dir>/models`. `gleann service install` writes the value into the service on Linux and macOS; on Windows set it as a user variable |
 | `GLEANN_MEMORY_DIR` | — | `~/.gleann/memory` | Directory of the long-term memory database (`memory.sqlite`) |
 | `GLEANN_CONVERSATIONS_DIR` | — | `~/.gleann/conversations` | Directory of saved conversations |
 | `GLEANN_PACKS_DIR` | — | `<index_dir>/packs` | Directory the server loads knowledge packs from at start-up |

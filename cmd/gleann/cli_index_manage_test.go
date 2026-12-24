@@ -305,10 +305,12 @@ func TestCLIIndexSync(t *testing.T) {
 func TestCLIIndexWatchInitialBuildAndSync(t *testing.T) {
 	e := newCLIEnv(t)
 	e.sampleDocs()
-	orig := watchNotify
-	t.Cleanup(func() { watchNotify = orig })
+	orig, origReady := watchNotify, watchReady
+	t.Cleanup(func() { watchNotify, watchReady = orig, origReady })
 	// Stop as soon as the watcher enters its loop.
-	watchNotify = func(stop chan<- os.Signal) { stop <- os.Interrupt }
+	ready := make(chan struct{}, 1)
+	watchReady = func() { ready <- struct{}{} }
+	watchNotify = func(stop chan<- os.Signal) { go func() { <-ready; stop <- os.Interrupt }() }
 
 	r := e.run("index", "watch", "w", "--docs", e.Docs, "--interval", "1", "--graph")
 	wantExit(t, r, 0)

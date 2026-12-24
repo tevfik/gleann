@@ -58,7 +58,7 @@ func cmdModels(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: gleann models [list | download <id>...]")
 		exitFunc(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals()...)
 	defer stop()
 	failed := false
 	for _, id := range args[1:] {

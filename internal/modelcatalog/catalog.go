@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -121,6 +122,30 @@ var client = &http.Client{Transport: &http.Transport{
 	TLSHandshakeTimeout:   30 * time.Second,
 }}
 
+// stallTimeout ends a download whose server keeps the connection open but
+// sends nothing more; a seam for tests.
+var stallTimeout = 2 * time.Minute
+
+// errStalled is the cause of a download ended by stallTimeout.
+var errStalled = errors.New("the server stopped sending data")
+
+// stalePartAge is how long nothing was written to a partial file that no
+// process works on any more: a running download fails after stallTimeout.
+const stalePartAge = time.Hour
+
+// removeStaleParts deletes the partial downloads that a killed gleann left in
+// Dir. They are never continued and can be several GB each.
+func removeStaleParts() {
+	for _, pattern := range []string{"*.part", "*.part.pooler"} {
+		files, _ := filepath.Glob(filepath.Join(Dir(), pattern))
+		for _, f := range files {
+			if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > stalePartAge {
+				_ = os.Remove(f)
+			}
+		}
+	}
+}
+
 // Download fetches an entry into Dir, checking its size and sha256. It
 // writes to a .part file first, so an interrupted download never leaves a
 // truncated model under the real name. The temp file is unique per call and
@@ -133,7 +158,10 @@ func Download(ctx context.Context, e Entry, progress func(done, total int64)) er
 	if err := os.MkdirAll(Dir(), 0o755); err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.URL, nil)
+	removeStaleParts()
+	dctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	req, err := http.NewRequestWithContext(dctx, http.MethodGet, e.URL, nil)
 	if err != nil {
 		return err
 	}
@@ -159,8 +187,13 @@ func Download(ctx context.Context, e Entry, progress func(done, total int64)) er
 	}
 	part := f.Name()
 	h := sha256.New()
-	pw := &progressWriter{total: total, report: progress}
+	stall := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	pw := &progressWriter{total: total, report: progress, stall: stall}
 	_, err = io.Copy(io.MultiWriter(f, h, pw), resp.Body)
+	stall.Stop()
+	if err != nil && errors.Is(context.Cause(dctx), errStalled) {
+		err = fmt.Errorf("%w for %s", errStalled, stallTimeout)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -266,11 +299,15 @@ func addPoolerTo(ctx context.Context, e Entry, path string) error {
 type progressWriter struct {
 	done, total int64
 	last        time.Time
+	stall       *time.Timer // restarted by every write
 	report      func(done, total int64)
 }
 
 func (p *progressWriter) Write(b []byte) (int, error) {
 	p.done += int64(len(b))
+	if p.stall != nil {
+		p.stall.Reset(stallTimeout)
+	}
 	if p.report != nil && (time.Since(p.last) > 250*time.Millisecond || p.done == p.total) {
 		p.last = time.Now()
 		p.report(p.done, p.total)

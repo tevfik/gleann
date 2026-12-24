@@ -19,7 +19,7 @@ var ErrNotDataDir = errors.New("not only gleann data")
 var dataDirEntries = map[string]bool{
 	"auth": true, "bin": true, "cache": true, "chatsessions": true, "config.json": true, "conversations": true,
 	"indexes": true, "lib": true, "logs": true, "memory": true, "models": true, "plugins": true, "plugins.json": true,
-	"roles": true, "runtime": true, "screenshots": true, "server.log": true, "server.pid": true, "sound.json": true, "vault": true,
+	"roles": true, "runtime": true, "screenshots": true, "server.lock": true, "server.log": true, "server.pid": true, "sound.json": true, "vault": true,
 }
 
 // DataDir returns the directory `gleann uninstall --all` deletes: the resolved

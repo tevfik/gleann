@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,12 +21,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/internal/vault"
+	"github.com/tevfik/gleann/pkg/configpath"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/walker"
 )
@@ -713,10 +714,20 @@ Options:
 	fmt.Fprintf(out, "   Index: %s\n", name)
 	fmt.Fprintln(out, "   Press Ctrl+C to stop.")
 
-	// Graceful shutdown.
-	stop := make(chan os.Signal, 1)
-	watchNotify(stop)
+	// Graceful shutdown: a signal also cancels the build or sync that runs.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 2)
+	stop := make(chan struct{})
+	watchNotify(signals)
 	releaseLlamaSignals()
+	go func() {
+		<-signals
+		cancel()
+		close(stop)
+		<-signals // a second signal: do not wait
+		exitStoppingServers(1)
+	}()
 
 	// Initialize Vault Tracker & Watcher
 	tracker, err := vault.NewOnDemandTracker(vault.DefaultDBPath())
@@ -734,9 +745,11 @@ Options:
 	defer watcher.Close()
 
 	includeSubmodules := hasFlag(args, "--include-submodules")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	watcher.IncludeSubmodules = includeSubmodules
+	watcher.ExcludeDirs = []string{config.IndexDir}
+	if dir, err := configpath.GetConfigDir(); err == nil {
+		watcher.ExcludeDirs = append(watcher.ExcludeDirs, dir)
+	}
 
 	opts := stdOptions(config, mode, noPlugins, includeSubmodules)
 	opts.Stdout = out
@@ -745,36 +758,6 @@ Options:
 	opts.Tracker = tracker
 	opts.ModelExplicit = modelExplicit(args)
 	syncOpts := indexing.SyncOptions{Options: opts, Name: name, DocsDir: docsDir, Graph: buildGraph}
-
-	rebuild := func() []*PluginDoc {
-		pDocs, err := indexing.RebuildIndex(ctx, name, docsDir, opts)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		}
-		return pDocs
-	}
-
-	// Initial build. An existing index is brought up to date with an
-	// incremental sync instead of being deleted and re-embedded (N-04).
-	if _, statErr := os.Stat(filepath.Join(config.IndexDir, name, name+".meta.json")); statErr == nil {
-		fmt.Fprintf(out, "📂 Index %q exists, syncing instead of rebuilding...\n", name)
-		if _, err := indexing.Sync(ctx, syncOpts); err != nil {
-			fmt.Fprintf(os.Stderr, "error: initial sync failed: %v\n(run `gleann index rebuild %s` to rebuild from scratch)\n", err, name)
-		}
-	} else {
-		pluginDocs := rebuild()
-		if buildGraph {
-			indexing.BuildGraphIndex(indexing.GraphOptions{
-				Name:              name,
-				DocsDir:           docsDir,
-				IndexDir:          config.IndexDir,
-				PluginDocs:        pluginDocs,
-				IncludeSubmodules: includeSubmodules,
-				Stdout:            out,
-				Stderr:            os.Stderr,
-			})
-		}
-	}
 
 	// Accumulate changed file paths from fsnotify events.
 	var changedMu sync.Mutex
@@ -796,8 +779,9 @@ Options:
 		exitFunc(1)
 	}
 
+	// Watch from before the first build on: a file edited while that runs would
+	// otherwise stay stale until its next change.
 	watcher.Start(ctx)
-	watchReady()
 
 	// The directory's own watch ends when it is moved or deleted. While it is
 	// gone nothing is synced; when it is back it is watched again and synced as
@@ -815,12 +799,77 @@ Options:
 		}
 	}
 
+	// A failed update is tried again, or its files would stay stale until they
+	// change once more: the embedding server may only be restarting.
+	const maxRetryDelay = 5 * time.Minute
+	retryDelay := max(interval, 5*time.Second)
+	lastFailure := ""
+	// Apart from changedFiles: what makes these fail (a directory that cannot
+	// be read) must not keep later changes out.
+	failedFiles := make(map[string]bool)
+	retryRequested := make(chan struct{}, 1)
+	retryLater := func(files []string, err error) {
+		lastFailure = err.Error()
+		for _, f := range files {
+			failedFiles[f] = true
+		}
+		time.AfterFunc(retryDelay, func() {
+			select {
+			case retryRequested <- struct{}{}:
+			default:
+			}
+		})
+		retryDelay = min(2*retryDelay, maxRetryDelay)
+	}
+
+	build := func() error {
+		pluginDocs, err := indexing.RebuildIndex(ctx, name, docsDir, opts)
+		if err == nil && buildGraph && ctx.Err() == nil {
+			indexing.BuildGraphIndex(indexing.GraphOptions{
+				Name:              name,
+				DocsDir:           docsDir,
+				IndexDir:          config.IndexDir,
+				PluginDocs:        pluginDocs,
+				IncludeSubmodules: includeSubmodules,
+				Stdout:            out,
+				Stderr:            os.Stderr,
+			})
+		}
+		return err
+	}
+
+	// Initial build. An existing index is brought up to date with an
+	// incremental sync instead of being deleted and re-embedded (N-04).
+	built := true
+	if _, statErr := os.Stat(filepath.Join(config.IndexDir, name, name+".meta.json")); statErr == nil {
+		fmt.Fprintf(out, "📂 Index %q exists, syncing instead of rebuilding...\n", name)
+		if _, err := indexing.Sync(ctx, syncOpts); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "error: initial sync failed: %v\n(run `gleann index rebuild %s` to rebuild from scratch)\n", err, name)
+			retryLater([]string{docsDir}, err)
+		}
+	} else if err := build(); err != nil && ctx.Err() == nil {
+		built = false
+		fmt.Fprintf(os.Stderr, "error: %v (will try again)\n", err)
+		retryLater([]string{docsDir}, err)
+	}
+
+	watchReady()
+
 	// Rate-limited rebuilder loop
 	for {
 		select {
-		case <-stop:
+		case <-stop: // also when a change is waiting as well
 			fmt.Fprintln(out, "\nStopping watcher...")
 			return
+		default:
+		}
+		var files []string
+		select {
+		case <-stop:
+			continue
+		case <-retryRequested:
+			files = slices.Collect(maps.Keys(failedFiles))
+			clear(failedFiles)
 		case <-buildRequested:
 			// Wait for debounce interval to coalesce changes without blocking stop.
 			timer := time.NewTimer(interval)
@@ -840,57 +889,69 @@ Options:
 
 			// Collect changed files accumulated during debounce window.
 			changedMu.Lock()
-			files := make([]string, 0, len(changedFiles))
+			files = make([]string, 0, len(changedFiles))
 			for f := range changedFiles {
 				files = append(files, f)
 			}
 			changedFiles = make(map[string]bool) // reset
 			changedMu.Unlock()
-			if len(files) == 0 {
-				continue
+		}
+		if len(files) == 0 {
+			continue
+		}
+		if _, err := os.Stat(docsDir); errors.Is(err, fs.ErrNotExist) {
+			if !rootLost {
+				fmt.Fprintf(out, "⚠️  %s is gone; the index stays as it is until the directory is back.\n", docsDir)
 			}
-			if _, err := os.Stat(docsDir); errors.Is(err, fs.ErrNotExist) {
-				if !rootLost {
-					fmt.Fprintf(out, "⚠️  %s is gone; the index stays as it is until the directory is back.\n", docsDir)
-				}
-				rootLost = true
+			rootLost = true
+			requeue(files)
+			continue
+		}
+		if rootLost || slices.ContainsFunc(files, func(f string) bool { return filepath.Clean(f) == filepath.Clean(docsDir) }) {
+			rootLost = false
+			if err := watcher.AddDirectory(docsDir); err != nil {
+				fmt.Fprintf(os.Stderr, "error adding watch dir: %v\n", err)
+			}
+			files = append(files, docsDir)
+		}
+
+		fmt.Fprintf(out, "🔄 %d file(s) changed, updating index %q...\n", len(files), name)
+		start := time.Now()
+		// Same path as `index sync`: model check, rollback of a failed
+		// rebuild and the graph update all happen inside.
+		var err error
+		if built {
+			_, err = indexing.SyncChanged(ctx, syncOpts, files)
+		} else if err = build(); err == nil {
+			built = true
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				continue // stopped
+			} else if errors.Is(err, indexing.ErrIndexLocked) {
+				// Another gleann process is building/syncing this index.
+				// Keep the pending changes and schedule a retry.
+				fmt.Fprintf(os.Stderr, "index %q is busy: %v; retrying shortly\n", name, err)
 				requeue(files)
-				continue
-			}
-			if rootLost || slices.ContainsFunc(files, func(f string) bool { return filepath.Clean(f) == filepath.Clean(docsDir) }) {
-				rootLost = false
-				if err := watcher.AddDirectory(docsDir); err != nil {
-					fmt.Fprintf(os.Stderr, "error adding watch dir: %v\n", err)
-				}
-				files = append(files, docsDir)
-			}
-
-			fmt.Fprintf(out, "🔄 %d file(s) changed, updating index %q...\n", len(files), name)
-			start := time.Now()
-			// Same path as `index sync`: model check, rollback of a failed
-			// rebuild and the graph update all happen inside.
-			if _, err := indexing.SyncChanged(ctx, syncOpts, files); err != nil {
-				if errors.Is(err, indexing.ErrIndexLocked) {
-					// Another gleann process is building/syncing this index.
-					// Keep the pending changes and schedule a retry.
-					fmt.Fprintf(os.Stderr, "index %q is busy: %v; retrying shortly\n", name, err)
-					requeue(files)
-				} else {
-					fmt.Fprintf(os.Stderr, "error: %v\n", err)
-				}
 			} else {
-				fmt.Fprintf(out, "⚡ Update complete in %s\n", time.Since(start).Round(time.Millisecond))
-			}
-
-			// If new edits arrived while SyncChanged ran, keep the trigger.
-			changedMu.Lock()
-			hasMore := len(changedFiles) > 0
-			changedMu.Unlock()
-			if hasMore {
-				select {
-				case buildRequested <- struct{}{}:
-				default:
+				if err.Error() != lastFailure { // not at every retry
+					fmt.Fprintf(os.Stderr, "error: %v (will try again)\n", err)
 				}
+				retryLater(files, err)
+			}
+		} else {
+			retryDelay, lastFailure = max(interval, 5*time.Second), ""
+			fmt.Fprintf(out, "⚡ Update complete in %s\n", time.Since(start).Round(time.Millisecond))
+		}
+
+		// If new edits arrived while SyncChanged ran, keep the trigger.
+		changedMu.Lock()
+		hasMore := len(changedFiles) > 0
+		changedMu.Unlock()
+		if hasMore {
+			select {
+			case buildRequested <- struct{}{}:
+			default:
 			}
 		}
 	}
@@ -899,7 +960,7 @@ Options:
 // watchNotify routes the shutdown signals to the stop channel of `index
 // watch`. Tests replace it to stop the watcher without a process signal.
 var watchNotify = func(stop chan<- os.Signal) {
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(stop, stopSignals()...)
 }
 
 // watchReady is called once `index watch` has finished its initial sync and
