@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -21,6 +20,8 @@ import (
 // runProgram runs one screen to completion and returns its final model.
 // Tests replace it to drive the screen sequence without a terminal.
 var runProgram = func(m tea.Model) (tea.Model, error) {
+	_, release := holdLog()
+	defer release()
 	return tea.NewProgram(m).Run()
 }
 
@@ -127,14 +128,7 @@ func RunChat(chat *gleann.LeannChat, indexName, modelName string) error {
 		cm.memoryMgr.Close()
 	}
 
-	sessionDir := filepath.Join(gleannConfigDir(), "chatsessions")
-	savedFile, saveErr := chat.SaveSession(sessionDir, indexName)
-	if saveErr != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not save chat session: %v\n", saveErr)
-	} else if savedFile != "" {
-		fmt.Printf("\nChat session saved to %s\n", savedFile)
-	}
-
+	cm.transcript.report() // shared by all value copies of the model
 	return err
 }
 

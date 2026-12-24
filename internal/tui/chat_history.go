@@ -63,6 +63,7 @@ func (m ChatModel) updateHistory(msg tea.Msg) (tea.Model, tea.Cmd) {
 						})
 					}
 					m.chat.ClearHistory()
+					m.transcript.begin(full)
 					// Replay into LLM history.
 					for _, msg := range full.Messages {
 						m.chat.AppendHistory(gleann.ChatMessage{

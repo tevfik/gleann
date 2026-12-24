@@ -260,6 +260,15 @@ func (m OnboardModel) renderSettingsMenu() string {
 	return b.String()
 }
 
+// openAIEndpointLabel stands in for the key of an OpenAI-compatible server that
+// needs none: its address.
+func (m OnboardModel) openAIEndpointLabel() string {
+	if u := m.openAIBaseURL(); u != "" {
+		return u
+	}
+	return "(no key)"
+}
+
 func (m OnboardModel) settingsMenuValues() []string {
 	cfg := m.existingCfg
 	if cfg == nil {
@@ -298,6 +307,8 @@ func (m OnboardModel) settingsMenuValues() []string {
 			embHostOrKey = k[:4] + "..." + k[len(k)-4:]
 		} else if k != "" {
 			embHostOrKey = "****"
+		} else {
+			embHostOrKey = m.openAIEndpointLabel()
 		}
 	} else if embProv == "ollama" && m.ollamaKeyInput.Value() != "" {
 		embHostOrKey = "(key) " + embHostOrKey
@@ -323,6 +334,10 @@ func (m OnboardModel) settingsMenuValues() []string {
 			llmHostOrKey = k[:4] + "..." + k[len(k)-4:]
 		} else if k != "" {
 			llmHostOrKey = "****"
+		} else if llmProv == "openai" {
+			llmHostOrKey = m.openAIEndpointLabel()
+		} else {
+			llmHostOrKey = "(no key)"
 		}
 	} else if llmProv == "ollama" && m.ollamaKeyInput.Value() != "" {
 		llmHostOrKey = "(key) " + llmHostOrKey

@@ -34,6 +34,7 @@ type agentChat struct {
 	lastHeader string
 	lastWide   string
 	lastRows   [][2]string
+	log        *uiLog // what the program logs while the chat is on screen; may be nil
 
 	// prompt answers the questions and forms of slash commands; nil means
 	// the running app. Tests set it to answer without a terminal.
@@ -102,19 +103,18 @@ func (ac *agentChat) prompter(a *agenttui.App) prompter {
 // cancellation, collapsible reasoning, source cards, slash-command popup).
 func RunAgentChat(chat *gleann.LeannChat, indexName, modelName string) error {
 	ac := newAgentChat(chat, indexName, modelName)
+	held, release := holdLog()
+	ac.log = held
 	err := ac.app.Run(context.Background())
 	ac.close()
+	release()
 
 	// Same wrap-up as the classic chat: end memory session, save the transcript.
 	if ac.cm != nil && ac.cm.memoryMgr != nil {
 		_ = ac.cm.memoryMgr.EndSession()
 		ac.cm.memoryMgr.Close()
 	}
-	if saved, saveErr := chat.SaveSession(filepath.Join(gleannConfigDir(), "chatsessions"), indexName); saveErr != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not save chat session: %v\n", saveErr)
-	} else if saved != "" {
-		fmt.Printf("\nChat session saved to %s\n", saved)
-	}
+	ac.cm.transcript.report()
 	return err
 }
 
@@ -350,6 +350,12 @@ func (ac *agentChat) stream(ctx context.Context, prompt string, emit func(agentt
 	defer chat.SetThinkingHandler(nil)
 
 	chat.SetResultsHandler(func(results []gleann.SearchResult) {
+		if lines := ac.log.take(); len(lines) > 0 {
+			// E.g. the embedding server is down and only keywords were searched.
+			// Before the answer: agenttui ends the answer at a tool card.
+			emit(agenttui.Event{Kind: agenttui.EventToolStart, ToolID: "log", ToolName: "warnings", ToolArgs: "search"})
+			emit(agenttui.Event{Kind: agenttui.EventToolEnd, ToolID: "log", ToolOutput: strings.Join(lines, "\n"), ToolOK: false})
+		}
 		if len(results) == 0 {
 			return
 		}
@@ -386,6 +392,9 @@ func (ac *agentChat) stream(ctx context.Context, prompt string, emit func(agentt
 	}
 
 	ac.mu.Lock()
+	if err == nil {
+		cm.transcript.save(chat, ac.scopeLocked(), cm.modelName)
+	}
 	cm.tokensReceived += answered / 4
 	total := cm.tokensSent + cm.tokensReceived
 	limit := cm.contextLimit
@@ -457,13 +466,17 @@ func (ac *agentChat) commands() []agenttui.SlashCommand {
 		}
 	}
 
+	quitHint := func(*ChatModel, string) string { return "Press Ctrl+C to leave. The chat is saved." }
 	cmds := []agenttui.SlashCommand{
+		local("quit", "How to leave the chat", "", quitHint),
+		local("exit", "How to leave the chat", "", quitHint),
 		{
 			Name: "new", Description: "Start a fresh conversation (clears history, attachments, budget)",
 			Handler: func(ctx context.Context, args []string, a *agenttui.App) (string, bool, error) {
 				ac.withState(func(cm *ChatModel) string {
 					cm.memNotice.reset()
 					cm.chat.ClearHistory()
+					cm.transcript.begin(nil)
 					cm.pendingImages, cm.attachedFiles = nil, nil
 					cm.tokensSent, cm.tokensReceived = 0, 0
 					return ""
@@ -485,7 +498,12 @@ func (ac *agentChat) commands() []agenttui.SlashCommand {
 		{
 			Name: "clear", Description: "Clear the screen and the conversation history",
 			Handler: func(ctx context.Context, args []string, a *agenttui.App) (string, bool, error) {
-				ac.withState(func(cm *ChatModel) string { cm.memNotice.reset(); cm.chat.ClearHistory(); return "" })
+				ac.withState(func(cm *ChatModel) string {
+					cm.memNotice.reset()
+					cm.chat.ClearHistory()
+					cm.transcript.begin(nil)
+					return ""
+				})
 				a.ClearMessages()
 				return "Conversation cleared.", true, nil
 			},
@@ -639,6 +657,7 @@ func (ac *agentChat) resumeConversation(ctx context.Context, a *agenttui.App) (s
 	ac.withState(func(cm *ChatModel) string {
 		cm.memNotice.reset()
 		cm.chat.ClearHistory()
+		cm.transcript.begin(full)
 		for _, m := range full.Messages {
 			if m.Role == "system" && m.Content != "" {
 				cm.systemPrompt = m.Content

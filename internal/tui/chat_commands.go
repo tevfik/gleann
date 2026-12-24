@@ -216,6 +216,7 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 		m.memNotice.reset()
 		m.messages = m.messages[:1]
 		m.chat.ClearHistory()
+		m.transcript.begin(nil)
 		m.textarea.Reset()
 		m.viewport.SetContent(m.renderMessages())
 		m.viewport.GotoBottom()
@@ -385,6 +386,7 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 		m.memNotice.reset()
 		m.messages = m.messages[:0]
 		m.chat.ClearHistory()
+		m.transcript.begin(nil)
 		m.pendingImages = nil
 		m.attachedFiles = nil
 		m.tokensSent = 0

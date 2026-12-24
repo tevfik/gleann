@@ -128,6 +128,10 @@ type ChatModel struct {
 	// value copies of the model.
 	memNotice *memoryNoticeGate
 
+	// transcript keeps the chat in the conversation store; shared by value
+	// copies of the model.
+	transcript *transcript
+
 	// Mouse capture toggle (Ctrl+M).
 	mouseEnabled bool
 
@@ -337,6 +341,7 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 		height:            24,
 		memoryMgr:         memMgr,
 		memNotice:         &memoryNoticeGate{},
+		transcript:        &transcript{},
 		mouseEnabled:      true,
 		contextLimit:      lookupContextLimit(chat.Config()),
 	}

@@ -77,6 +77,14 @@ func (m *ChatModel) handleIndexCommand(args string) string {
 	return fmt.Sprintf("✅ Switched to index %q", newIndex)
 }
 
+// scope lists the indexes the chat searches now.
+func (m *ChatModel) scope() []string {
+	if m.indexName == "" || m.indexName == "(no index)" {
+		return nil
+	}
+	return append([]string{m.indexName}, m.activeIndexes...)
+}
+
 // applyScope switches the active searcher when SearcherLoader is wired.
 // If SearcherLoader is nil (e.g. unit tests without a live store), it updates
 // only the name/activeIndexes fields so existing command tests stay valid.

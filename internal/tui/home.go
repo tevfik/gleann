@@ -124,10 +124,14 @@ func (m HomeModel) View() tea.View {
 
 	var b strings.Builder
 
-	b.WriteString(Logo())
-	b.WriteString("\n")
-	b.WriteString(SubtitleStyle.Render("  Lightweight Vector Database with Graph-Based Recomputation"))
-	b.WriteString("\n\n")
+	// A terminal cuts what does not fit at the top, with the selected item in
+	// it: leave out the logo first, then the descriptions.
+	logo := Logo() + "\n" + SubtitleStyle.Render("  Lightweight Vector Database with Graph-Based Recomputation") + "\n\n"
+	menuHeight := 3*len(menuItems) + 3
+	if m.height == 0 || m.height >= menuHeight+lipgloss.Height(logo) {
+		b.WriteString(logo)
+	}
+	compact := m.height > 0 && m.height < menuHeight
 
 	// Menu.
 	for i, item := range menuItems {
@@ -145,7 +149,9 @@ func (m HomeModel) View() tea.View {
 		desc := descSt.Render(item.desc)
 
 		b.WriteString(cursor + title + "\n")
-		b.WriteString("    " + desc + "\n\n")
+		if !compact {
+			b.WriteString("    " + desc + "\n\n")
+		}
 	}
 
 	// Footer.

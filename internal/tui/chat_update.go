@@ -188,6 +188,7 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case streamDoneMsg:
 		m.requestEnded()
 		m.streamChan = nil
+		m.transcript.save(m.chat, m.scope(), m.modelName)
 		// Track approximate received tokens.
 		m.tokensReceived += m.streamingAnswer.Len() / 4
 		m.viewport.SetContent(m.renderMessages())

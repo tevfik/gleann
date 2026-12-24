@@ -242,10 +242,7 @@ func (ac *agentChat) currentScope() []string {
 }
 
 func (ac *agentChat) scopeLocked() []string {
-	if ac.cm.indexName == "" || ac.cm.indexName == "(no index)" {
-		return nil
-	}
-	return append([]string{ac.cm.indexName}, ac.cm.activeIndexes...)
+	return ac.cm.scope()
 }
 
 // refreshRetrieval re-reads index metadata for the sidebar panel.

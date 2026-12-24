@@ -62,7 +62,7 @@ const configFlagsHelp = `Configuration (each flag overrides the saved setting fo
   --top-k <n>, --hybrid <alpha>, --ef-search <n>
                           Search: results, vector vs BM25 weight, HNSW search width
   --backend <b>, --metric <m>, --storage <store|recompute>, --prune <fraction>
-                          Vector index: backend (hnsw, diskann), distance metric, vector storage
+                          Vector index: backend (hnsw, diskann, and faiss in builds with FAISS), distance metric, vector storage
   --chunk-size <n>, --chunk-overlap <n>, --signatures, --signatures-only
                           Chunking (size: words for documents, characters for code)
   --batch-size <n>, --concurrency <n>

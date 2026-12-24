@@ -25,6 +25,8 @@ All notable changes to this project will be documented in this file.
 - **Releases contain `THIRD_PARTY_NOTICES.txt`** with the licences of everything built into the program and the web UI.
 
 ### Fixed
+- **Warnings no longer land in the middle of the chat screen.** Log lines, such as "Embedder error …; this search uses pure BM25 retrieval", were written over the UI. They are now shown above the answer, or printed when you leave.
+- **`/history` finds the chats of the terminal.** `gleann chat` and `gleann tui` wrote them to a directory nothing else read, so `/history` answered "No saved conversations found". They are now kept with the other conversations, after every answer: also for `gleann chat --list`, `gleann ask --continue`, the REST API and the web UI. A resumed chat stays one conversation. Conversation files are readable by their owner only. Files in `chatsessions/` still open with `gleann chat --session <file>`.
 - **The OpenAI proxy reports cut and failed answers.** `finish_reason` was always `stop`; it is now what the LLM server said, such as `length`. An LLM error is an HTTP error or an error event in the stream, and in pass-through mode an answer that breaks off no longer looks complete.
 - **The OpenAI proxy accepts `content` as a list of text parts,** as many clients send it. Images are refused with a clear message outside pass-through mode.
 - **An index named `upload` can be edited over REST.** Its requests were taken for uploads and answered with 415.
@@ -68,6 +70,7 @@ All notable changes to this project will be documented in this file.
 - **`index sync` reads a file again when its plugin is back.** A file that was read by the simpler built-in reader because the plugin was down kept that text until it changed.
 - **A plugin answer cannot block the index.** Sections that name each other as parents made the build run forever; an answer without content fields and an `error` object were taken for a file without text. Uploads do not follow redirects, which could send the document to another server.
 - **The built-in Office readers** escape `|` and line breaks in table cells, leave out empty rows and columns (one sparse sheet gave 6,279 empty passages) and refuse a DOCX or PPTX that unpacks to more than 256 MiB of text.
+- **The settings screen shows the address of an OpenAI-compatible server** that needs no key; it showed the Ollama address. On a terminal with few rows the start screen leaves out the logo, so the selected entry stays visible.
 - **The `eif` provider** uses the vocabulary inside a GGUF file instead of a `tokenizer.bin` of another model next to it, no longer ends an answer at a single `#` with Qwen2 and Llama 3 models, and tokenizes long texts without spaces quickly.
 
 ## [v1.29.4] — 2026-12-24

@@ -326,11 +326,20 @@ func h2bChatScreen(got *ChatModel) h2bScreen {
 	}
 }
 
+// h2bAnswered is a chat screen that ends an answer, then with err.
+func h2bAnswered(got *ChatModel, err error) h2bScreen {
+	return func(m tea.Model) (tea.Model, error) {
+		m, _ = m.Update(streamDoneMsg{})
+		*got = m.(ChatModel)
+		return m, err
+	}
+}
+
 func TestH2bRunChatSavesTheSession(t *testing.T) {
 	home := h2bHome(t)
 	h2bClassicChat(t)
 	var shown ChatModel
-	h2bScript(t, h2bChatScreen(&shown))
+	h2bScript(t, h2bAnswered(&shown, nil))
 
 	chat := gleann.NewChat(gleann.NullSearcher{}, gleann.ChatConfig{Provider: gleann.LLMMock, Model: "mock"})
 	chat.AppendHistory(gleann.ChatMessage{Role: "user", Content: "hello"})
@@ -340,12 +349,12 @@ func TestH2bRunChatSavesTheSession(t *testing.T) {
 	if shown.indexName != "notes" || shown.modelName != "mock" {
 		t.Errorf("chat screen opened for %q/%q", shown.indexName, shown.modelName)
 	}
-	files, _ := filepath.Glob(filepath.Join(home, ".gleann", "chatsessions", "notes_*.json"))
+	files, _ := filepath.Glob(filepath.Join(home, ".gleann", "conversations", "*.json"))
 	if len(files) != 1 {
 		t.Fatalf("saved sessions = %v", files)
 	}
 	data, _ := os.ReadFile(files[0])
-	if !strings.Contains(string(data), "hello") {
+	if !strings.Contains(string(data), "hello") || !strings.Contains(string(data), "notes") {
 		t.Errorf("session file lacks the conversation: %s", data)
 	}
 }
@@ -353,18 +362,22 @@ func TestH2bRunChatSavesTheSession(t *testing.T) {
 func TestH2bRunChatSaveFailureKeepsTheProgramError(t *testing.T) {
 	home := h2bHome(t)
 	h2bClassicChat(t)
-	// chatsessions cannot be created: ~/.gleann/chatsessions is a file.
+	// Nothing can be saved: ~/.gleann/conversations is a file.
 	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, ".gleann", "chatsessions"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "conversations"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h2bScript(t, h2bFail("terminal closed"))
+	var shown ChatModel
+	h2bScript(t, h2bAnswered(&shown, errors.New("terminal closed")))
 	chat := gleann.NewChat(gleann.NullSearcher{}, gleann.ChatConfig{Provider: gleann.LLMMock, Model: "mock"})
 	chat.AppendHistory(gleann.ChatMessage{Role: "user", Content: "hello"})
 	if err := RunChat(chat, "notes", "mock"); err == nil || err.Error() != "terminal closed" {
 		t.Errorf("RunChat must return the program error even when saving fails: %v", err)
+	}
+	if shown.transcript.err == nil {
+		t.Error("the failed save must be known, for the warning on exit")
 	}
 }
 

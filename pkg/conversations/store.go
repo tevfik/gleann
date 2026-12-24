@@ -68,7 +68,7 @@ func DefaultStore() *Store {
 
 // Save persists a conversation to disk.
 func (s *Store) Save(conv *Conversation) error {
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
 	}
 
@@ -93,7 +93,7 @@ func (s *Store) Save(conv *Conversation) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.path(conv.ID), data, 0o644)
+	return writeFileAtomic(s.path(conv.ID), data, 0o600)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
