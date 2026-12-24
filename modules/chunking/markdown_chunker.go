@@ -2,6 +2,7 @@ package chunking
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -308,6 +309,44 @@ func parsePageMarkerLine(trimmed string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+func isPageMarker(line string) bool {
+	_, ok := parsePageMarkerLine(strings.TrimSpace(line))
+	return ok
+}
+
+// splitAtPageMarkers cuts text before and after every page marker line, so that
+// each marker is a part of its own. Text without markers is returned whole.
+func splitAtPageMarkers(text string) []string {
+	if !strings.Contains(text, "--- Page ") {
+		return []string{text}
+	}
+	var parts, lines []string
+	flush := func() {
+		if len(lines) > 0 {
+			parts = append(parts, strings.Join(lines, "\n"))
+			lines = nil
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if isPageMarker(line) {
+			flush()
+			parts = append(parts, strings.TrimSpace(line))
+			continue
+		}
+		lines = append(lines, line)
+	}
+	flush()
+	return parts
+}
+
+func withoutPageMarkers(text string) string {
+	parts := splitAtPageMarkers(text)
+	if len(parts) == 1 && !isPageMarker(parts[0]) {
+		return text
+	}
+	return strings.Join(slices.DeleteFunc(parts, isPageMarker), "\n")
 }
 
 // scanPageMarkers finds the first and last "--- Page N ---" marker numbers in s,

@@ -121,10 +121,16 @@ func (s *SentenceSplitter) ChunkWithMetadata(text string, metadata map[string]an
 // chunkBySentences splits text into chunks by sentences.
 func (s *SentenceSplitter) chunkBySentences(text string) []string {
 	var sentences []string
-	for _, sent := range splitSentences(text) {
-		// Text without sentence punctuation (logs, minified text, CJK) arrives
-		// as one huge "sentence": hard-split it at the size limit.
-		sentences = append(sentences, s.hardSplit(sent)...)
+	for _, part := range splitAtPageMarkers(text) {
+		if isPageMarker(part) {
+			sentences = append(sentences, part)
+			continue
+		}
+		for _, sent := range splitSentences(part) {
+			// Text without sentence punctuation (logs, minified text, CJK) arrives
+			// as one huge "sentence": hard-split it at the size limit.
+			sentences = append(sentences, s.hardSplit(sent)...)
+		}
 	}
 	if len(sentences) == 0 {
 		return nil
@@ -135,22 +141,29 @@ func (s *SentenceSplitter) chunkBySentences(text string) []string {
 	currentLen := 0
 	limit := s.limit()
 
+	afterMarker := false
 	for _, sent := range sentences {
 		sentLen := s.size(sent)
+		marker := isPageMarker(sent)
+		sep := " "
+		if marker || afterMarker {
+			sep = "\n" // a page marker counts only on a line of its own
+		}
+		afterMarker = marker
 		if currentLen+sentLen > limit && currentLen > 0 {
 			chunks = append(chunks, strings.TrimSpace(currentChunk.String()))
 			overlapText := s.overlapText(currentChunk.String(), sentLen)
 			currentChunk.Reset()
 			if overlapText != "" {
 				currentChunk.WriteString(overlapText)
-				currentChunk.WriteString(" ")
+				currentChunk.WriteString(sep)
 				currentLen = s.size(overlapText)
 			} else {
 				currentLen = 0
 			}
 		}
 		if currentLen > 0 {
-			currentChunk.WriteString(" ")
+			currentChunk.WriteString(sep)
 		}
 		currentChunk.WriteString(sent)
 		currentLen += sentLen
@@ -360,8 +373,10 @@ func (s *SentenceSplitter) hardSplit(text string) []string {
 }
 
 // overlapText is the end of chunk to repeat before the next piece, which has
-// the given size.
+// the given size. Page markers are left out: the chunk before has them already,
+// and the overlap would cut them or put them inside a line.
 func (s *SentenceSplitter) overlapText(chunk string, next int) string {
+	chunk = withoutPageMarkers(chunk)
 	if s.MaxTokens <= 0 {
 		return getOverlapText(chunk, s.ChunkOverlap)
 	}
