@@ -220,11 +220,7 @@ func onePerFile(results []SearchResult) []SearchResult {
 	seen := make(map[string]bool, len(results))
 	out := results[:0:0]
 	for _, r := range results {
-		f, _ := r.Metadata["file"].(string)
-		if f == "" {
-			f, _ = r.Metadata["source"].(string)
-		}
-		if f != "" {
+		if f := resultFile(r); f != "" {
 			if seen[f] {
 				continue
 			}

@@ -69,7 +69,7 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 		if err != nil {
 			return nil, err
 		}
-		results = engine.FilterResults(raw)
+		results = mergeCopies(engine.FilterResults(raw))
 		if searchOpts.OnePerFile {
 			results = onePerFile(results)
 		}
@@ -202,13 +202,21 @@ func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searc
 	if filterEngine != nil {
 		return s.searchLexicalFiltered(ctx, query, rq, searchOpts, topK, retrieveK, activeReranker, filterEngine)
 	}
-	results, err := s.SearchBM25(ctx, rq, retrieveK)
-	if err != nil {
-		return nil, err
+	var results []SearchResult
+	for pool := retrieveK; ; pool *= 4 {
+		found, err := s.SearchBM25(ctx, rq, pool)
+		if err != nil {
+			return nil, err
+		}
+		// Apply the same kind, min_score, include_tests, and graph-context stages
+		// as hybrid search so lexical-only and degraded searches honor every option.
+		found = filterLexicalResults(found, searchOpts)
+		results = mergeCopies(found)
+		// Look further only when copies left too few results.
+		if len(results) == len(found) || len(results) >= topK || len(found) < pool || pool*4 > filterPoolCap {
+			break
+		}
 	}
-	// Apply the same kind, min_score, include_tests, and graph-context stages
-	// as hybrid search so lexical-only and degraded searches honor every option.
-	results = filterLexicalResults(results, searchOpts)
 	if searchOpts.OnePerFile {
 		results = onePerFile(results)
 	}

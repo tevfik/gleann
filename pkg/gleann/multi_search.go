@@ -154,6 +154,9 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 	sort.SliceStable(merged, func(i, j int) bool {
 		return merged[i].Score > merged[j].Score
 	})
+	merged = mergeCopiesOf(merged, func(r *MultiSearchResult) (*SearchResult, string) {
+		return &r.SearchResult, r.Index + ": " + resultFile(r.SearchResult)
+	})
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10

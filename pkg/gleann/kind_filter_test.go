@@ -2,6 +2,7 @@ package gleann
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +60,9 @@ func TestSearchKindDocsIncludesChunkerAndOfficeFormats(t *testing.T) {
 		{Text: text, Metadata: map[string]any{"source": "filings/acme_10k.pdf"}},
 		{Text: text, Metadata: map[string]any{"source": "reports/q4.docx"}},
 		{Text: text, Metadata: map[string]any{"source": "notes/noext", "doc_format": "pdf"}},
+	}
+	for i := range items { // the same words, but no copies of each other
+		items[i].Text += strings.Repeat(".", i+1)
 	}
 	if err := b.Build(context.Background(), "kindmix", items); err != nil {
 		t.Fatal(err)

@@ -561,8 +561,8 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	// the candidate pool grows (nextFilterPool) until k results pass the filter, every
 	// pre-selected match has been examined, both retrieval legs are
 	// exhausted, or the pool reaches filterPoolCap. Without filters the loop
-	// runs exactly once with the original retrieveK: results, scores and
-	// order are unchanged.
+	// runs once with the original retrieveK; only when many of the results are
+	// copies of each other does it look for more.
 	pool := retrieveK
 	var results []SearchResult
 	var candidateCount, preFilterCount, passedCount int
@@ -650,19 +650,21 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		// Matches before the one-per-file collapse: the pass rate behind
 		// the few-matches estimate (filterFewMatches).
 		passedCount = len(results)
+		results = mergeCopies(results)
+		copies := len(results) < passedCount
 
 		if searchOpts.OnePerFile {
 			results = onePerFile(results)
 		}
 
-		if filterEngine == nil {
-			break // unfiltered: one retrieval, exactly the previous behaviour
+		if filterEngine == nil && !copies {
+			break // unfiltered: one retrieval, unless copies left too few results
 		}
 		// Few matches: k approximate results from a widened pool are not
 		// necessarily the true top-k among them, so score the matches
 		// exactly (once). When that cannot run (pruned embeddings, more rows
 		// than estimated) the loop goes on as before.
-		if canScoreExact && !exactTried {
+		if canScoreExact && !exactTried && filterEngine != nil {
 			if few, tablePass := s.filterFewMatches(passedCount, preFilterCount); few {
 				exactTried = true
 				if pre, _, ok := s.searchPreselectedLimitNorm(ctx, query, rq, queryEmb, searchOpts, topK, filterEngine, normState, 2*filterExactMax, true, tablePass); ok {

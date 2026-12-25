@@ -346,7 +346,7 @@ func cmdSearch(args []string) {
 		for i, result := range multiResults {
 			text := result.Text
 			text = textcut.Clip(text, 200)
-			fmt.Printf("[%d] Score: %s  Index: %s\n", i+1, gleann.FormatScore(result.Score), result.Index)
+			fmt.Printf("[%d] Score: %s  Index: %s%s\n", i+1, gleann.FormatScore(result.Score), result.Index, resultSource(result.SearchResult))
 			fmt.Printf("    %s\n\n", strings.ReplaceAll(text, "\n", "\n    "))
 		}
 		return
@@ -414,8 +414,13 @@ func cmdSearch(args []string) {
 
 	fmt.Printf("🔍 Results for %q (%d results in %s):\n\n", query, len(results), elapsed.Round(time.Millisecond))
 	for i, result := range results {
-		fmt.Printf("[%d] Score: %s\n", i+1, gleann.FormatScore(result.Score))
-		if explanations != nil && explanations[i] != nil {
+		explained := explanations != nil && explanations[i] != nil
+		src := ""
+		if !explained { // the explanation starts with it
+			src = resultSource(result)
+		}
+		fmt.Printf("[%d] Score: %s%s\n", i+1, gleann.FormatScore(result.Score), src)
+		if explained {
 			printExplanation(result, explanations[i])
 			continue
 		}
@@ -438,6 +443,22 @@ func cmdSearch(args []string) {
 			fmt.Println()
 		}
 	}
+}
+
+// resultSource is the end of a result's first line: the file it is from, and on
+// a line of its own the files with the same text.
+func resultSource(r gleann.SearchResult) string {
+	src := getMetaStr(r.Metadata, "source")
+	if src == "" {
+		src = getMetaStr(r.Metadata, "file")
+	}
+	if src != "" {
+		src = "  File: " + src
+	}
+	if also := r.CopiesNote(); also != "" {
+		src += "\n    " + also
+	}
+	return src
 }
 
 // printExplanation shows where a result matches: the passage's source, the

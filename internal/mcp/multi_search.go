@@ -177,6 +177,9 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 		if source != "" {
 			fmt.Fprintf(&sb, ", file: %s", source)
 		}
+		if also := r.CopiesNote(); also != "" {
+			text = also + "\n" + text
+		}
 		fmt.Fprintf(&sb, ")\n%s\n\n", text)
 	}
 

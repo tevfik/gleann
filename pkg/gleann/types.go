@@ -88,6 +88,10 @@ type SearchResult struct {
 	// Reranked is set when Score comes from a cross-encoder. Such scores are
 	// comparable between indexes, so FuseAcrossIndexes keeps them.
 	Reranked bool `json:"reranked,omitempty"`
+	// Copies is how many further passages have the same text. They are left out
+	// of the results; AlsoIn names their files, up to ten.
+	Copies int      `json:"copies,omitempty"`
+	AlsoIn []string `json:"also_in,omitempty"`
 
 	// pid is the stable passage identity (format 2 only), kept unexported so
 	// equal-score results can be ordered by it without changing the API

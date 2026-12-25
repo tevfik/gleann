@@ -2,6 +2,7 @@ package gleann
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,9 @@ func rankingFixture(t *testing.T) *LeannSearcher {
 		{Text: text, Metadata: map[string]any{"source": "notes/a", "ext": ".txt"}},
 		{Text: text, Metadata: map[string]any{"source": "notes/b", "file": "guide.rst"}},
 		{Text: text, Metadata: map[string]any{"source": "notes/c", "kind": "documentation"}},
+	}
+	for i := range items { // the same words, but no copies of each other
+		items[i].Text += strings.Repeat(".", i+1)
 	}
 	if err := b.Build(context.Background(), "rank", items); err != nil {
 		t.Fatal(err)

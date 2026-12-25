@@ -202,7 +202,7 @@ func (s *LeannSearcher) searchPreselectedLimitNorm(ctx context.Context, query, r
 					// store, and a filter can match thousands.
 					finalScores = topScores(finalScores, max(4*topK, 50))
 					results := s.buildBoostedResults(query, rq, searchOpts, finalScores, rawDistances, bm25Raw)
-					results = applyDocPrior(query, results, searchOpts)
+					results = mergeCopies(applyDocPrior(query, results, searchOpts))
 					if searchOpts.OnePerFile {
 						results = onePerFile(results)
 					}
@@ -235,7 +235,7 @@ func (s *LeannSearcher) searchPreselectedLimitNorm(ctx context.Context, query, r
 				bm25Raw[id] = sc
 			}
 		}
-		results := s.buildBoostedResults(query, rq, searchOpts, finalScores, map[int64]float32{}, bm25Raw)
+		results := mergeCopies(s.buildBoostedResults(query, rq, searchOpts, finalScores, map[int64]float32{}, bm25Raw))
 		if searchOpts.OnePerFile {
 			results = onePerFile(results)
 		}
