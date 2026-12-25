@@ -477,6 +477,35 @@ func SymbolsNamed(db GraphDB, name string) ([]Callee, error) {
 	return out, nil
 }
 
+// SimilarSymbols returns the declared symbols whose name differs from name by a
+// typing mistake or two.
+func (d *sqliteGraphDB) SimilarSymbols(name string) ([]Callee, error) {
+	syms, err := d.g.SimilarSymbols(name)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Callee, 0, len(syms))
+	for _, s := range syms {
+		out = append(out, symbolToCallee(s))
+	}
+	return out, nil
+}
+
+// SimilarSymbols returns the symbols of db that a mistyped name may stand for,
+// the closest first; none when db cannot say.
+func SimilarSymbols(db GraphDB, name string) []Callee {
+	if w, ok := db.(interface{ Unwrap() GraphDB }); ok {
+		db = w.Unwrap()
+	}
+	if s, ok := db.(interface {
+		SimilarSymbols(string) ([]Callee, error)
+	}); ok {
+		found, _ := s.SimilarSymbols(name)
+		return found
+	}
+	return nil
+}
+
 // Stats returns basic graph statistics. Stats.Health is never filled here —
 // SQLite.Stats stays counters-only — so health-aware consumers of this view
 // call GraphHealth (below) and attach the record themselves.

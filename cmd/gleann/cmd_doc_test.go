@@ -91,6 +91,11 @@ func TestCLIDoc(t *testing.T) {
 	if strings.Contains(r.Out, "notes.md") {
 		t.Errorf("a plain file is not a converted document:\n%s", r.Out)
 	}
+	if named := e.run("doc", "list", "demo"); named.Out != r.Out {
+		t.Errorf("the index as an argument: %s%s", named.Out, named.Err)
+	}
+	wantExit(t, e.run("doc", "list", "other"), 1)
+	wantExit(t, e.run("doc", "list", "other", "--index", "demo"), 1)
 	r = e.run("doc", "list", "--type", "audio", "--json")
 	wantExit(t, r, 0)
 	var listed struct {

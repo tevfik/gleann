@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/editdist"
 	"github.com/tevfik/gleann/internal/store"
 )
 
@@ -249,6 +250,56 @@ func (g *SQLite) SymbolsNamed(q string) ([]Symbol, error) {
 	return g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols
 WHERE substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ? OR substr(fqn, -length(?)) = ?
 ORDER BY fqn LIMIT ?`, "::"+q, "::"+q, "."+q, "."+q, "/"+q, "/"+q, symbolSearchLimit)
+}
+
+// SimilarSymbols returns the symbols whose name is q but for one or two typing
+// mistakes (upper and lower case are the same), the closest first. The part of
+// q before the last separator is not looked at. It reads every name of about
+// the length of q, so it is for the case that nothing was found.
+func (g *SQLite) SimilarSymbols(q string) ([]Symbol, error) {
+	const show = 5
+	q = strings.ToLower(baseName(strings.TrimSpace(q)))
+	n := len([]rune(q))
+	limit := 2
+	switch {
+	case n < 3:
+		return nil, nil
+	case n < 6:
+		limit = 1
+	}
+	rows, err := g.reader.QueryContext(readCtx(), `SELECT DISTINCT name FROM symbols WHERE length(name) BETWEEN ? AND ?`, n-limit, n+limit)
+	if err != nil {
+		return nil, fmt.Errorf("searching similar symbols: %w", err)
+	}
+	defer rows.Close()
+	byDistance := make([][]string, limit+1)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("searching similar symbols: %w", err)
+		}
+		if d := editdist.Distance(q, strings.ToLower(name)); d <= limit {
+			byDistance[d] = append(byDistance[d], name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("searching similar symbols: %w", err)
+	}
+	var out []Symbol
+	for _, names := range byDistance {
+		sort.Strings(names)
+		for _, name := range names {
+			if len(out) >= show {
+				return out[:show], nil
+			}
+			syms, err := g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols WHERE name = ? ORDER BY fqn LIMIT ?`, name, show)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, syms...)
+		}
+	}
+	return out[:min(show, len(out))], nil
 }
 
 // resolveSeedRows runs one resolution step and returns the matched FQNs.

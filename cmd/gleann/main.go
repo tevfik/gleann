@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime/debug"
 
+	"github.com/tevfik/gleann/internal/editdist"
 	"github.com/tevfik/gleann/internal/tui"
 	_ "github.com/tevfik/gleann/pkg/backends"
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -132,10 +133,32 @@ func main() {
 		printUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
-		printUsage()
+		if hint := commandHint(cmd); hint != "" {
+			fmt.Fprintf(os.Stderr, "Did you mean \"gleann %s\"?\n", hint)
+		}
+		fmt.Fprintln(os.Stderr, "Run 'gleann help' for the list of commands.")
 		exitFunc(1)
 	}
 }
+
+// commandHint returns the command a mistyped or shortened one stands for: a
+// name close to it, or a subcommand people type without its group.
+func commandHint(cmd string) string {
+	if sub, ok := map[string]string{
+		"build": "index build", "sync": "index sync", "rebuild": "index rebuild", "watch": "index watch",
+		"list": "index list", "remove": "index remove", "delete": "index remove",
+		"callers": "graph callers", "deps": "graph deps", "explain": "graph explain",
+		"remember": "memory remember", "query": "search", "find": "search", "docs": "doc", "server": "serve",
+	}[cmd]; ok {
+		return sub
+	}
+	return editdist.Closest(cmd, commandNames, 2)
+}
+
+// commandNames are the commands of main.
+var commandNames = []string{"index", "search", "def", "doc", "ask", "serve", "token", "graph", "chat", "memory", "mcp",
+	"multimodal", "tui", "agents", "install", "uninstall", "plugin", "setup", "service", "doctor", "models", "tasks",
+	"benchmark", "tokens", "config", "completion", "version", "update", "help"}
 
 func printUsage() {
 	fmt.Println(`gleann — High-Performance AI Search, Code Intelligence & Governance
@@ -144,7 +167,7 @@ Usage:
   gleann <command> [arguments] [flags]
 
 Core Commands:
-  search    <name> <query>     Semantic vector search across an index
+  search    [name] <query>     Semantic vector search across an index
   def       <symbol>           Find where a symbol is defined (Go-to-Definition)
   doc       list|info|read     Read and describe indexed PDFs, scans, office files and recordings
   ask       <name> <question>  RAG question-answering with LLM synthesis
@@ -157,6 +180,8 @@ Core Commands:
 Index Management & Governance:
   index build <name> --docs <dir> [--graph] [--multimodal-model <m>]
                                Index documents or code (optionally with AST graph)
+  index sync [name]            Bring an index up to date after files changed
+  index rebuild <name>         Build an index again from its directory
   index storage [<name>] [--set store|recompute]
                                Show or switch how vectors are kept (store = fast search, recompute = small index)
   index list [--tag <t>] [--mcp]  List indexes with stats, tags, and MCP status

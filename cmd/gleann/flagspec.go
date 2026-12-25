@@ -5,6 +5,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/tevfik/gleann/internal/editdist"
 )
 
 // flagSet maps a long flag to whether it consumes the next argument. A flag
@@ -161,34 +163,7 @@ func suggestFlag(name string, known flagSet) string {
 		names = append(names, k)
 	}
 	sort.Strings(names)
-	best, bestDist := "", 3
-	for _, k := range names {
-		if d := editDistance(name, k); d < bestDist {
-			best, bestDist = k, d
-		}
-	}
-	return best
-}
-
-// editDistance is the Levenshtein distance between a and b.
-func editDistance(a, b string) int {
-	prev := make([]int, len(b)+1)
-	cur := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		cur[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 1
-			if a[i-1] == b[j-1] {
-				cost = 0
-			}
-			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
-		}
-		prev, cur = cur, prev
-	}
-	return prev[len(b)]
+	return editdist.Closest(name, names, 2)
 }
 
 // rejectUnknownFlags prints the error and exits with status 2 (usage error)

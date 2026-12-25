@@ -34,7 +34,7 @@ extracted text (text layer, OCR, speech-to-text), which grep and cat cannot see.
 These commands work on the index's record store only; no embedding server is needed.
 
 Commands:
-  list                 List the converted documents of an index
+  list [index]         List the converted documents of an index
   info <path>          Say what a document is: type, how its text was obtained,
                        plugin, pages, size, passages, index time, stale or not
   read <path>          Print the extracted text of a document (never raw bytes)
@@ -133,6 +133,13 @@ func docHumanBytes(n int64) string {
 }
 
 func cmdDocList(config gleann.Config, indexName string, args []string) {
+	if name := freeText(args, docFlagSets["list"]); name != "" { // as in "gleann search <index> <query>"
+		if indexName != "" && indexName != name {
+			docFail("two indexes are named: %q and %q", indexName, name)
+			return
+		}
+		indexName = name
+	}
 	if indexName == "" {
 		indexes, err := gleann.ListIndexes(config.IndexDir)
 		if err != nil || len(indexes) == 0 {

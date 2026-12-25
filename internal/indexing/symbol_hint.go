@@ -30,7 +30,11 @@ func SymbolHint(symbol string, db gleann.GraphDB) string {
 	switch len(named) {
 	case 0:
 		hint := fmt.Sprintf("No symbol named %q is declared in this graph.", symbol)
-		if similar, err := db.SymbolSearch(symbol); err == nil && len(similar) > 0 {
+		similar, err := db.SymbolSearch(symbol)
+		if err != nil || len(similar) == 0 {
+			similar = gleann.SimilarSymbols(db, symbol)
+		}
+		if len(similar) > 0 {
 			hint += " Did you mean one of these symbols?" + list(similar)
 		}
 		return hint

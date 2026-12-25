@@ -65,7 +65,15 @@ func TestCLID2MainDispatch(t *testing.T) {
 	r = e.run("frobnicate")
 	wantExit(t, r, 1)
 	mustContain(t, "unknown command", r.Err, "unknown command: frobnicate")
-	mustContain(t, "unknown command usage", r.Out, "Usage:")
+	mustContain(t, "unknown command help", r.Err, "gleann help")
+	if strings.Contains(r.Err, "Did you mean") {
+		t.Errorf("a hint for a word that is like no command: %s", r.Err)
+	}
+	for typed, want := range map[string]string{"serach": "gleann search", "sync": "gleann index sync"} {
+		r = e.run(typed)
+		wantExit(t, r, 1)
+		mustContain(t, typed, r.Err, `Did you mean "`+want+`"?`)
+	}
 
 	for _, dep := range []string{"quickstart", "go"} {
 		r = e.run(dep)

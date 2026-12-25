@@ -158,7 +158,14 @@ func cmdDef(args []string) {
 
 	if len(defs) == 0 {
 		fmt.Printf("No definition found for symbol %q in index %q.\n", symbol, indexName)
-		if searcher.GraphDB() == nil {
+		if db := searcher.GraphDB(); db != nil {
+			if similar := gleann.SimilarSymbols(db, symbol); len(similar) > 0 {
+				fmt.Fprintln(os.Stderr, "Did you mean:")
+				for _, s := range similar {
+					fmt.Fprintf(os.Stderr, "  %s (%s, %s:%d)\n", s.Name, s.Kind, s.File, s.Line)
+				}
+			}
+		} else {
 			fmt.Fprintf(os.Stderr, "Index %q has no code graph, so only its text was searched. Add the graph with: gleann index sync %s --graph\n", indexName, hintArg(indexName))
 		}
 		return

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,17 +74,6 @@ func TestFlagSetsAgree(t *testing.T) {
 	}
 }
 
-func TestEditDistance(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		want int
-	}{{"", "", 0}, {"abc", "abc", 0}, {"abc", "abd", 1}, {"--top-kk", "--top-k", 1}, {"a", "", 1}} {
-		if got := editDistance(c.a, c.b); got != c.want {
-			t.Errorf("editDistance(%q,%q)=%d want %d", c.a, c.b, got, c.want)
-		}
-	}
-}
-
 func TestConfigExemptCommands(t *testing.T) {
 	for _, c := range []string{"config", "setup", "doctor", "version", "help"} {
 		if !configExemptCommands[c] {
@@ -91,6 +83,19 @@ func TestConfigExemptCommands(t *testing.T) {
 	for _, c := range []string{"search", "ask", "index", "serve", "memory"} {
 		if configExemptCommands[c] {
 			t.Errorf("%s must not be exempt from the config check", c)
+		}
+	}
+}
+
+// Every command of main is a candidate for the hint after a typing mistake.
+func TestCommandNamesFollowMain(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`(?m)^\tcase "([a-z]+)"`).FindAllStringSubmatch(string(src), -1) {
+		if m[1] != "quickstart" && !slices.Contains(commandNames, m[1]) {
+			t.Errorf("command %q is missing in commandNames", m[1])
 		}
 	}
 }

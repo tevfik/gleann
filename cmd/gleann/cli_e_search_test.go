@@ -128,4 +128,10 @@ func TestCLIEDef(t *testing.T) {
 	r = e.run("def", "NoSuchSymbolAnywhere")
 	wantExit(t, r, 0)
 	mustContain(t, "none", r.Out, `No definition found for symbol "NoSuchSymbolAnywhere" in index "demo".`)
+	if strings.Contains(r.Err, "Did you mean") {
+		t.Errorf("a hint for a name that is like no symbol: %s", r.Err)
+	}
+	r = e.run("def", "ValidatToken")
+	wantExit(t, r, 0)
+	mustContain(t, "typo", r.Err, "Did you mean:", "ValidateToken (function, auth/token.go:")
 }

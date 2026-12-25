@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -84,6 +85,11 @@ func (s *Server) handleDef(ctx context.Context, request mcp.CallToolRequest) (*m
 	}
 
 	if len(defs) == 0 {
+		if db := searcher.GraphDB(); db != nil {
+			if hint := indexing.SymbolHint(symbol, db); hint != "" {
+				return mcp.NewToolResultText(fmt.Sprintf("No definition found for symbol %q. %s\nTry gleann_search to locate references.", symbol, hint)), nil
+			}
+		}
 		return mcp.NewToolResultText(fmt.Sprintf("No definition found for symbol %q. Try gleann_search to locate references.", symbol)), nil
 	}
 
