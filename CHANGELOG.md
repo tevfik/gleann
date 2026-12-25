@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.29.6] — 2026-12-25
+
 ### Added
 - **`gleann def` finds the members of types.** Fields of structs and classes, methods of interfaces and traits, and values of enums in Go, TypeScript, JavaScript, Rust, C and C++, and what Python and JavaScript methods assign to `self.x` and `this.x`, are found by name (`gleann def MaxRetries`) or with their type (`gleann def Config.MaxRetries`), also through `gleann_def`. Existing indexes need no rebuild.
 - **`gleann config get <key>`** prints one setting: the saved value, else the default. API keys are masked.
