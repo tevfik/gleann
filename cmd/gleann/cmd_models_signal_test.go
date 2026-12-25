@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
@@ -18,7 +19,15 @@ func TestModelsDownloadCancelledBySignals(t *testing.T) {
 	e := newCLIEnv(t)
 	orig := downloadModel
 	t.Cleanup(func() { downloadModel = orig })
+	tested := 0
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		// stopSignals() intentionally filters out signals inherited as SIG_IGN
+		// (e.g. SIGHUP under nohup or non-interactive runners).
+		if signal.Ignored(sig) {
+			t.Logf("skipping %s: inherited as SIG_IGN", sig)
+			continue
+		}
+		tested++
 		cancelled := false
 		downloadModel = func(ctx context.Context, _ modelcatalog.Entry, _ func(done, total int64)) error {
 			if err := syscall.Kill(syscall.Getpid(), sig); err != nil {
@@ -37,5 +46,8 @@ func TestModelsDownloadCancelledBySignals(t *testing.T) {
 		if !cancelled {
 			t.Errorf("%s did not cancel the download: %s", sig, r.Err)
 		}
+	}
+	if tested == 0 {
+		t.Skip("all stop signals are inherited as SIG_IGN")
 	}
 }
