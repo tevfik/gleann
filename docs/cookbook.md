@@ -95,7 +95,7 @@ gleann graph callers handlePayment --index myproject
 gleann graph deps UserService.Create --index myproject
 gleann graph explain handlePayment --index myproject
 
-# Shortest path between two symbols (fully qualified names)
+# How one symbol reaches another: the calls between them, in either direction
 gleann graph path example.com/shop/api.Checkout example.com/shop/pay.handlePayment --index myproject
 ```
 

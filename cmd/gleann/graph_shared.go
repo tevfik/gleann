@@ -488,12 +488,20 @@ func cmdGraphPath(from, to string, db gleann.GraphDB) {
 	}
 
 	fmt.Printf("🛤️  Shortest path: %s → %s (%d hops)\n\n", from, to, len(path))
+	back := 0 // steps against the direction of the calls
 	for i, step := range path {
 		arrow := "→"
-		if step.Relation == "CALLED_BY" {
+		if strings.HasSuffix(step.Relation, "_BY") {
 			arrow = "←"
+			back++
 		}
 		fmt.Printf("  %d. %s %s [%s] %s\n", i+1, step.From, arrow, step.Relation, step.To)
+	}
+	switch {
+	case back > 0 && back == len(path):
+		fmt.Printf("\n  The calls lead the other way: from %s to %s.\n", to, from)
+	case back > 0:
+		fmt.Printf("\n  Neither calls the other, not even through others; this is how they are connected.\n")
 	}
 	if len(path) == 0 {
 		if notice := graphPathNotice(from, to, db); notice != "" {

@@ -603,6 +603,16 @@ func (g *SQLite) Impact(fqn string, depth int) (*ImpactResult, error) {
 // backward CALLS arm carries no external filter, so an external `from` can
 // still reach the code that references it.
 func (g *SQLite) Path(from, to string) ([]Step, error) {
+	return g.path(from, to, false)
+}
+
+// CallPath is Path without the CALLED_BY steps: from calls something that calls
+// something that calls to.
+func (g *SQLite) CallPath(from, to string) ([]Step, error) {
+	return g.path(from, to, true)
+}
+
+func (g *SQLite) path(from, to string, callsOnly bool) ([]Step, error) {
 	if from == to {
 		return nil, nil
 	}
@@ -646,7 +656,7 @@ func (g *SQLite) Path(from, to string) ([]Step, error) {
 		if forward {
 			front, dist, other, par = frontF, distF, distB, parF
 		}
-		level, err := g.pathLevel(front, forward, dist, other, pn)
+		level, err := g.pathLevel(front, forward, callsOnly, dist, other, pn)
 		if err != nil {
 			return nil, fmt.Errorf("finding path from %q to %q: %w", from, to, err)
 		}
@@ -813,7 +823,7 @@ type pathHop struct {
 // after it). That is the order the former text-keyed index scans returned,
 // so the same shortest path is reported among several; FQNs are fetched only
 // to break a real tie, not for every reached node.
-func (g *SQLite) pathLevel(frontier []int64, forward bool, seen, other map[int64]int, pn *pathNames) ([]pathHop, error) {
+func (g *SQLite) pathLevel(frontier []int64, forward, callsOnly bool, seen, other map[int64]int, pn *pathNames) ([]pathHop, error) {
 	const chunk = 512
 	var hops []pathHop
 	for start := 0; start < len(frontier); start += chunk {
@@ -824,17 +834,20 @@ func (g *SQLite) pathLevel(frontier []int64, forward bool, seen, other map[int64
 			args[i] = n
 		}
 		// Each query returns (frontier node, neighbour, kind).
-		var queries [2]string
+		var queries []string
 		if forward {
-			queries = [2]string{
+			queries = []string{
 				`SELECT src, dst, kind FROM graph_edges WHERE src IN (` + ph + `) AND kind IN (` + labelCalls + `, ` + labelImplements + `) AND dst_external = 0`,
 				`SELECT dst, src, kind FROM graph_edges WHERE dst IN (` + ph + `) AND kind = ` + labelCalls,
 			}
 		} else {
-			queries = [2]string{
+			queries = []string{
 				`SELECT dst, src, kind FROM graph_edges WHERE dst IN (` + ph + `) AND kind IN (` + labelCalls + `, ` + labelImplements + `) AND dst_external = 0`,
 				`SELECT src, dst, kind FROM graph_edges WHERE src IN (` + ph + `) AND kind = ` + labelCalls,
 			}
+		}
+		if callsOnly {
+			queries = queries[:1] // without the CALLED_BY arm
 		}
 		for arm, q := range queries {
 			rows, err := g.reader.QueryContext(readCtx(), q, args...)

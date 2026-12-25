@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/tevfik/gleann/internal/graphstore"
@@ -809,4 +810,45 @@ func newSQLiteGraphDB(st *store.Store) *sqliteGraphDB {
 		return nil
 	}
 	return &sqliteGraphDB{g: graphstore.New(st)}
+}
+
+// The calls between two symbols win over a shorter way through a helper both
+// of them call.
+func TestShortestPathFollowsTheCalls(t *testing.T) {
+	st := openGraphStore(t)
+	db := newSQLiteGraphDB(st)
+	d := graphstore.FileDelta{File: "a.go", GraphHash: "h"}
+	for i, n := range []string{"cmd", "ask", "fresh", "find", "clip", "other", "Iface", "impl"} {
+		d.Symbols = append(d.Symbols, graphstore.Symbol{FQN: "p." + n, Name: n, Kind: "function", File: "a.go", StartLine: int64(i + 1)})
+	}
+	for _, e := range [][2]string{{"cmd", "ask"}, {"ask", "fresh"}, {"fresh", "find"}, {"cmd", "clip"}, {"find", "clip"}, {"other", "clip"}} {
+		d.Edges = append(d.Edges, graphstore.Edge{Src: "p." + e[0], Dst: "p." + e[1]})
+	}
+	d.Edges = append(d.Edges, graphstore.Edge{Src: "p.impl", Dst: "p.Iface", Kind: "IMPLEMENTS"})
+	if err := db.g.ApplyFileDelta(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ from, to, want string }{
+		{"p.cmd", "p.find", "p.cmd CALLS p.ask, p.ask CALLS p.fresh, p.fresh CALLS p.find"},
+		{"cmd", "find", "p.cmd CALLS p.ask, p.ask CALLS p.fresh, p.fresh CALLS p.find"},
+		{"p.find", "p.cmd", "p.find CALLED_BY p.fresh, p.fresh CALLED_BY p.ask, p.ask CALLED_BY p.cmd"},
+		{"p.cmd", "p.other", "p.cmd CALLS p.clip, p.clip CALLED_BY p.other"},
+		{"p.Iface", "p.impl", "p.Iface IMPLEMENTED_BY p.impl"},
+		{"p.cmd", "p.cmd", ""},
+	} {
+		path, err := db.ShortestPath(c.from, c.to)
+		if err != nil {
+			t.Fatalf("%s to %s: %v", c.from, c.to, err)
+		}
+		var steps []string
+		for _, s := range path {
+			steps = append(steps, s.From+" "+s.Relation+" "+s.To)
+		}
+		if got := strings.Join(steps, ", "); got != c.want {
+			t.Errorf("%s to %s: %s, want %s", c.from, c.to, got, c.want)
+		}
+	}
+	if _, err := db.ShortestPath("p.cmd", "p.impl"); err == nil {
+		t.Error("a path between symbols that are not connected")
+	}
 }

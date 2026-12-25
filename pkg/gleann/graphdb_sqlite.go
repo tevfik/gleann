@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -378,15 +379,37 @@ func (d *sqliteGraphDB) Neighbors(fqn string, maxDepth int) ([]GraphEdge, error)
 // ShortestPath: every pair of candidates costs one path search.
 const maxPathSeeds = 5
 
-// ShortestPath returns a shortest path between two symbols. A name that is not
-// an exact FQN is resolved like the argument of Callees and Callers; when it
-// is ambiguous, the shortest path between any two candidates wins.
+// ShortestPath returns a shortest path between two symbols: the calls that lead
+// from the first to the second, else those from the second to the first, and
+// only when neither reaches the other a connection in any direction. (Nearly
+// every pair is connected through a helper both of them call.) A name that is
+// not an exact FQN is resolved like the argument of Callees and Callers; when
+// it is ambiguous, the shortest path between any two candidates wins.
 func (d *sqliteGraphDB) ShortestPath(fromFQN, toFQN string) ([]PathStep, error) {
-	steps, err := d.g.Path(fromFQN, toFQN)
-	if err != nil {
-		if steps = d.resolvedPath(fromFQN, toFQN); steps == nil {
-			return nil, err
+	backward := func(from, to string) ([]graphstore.Step, error) {
+		steps, err := d.g.CallPath(to, from)
+		slices.Reverse(steps)
+		for i, s := range steps {
+			steps[i] = graphstore.Step{From: s.To, To: s.From, Relation: "CALLED_BY"}
+			if s.Relation == "IMPLEMENTS" {
+				steps[i].Relation = "IMPLEMENTED_BY"
+			}
 		}
+		return steps, err
+	}
+	var steps []graphstore.Step
+	var err error
+	for _, find := range []func(from, to string) ([]graphstore.Step, error){d.g.CallPath, backward, d.g.Path} {
+		if steps, err = find(fromFQN, toFQN); err == nil {
+			break
+		}
+		if steps = d.resolvedPath(fromFQN, toFQN, find); steps != nil {
+			err = nil
+			break
+		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	out := make([]PathStep, 0, len(steps))
 	for _, s := range steps {
@@ -397,7 +420,7 @@ func (d *sqliteGraphDB) ShortestPath(fromFQN, toFQN string) ([]PathStep, error) 
 
 // resolvedPath is the path search of ShortestPath for short names; nil when no
 // candidates are connected.
-func (d *sqliteGraphDB) resolvedPath(from, to string) []graphstore.Step {
+func (d *sqliteGraphDB) resolvedPath(from, to string, find func(from, to string) ([]graphstore.Step, error)) []graphstore.Step {
 	fromSeeds, err := d.resolvedSeeds(from, DirectionBoth)
 	if err != nil {
 		return nil
@@ -412,7 +435,7 @@ func (d *sqliteGraphDB) resolvedPath(from, to string) []graphstore.Step {
 			if f == from && t == to {
 				continue // the exact pair, already searched
 			}
-			steps, err := d.g.Path(f, t)
+			steps, err := find(f, t)
 			if err == nil && len(steps) > 0 && (best == nil || len(steps) < len(best)) {
 				best = steps
 			}
