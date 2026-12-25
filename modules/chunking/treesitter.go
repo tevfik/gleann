@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	sitter "github.com/smacker/go-tree-sitter"
+	"github.com/smacker/go-tree-sitter/bash"
 	"github.com/smacker/go-tree-sitter/c"
 	"github.com/smacker/go-tree-sitter/cpp"
 	csharp "github.com/smacker/go-tree-sitter/csharp"
@@ -109,6 +110,8 @@ func treeSitterLanguage(lang Language) *sitter.Language {
 		return swift.GetLanguage()
 	case LangLua:
 		return lua.GetLanguage()
+	case LangShell:
+		return bash.GetLanguage()
 	case LangElixir:
 		return elixir.GetLanguage()
 	case LangSvelte:
@@ -245,6 +248,9 @@ var nodeTypeRules = map[Language][]nodeRule{
 		// `function M:send`); function_declaration/local_function_declaration
 		// exist in other Lua grammars only.
 		{Type: "function_statement", ChunkType: "function"},
+	},
+	LangShell: {
+		{Type: "function_definition", ChunkType: "function"},
 	},
 	LangElixir: {
 		// Every Elixir macro invocation is a `call` node; the walk below keeps
@@ -1519,6 +1525,11 @@ func callsQueryBodyFor(lang Language) (string, bool) {
 (function_call
   (identifier) @callee
   . [(function_call_paren) (string_argument) (table_argument)])
+`, true
+	case LangShell:
+		// A command with a literal name; `$cmd` and `"$x"/run` name nothing.
+		return `
+(command name: (command_name (word) @callee))
 `, true
 	case LangKotlin:
 		// Kotlin's grammar has no field names: a bare call's callee is a

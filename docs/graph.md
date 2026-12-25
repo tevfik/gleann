@@ -133,6 +133,7 @@ Response includes:
 | **Scala** | tree-sitter `function_definition`, `class_definition`, `object_definition` | `call_expression` nodes |
 | **Swift** | tree-sitter `function_declaration`, `struct_declaration` | `call_expression` nodes |
 | **Lua** | tree-sitter `function_statement` | `function_call` nodes (bare, dotted, colon, string/table argument) |
+| **Shell** (`.sh`, `.bash`) | tree-sitter `function_definition` | `command` nodes with a literal name: functions of the scripts, and programs as external names |
 | **Elixir** | tree-sitter `call` nodes of `def`/`defp`/`defmodule`/`defmacro`/... | `call` nodes; definition/directive macros are filtered out |
 | **Svelte** | JavaScript/TypeScript of each inline `<script>` block | `call_expression` nodes of that block; template markup is not scanned |
 

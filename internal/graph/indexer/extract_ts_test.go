@@ -114,6 +114,24 @@ func TestExtractFileLuaDeclarationsAndCalls(t *testing.T) {
 	}
 }
 
+func TestExtractFileShellDeclarationsAndCalls(t *testing.T) {
+	src := "#!/bin/bash\nlog() { echo \"$(stamp) $1\"; }\nfunction stamp {\n  date\n}\nmain() {\n  if ! check; then log a | tee x; fi\n  \"$RUNNER\" log\n}\nmain \"$@\"\n"
+	fg, got := tsExtract(t, "a.sh", src)
+	want := []string{"<script:a_sh> -> main", "log -> echo", "log -> stamp", "main -> check", "main -> log", "main -> tee", "stamp -> date"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("calls =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	lines := map[string]int64{}
+	for _, s := range fg.Symbols {
+		if s.File != "" {
+			lines[s.Name] = s.Line
+		}
+	}
+	if lines["log"] != 2 || lines["stamp"] != 3 || lines["main"] != 6 {
+		t.Errorf("declarations at %v", lines)
+	}
+}
+
 // Elixir's def/defp/defmodule are macros, i.e. `call` nodes: they declare
 // symbols and must not surface as CALLS edges themselves, while the calls in a
 // definition body are charged to it.

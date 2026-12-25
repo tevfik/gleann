@@ -37,6 +37,7 @@ const (
 	LangScala      Language = "scala"
 	LangSwift      Language = "swift"
 	LangLua        Language = "lua"
+	LangShell      Language = "shell"
 	LangElixir     Language = "elixir"
 	LangZig        Language = "zig"
 	LangPowerShell Language = "powershell"
@@ -72,6 +73,8 @@ var extensionMap = map[string]Language{
 	".sc":     LangScala,
 	".swift":  LangSwift,
 	".lua":    LangLua,
+	".sh":     LangShell,
+	".bash":   LangShell,
 	".ex":     LangElixir,
 	".exs":    LangElixir,
 	".zig":    LangZig,
@@ -184,7 +187,7 @@ func (c *ASTChunker) ChunkCode(source, filename string) []CodeChunk {
 	case LangGo:
 		// Go always uses native go/ast (no tree-sitter needed).
 		chunks = c.chunkGo(source, filename)
-	case LangPython, LangJavaScript, LangTypeScript, LangJava, LangCSharp, LangC, LangCPP, LangRust, LangRuby, LangPHP, LangKotlin, LangScala, LangSwift, LangLua, LangElixir, LangZig, LangPowerShell, LangJulia, LangObjectiveC, LangVue, LangSvelte:
+	case LangPython, LangJavaScript, LangTypeScript, LangJava, LangCSharp, LangC, LangCPP, LangRust, LangRuby, LangPHP, LangKotlin, LangScala, LangSwift, LangLua, LangShell, LangElixir, LangZig, LangPowerShell, LangJulia, LangObjectiveC, LangVue, LangSvelte:
 		// Try tree-sitter first (if compiled with -tags treesitter).
 		chunks = treeSitterChunk(source, filename, lang, c.config)
 		if chunks == nil {
@@ -568,6 +571,14 @@ func luaPatterns() []boundaryPattern {
 	}
 }
 
+// shellPatterns returns fallback regex patterns for shell scripts.
+func shellPatterns() []boundaryPattern {
+	return []boundaryPattern{
+		{regexp.MustCompile(`(?m)^\s*function\s+([\w:.-]+)`), "function"},
+		{regexp.MustCompile(`(?m)^\s*([\w:.-]+)\s*\(\)`), "function"},
+	}
+}
+
 // powershellPatterns returns fallback regex patterns for PowerShell.
 func powershellPatterns() []boundaryPattern {
 	return []boundaryPattern{
@@ -610,6 +621,8 @@ func (c *ASTChunker) chunkByRegex(source, filename string, lang Language) []Code
 		return c.chunkByPattern(source, filename, swiftPatterns(), lang)
 	case LangLua:
 		return c.chunkByPattern(source, filename, luaPatterns(), lang)
+	case LangShell:
+		return c.chunkByPattern(source, filename, shellPatterns(), lang)
 	case LangPowerShell:
 		return c.chunkByPattern(source, filename, powershellPatterns(), lang)
 	case LangJulia:

@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Functions of shell scripts are in the index and the code graph.** `gleann def`, `graph callers` and search know the functions of `.sh` and `.bash` files, which were plain text before. Run `gleann index rebuild <name>` to get them for files that have not changed.
+
 ### Fixed
 - **The code graph keeps languages apart.** `items.push()` in a TypeScript file was a caller of the method `push` of a Rust type in the same directory. Run `gleann graph build <name>` on indexes with several languages.
 

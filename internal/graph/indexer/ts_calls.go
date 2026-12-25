@@ -138,6 +138,11 @@ var callQueryBodies = map[chunking.Language]string{
   (identifier) @name
   . [(function_call_paren) (string_argument) (table_argument)]) @call
 `,
+	// Every command is a call: of a function of the script, or of a program.
+	chunking.LangShell: `
+(command
+  name: (command_name (word) @name)) @call
+`,
 	// Every Elixir macro invocation is a `call` node. A call's target is a
 	// plain identifier (`helper()`) or a `dot` for a remote call
 	// (`Mod.func()`, `A.B.helper()`, `foo().bar()`); the receiver is not part
