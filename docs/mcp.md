@@ -333,7 +333,7 @@ gives agents persistent knowledge across sessions.
 
 ### Documents (PDFs, scans, office files, recordings)
 
-Indexed PDFs (including image-only scans), DOCX/PPTX/XLSX/EPUB files, images and audio/video
+Indexed PDFs (including image-only scans), office files, e-books, saved e-mail, images and audio/video
 recordings are stored as extracted text: the text layer, OCR, speech-to-text or an office conversion,
 depending on the extractors and plugins you have. `grep`, `cat` and PDF readers cannot see that text, and
 the raw bytes of such a file are useless to an agent (one scanned page is over 100k tokens of binary), so
@@ -353,7 +353,7 @@ A passage continues the previous one when its chunk number follows it and it is 
 without one), so a heading is written once per section and a recording without headings reads as one run.
 `--- Page N ---` markers appear only for documents whose passages record a page (PDFs read by a vision model);
 plugin-converted PDFs record the page count, not the page of each passage, and have no markers.
-UTF-16 text with a byte-order mark is text and is read from disk (not decoded); `.rtf` is a converted office type.
+UTF-16 text with a byte-order mark is text and is read from disk (not decoded); `.rtf`, `.eml` and `.mht` are converted types.
 
 What the index knows about a document depends on when it was indexed. Plugin-converted documents indexed by
 this version record the plugin name, its version and the page count the plugin reported; an index built

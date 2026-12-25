@@ -25,6 +25,10 @@ func (n *NativeExtractor) extractHTML(filePath string) (string, error) {
 // htmlToMarkdown turns the visible text of a page into Markdown with its
 // headings, lists and tables.
 func htmlToMarkdown(page, fileName string) string {
+	return "# " + filepath.Base(fileName) + "\n\n" + htmlBody(page) + "\n\n"
+}
+
+func htmlBody(page string) string {
 	r := &htmlReader{}
 	r.paras = []*officePara{{}}
 	// Parse accepts any input; it fails only when elements are nested absurdly
@@ -33,7 +37,7 @@ func htmlToMarkdown(page, fileName string) string {
 		r.node(doc)
 	}
 	r.endBlock()
-	return "# " + filepath.Base(fileName) + "\n\n" + r.b.String() + "\n\n"
+	return r.b.String()
 }
 
 type htmlReader struct {

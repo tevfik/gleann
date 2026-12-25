@@ -325,12 +325,14 @@ For a comprehensive comparison of all 4 extraction backends (go-native, markitdo
 
 | Backend | Layer | Avg Latency | Sections | Formats | Dependencies |
 |---------|:-----:|:-----------:|:--------:|:-------:|-------------|
-| **go-native** | -1 | **<1ms** | 5.7 | 6 | Zero (always available) |
+| **go-native** | -1 | **<1ms** | 5.7 | 6\* | Zero (always available) |
 | **plugin-docs** | 1a | <50ms (text) / ~1s (VLM) | 5.0 | 6+ | Standalone Go + C runtime (zero Python) |
-| **markitdown-cli** | 0 | 396ms | 0.0 | 2* | Python markitdown |
+| **markitdown-cli** | 0 | 396ms | 0.0 | 2\*\* | Python markitdown |
 | **plugin-marker** | 1b | 1026ms | 9.0 | 4 | Python marker-pdf + surya OCR |
 
-\* markitdown-cli requires optional deps for DOCX/XLSX/PPTX (`pip install markitdown[all]`)
+\* The formats in the benchmark. The built-in readers know PDF with a text layer, DOCX, PPTX, XLSX, ODT, ODS, ODP, RTF, EPUB, HTML, CSV, Jupyter notebooks, saved e-mail (`.eml`) and web archives (`.mht`). Scans, images and the old `.doc`, `.xls` and `.ppt` need the docs plugin.
+
+\*\* markitdown-cli requires optional deps for DOCX/XLSX/PPTX (`pip install markitdown[all]`)
 
 ### Running the Benchmark
 

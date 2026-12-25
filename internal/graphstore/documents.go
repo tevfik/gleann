@@ -499,7 +499,7 @@ func (g *SQLite) sourceFile(rpath string) (string, bool) {
 // format whose raw bytes should never be returned instead of extracted chunks.
 func isLikelyBinaryPath(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
+	case ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".epub",
 		".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif", ".ico",
 		".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac",
 		".mp4", ".mkv", ".mov", ".avi", ".webm",

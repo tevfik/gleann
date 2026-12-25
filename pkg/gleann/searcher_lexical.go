@@ -142,7 +142,7 @@ func isDocumentExt(ext string) bool {
 	switch strings.ToLower(strings.TrimSpace(ext)) {
 	case ".md", ".txt", ".rst", ".markdown",
 		".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt",
-		".epub", ".html", ".htm", ".odt", ".ods", ".odp", ".rtf", ".csv":
+		".epub", ".html", ".htm", ".odt", ".ods", ".odp", ".rtf", ".csv", ".eml", ".mht", ".mhtml":
 		return true
 	default:
 		return false

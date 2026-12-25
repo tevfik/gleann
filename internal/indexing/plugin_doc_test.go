@@ -307,19 +307,19 @@ func TestSyncRereadsFallbacksWhenThePluginIsBack(t *testing.T) {
 			return map[string]any{"error": "no reader"}
 		}
 		return map[string]any{"markdown": "# Converted\n\nRead by the plugin."}
-	}, ".html", ".rtf")
+	}, ".html", ".doc")
 	good := srv.URL
-	registerDocsPlugin(t, "http://127.0.0.1:1", ".html", ".rtf")
+	registerDocsPlugin(t, "http://127.0.0.1:1", ".html", ".doc")
 	env := newEnv(t)
 	docs := t.TempDir()
 	writeFile(t, filepath.Join(docs, "a.html"), "<h1>Page</h1><p>Read natively.</p>")
-	writeFile(t, filepath.Join(docs, "b.rtf"), `{\rtf1 raw markup}`)
+	writeFile(t, filepath.Join(docs, "b.doc"), `{\rtf1 raw markup}`)
 	writeFile(t, filepath.Join(docs, "c.txt"), "Plain text.")
 	buildDocs(t, env, docs)
 	if s := passageText(t, env, "d"); !strings.Contains(s, "Read natively.") || strings.Contains(s, "rtf1") {
 		t.Fatalf("after the build: %q; want the native text and no raw RTF", s)
 	}
-	if err := os.Remove(filepath.Join(docs, "b.rtf")); err != nil {
+	if err := os.Remove(filepath.Join(docs, "b.doc")); err != nil {
 		t.Fatal(err)
 	}
 	syncNow := func() *SyncResult {
@@ -335,7 +335,7 @@ func TestSyncRereadsFallbacksWhenThePluginIsBack(t *testing.T) {
 	}
 
 	// Back, but it cannot read this file: the native text stays, no error.
-	registerDocsPlugin(t, good, ".html", ".rtf")
+	registerDocsPlugin(t, good, ".html", ".doc")
 	fail = true
 	_ = syncNow()
 	if s := passageText(t, env, "d"); !strings.Contains(s, "Read natively.") {
@@ -381,14 +381,15 @@ func TestPreparePluginResultTitle(t *testing.T) {
 	}
 }
 
-// Without its plugin a text file is still read as text, RTF markup is not.
+// Without its plugin a file is still read when it is text or a built-in reader
+// knows its type.
 func TestReadableWithoutPlugin(t *testing.T) {
 	dir := t.TempDir()
-	for name, want := range map[string]bool{"a.rst": true, "a.json": true, "a.docx": true, "a.rtf": false, "a.bin": false} {
+	for name, want := range map[string]bool{"a.rst": true, "a.json": true, "a.docx": true, "a.rtf": true, "a.unknown": false, "a.bin": false} {
 		path := filepath.Join(dir, name)
 		content := "Some text."
 		switch filepath.Ext(name) {
-		case ".rtf":
+		case ".rtf", ".unknown":
 			content = `{\rtf1 markup}`
 		case ".bin":
 			content = "a\x00b"

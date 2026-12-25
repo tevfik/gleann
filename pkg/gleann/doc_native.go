@@ -10,6 +10,9 @@
 //   - PDF:  github.com/ledongthuc/pdf (pure Go)
 //   - HTML: golang.org/x/net/html (doc_native_html.go)
 //   - Jupyter notebooks: encoding/json (stdlib)
+//   - ODT, ODS, ODP, EPUB: archive/zip (doc_native_opendoc.go)
+//   - RTF: doc_native_rtf.go
+//   - Saved e-mail: net/mail + mime (stdlib)
 //   - Markdown: passthrough (already text)
 //
 // Fallback chain:
@@ -94,6 +97,10 @@ var nativeExts = map[string]bool{
 	".txt":  true,
 	".html": true, ".htm": true,
 	".ipynb": true,
+	".odt":   true, ".ods": true, ".odp": true,
+	".epub": true,
+	".rtf":  true,
+	".eml":  true, ".mht": true, ".mhtml": true,
 }
 
 // CanHandle returns true if this extension can be extracted natively.
@@ -131,6 +138,14 @@ func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
 		return n.extractHTML(filePath)
 	case ".ipynb":
 		return n.extractNotebook(filePath)
+	case ".odt", ".ods", ".odp":
+		return n.extractOpenDocument(filePath)
+	case ".epub":
+		return n.extractEPUB(filePath)
+	case ".rtf":
+		return n.extractRTF(filePath)
+	case ".eml", ".mht", ".mhtml":
+		return n.extractMail(filePath)
 	default:
 		return "", fmt.Errorf("unsupported extension: %s", ext)
 	}

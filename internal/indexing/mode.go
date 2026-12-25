@@ -61,6 +61,7 @@ var officeExts = map[string]bool{
 	".pdf": true, ".docx": true, ".doc": true,
 	".xlsx": true, ".xls": true, ".pptx": true, ".ppt": true,
 	".csv": true, ".tsv": true, ".odt": true, ".ods": true, ".odp": true,
+	".rtf": true, ".epub": true, ".eml": true, ".mht": true, ".mhtml": true,
 }
 
 var documentationExts = map[string]bool{

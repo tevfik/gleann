@@ -94,10 +94,11 @@ func ReadFileWithMode(filePath string, opts ReadModeOptions) (string, error) {
 	return readContentWithMode(filePath, content, opts)
 }
 
-// ReadableText returns the text of a file the way an index holds it: a notebook
-// as its text and code, and any file without embedded pictures and fonts.
+// ReadableText returns the text of a file the way an index holds it: a notebook,
+// an e-mail or an RTF file as its text, and any file without embedded pictures and fonts.
 func ReadableText(filePath string) (string, error) {
-	if strings.EqualFold(filepath.Ext(filePath), ".ipynb") {
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".ipynb", ".eml", ".mht", ".mhtml", ".rtf":
 		if text, err := NewNativeExtractor().Extract(filePath); err == nil {
 			return text, nil
 		} // else show what is in the damaged file
