@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -114,14 +115,18 @@ func TestHandleMetricsExt(t *testing.T) {
 }
 
 func TestHandleListConversations(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	s := testServer()
 	req := httptest.NewRequest("GET", "/api/conversations", nil)
 	w := httptest.NewRecorder()
 	s.handleListConversations(w, req)
 
-	// Should return OK even if no conversations.
+	// Should return OK and an empty list (not null) without conversations.
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"conversations":[]`) {
+		t.Errorf("body = %s, want an empty list", w.Body)
 	}
 }
 

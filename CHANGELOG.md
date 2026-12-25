@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - **Functions of shell scripts are in the index and the code graph.** `gleann def`, `graph callers` and search know the functions of `.sh` and `.bash` files, which were plain text before. Run `gleann index rebuild <name>` to get them for files that have not changed.
 
 ### Fixed
+- **Empty lists of the REST API are `[]`.** `GET /api/conversations`, `POST /api/search` and the headings of a document answered `null` when there was nothing to list.
 - **React files are read to their end.** In `.tsx` files everything declared after the first JSX element was missing from `gleann def` and the code graph. A component used as an element (`<Row/>`) now counts as called, also in `.jsx` and `.js` files, and `.mts`, `.cts`, `.mjs` and `.cjs` files are read as code. Run `gleann index rebuild <name>` on indexes with such files.
 - **The code graph keeps languages apart.** `items.push()` in a TypeScript file was a caller of the method `push` of a Rust type in the same directory. Run `gleann graph build <name>` on indexes with several languages.
 

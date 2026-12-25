@@ -72,7 +72,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		UpdatedAt string `json:"updated_at"`
 	}
 
-	var items []convSummary
+	items := []convSummary{} // [] in JSON, not null
 	for _, c := range convs {
 		items = append(items, convSummary{
 			ID:        c.ID,

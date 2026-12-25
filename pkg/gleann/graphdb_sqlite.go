@@ -243,11 +243,9 @@ func (d *sqliteGraphDB) DocumentTOC(vpath string) (*DocumentTOCInfo, error) {
 		Folder:     t.Folder,
 		TotalNodes: t.TotalNodes,
 	}
-	if len(t.Headings) > 0 {
-		out.Headings = make([]DocumentHeadingItem, 0, len(t.Headings))
-		for _, h := range t.Headings {
-			out.Headings = append(out.Headings, headingToItem(h))
-		}
+	out.Headings = make([]DocumentHeadingItem, 0, len(t.Headings)) // [] in JSON, not null
+	for _, h := range t.Headings {
+		out.Headings = append(out.Headings, headingToItem(h))
 	}
 	return out, nil
 }
@@ -268,6 +266,7 @@ func (d *sqliteGraphDB) ListDocuments() ([]DocumentTOCInfo, error) {
 			Title:      doc.Title,
 			Summary:    doc.Summary,
 			Folder:     doc.Folder,
+			Headings:   []DocumentHeadingItem{},
 			TotalNodes: doc.HeadingCount,
 		})
 	}

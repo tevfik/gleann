@@ -371,6 +371,9 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 
 	serverMetrics.RecordMultiSearch()
 
+	if results == nil {
+		results = []gleann.MultiSearchResult{} // [] in JSON, not null
+	}
 	writeJSON(w, http.StatusOK, multiSearchResponse{
 		Results:  results,
 		Count:    len(results),
