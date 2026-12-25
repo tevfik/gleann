@@ -178,7 +178,19 @@ func TestExtractFileAssignedFunctions(t *testing.T) {
 exports.make = function (x) { return helper(x); };
 exports.arrow = (x) => helper(x);
 module.exports.late = exports.later = async function () { return helper(1); };
-module.exports = { short() { return helper(2); } };
+module.exports = {
+  short() { return helper(2); },
+  key: () => helper(6),
+  size: 3,
+};
+const api = {
+  load: async () => helper(7),
+  save: function () { return helper(8); },
+  deep: { inner: () => helper(9) },
+};
+use({ handler: () => helper(10), visitor: {
+  Program() { return helper(11); },
+} });
 Foo.prototype.proto = function () { return helper(3); };
 (function () {
   exports.wrapped = function () { return helper(4); };
@@ -189,13 +201,13 @@ function helper(x) { return x; }
 `
 	fg, got := tsExtract(t, "a.js", src)
 	calls := strings.Join(got, "\n")
-	for _, want := range []string{"make -> helper", "arrow -> helper", "late -> helper", "short -> helper", "Foo::proto -> helper", "wrapped -> helper"} {
+	for _, want := range []string{"make -> helper", "arrow -> helper", "late -> helper", "short -> helper", "Foo::proto -> helper", "wrapped -> helper", "key -> helper", "api::load -> helper", "api::save -> helper", "Program -> helper"} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("call %q missing in\n%s", want, calls)
 		}
 	}
 	for _, s := range fg.Symbols {
-		if s.File != "" && (strings.ContainsAny(s.Name, "{ ") || s.Name == "limit" || s.Name == "onload" || s.Name == "exports") {
+		if s.File != "" && (strings.ContainsAny(s.Name, "{ ") || s.Name == "limit" || s.Name == "size" || s.Name == "deep" || s.Name == "handler" || s.Name == "onload" || s.Name == "exports") {
 			t.Errorf("%q (%s) is no declaration", s.Name, s.Kind)
 		}
 	}

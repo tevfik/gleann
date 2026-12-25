@@ -462,6 +462,9 @@ func onboardJSONKeys() []string {
 	return keys
 }
 
+// ConfigKeys lists the keys of config.json.
+func ConfigKeys() []string { return onboardJSONKeys() }
+
 // UpdateConfig reads the existing config, applies the mutator function,
 // and writes it back atomically without dropping cleared strings or explicit
 // zero values. Creates a new config if none exists.

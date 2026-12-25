@@ -250,8 +250,12 @@ func (s *Server) handleDeleteEntity(ctx context.Context, req mcpsdk.CallToolRequ
 		return mcpsdk.NewToolResultError(fmt.Sprintf("open memory store %q: %v", indexName, err)), nil
 	}
 
+	found, _, findErr := svc.Traverse(ctx, entityID, 0)
 	if err := svc.DeleteEntity(ctx, entityID); err != nil {
 		return mcpsdk.NewToolResultError("delete entity: " + err.Error()), nil
+	}
+	if findErr == nil && len(found) == 0 {
+		return mcpsdk.NewToolResultText(fmt.Sprintf("memory store %q has no entity %q: nothing was deleted", indexName, entityID)), nil
 	}
 
 	return mcpsdk.NewToolResultText(fmt.Sprintf("OK — entity %q deleted from memory store %q.", entityID, indexName)), nil

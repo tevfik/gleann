@@ -139,6 +139,7 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 			indexName = strings.TrimSpace(idx)
 		}
 	}
+	named := indexName != ""
 
 	cwd := s.workspaceDir()
 
@@ -177,6 +178,13 @@ func (s *Server) handleSync(ctx context.Context, request mcp.CallToolRequest) (*
 		}
 		if err := gleann.CheckNewIndexName(s.config.IndexDir, indexName); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		// A mistyped name must not index the workspace a second time: a new
+		// index beside the one meant needs docs_dir.
+		if named && request.GetString("docs_dir", "") == "" {
+			if meant := s.indexMeantBy(ctx, indexName); meant != "" {
+				return mcp.NewToolResultError(fmt.Sprintf("index %q does not exist; did you mean %q? To build a new index of that name, pass 'docs_dir' too", indexName, meant)), nil
+			}
 		}
 		var err error
 		if newTags, err = newIndexTags(indexName); err != nil {

@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,9 @@ type memberSyntax struct {
 // closingName is the name at the end of "typedef struct { ... } name;".
 var closingName = regexp.MustCompile(`^\}\s*(` + ident + `)\s*;`)
 
+// identifier finds the name in "*next" and "names[4]".
+var identifier = regexp.MustCompile(`#?` + ident)
+
 const ident = `[\pL_$][\pL\pN_$]*`
 
 var (
@@ -54,7 +58,11 @@ var (
 			"class":     {{"field", regexp.MustCompile(`^(?:(?:public|private|protected|static|readonly|declare|override|abstract)\s+)*(#?` + ident + `)[?!]?\s*(?:[:=;]|$)`)}},
 		},
 	}
-	cStruct = []memberRule{{"field", regexp.MustCompile(`^(?:[\pL_][\pL\pN_:<>]*[\s*&]+)+(` + ident + `)\s*(?:\[[^\]]*\]\s*)*(?::\s*\d+\s*)?(?:=[^;]*)?;`)}}
+	cName   = `[*&\s]*` + ident + `\s*(?:\[[^\]]*\]\s*)*(?::\s*\d+\s*)?`
+	cStruct = []memberRule{
+		{"field", regexp.MustCompile(`^(?:[\pL_][\pL\pN_:]*(?:<[^;()]*>)?[\s*&]+)+(` + cName + `(?:,` + cName + `)*)(?:=[^;]*)?;`)},
+		{"field", regexp.MustCompile(`^[^;=(]*\(\s*\*\s*(` + ident + `)\s*\)\s*\(`)}, // int (*callback)(int);
+	}
 	cSyntax = &memberSyntax{
 		head:    regexp.MustCompile(`^(\s*)(?:typedef\s+)?(?P<kw>struct|union|class)(?:\s+(?P<name>` + ident + `)[^;{()]*)?\s*\{?\s*(?:/[/*].*)?$`),
 		members: map[string][]memberRule{"struct": cStruct, "union": cStruct, "class": cStruct},
@@ -100,7 +108,7 @@ func typeMembers(text, ext, part, partKind string) []typeMember {
 		for _, rule := range syntax.members[keyword] {
 			if m := rule.re.FindStringSubmatch(code); m != nil {
 				for _, name := range strings.Split(m[1], ",") {
-					out = append(out, typeMember{owner: owner, name: strings.TrimSpace(name), kind: rule.kind, line: line})
+					out = append(out, typeMember{owner: owner, name: identifier.FindString(name), kind: rule.kind, line: line})
 				}
 				return
 			}
@@ -179,11 +187,11 @@ func memberDefinitions(ctx context.Context, s *LeannSearcher, query, kind string
 	if err != nil {
 		return nil
 	}
-	var out []DefinitionResult
+	var out, assigned []DefinitionResult
 	for _, hit := range hits {
 		source, _ := hit.Metadata["source"].(string)
 		ext := strings.ToLower(filepath.Ext(source))
-		if memberSyntaxes[ext] == nil || !containsIdent(hit.Text, name) {
+		if memberSyntaxes[ext] == nil && selfNames[ext] == "" || !containsIdent(hit.Text, name) {
 			continue
 		}
 		text, first := unnumberPassage(hit.Text)
@@ -191,13 +199,19 @@ func memberDefinitions(ctx context.Context, s *LeannSearcher, query, kind string
 			continue
 		}
 		part, _ := hit.Metadata["name"].(string)
+		for _, def := range assignedMember(text, ext, chunkPart.ReplaceAllString(part, ""), name, source, first) {
+			if test, _ := hit.Metadata["is_test"].(bool); test {
+				def.Score *= 0.8
+			}
+			assigned = append(assigned, def)
+		}
 		if m := chunkPart.FindStringSubmatch(part); m != nil && m[1] != "1" {
 			part = strings.TrimSuffix(part, m[0])
 		} else {
 			part = ""
 		}
 		partKind, _ := hit.Metadata["node_type"].(string)
-		if part != "" && memberSyntaxes[ext].members[partKind] == nil {
+		if syntax := memberSyntaxes[ext]; syntax == nil || part != "" && syntax.members[partKind] == nil {
 			continue // the middle of a function
 		}
 		for _, m := range typeMembers(text, ext, part, partKind) {
@@ -216,6 +230,92 @@ func memberDefinitions(ctx context.Context, s *LeannSearcher, query, kind string
 			}
 			def.FQN = memberFQN(s, m, source)
 			out = append(out, def)
+		}
+	}
+	return append(out, firstAssignments(s, assigned, out, owner, kind)...)
+}
+
+// selfNames is what the methods of a class call their object, in languages
+// where an assignment to it is all the declaration a member needs.
+var selfNames = map[string]string{
+	".py": "self", ".js": "this", ".jsx": "this", ".mjs": "this", ".cjs": "this",
+	".ts": "this", ".tsx": "this", ".mts": "this", ".cts": "this",
+}
+
+var (
+	assignment    = regexp.MustCompile(`[^=!<>+\-*/%&|^:~@?]=(?:[^=>]|$)`)
+	annotation    = regexp.MustCompile(`:.*$`)
+	selfAttribute = regexp.MustCompile(`^\s*[(\[]?\s*(self|this)\.([\pL_$][\pL\pN_$]*)\s*[)\]]?\s*$`)
+)
+
+// assignedMember returns the first line of a passage of the method
+// ("Config::__init__") that assigns to the attribute name of its object.
+func assignedMember(text, ext, method, name, source string, first int) []DefinitionResult {
+	cut := strings.LastIndex(method, "::")
+	if cut < 0 || selfNames[ext] == "" {
+		return nil
+	}
+	for i, line := range strings.Split(text, "\n") {
+		code := strings.TrimSpace(line)
+		if !strings.Contains(code, selfNames[ext]+"."+name) {
+			continue
+		}
+		targets := 0 // the end of what is assigned to: "self.a = self.b" of "self.a = self.b = 0"
+		for _, m := range assignment.FindAllStringIndex(code, -1) {
+			targets = m[0] + 1
+		}
+		left := code[:targets]
+		if targets == 0 {
+			if ext != ".py" || !strings.HasPrefix(annotation.ReplaceAllString(code, ":"), "self."+name+":") {
+				continue
+			}
+			left = code // self.limit: int
+		}
+		for _, target := range strings.FieldsFunc(left, func(r rune) bool { return r == '=' || r == ',' }) {
+			if strings.LastIndexByte(strings.TrimSpace(target), '(') > 0 {
+				break // the value begins, or a call
+			}
+			m := selfAttribute.FindStringSubmatch(annotation.ReplaceAllString(target, ""))
+			if m == nil || m[1] != selfNames[ext] || m[2] != name {
+				continue
+			}
+			_, doc := ExtractSignature(text, i+1)
+			return []DefinitionResult{{FQN: method, Name: name, Kind: "field", File: source, Line: int64(first + i), Signature: code, Doc: doc, Score: 1}}
+		}
+	}
+	return nil
+}
+
+// firstAssignments reduces the assignments of every class to the one in its
+// constructor, else the first in the file. A class that declares the member
+// (declared) has its definition already.
+func firstAssignments(s *LeannSearcher, assigned, declared []DefinitionResult, owner, kind string) []DefinitionResult {
+	if kind != "" && !strings.EqualFold(kind, "field") {
+		return nil
+	}
+	rank := func(d DefinitionResult) int64 {
+		if strings.HasSuffix(d.FQN, "::__init__") || strings.HasSuffix(d.FQN, "::constructor") {
+			return d.Line - 1<<40
+		}
+		return d.Line
+	}
+	slices.SortStableFunc(assigned, func(a, b DefinitionResult) int { return cmp.Compare(rank(a), rank(b)) })
+	var out []DefinitionResult
+	seen := make(map[string]bool)
+	for _, d := range declared {
+		seen[d.File+"\x00"+d.FQN] = true
+	}
+	for _, d := range assigned {
+		class := d.FQN[:strings.LastIndex(d.FQN, "::")]
+		class = class[strings.LastIndex(class, "::")+1:]
+		class = strings.TrimPrefix(class, ":")
+		if owner != "" && class != owner {
+			continue
+		}
+		d.FQN = memberFQN(s, typeMember{owner: class, name: d.Name}, d.File)
+		if key := d.File + "\x00" + d.FQN; !seen[key] {
+			seen[key] = true
+			out = append(out, d)
 		}
 	}
 	return out

@@ -119,7 +119,7 @@ var pluginFlagSets = map[string]flagSet{
 
 // configSubFlagSets maps each `gleann config` subcommand to its flags.
 var configSubFlagSets = map[string]flagSet{
-	"show": {}, "path": {}, "edit": {}, "validate": {}, "set": {},
+	"show": {}, "path": {}, "edit": {}, "validate": {}, "get": {}, "set": {},
 }
 
 // mcpFlags are the flags of `gleann mcp` (parsed with the flag package).

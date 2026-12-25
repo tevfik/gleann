@@ -80,6 +80,38 @@ func TestIndexBusyError_NamesAreNotReasons(t *testing.T) {
 
 // Desktop clients start the server in the home directory; a sync without
 // docs_dir must not index all of it.
+func TestSyncAsksAboutAMistypedIndexName(t *testing.T) {
+	t.Setenv("GLEANN_INDEX", "")
+	t.Setenv("GLEANN_ALLOWED_ROOTS", os.TempDir())
+	s, src := serverWithSource(t)
+	runs := 0
+	s.syncRunner = func(context.Context, SyncOptions) (string, error) { runs++; return "", nil }
+	call := func(args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		req := mcp.CallToolRequest{}
+		req.Params.Arguments = args
+		res, err := s.handleSync(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	s.workspaceRoot = t.TempDir()
+	if res := call(map[string]any{"index": "scr"}); !res.IsError || !strings.Contains(textOf(res), `did you mean "src"`) || runs != 0 {
+		t.Errorf("nearly the name of an index: %q, %d runs", textOf(res), runs)
+	}
+	if res := call(map[string]any{"index": "scr", "docs_dir": s.workspaceRoot}); res.IsError || runs != 1 {
+		t.Errorf("with docs_dir the index is built: %q, %d runs", textOf(res), runs)
+	}
+	if res := call(map[string]any{"index": "something-else"}); res.IsError || runs != 2 {
+		t.Errorf("a new name in a new workspace: %q, %d runs", textOf(res), runs)
+	}
+	s.workspaceRoot = src
+	if res := call(map[string]any{"index": "something-else"}); !res.IsError || !strings.Contains(textOf(res), `did you mean "src"`) || runs != 2 {
+		t.Errorf("another name in an indexed workspace: %q, %d runs", textOf(res), runs)
+	}
+}
+
 func TestSyncDoesNotIndexTheHomeDirectoryByItself(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

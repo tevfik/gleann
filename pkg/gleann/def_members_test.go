@@ -40,7 +40,7 @@ func TestTypeMembersOfOtherLanguages(t *testing.T) {
 		{".js", "class A extends B {\n  limit = 3;\n  static #own;\n  run() {\n    const x = 1;\n  }\n}", "A.limit A.#own"},
 		{".ts", "export abstract class S<T> implements I {\n  private readonly url: string;\n  protected n?: number;\n  constructor(private http: X) {}\n  get(): T { return 1 }\n}", "S.url S.n"},
 		{".rs", "pub struct Server<T: Clone> {\n    /// the most\n    pub max_conn: usize,\n    name: String,\n}\nstruct Unit;\npub(crate) trait Handler: Send {\n    const N: u8;\n    fn handle(&self);\n    async fn later(&self) {\n        let x: u8 = 1;\n    }\n}\nfn f() {\n    a: 1\n}", "Server.max_conn Server.name Handler.handle Handler.later"},
-		{".c", "struct node\n{\n\tint depth;\n\tstruct node *next, *prev;\n\tconst char *names[4];\n\tunsigned flag : 1;\n};\nstruct node *find(void)\n{\n\tint local;\n\treturn 0;\n}\nstruct node top;\nstatic int z;\ntypedef struct pair {\n\tfloat x;\n} pair;\ntypedef struct {\n\tint w;\n} size_type;\nstruct {\n\tint lost;\n};\nunion\n{\n\tint u;\n} val;", "node.depth node.names node.flag pair.x size_type.w val.u"},
+		{".c", "struct node\n{\n\tint depth;\n\tstruct node *next, *prev;\n\tconst char *names[4];\n\tunsigned flag : 1;\n\tvoid (*done)(int);\n\tstd::map<int, int> m, *n;\n};\nstruct node *find(void)\n{\n\tint local;\n\treturn 0;\n}\nstruct node top;\nstatic int z;\ntypedef struct pair {\n\tfloat x;\n} pair;\ntypedef struct {\n\tint w;\n} size_type;\nstruct {\n\tint lost;\n};\nunion\n{\n\tint u;\n} val;", "node.depth node.next node.prev node.names node.flag node.done node.m node.n pair.x size_type.w val.u"},
 		{".cpp", "class Box : public Base {\npublic:\n  Box();\n  int size() const;\nprivate:\n  std::vector<int> items_;\n  int count_ = 0;\n};", "Box.items_ Box.count_"},
 		{".py", "class A:\n    x: int", ""},
 	} {
@@ -95,5 +95,37 @@ func TestFindDefinitionsOfMembers(t *testing.T) {
 	}
 	if defs, _ := FindDefinitions(context.Background(), s, "Retries", DefinitionOptions{Kind: "function"}); len(defs) != 0 {
 		t.Errorf("a field is listed as a function: %+v", defs)
+	}
+}
+
+func TestAssignedMember(t *testing.T) {
+	for _, tc := range []struct {
+		ext, line string
+		want      bool
+	}{
+		{".py", "self.a = 1", true},
+		{".py", "self.a: int = x", true},
+		{".py", "self.a: dict[str, int]", true},
+		{".py", "self.b, self.a = 1, 2", true},
+		{".py", "self.b = self.a = None", true},
+		{".py", "self.b = self.a", false},
+		{".py", "self.a += 1", false},
+		{".py", "if self.a == 1:", false},
+		{".py", "self.a.b = 1", false},
+		{".py", "self.a[0] = 1", false},
+		{".py", "self.a(b=1)", false},
+		{".py", "x = f(self.a, k=2)", false},
+		{".py", "self.ab = 1", false},
+		{".py", "f(x, self.a, k=2)", false},
+		{".js", "this.a = () => 1;", true},
+		{".js", "this.a.on = 1;", false},
+		{".js", "const x = this.a;", false},
+		{".js", "if (this.a === 2) {", false},
+		{".go", "self.a = 1", false},
+	} {
+		got := assignedMember("def f(self):\n    "+tc.line, tc.ext, "P::f", "a", "x", 10)
+		if (len(got) == 1) != tc.want || tc.want && got[0].Line != 11 {
+			t.Errorf("%s %q: %+v, want %v", tc.ext, tc.line, got, tc.want)
+		}
 	}
 }

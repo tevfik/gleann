@@ -27,7 +27,7 @@ import (
 // package-level initialisers and functions held by constants are callers, and
 // the text between declarations is no symbol. 5: method calls stay within one
 // language, shell scripts, whole .tsx files, components used in JSX and
-// functions assigned to exports or a prototype are in the graph.
+// functions kept in objects, exports or a prototype are in the graph.
 const GraphExtractorVersion = "5"
 
 // Resolver modes recorded in store.MetaGraphResolver.

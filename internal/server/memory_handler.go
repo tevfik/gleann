@@ -192,6 +192,7 @@ func (s *Server) handleMemoryDeleteNode(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	found, _, findErr := svc.Traverse(r.Context(), id, 0)
 	if err := svc.DeleteEntity(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, "delete entity: "+err.Error())
 		return
@@ -199,7 +200,7 @@ func (s *Server) handleMemoryDeleteNode(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "deleted_id": id})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "deleted_id": id, "deleted": findErr != nil || len(found) > 0})
 }
 
 // handleMemoryDeleteEdge handles DELETE /api/memory/{name}/edges.

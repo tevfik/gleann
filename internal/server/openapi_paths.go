@@ -583,6 +583,7 @@ func openAPIPathsMemory() map[string]any {
 									"properties": map[string]any{
 										"ok":         map[string]any{"type": "boolean"},
 										"deleted_id": map[string]any{"type": "string"},
+										"deleted":    map[string]any{"type": "boolean", "description": "false when there was no such entity"},
 									},
 								},
 							},

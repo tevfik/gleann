@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/internal/clientpin"
+	"github.com/tevfik/gleann/internal/editdist"
 	"github.com/tevfik/gleann/internal/pathpolicy"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -143,4 +144,29 @@ func containedSourcePath(sourceDir, p string) (string, bool) {
 		return "", false
 	}
 	return full, true
+}
+
+// indexMeantBy returns the index a name without one probably stands for: the
+// one with nearly the same name, else the one built from the workspace
+// directory. Only indexes the client may use are named.
+func (s *Server) indexMeantBy(ctx context.Context, name string) string {
+	indexes, err := gleann.ListIndexes(s.currentConfig().IndexDir)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	own, cwd := "", s.workspaceDir()
+	for i := range indexes {
+		if docIndexAllowed(ctx, &indexes[i]) != nil {
+			continue
+		}
+		names = append(names, indexes[i].Name)
+		if src := indexes[i].SourceDir; own == "" && src != "" && cwd != "" && sameDir(src, cwd) {
+			own = indexes[i].Name
+		}
+	}
+	if near := editdist.Closest(name, names, 2); near != "" {
+		return near
+	}
+	return own
 }

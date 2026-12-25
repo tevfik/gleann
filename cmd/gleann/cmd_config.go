@@ -34,11 +34,13 @@ Subcommands:
   path                Print the path to config.json
   edit                Open config.json in $EDITOR
   validate            Validate config.json, index directory, and provider setup
+  get <key>           Print the value of a config key (API keys masked)
   set <key> <value>   Set a config key (supports CLI aliases, rag.* keys, and all settings-registry keys)
 
 Examples:
   gleann config show
   gleann config validate
+  gleann config get llm_model
   gleann config set ollama_host http://localhost:11435
   gleann config set a2a_enabled false
   gleann config set rag.context.token_budget 8000`)
@@ -75,12 +77,15 @@ func cmdConfig(args []string) {
 		cmdConfigEdit()
 	case "validate":
 		cmdConfigValidate()
+	case "get":
+		requireValidConfig()
+		cmdConfigGet(args[1:])
 	case "set":
 		requireValidConfig()
 		cmdConfigSet(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown config subcommand: %s\n", sub)
-		fmt.Fprintln(os.Stderr, "usage: gleann config <show|path|edit|validate|set>")
+		fmt.Fprintln(os.Stderr, "usage: gleann config <show|path|edit|validate|get|set>")
 		exitFunc(1)
 	}
 }

@@ -42,7 +42,7 @@ var CompletionCommands = []CompletionCommand{
 	{Name: "plugin", Description: "Install, update and list plugins", Subcommands: []string{"list", "install", "update", "info", "models"}},
 	{Name: "models", Description: "Local GGUF models", Subcommands: []string{"list", "download"}},
 	{Name: "setup", Description: "Configuration wizard"},
-	{Name: "config", Description: "Show and change the configuration", Subcommands: []string{"show", "path", "edit", "validate", "set"}},
+	{Name: "config", Description: "Show and change the configuration", Subcommands: []string{"show", "path", "edit", "validate", "get", "set"}},
 	{Name: "install", Description: "Install the binary or set up AI tools"},
 	{Name: "uninstall", Description: "Remove gleann"},
 	{Name: "update", Description: "Update gleann to the latest release"},

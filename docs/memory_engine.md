@@ -119,7 +119,7 @@ operation is **idempotent** — re-submitting the same payload is safe.
 
 Remove the entity identified by `{id}` together with **all its incident
 RELATES_TO edges**. Deleting a non-existent node
-is a no-op and returns `200 OK`.
+is a no-op and returns `200 OK` with `"deleted": false`.
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer $GLEANN_API_TOKEN" \
@@ -128,7 +128,7 @@ curl -X DELETE -H "Authorization: Bearer $GLEANN_API_TOKEN" \
 
 **Response:**
 ```json
-{"ok": true, "deleted_id": "req-001"}
+{"ok": true, "deleted_id": "req-001", "deleted": true}
 ```
 
 ### DELETE `/api/memory/{name}/edges`

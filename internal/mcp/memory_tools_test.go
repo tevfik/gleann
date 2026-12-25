@@ -279,6 +279,9 @@ func TestHandleDeleteEntity_NonExistent_OK(t *testing.T) {
 	if result.IsError {
 		t.Errorf("deleting non-existent entity should not be an error: %+v", result.Content)
 	}
+	if !strings.Contains(textOf(result), "nothing was deleted") {
+		t.Errorf("the answer does not say that nothing was deleted: %s", textOf(result))
+	}
 }
 
 func TestHandleDeleteEntity_MissingIndex(t *testing.T) {

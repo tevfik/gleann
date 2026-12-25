@@ -59,7 +59,7 @@ key for whichever LLM provider is active.
 
 The setup wizard (`gleann setup`) asks for this key in an optional, masked step right after
 the Ollama URL (press Enter to skip), and the Web UI exposes it in the API Key field when
-the provider is `ollama`. `gleann config show` masks all API keys.
+the provider is `ollama`. `gleann config show` and `gleann config get <key>` mask all API keys.
 
 ## Config File
 

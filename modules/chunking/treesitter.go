@@ -145,6 +145,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"}, // const/let
 		{Type: "expression_statement", ChunkType: "function"},   // exports.f = function () {}
+		{Type: "pair", ChunkType: "method"},                     // { f: () => {} }
 		{Type: "export_statement", ChunkType: "export"},
 	},
 	LangTypeScript: {
@@ -154,6 +155,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
 		{Type: "expression_statement", ChunkType: "function"}, // exports.f = function () {}
+		{Type: "pair", ChunkType: "method"},                   // { f: () => {} }
 		{Type: "export_statement", ChunkType: "export"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "type_alias_declaration", ChunkType: "type"},
@@ -170,6 +172,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
 		{Type: "expression_statement", ChunkType: "function"}, // exports.f = function () {}
+		{Type: "pair", ChunkType: "method"},                   // { f: () => {} }
 		{Type: "export_statement", ChunkType: "export"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "type_alias_declaration", ChunkType: "type"},
@@ -290,6 +293,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
 		{Type: "expression_statement", ChunkType: "function"}, // exports.f = function () {}
+		{Type: "pair", ChunkType: "method"},                   // { f: () => {} }
 		{Type: "export_statement", ChunkType: "export"},
 	},
 	LangObjectiveC: {
@@ -520,6 +524,17 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 				name, chunkType = declName, declType
 			}
 
+			// { save: () => {} }: only of objects walk is sent into, and of
+			// module.exports = { ... }.
+			if nodeType == "pair" {
+				if name = objectFunction(node, sourceBytes); name == "" {
+					for i := 0; i < int(node.ChildCount()); i++ {
+						walk(node.Child(i), depth+1, parentScope)
+					}
+					return
+				}
+			}
+
 			// exports.f = function () {}: other statements are walked through.
 			scopeCtx := parentScope
 			if nodeType == "expression_statement" {
@@ -607,6 +622,17 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 				calls:     calls,
 				callable:  chunkType == "declaration" && holdsFunction(bodyNode),
 			})
+
+			// The functions of an object: const api = { load() {}, save: () => {} }.
+			for _, object := range functionObjects(bodyNode) {
+				scope := name
+				if parentScope != "" {
+					scope = parentScope + "::" + name
+				}
+				for i := 0; i < int(object.ChildCount()); i++ {
+					walk(object.Child(i), depth+1, scope)
+				}
+			}
 
 			// For class-like nodes, recurse to find nested methods/functions.
 			if isClassLike(chunkType) {
@@ -939,9 +965,7 @@ func assignedFunction(stmt *sitter.Node, source []byte) (owner, name string) {
 	if left == nil || right == nil || left.Type() != "member_expression" {
 		return "", ""
 	}
-	switch right.Type() {
-	case "arrow_function", "function", "function_expression", "generator_function":
-	default:
+	if !isFunctionValue(right) {
 		return "", ""
 	}
 	object, prop := left.ChildByFieldName("object"), left.ChildByFieldName("property")
@@ -959,6 +983,65 @@ func assignedFunction(stmt *sitter.Node, source []byte) (owner, name string) {
 		return "", name
 	}
 	return "", ""
+}
+
+// objectFunction returns the name of a function that an object literal kept by
+// a declaration or by module.exports holds under a key.
+func objectFunction(pair *sitter.Node, source []byte) string {
+	key, value := pair.ChildByFieldName("key"), pair.ChildByFieldName("value")
+	if key == nil || value == nil || key.Type() != "property_identifier" || !isFunctionValue(value) {
+		return ""
+	}
+	object := pair.Parent()
+	if object == nil || object.Parent() == nil {
+		return ""
+	}
+	switch holder := object.Parent(); holder.Type() {
+	case "variable_declarator", "as_expression", "satisfies_expression":
+		return key.Content(source)
+	case "assignment_expression":
+		if left := holder.ChildByFieldName("left"); left != nil && left.Content(source) == "module.exports" {
+			return key.Content(source)
+		}
+	}
+	return ""
+}
+
+func isFunctionValue(n *sitter.Node) bool {
+	switch n.Type() {
+	case "arrow_function", "function", "function_expression", "generator_function":
+		return true
+	}
+	return false
+}
+
+// functionObjects returns the object literal of a const or let declaration
+// when it holds functions.
+func functionObjects(decl *sitter.Node) []*sitter.Node {
+	if decl == nil || decl.Type() != "lexical_declaration" {
+		return nil
+	}
+	d := firstChildOfType(decl, "variable_declarator")
+	if d == nil {
+		return nil
+	}
+	value := d.ChildByFieldName("value")
+	if value != nil && (value.Type() == "as_expression" || value.Type() == "satisfies_expression") { // { ... } as const
+		value = firstNamedChild(value)
+	}
+	if value == nil || value.Type() != "object" {
+		return nil
+	}
+	for i := 0; i < int(value.NamedChildCount()); i++ {
+		c := value.NamedChild(i)
+		if c.Type() == "method_definition" {
+			return []*sitter.Node{value}
+		}
+		if v := c.ChildByFieldName("value"); c.Type() == "pair" && v != nil && isFunctionValue(v) {
+			return []*sitter.Node{value}
+		}
+	}
+	return nil
 }
 
 // holdsFunction reports whether a JavaScript or TypeScript lexical_declaration
