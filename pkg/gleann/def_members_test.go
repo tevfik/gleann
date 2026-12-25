@@ -11,7 +11,7 @@ import (
 func TestTypeMembers(t *testing.T) {
 	list := func(text, ext, part string) string {
 		var out []string
-		for _, m := range typeMembers(text, ext, part) {
+		for _, m := range typeMembers(text, ext, part, "struct") {
 			out = append(out, fmt.Sprintf("%s.%s:%s:%d", m.owner, m.name, m.kind, m.line))
 		}
 		return strings.Join(out, " ")
@@ -32,6 +32,25 @@ func TestTypeMembers(t *testing.T) {
 	ts := "export interface Shape extends Base {\n  readonly side: number;\n  name?: string;\n  areaOf(x: number): number;\n  nested: {\n    deep: number;\n  };\n}\nexport enum Color {\n  Red,\n  Green = 'g',\n  Blue\n}\nexport type P = {\n  left: string;\n};\nfunction f() {\n  g(1);\n}"
 	if got, want := list(ts, ".ts", ""), "Shape.side:field:2 Shape.name:field:3 Shape.areaOf:method:4 Shape.nested:field:5 Color.Red:const:10 Color.Green:const:11 Color.Blue:const:12 P.left:field:15"; got != want {
 		t.Errorf("TypeScript:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestTypeMembersOfOtherLanguages(t *testing.T) {
+	for _, tc := range []struct{ ext, src, want string }{
+		{".js", "class A extends B {\n  limit = 3;\n  static #own;\n  run() {\n    const x = 1;\n  }\n}", "A.limit A.#own"},
+		{".ts", "export abstract class S<T> implements I {\n  private readonly url: string;\n  protected n?: number;\n  constructor(private http: X) {}\n  get(): T { return 1 }\n}", "S.url S.n"},
+		{".rs", "pub struct Server<T: Clone> {\n    /// the most\n    pub max_conn: usize,\n    name: String,\n}\nstruct Unit;\npub(crate) trait Handler: Send {\n    const N: u8;\n    fn handle(&self);\n    async fn later(&self) {\n        let x: u8 = 1;\n    }\n}\nfn f() {\n    a: 1\n}", "Server.max_conn Server.name Handler.handle Handler.later"},
+		{".c", "struct node\n{\n\tint depth;\n\tstruct node *next, *prev;\n\tconst char *names[4];\n\tunsigned flag : 1;\n};\nstruct node *find(void)\n{\n\tint local;\n\treturn 0;\n}\nstruct node top;\nstatic int z;\ntypedef struct pair {\n\tfloat x;\n} pair;\ntypedef struct {\n\tint w;\n} size_type;\nstruct {\n\tint lost;\n};\nunion\n{\n\tint u;\n} val;", "node.depth node.names node.flag pair.x size_type.w val.u"},
+		{".cpp", "class Box : public Base {\npublic:\n  Box();\n  int size() const;\nprivate:\n  std::vector<int> items_;\n  int count_ = 0;\n};", "Box.items_ Box.count_"},
+		{".py", "class A:\n    x: int", ""},
+	} {
+		var got []string
+		for _, m := range typeMembers(tc.src, tc.ext, "", "") {
+			got = append(got, m.owner+"."+m.name)
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: %v, want %s", tc.ext, got, tc.want)
+		}
 	}
 }
 
