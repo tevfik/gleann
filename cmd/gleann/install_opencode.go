@@ -35,6 +35,7 @@ func hasIndexableSourceFiles(dir string) bool {
 	}
 	exts := map[string]bool{
 		".go": true, ".py": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true,
+		".mjs": true, ".cjs": true, ".mts": true, ".cts": true,
 		".rs": true, ".c": true, ".h": true, ".cc": true, ".cpp": true, ".hpp": true,
 		".java": true, ".kt": true, ".rb": true, ".php": true, ".cs": true, ".swift": true,
 		".scala": true, ".sql": true, ".sh": true, ".md": true, ".txt": true,

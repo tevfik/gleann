@@ -132,6 +132,47 @@ func TestExtractFileShellDeclarationsAndCalls(t *testing.T) {
 	}
 }
 
+// JSX needs the TSX grammar: with that of plain TypeScript the declarations
+// after the first element were lost. A component used as an element is called.
+func TestExtractFileReactComponents(t *testing.T) {
+	src := `type Props = { items: string[] };
+function fmt(s: string) { return s.trim(); }
+export function List({ items }: Props) {
+  return (
+    <div className="a">
+      <Row label={fmt("x")} />
+      <Box>{items.map((i) => <span>{i}</span>)}</Box>
+    </div>
+  );
+}
+const Row: React.FC<{ label: string }> = ({ label }) => <b>{fmt(label)}</b>;
+export const After = () => { return fmt("y"); };
+`
+	want := []string{"After -> fmt", "List -> Box", "List -> Row", "List -> fmt", "List -> map", "Row -> fmt", "fmt -> trim"}
+	fg, got := tsExtract(t, "a.tsx", src)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("calls =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	names := map[string]bool{}
+	for _, s := range fg.Symbols {
+		if s.File != "" {
+			names[s.Name] = true
+		}
+	}
+	for _, n := range []string{"Props", "fmt", "List", "Row", "After"} {
+		if !names[n] {
+			t.Errorf("declaration %q missing (have %v)", n, names)
+		}
+	}
+	// A type assertion is no element in a file that is not .tsx.
+	if _, got = tsExtract(t, "b.mts", "export function f(x: any) { return <Foo>g(x); }\nfunction g(x: any) { return x; }\n"); strings.Join(got, " ") != "f -> g" {
+		t.Errorf("b.mts calls = %v", got)
+	}
+	if _, got = tsExtract(t, "c.jsx", "function A() { return <B/>; }\nfunction B() { return <i/>; }\n"); strings.Join(got, " ") != "A -> B" {
+		t.Errorf("c.jsx calls = %v", got)
+	}
+}
+
 // Elixir's def/defp/defmodule are macros, i.e. `call` nodes: they declare
 // symbols and must not surface as CALLS edges themselves, while the calls in a
 // definition body are charged to it.

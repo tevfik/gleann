@@ -116,7 +116,7 @@ func ValueDeclarations(lang Language, filename string, tree *sitter.Tree, source
 			EndLine:   int(decl.EndPoint().Row) + 1,
 			NodeType:  kind,
 			Name:      name,
-			Metadata:  map[string]any{"language": string(lang), "file_path": filename, "node_type": kind, "parser": "tree-sitter"},
+			Metadata:  map[string]any{"language": lang.Label(), "file_path": filename, "node_type": kind, "parser": "tree-sitter"},
 		})
 	}
 

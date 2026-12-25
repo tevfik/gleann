@@ -263,7 +263,7 @@ func getStructurePatterns(ext string) []structurePattern {
 			{regexp.MustCompile(`^\s*def\s`), 1},
 			{regexp.MustCompile(`^import\s|^from\s`), 0},
 		}
-	case ".js", ".ts", ".tsx", ".jsx":
+	case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
 		return []structurePattern{
 			{regexp.MustCompile(`^(export\s+)?(class|interface)\s`), 0},
 			{regexp.MustCompile(`^(export\s+)?(function|const|let|var)\s+\w+`), 1},
@@ -315,7 +315,7 @@ func extractSignatures(filePath, content string) string {
 		sigPattern = regexp.MustCompile(`^\s*(func\s|type\s+\w+\s+(struct|interface))`)
 	case ".py":
 		sigPattern = regexp.MustCompile(`^\s*(class\s|def\s)`)
-	case ".js", ".ts", ".tsx", ".jsx":
+	case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
 		sigPattern = regexp.MustCompile(`^\s*(export\s+)?(function|class|interface|const\s+\w+\s*=\s*(async\s+)?\()`)
 	case ".rs":
 		sigPattern = regexp.MustCompile(`^\s*(pub\s+)?(fn|struct|enum|trait|impl)\s`)
@@ -698,7 +698,7 @@ func extractReferences(filePath, content string) string {
 			regexp.MustCompile(`^\s*class\s`),
 			regexp.MustCompile(`^\s*__all__\s*=`),
 		}
-	case ".js", ".ts", ".tsx", ".jsx":
+	case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
 		refPatterns = []*regexp.Regexp{
 			regexp.MustCompile(`^\s*(import|export|require)\s`),
 			regexp.MustCompile(`^\s*(type|interface|enum)\s`),

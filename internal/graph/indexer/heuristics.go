@@ -69,6 +69,11 @@ var languageHeuristics = map[chunking.Language]map[string]float64{
 		"abstract_class":        0.3,
 		"export_statement":      0.2, // public surface
 	},
+	chunking.LangTSX: {
+		"interface_declaration": 0.5,
+		"abstract_class":        0.3,
+		"export_statement":      0.2, // public surface
+	},
 	chunking.LangJavaScript: {
 		"export_statement": 0.2,
 	},
@@ -264,7 +269,7 @@ func matchMarker(lang chunking.Language, trimmed string) string {
 		if strings.HasPrefix(trimmed, "async def ") {
 			return "async_function"
 		}
-	case chunking.LangJavaScript, chunking.LangTypeScript, chunking.LangVue, chunking.LangSvelte:
+	case chunking.LangJavaScript, chunking.LangTypeScript, chunking.LangTSX, chunking.LangVue, chunking.LangSvelte:
 		if strings.HasPrefix(trimmed, "export ") || strings.Contains(trimmed, " export ") {
 			return "export_statement"
 		}

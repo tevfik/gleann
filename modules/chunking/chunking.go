@@ -290,7 +290,7 @@ func isCodeBoundary(line string) bool {
 func IsCodeFile(filename string) bool {
 	codeExts := map[string]bool{
 		".go": true, ".py": true, ".js": true, ".jsx": true,
-		".ts": true, ".tsx": true, ".java": true, ".c": true,
+		".ts": true, ".tsx": true, ".mts": true, ".cts": true, ".mjs": true, ".cjs": true, ".java": true, ".c": true,
 		".cpp": true, ".cc": true, ".cxx": true, ".h": true,
 		".hpp": true, ".rs": true, ".rb": true, ".php": true,
 		".swift": true, ".kt": true, ".kts": true, ".scala": true,

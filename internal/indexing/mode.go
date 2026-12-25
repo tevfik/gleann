@@ -42,6 +42,7 @@ var binaryExts = map[string]bool{
 
 var codeExts = map[string]bool{
 	".go": true, ".py": true, ".js": true, ".ts": true, ".jsx": true, ".tsx": true,
+	".mjs": true, ".cjs": true, ".mts": true, ".cts": true, ".cc": true, ".cxx": true,
 	".java": true, ".c": true, ".cpp": true, ".h": true, ".hpp": true,
 	".rs": true, ".rb": true, ".php": true, ".swift": true, ".kt": true, ".kts": true,
 	".cs": true, ".m": true, ".mm": true, ".lua": true, ".r": true,

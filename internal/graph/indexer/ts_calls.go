@@ -31,6 +31,8 @@ var callQueryBodies = map[chunking.Language]string{
   ]
 ) @call
 `,
+	// A component in JSX (`<Row/>`) is used like a function; an HTML tag has a
+	// small first letter.
 	chunking.LangJavaScript: `
 (call_expression
   function: [
@@ -38,6 +40,18 @@ var callQueryBodies = map[chunking.Language]string{
     (member_expression property: (property_identifier) @name)
   ]
 ) @call
+((jsx_opening_element name: (identifier) @name) @call (#match? @name "^[A-Z]"))
+((jsx_self_closing_element name: (identifier) @name) @call (#match? @name "^[A-Z]"))
+`,
+	chunking.LangTSX: `
+(call_expression
+  function: [
+    (identifier) @name
+    (member_expression property: (property_identifier) @name)
+  ]
+) @call
+((jsx_opening_element name: (identifier) @name) @call (#match? @name "^[A-Z]"))
+((jsx_self_closing_element name: (identifier) @name) @call (#match? @name "^[A-Z]"))
 `,
 	chunking.LangTypeScript: `
 (call_expression

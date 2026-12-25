@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -260,12 +259,8 @@ func TestCLIPluginListStatus(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { close(release) }) // before the server waits for its handlers
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused := "http://" + l.Addr().String()
-	l.Close()
+	// Port 1 is never handed out, unlike a port that was open a moment ago.
+	const refused = "http://127.0.0.1:1"
 
 	var plugins []string
 	for _, p := range [][2]string{

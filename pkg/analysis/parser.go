@@ -100,7 +100,7 @@ func (p *Parser) Parse(source, filename string) []Symbol {
 		s := Symbol{
 			Name:      c.Name,
 			NodeType:  c.NodeType,
-			Language:  string(lang),
+			Language:  lang.Label(),
 			FilePath:  filename,
 			StartLine: c.StartLine,
 			EndLine:   c.EndLine,

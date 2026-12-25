@@ -26,6 +26,7 @@ const (
 	LangPython     Language = "python"
 	LangJavaScript Language = "javascript"
 	LangTypeScript Language = "typescript"
+	LangTSX        Language = "tsx" // TypeScript with JSX: a grammar of its own
 	LangJava       Language = "java"
 	LangC          Language = "c"
 	LangCPP        Language = "cpp"
@@ -54,8 +55,12 @@ var extensionMap = map[string]Language{
 	".py":     LangPython,
 	".js":     LangJavaScript,
 	".jsx":    LangJavaScript,
+	".mjs":    LangJavaScript,
+	".cjs":    LangJavaScript,
 	".ts":     LangTypeScript,
-	".tsx":    LangTypeScript,
+	".mts":    LangTypeScript,
+	".cts":    LangTypeScript,
+	".tsx":    LangTSX,
 	".java":   LangJava,
 	".c":      LangC,
 	".h":      LangC,
@@ -160,6 +165,14 @@ func NewASTChunker(config ASTChunkerConfig) *ASTChunker {
 	return &ASTChunker{config: config}
 }
 
+// Label is the language as passages name it.
+func (l Language) Label() string {
+	if l == LangTSX {
+		l = LangTypeScript
+	}
+	return string(l)
+}
+
 // DetectLanguage determines the programming language from the filename.
 func DetectLanguage(filename string) Language {
 	ext := strings.ToLower(filepath.Ext(filename))
@@ -187,7 +200,7 @@ func (c *ASTChunker) ChunkCode(source, filename string) []CodeChunk {
 	case LangGo:
 		// Go always uses native go/ast (no tree-sitter needed).
 		chunks = c.chunkGo(source, filename)
-	case LangPython, LangJavaScript, LangTypeScript, LangJava, LangCSharp, LangC, LangCPP, LangRust, LangRuby, LangPHP, LangKotlin, LangScala, LangSwift, LangLua, LangShell, LangElixir, LangZig, LangPowerShell, LangJulia, LangObjectiveC, LangVue, LangSvelte:
+	case LangPython, LangJavaScript, LangTypeScript, LangTSX, LangJava, LangCSharp, LangC, LangCPP, LangRust, LangRuby, LangPHP, LangKotlin, LangScala, LangSwift, LangLua, LangShell, LangElixir, LangZig, LangPowerShell, LangJulia, LangObjectiveC, LangVue, LangSvelte:
 		// Try tree-sitter first (if compiled with -tags treesitter).
 		chunks = treeSitterChunk(source, filename, lang, c.config)
 		if chunks == nil {
@@ -605,7 +618,7 @@ func (c *ASTChunker) chunkByRegex(source, filename string, lang Language) []Code
 	switch lang {
 	case LangPython:
 		return c.chunkByPattern(source, filename, pythonPatterns(), lang)
-	case LangJavaScript, LangTypeScript, LangVue, LangSvelte:
+	case LangJavaScript, LangTypeScript, LangTSX, LangVue, LangSvelte:
 		return c.chunkByPattern(source, filename, jstsPatterns(), lang)
 	case LangJava, LangCSharp, LangKotlin, LangScala:
 		return c.chunkByPattern(source, filename, javaPatterns(), lang)
@@ -690,7 +703,7 @@ func (c *ASTChunker) chunkByPattern(source, filename string, patterns []boundary
 				NodeType:  "preamble",
 				Name:      "imports",
 				Metadata: map[string]any{
-					"language":  string(lang),
+					"language":  lang.Label(),
 					"file_path": filename,
 					"node_type": "preamble",
 				},
@@ -732,7 +745,7 @@ func (c *ASTChunker) chunkByPattern(source, filename string, patterns []boundary
 			NodeType:  b.nodeType,
 			Name:      b.name,
 			Metadata: map[string]any{
-				"language":  string(lang),
+				"language":  lang.Label(),
 				"file_path": filename,
 				"node_type": b.nodeType,
 				"name":      b.name,
@@ -775,7 +788,7 @@ func (c *ASTChunker) chunkSlidingWindow(source, filename string, lang Language) 
 				NodeType:  "block",
 				Name:      fmt.Sprintf("block_%d", start+1),
 				Metadata: map[string]any{
-					"language":  string(lang),
+					"language":  lang.Label(),
 					"file_path": filename,
 					"node_type": "block",
 				},
@@ -919,7 +932,7 @@ func (c *ASTChunker) ChunkWithMetadata(text string, metadata map[string]any) []C
 		merged["end_line"] = ch.EndLine
 		merged["node_type"] = ch.NodeType
 		merged["kind"] = ch.NodeType
-		merged["lang"] = string(lang)
+		merged["lang"] = lang.Label()
 		merged["ext"] = ext
 		merged["is_test"] = IsTestSymbol(filename, ch.Name)
 		merged["is_vendor"] = isVendor

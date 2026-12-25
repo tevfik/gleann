@@ -95,7 +95,7 @@ func stripCodeFences(s string) string {
 // languageByExt names the programming language of common source extensions.
 var languageByExt = map[string]string{
 	".go": "Go", ".py": "Python", ".ts": "TypeScript", ".tsx": "TypeScript", ".js": "JavaScript",
-	".jsx": "JavaScript", ".java": "Java", ".kt": "Kotlin", ".rs": "Rust", ".c": "C", ".h": "C",
+	".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".mts": "TypeScript", ".cts": "TypeScript", ".java": "Java", ".kt": "Kotlin", ".rs": "Rust", ".c": "C", ".h": "C",
 	".cc": "C++", ".cpp": "C++", ".hpp": "C++", ".cs": "C#", ".rb": "Ruby", ".php": "PHP",
 	".swift": "Swift", ".scala": "Scala", ".m": "Objective-C", ".lua": "Lua", ".sh": "shell",
 }

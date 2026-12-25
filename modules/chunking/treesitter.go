@@ -33,6 +33,7 @@ import (
 	"github.com/smacker/go-tree-sitter/scala"
 	"github.com/smacker/go-tree-sitter/svelte"
 	"github.com/smacker/go-tree-sitter/swift"
+	"github.com/smacker/go-tree-sitter/typescript/tsx"
 	"github.com/smacker/go-tree-sitter/typescript/typescript"
 )
 
@@ -88,6 +89,8 @@ func treeSitterLanguage(lang Language) *sitter.Language {
 		return javascript.GetLanguage()
 	case LangTypeScript:
 		return typescript.GetLanguage()
+	case LangTSX:
+		return tsx.GetLanguage()
 	case LangJava:
 		return java.GetLanguage()
 	case LangC:
@@ -144,6 +147,21 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "export_statement", ChunkType: "export"},
 	},
 	LangTypeScript: {
+		{Type: "function_declaration", ChunkType: "function"},
+		{Type: "generator_function_declaration", ChunkType: "function"},
+		{Type: "class_declaration", ChunkType: "class"},
+		{Type: "method_definition", ChunkType: "method"},
+		{Type: "lexical_declaration", ChunkType: "declaration"},
+		{Type: "export_statement", ChunkType: "export"},
+		{Type: "interface_declaration", ChunkType: "interface"},
+		{Type: "type_alias_declaration", ChunkType: "type"},
+		{Type: "enum_declaration", ChunkType: "enum"},
+		{Type: "abstract_class_declaration", ChunkType: "class"},
+		{Type: "abstract_method_signature", ChunkType: "method"},
+		{Type: "internal_module", ChunkType: "namespace"}, // namespace N {}
+		{Type: "module", ChunkType: "namespace"},          // module N {}
+	},
+	LangTSX: {
 		{Type: "function_declaration", ChunkType: "function"},
 		{Type: "generator_function_declaration", ChunkType: "function"},
 		{Type: "class_declaration", ChunkType: "class"},
@@ -622,7 +640,7 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 				NodeType:  "preamble",
 				Name:      "imports",
 				Metadata: map[string]any{
-					"language":  string(lang),
+					"language":  lang.Label(),
 					"file_path": filename,
 					"node_type": "preamble",
 					"parser":    "tree-sitter",
@@ -638,7 +656,7 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 		}
 
 		meta := map[string]any{
-			"language":  string(lang),
+			"language":  lang.Label(),
 			"file_path": filename,
 			"node_type": info.nodeType,
 			"parser":    "tree-sitter",
@@ -690,7 +708,7 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 					NodeType:  "block",
 					Name:      fmt.Sprintf("gap_%d", i),
 					Metadata: map[string]any{
-						"language":  string(lang),
+						"language":  lang.Label(),
 						"file_path": filename,
 						"node_type": "block",
 						"parser":    "tree-sitter",
@@ -714,7 +732,7 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 				NodeType:  "block",
 				Name:      "trailing",
 				Metadata: map[string]any{
-					"language":  string(lang),
+					"language":  lang.Label(),
 					"file_path": filename,
 					"node_type": "block",
 					"parser":    "tree-sitter",
@@ -1480,7 +1498,15 @@ func callsQueryBodyFor(lang Language) (string, bool) {
 		return `
 (call method: (_) @callee)
 `, true
-	case LangJavaScript, LangTypeScript, LangVue, LangCPP, LangRust, LangObjectiveC:
+	case LangJavaScript, LangTSX, LangVue:
+		// A component in JSX (`<Row/>`) is used like a function; an HTML tag
+		// has a small first letter.
+		return `
+(call_expression function: (_) @callee)
+((jsx_opening_element name: (identifier) @callee) (#match? @callee "^[A-Z]"))
+((jsx_self_closing_element name: (identifier) @callee) (#match? @callee "^[A-Z]"))
+`, true
+	case LangTypeScript, LangCPP, LangRust, LangObjectiveC:
 		// Most ECMAScript-family and C-family grammars expose the
 		// callee as the "function" field of call_expression. Svelte is
 		// intentionally NOT in this list: its grammar keeps each

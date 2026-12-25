@@ -45,7 +45,7 @@ func plainFQN(fqn, file string) (plain string, twin bool) {
 // langFamily groups the languages whose files call each other by name.
 func langFamily(file string) chunking.Language {
 	switch lang := chunking.DetectLanguage(file); lang {
-	case chunking.LangTypeScript, chunking.LangSvelte, chunking.LangVue:
+	case chunking.LangTypeScript, chunking.LangTSX, chunking.LangSvelte, chunking.LangVue:
 		return chunking.LangJavaScript
 	case chunking.LangCPP, chunking.LangObjectiveC:
 		return chunking.LangC
