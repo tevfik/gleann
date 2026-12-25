@@ -64,8 +64,18 @@ func TestSearchMergesCopies(t *testing.T) {
 	merged := mergeCopies([]SearchResult{
 		{Text: items[60].Text, Metadata: items[60].Metadata}, {Text: items[62].Text, Metadata: items[62].Metadata},
 		{Text: items[61].Text}, {Text: ""}, {Text: ""},
-	})
+	}, SearchConfig{})
 	if len(merged) != 4 || merged[0].CopiesNote() != "Also in: v1/a.go" {
 		t.Errorf("code copies: %+v", merged)
+	}
+}
+
+func TestMergeMultiSearchCopies(t *testing.T) {
+	row := func(index, file, text string) MultiSearchResult {
+		return MultiSearchResult{Index: index, SearchResult: SearchResult{Text: text, Metadata: map[string]any{"source": file}}}
+	}
+	got := MergeMultiSearchCopies([]MultiSearchResult{row("a", "x.md", "same"), row("b", "y.md", "other"), row("b", "x.md", "same")})
+	if len(got) != 2 || got[0].Index != "a" || !slices.Equal(got[0].AlsoIn, []string{"b: x.md"}) || got[1].Text != "other" {
+		t.Errorf("merged: %+v", got)
 	}
 }

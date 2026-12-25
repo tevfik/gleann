@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tevfik/gleann/internal/clientpin"
@@ -296,14 +295,12 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		name    string
 		results []gleann.SearchResult
 	}
-	var (
-		mu       sync.Mutex
-		allParts []indexResults
-	)
+	// In the order of the names, not in the order the searches end: results
+	// with the same score keep their places from one search to the next.
+	allParts := make([]indexResults, len(resolvedNames))
 
 	g, gctx := errgroup.WithContext(r.Context())
-	for _, name := range resolvedNames {
-		name := name
+	for i, name := range resolvedNames {
 		g.Go(func() error {
 			searcher, release, err := s.acquireSearcher(gctx, name)
 			if err != nil {
@@ -324,9 +321,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return fmt.Errorf("search index %q: %w", name, err)
 			}
-			mu.Lock()
-			allParts = append(allParts, indexResults{name: name, results: res})
-			mu.Unlock()
+			allParts[i] = indexResults{name: name, results: res}
 			return nil
 		})
 	}
@@ -360,6 +355,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(results, func(i, j int) bool {
 		return results[i].Score > results[j].Score
 	})
+	results = gleann.MergeMultiSearchCopies(results)
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10

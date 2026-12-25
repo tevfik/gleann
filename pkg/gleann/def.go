@@ -84,6 +84,18 @@ func ExtractSignature(content string, targetLine int) (string, string) {
 	return signature, doc
 }
 
+// valueSignature cuts the lines after a constant, variable, field or macro off
+// its signature: unlike a function it has no "{" or ":" that ends it.
+func valueSignature(kind, sig string) string {
+	switch kind {
+	case "const", "var", "field", "macro":
+		if first, _, more := strings.Cut(sig, "\n"); more && !strings.ContainsAny(first[max(0, len(first)-1):], "({[,=\\") {
+			return first
+		}
+	}
+	return sig
+}
+
 // ExtractSignatureFromFile reads the file at filePath and extracts the signature at targetLine.
 func ExtractSignatureFromFile(filePath string, targetLine int) (string, string) {
 	data, err := os.ReadFile(filePath)
@@ -144,7 +156,7 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 						targetPath = filepath.Join(opts.RootDir, targetPath)
 					}
 					sig, doc := ExtractSignatureFromFile(targetPath, int(sym.Line))
-					def.Signature = sig
+					def.Signature = valueSignature(sym.Kind, sig)
 					def.Doc = doc
 				}
 
@@ -155,7 +167,7 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 
 	// Path 2: Fallback to passage search when GraphDB is not available or yields 0 results
 	if len(results) == 0 && searcher != nil {
-		searchResults, err := searcher.Search(ctx, query, WithTopK(topK*2))
+		searchResults, err := searcher.Search(ctx, query, WithTopK(topK*2), WithSeparateCopies(true))
 		if err == nil {
 			seenDefs := make(map[string]bool)
 			for _, sr := range searchResults {

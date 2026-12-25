@@ -104,7 +104,7 @@ func search(t *testing.T, cfg gleann.Config, name, query string) []hit {
 		t.Fatalf("load %s: %v", name, err)
 	}
 	defer s.Close()
-	res, err := s.Search(context.Background(), query, gleann.WithTopK(10))
+	res, err := s.Search(context.Background(), query, gleann.WithTopK(10), gleann.WithSeparateCopies(true))
 	if err != nil {
 		t.Fatalf("search %s %q: %v", name, query, err)
 	}

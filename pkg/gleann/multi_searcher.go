@@ -100,24 +100,20 @@ func (ms *MultiSearcher) Search(ctx context.Context, query string, opts ...Searc
 		results []SearchResult
 	}
 
-	var (
-		mu       sync.Mutex
-		allParts []indexedResults
-	)
+	// In the order of the names, not in the order the searches end: results
+	// with the same score keep their places from one search to the next.
+	allParts := make([]indexedResults, len(ms.names))
 
 	g, gctx := errgroup.WithContext(ctx)
 
-	for _, name := range ms.names {
-		name := name
+	for i, name := range ms.names {
 		s := ms.searchers[name]
 		g.Go(func() error {
 			results, err := ms.searchOne(gctx, s, query, opts)
 			if err != nil {
 				return fmt.Errorf("search index %q: %w", name, err)
 			}
-			mu.Lock()
-			allParts = append(allParts, indexedResults{name: name, results: results})
-			mu.Unlock()
+			allParts[i] = indexedResults{name: name, results: results}
 			return nil
 		})
 	}
@@ -147,7 +143,7 @@ func (ms *MultiSearcher) Search(ctx context.Context, query string, opts ...Searc
 		opt(&searchOpts)
 	}
 	// Ranked together by their raw relevance (FuseAcrossIndexes), not by each index's own Score.
-	merged = mergeCopies(FuseAcrossIndexes(merged, len(allParts), searchOpts.HybridAlpha))
+	merged = mergeCopies(FuseAcrossIndexes(merged, len(allParts), searchOpts.HybridAlpha), searchOpts)
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10

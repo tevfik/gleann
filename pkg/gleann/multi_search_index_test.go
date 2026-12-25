@@ -151,3 +151,24 @@ func TestSearchMultiple_LoadErrorNamesIndex(t *testing.T) {
 		t.Errorf("error %q does not name the failing index (%s)", err, want)
 	}
 }
+
+// Results with the same score come in the order the indexes were named, however
+// long the search of each takes.
+func TestSearchMultiple_TiesKeepTheOrderOfTheNames(t *testing.T) {
+	dir := t.TempDir()
+	b, emb := newFormat2Builder(t, dir, 8)
+	items := []Item{{Text: "apple orchard harvest", Metadata: map[string]any{"source": "a.md"}}}
+	for _, name := range []string{"one", "two", "three"} {
+		if err := b.Build(context.Background(), name, items); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.IndexDir, cfg.Backend = dir, "hnsw"
+	for range 20 {
+		rs, err := SearchMultiple(context.Background(), cfg, emb, []string{"two", "three", "one"}, "apple", WithSeparateCopies(true))
+		if err != nil || len(rs) != 3 || rs[0].Index != "two" || rs[1].Index != "three" || rs[2].Index != "one" {
+			t.Fatalf("results: %+v, %v", rs, err)
+		}
+	}
+}

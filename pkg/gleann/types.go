@@ -732,6 +732,10 @@ type SearchConfig struct {
 	// Status, when set, receives how the search was answered (WithSearchStatus).
 	Status *SearchStatus `json:"-"`
 
+	// SeparateCopies returns every passage with the same text as a result of
+	// its own (WithSeparateCopies).
+	SeparateCopies bool `json:"-"`
+
 	// RerankPool is the number of stage-1 candidates sent to the reranker.
 	// Zero means the reranker's preferred pool (20 for the built-in engine),
 	// else max(4*top-k, 50).

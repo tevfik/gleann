@@ -37,7 +37,7 @@ func TestCLIIndexUsageErrors(t *testing.T) {
 		{"rebuild without name", []string{"index", "rebuild"}, 1, "usage: gleann index rebuild"},
 		{"rebuild flag as name", []string{"index", "rebuild", "--graph"}, 1, "looks like a flag"},
 		{"rebuild without docs", []string{"index", "rebuild", "nope"}, 1, `index "nope" not found; to build it, pass --docs`},
-		{"sync without name", []string{"index", "sync"}, 1, "usage: gleann index sync"},
+		{"sync without name", []string{"index", "sync"}, 1, "usage: gleann index sync [name]"},
 		{"sync flag as name", []string{"index", "sync", "--graph"}, 1, "looks like a flag"},
 		{"watch without name", []string{"index", "watch"}, 1, "usage: gleann index watch"},
 		{"watch flag as name", []string{"index", "watch", "--graph"}, 1, "looks like a flag"},

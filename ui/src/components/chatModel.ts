@@ -18,3 +18,10 @@ export function uploadIndexName(index: string, file: string, now: number): strin
   const slug = file.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'doc';
   return `${index}-upload-${slug}-${now.toString(36).slice(-4)}`;
 }
+
+// copiesNote names the other files with the same text as a source, or is ''.
+export function copiesNote(src: { also_in?: string[]; copies?: number }): string {
+  const files = src.also_in ?? [];
+  if (files.length === 0) return '';
+  return `Also in: ${files.join(', ')}${(src.copies ?? 0) > files.length ? ', ...' : ''}`;
+}

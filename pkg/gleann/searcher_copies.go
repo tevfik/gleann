@@ -8,13 +8,24 @@ const maxAlsoIn = 10
 // mergeCopies keeps the best of several results with the same text, such as
 // the passages of backup copies of a file, and names the files of the others
 // in it. results are ordered best first. Without copies they come back as
-// they are.
-func mergeCopies(results []SearchResult) []SearchResult {
+// they are, and so do all with WithSeparateCopies.
+func mergeCopies(results []SearchResult, opts SearchConfig) []SearchResult {
+	if opts.SeparateCopies {
+		return results
+	}
 	return mergeCopiesOf(results, func(r *SearchResult) (*SearchResult, string) {
 		if name := resultIndex(*r); name != "" {
 			return r, name + ": " + resultFile(*r)
 		}
 		return r, resultFile(*r)
+	})
+}
+
+// MergeMultiSearchCopies is the merging of copies for the results of several
+// indexes, ordered best first: a text that is in two of them is one result.
+func MergeMultiSearchCopies(results []MultiSearchResult) []MultiSearchResult {
+	return mergeCopiesOf(results, func(r *MultiSearchResult) (*SearchResult, string) {
+		return &r.SearchResult, r.Index + ": " + resultFile(r.SearchResult)
 	})
 }
 

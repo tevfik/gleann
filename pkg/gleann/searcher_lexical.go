@@ -69,7 +69,7 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 		if err != nil {
 			return nil, err
 		}
-		results = mergeCopies(engine.FilterResults(raw))
+		results = mergeCopies(engine.FilterResults(raw), searchOpts)
 		if searchOpts.OnePerFile {
 			results = onePerFile(results)
 		}
@@ -211,7 +211,7 @@ func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searc
 		// Apply the same kind, min_score, include_tests, and graph-context stages
 		// as hybrid search so lexical-only and degraded searches honor every option.
 		found = filterLexicalResults(found, searchOpts)
-		results = mergeCopies(found)
+		results = mergeCopies(found, searchOpts)
 		// Look further only when copies left too few results.
 		if len(results) == len(found) || len(results) >= topK || len(found) < pool || pool*4 > filterPoolCap {
 			break

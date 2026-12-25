@@ -2,6 +2,9 @@ export interface Source {
   text: string;
   metadata?: any;
   score?: number;
+  // Other files with the same text, and how many copies there are.
+  also_in?: string[];
+  copies?: number;
 }
 
 export interface Message {

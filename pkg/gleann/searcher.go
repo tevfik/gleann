@@ -650,7 +650,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		// Matches before the one-per-file collapse: the pass rate behind
 		// the few-matches estimate (filterFewMatches).
 		passedCount = len(results)
-		results = mergeCopies(results)
+		results = mergeCopies(results, searchOpts)
 		copies := len(results) < passedCount
 
 		if searchOpts.OnePerFile {

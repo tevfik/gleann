@@ -41,7 +41,15 @@ func TestCLISearchTarget(t *testing.T) {
 	r := e.run("search", "rate limiter")
 	wantExit(t, r, 0)
 	mustContain(t, "in the directory", r.Out, "server/main.go")
+	if err := os.WriteFile("new.go", []byte("package main\n\nfunc quokkaSync() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = e.run("index", "sync")
+	wantExit(t, r, 0)
+	mustContain(t, "sync in the directory", r.Err, "Using index: demo")
+	mustContain(t, "after the sync", e.run("search", "quokkaSync").Out, "server/new.go")
 	t.Chdir(other + "/..")
+	wantExit(t, e.run("index", "sync"), 1)
 	r = e.run("search", "rate limiter")
 	wantExit(t, r, 2)
 	mustContain(t, "elsewhere", r.Err, "several indexes exist (demo, other)")

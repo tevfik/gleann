@@ -254,3 +254,12 @@ func WithKind(kind string) SearchOption {
 		c.Kind = kind
 	}
 }
+
+// WithSeparateCopies returns every passage with the same text as a result of
+// its own. Without it the best one stands for all and names the files of the
+// others in AlsoIn.
+func WithSeparateCopies(separate bool) SearchOption {
+	return func(c *SearchConfig) {
+		c.SeparateCopies = separate
+	}
+}

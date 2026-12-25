@@ -977,12 +977,23 @@ var watchReady = func() {}
 //
 //	gleann index sync <name> [--docs <dir>] [--files <file1,file2>] [--graph]
 func cmdSync(args []string) {
+	// Without a name: the index of the directory. A --docs names another one.
+	if own := ""; !wantsHelpIn(args, indexFlagSets["sync"]) && (len(args) == 0 || strings.HasPrefix(args[0], "--") && getFlag(args, "--docs") == "") {
+		if indexes, err := gleann.ListIndexes(getConfig(args).IndexDir); err == nil {
+			own = defaultIndex(indexes)
+		}
+		if own != "" {
+			stderrf(args, "Using index: %s\n", own)
+			args = append([]string{own}, args...)
+		}
+	}
 	if len(args) < 1 || wantsHelpIn(args, indexFlagSets["sync"]) {
 		if wantsHelpIn(args, indexFlagSets["sync"]) {
-			fmt.Println(`Usage: gleann index sync <name> [--docs <dir>] [options]
+			fmt.Println(`Usage: gleann index sync [name] [--docs <dir>] [options]
 
 Update an index in place: only files that changed since the last build or sync
-are read and embedded again; deleted files leave the index.
+are read and embedded again; deleted files leave the index. Without a name it
+is the index of the current directory, or the only one there is.
 
 Options:
   --docs <dir>            Source directory (default: the one the index records)
@@ -1001,14 +1012,14 @@ Options:
 ` + configFlagsHelp)
 			return
 		}
-		fmt.Fprintln(os.Stderr, "usage: gleann index sync <name> [--docs <dir>] [--files <file1,file2>] [--graph] [--mode code|docs|all] [--no-plugins] [--progress plain|json|none]")
+		fmt.Fprintln(os.Stderr, "usage: gleann index sync [name] [--docs <dir>] [--files <file1,file2>] [--graph] [--mode code|docs|all] [--no-plugins] [--progress plain|json|none]")
 		exitFunc(1)
 		return
 	}
 
 	name := args[0]
 	if strings.HasPrefix(name, "-") {
-		fmt.Fprintf(os.Stderr, "error: index name %q looks like a flag\nusage: gleann index sync <name> [--docs <dir>]\n", name)
+		fmt.Fprintf(os.Stderr, "error: index name %q looks like a flag\nusage: gleann index sync [name] [--docs <dir>]\n", name)
 		exitFunc(1)
 		return
 	}

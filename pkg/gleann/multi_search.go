@@ -6,7 +6,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"sync"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -93,15 +92,13 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 		results []SearchResult
 	}
 
-	var (
-		mu       sync.Mutex
-		allParts []indexResults
-	)
+	// In the order of the names, not in the order the searches end: results
+	// with the same score keep their places from one search to the next.
+	allParts := make([]indexResults, len(names))
 
 	g, gctx := errgroup.WithContext(ctx)
 
-	for _, name := range names {
-		name := name
+	for i, name := range names {
 		g.Go(func() error {
 			searcher := NewSearcher(config, embedder)
 			if err := searcher.Load(gctx, name); err != nil {
@@ -114,9 +111,7 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 				return fmt.Errorf("search index %q: %w", name, err)
 			}
 
-			mu.Lock()
-			allParts = append(allParts, indexResults{name: name, results: results})
-			mu.Unlock()
+			allParts[i] = indexResults{name: name, results: results}
 			return nil
 		})
 	}
@@ -154,9 +149,9 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 	sort.SliceStable(merged, func(i, j int) bool {
 		return merged[i].Score > merged[j].Score
 	})
-	merged = mergeCopiesOf(merged, func(r *MultiSearchResult) (*SearchResult, string) {
-		return &r.SearchResult, r.Index + ": " + resultFile(r.SearchResult)
-	})
+	if !searchOpts.SeparateCopies {
+		merged = MergeMultiSearchCopies(merged)
+	}
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10

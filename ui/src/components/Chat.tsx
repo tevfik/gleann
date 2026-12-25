@@ -7,7 +7,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Source, Message, ConversationSummary } from '../types';
-import { isLocalImage, uploadIndexName } from './chatModel';
+import { copiesNote, isLocalImage, uploadIndexName } from './chatModel';
 import { isLightTheme, setLightTheme } from '../theme';
 
 // The conversation on screen, kept while another page is open and over a reload.
@@ -250,6 +250,9 @@ const ChatMessageItem = memo(function ChatMessageItem({
                       )}
                     </div>
                     <span className="opacity-70 line-clamp-3 leading-relaxed text-gray-300 font-sans">{src.text}</span>
+                    {copiesNote(src) && (
+                      <span className="mt-1.5 text-[10px] text-gray-500 truncate" title={copiesNote(src)}>{copiesNote(src)}</span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -802,7 +805,7 @@ export function Chat() {
                 {viewingSource.text}
               </div>
               <div className="p-3 border-t border-white/10 bg-black/20 text-xs text-gray-500 rounded-b-xl flex justify-between">
-                <span>Semantic Search Result</span>
+                <span className="break-words min-w-0 mr-4">{copiesNote(viewingSource) || 'Semantic Search Result'}</span>
                 {viewingSource.score !== undefined && <span>Score: {viewingSource.score.toFixed(4)}</span>}
               </div>
             </div>

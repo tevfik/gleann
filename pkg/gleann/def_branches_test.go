@@ -137,3 +137,21 @@ func TestFormatDefinitionsShapes(t *testing.T) {
 		t.Errorf("a definition without a file must not print a location:\n%s", out)
 	}
 }
+
+// The same function in two files is declared in both of them.
+func TestFindDefinitionsInCopiedFiles(t *testing.T) {
+	dir := t.TempDir()
+	buildFormat2Lexical(t, dir, []Item{
+		{Text: "func Resolve() {}", Metadata: map[string]any{"source": "a/r.go"}},
+		{Text: "func Resolve() {}", Metadata: map[string]any{"source": "b/r.go"}},
+	})
+	s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, nil)
+	if err := s.Load(context.Background(), "idx"); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := FindDefinitions(context.Background(), s, "Resolve", DefinitionOptions{})
+	if err != nil || len(got) != 2 || got[0].File == got[1].File {
+		t.Errorf("definitions = %+v, %v, want both files", got, err)
+	}
+}

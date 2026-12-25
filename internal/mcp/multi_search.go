@@ -127,9 +127,10 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			}
 		}
 	}
-	sort.Slice(results, func(i, j int) bool {
+	sort.SliceStable(results, func(i, j int) bool {
 		return results[i].Score > results[j].Score
 	})
+	results = gleann.MergeMultiSearchCopies(results)
 	if len(results) > topK {
 		results = results[:topK]
 	}
