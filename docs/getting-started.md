@@ -275,7 +275,7 @@ On Windows, a directory that has subdirectories cannot be renamed while it is wa
 | Build index | `gleann index build <name> --docs <dir>` |
 | Build with graph | `gleann index build <name> --docs <dir> --graph` |
 | Auto-rebuild on change | `gleann index watch <name>` (incremental; `--docs <dir>` for a new index) |
-| Search | `gleann search <name> <query>` |
+| Search | `gleann search [name] <query>` |
 | Multi-index search | `gleann search name1,name2 <query>` |
 | Search all indexes | `gleann search --all <query>` |
 | Search + rerank | `gleann search <name> <query> --rerank` |

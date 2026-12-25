@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestStripSearchFlags(t *testing.T) {
 	cases := []struct {
@@ -16,8 +19,8 @@ func TestStripSearchFlags(t *testing.T) {
 		{[]string{"auth", "--json"}, "auth"},
 	}
 	for _, c := range cases {
-		if got := stripSearchFlags(c.in); got != c.want {
-			t.Errorf("stripSearchFlags(%v) = %q, want %q", c.in, got, c.want)
+		if got := strings.Join(searchWords(c.in), " "); got != c.want {
+			t.Errorf("searchWords(%v) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

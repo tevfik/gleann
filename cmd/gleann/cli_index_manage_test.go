@@ -45,7 +45,8 @@ func TestCLIIndexUsageErrors(t *testing.T) {
 		{"storage set without name", []string{"index", "storage", "--set", "store"}, 1, "usage: gleann index storage"},
 		{"storage bad mode", []string{"index", "storage", "nope", "--set", "fast"}, 1, "--set must be"},
 		{"storage missing index", []string{"index", "storage", "nope", "--set", "store"}, 1, "error"},
-		{"search too few args", []string{"search", "demo"}, 1, "usage: gleann search"},
+		{"search too few args", []string{"search"}, 1, "usage: gleann search"},
+		{"search without any index", []string{"search", "demo"}, 2, "no index yet"},
 		{"search missing index", []string{"search", "nope", "query"}, 1, "error loading index"},
 		{"unknown flag", []string{"index", "list", "--bogus-flag"}, 2, "--bogus-flag"},
 	}

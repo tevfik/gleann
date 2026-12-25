@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1010,34 +1011,31 @@ func extractPositionalArgs(args []string) ([]string, []string) {
 	return positional, attachFiles
 }
 
+// isIndexArg reports whether an argument names an index, or several.
+func isIndexArg(candidate string, config gleann.Config) bool {
+	indexes, err := gleann.ListIndexes(config.IndexDir)
+	if err != nil {
+		return false
+	}
+	for _, idx := range indexes {
+		if slices.Contains(strings.Split(candidate, ","), idx.Name) {
+			return true
+		}
+		// A pair built with --dual (<name>-code, <name>-docs) is addressed by
+		// its base name, as in search.
+		if idx.Name == candidate+"-code" || idx.Name == candidate+"-docs" {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveIndexAndQuestion(positional []string, config gleann.Config) (string, string) {
 	var name string
 	var questionWords []string
 
 	if len(positional) > 0 {
-		candidate := positional[0]
-		isIndex := false
-		if indexes, err := gleann.ListIndexes(config.IndexDir); err == nil {
-			for _, idx := range indexes {
-				if idx.Name == candidate {
-					isIndex = true
-					break
-				}
-				for _, part := range strings.Split(candidate, ",") {
-					if idx.Name == part {
-						isIndex = true
-						break
-					}
-				}
-				// A pair built with --dual (<name>-code, <name>-docs) is
-				// addressed by its base name, as in search.
-				if idx.Name == candidate+"-code" || idx.Name == candidate+"-docs" {
-					isIndex = true
-				}
-			}
-		}
-
-		if isIndex {
+		if candidate := positional[0]; isIndexArg(candidate, config) {
 			name = candidate
 			questionWords = positional[1:]
 		} else {

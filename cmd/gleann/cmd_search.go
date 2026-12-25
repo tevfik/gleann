@@ -18,12 +18,14 @@ import (
 // appears here: a flag the parser accepts but the help hides is undiscoverable.
 // TestSearchHelpCoversAllFlags fails when the two drift apart.
 func printSearchUsage() {
-	fmt.Printf(`Usage: gleann search <name[,name2,...]|--all> <query> [options]
+	fmt.Printf(`Usage: gleann search [name[,name2,...]|--all] <query> [options]
 
 Semantic vector search across one or more indexes.
 
 Arguments:
-  <name>                  Name of the index (or comma-separated names, e.g. core,px4)
+  <name>                  Name of the index (or comma-separated names, e.g. core,px4).
+                          Without it: the index of the current directory, or the
+                          only one there is
   <query>                 Search query text
 
 Options:
@@ -124,6 +126,7 @@ Other:
   -h, --help              Show this help message
 
 Examples:
+  gleann search "auth middleware"
   gleann search core "auth middleware"
   gleann search px4,core "ekf estimation" --rerank --no-expand
   gleann search --all "PID controller" --one-per-file --graph
@@ -131,22 +134,53 @@ Examples:
 `, gleann.DefaultConfig().SearchConfig.TopK)
 }
 
-func cmdSearch(args []string) {
-	if len(args) < 2 || wantsHelpIn(args, searchFlags) {
-		if wantsHelpIn(args, searchFlags) {
-			printSearchUsage()
-			return
+const searchUsage = "gleann search [name[,name2,...]|--all] <query>"
+
+// searchTarget returns the index and the query of a search. A single argument
+// that is not the name of an index is a query for the index of the directory.
+func searchTarget(args []string) (name, query, problem string) {
+	words := searchWords(args)
+	if hasFlag(args, "--all") {
+		if len(words) > 1 && args[0] == words[0] && isIndexArg(words[0], getConfig(args)) {
+			words = words[1:] // the name says nothing beside --all
 		}
-		fmt.Fprintln(os.Stderr, "usage: gleann search <name[,name2,...]|--all> <query>")
+	} else if len(words) == 1 && !isIndexArg(words[0], getConfig(args)) {
+		indexes, err := gleann.ListIndexes(getConfig(args).IndexDir)
+		if err != nil || len(indexes) == 0 {
+			return "", "", "no index yet; build one with: gleann index build <name> --docs <dir>"
+		}
+		if name = defaultIndex(indexes); name == "" {
+			var names []string
+			for _, m := range indexes {
+				names = append(names, m.Name)
+			}
+			return "", "", fmt.Sprintf("several indexes exist (%s) and none belongs to this directory alone: name one (usage: %s)", strings.Join(names, ", "), searchUsage)
+		}
+		stderrf(args, "Using index: %s\n", name)
+	} else if len(words) > 0 {
+		name, words = words[0], words[1:]
+	}
+	if query = strings.Join(words, " "); strings.TrimSpace(query) == "" {
+		return "", "", "no query given (usage: " + searchUsage + ")"
+	}
+	return name, query, ""
+}
+
+func cmdSearch(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: "+searchUsage)
 		exitFunc(1)
+	}
+	if wantsHelpIn(args, searchFlags) {
+		printSearchUsage()
+		return
 	}
 
 	rejectUnknownFlags("search", args, searchFlags)
 
-	name := args[0]
-	query := stripSearchFlags(args[1:])
-	if strings.TrimSpace(query) == "" {
-		fmt.Fprintln(os.Stderr, "error: no query given (usage: gleann search <name[,name2,...]|--all> <query>)")
+	name, query, problem := searchTarget(args)
+	if problem != "" {
+		fmt.Fprintln(os.Stderr, "error: "+problem)
 		exitFunc(2)
 	}
 
@@ -480,10 +514,10 @@ func rerankerConfigFromFlags(config gleann.Config, args []string) gleann.Reranke
 	return gleann.ResolveRerankerConfig(config, model)
 }
 
-// stripSearchFlags returns the query text from the arguments after the index
-// name, dropping flags and (only for value-taking flags) their values.
-// "--" ends flag parsing; "--flag=value" is a single token.
-func stripSearchFlags(args []string) string {
+// searchWords returns the arguments of a search without the flags and (only for
+// value-taking flags) their values. "--" ends flag parsing; "--flag=value" is a
+// single token.
+func searchWords(args []string) []string {
 	parts := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -499,5 +533,5 @@ func stripSearchFlags(args []string) string {
 		}
 		parts = append(parts, a)
 	}
-	return strings.Join(parts, " ")
+	return parts
 }
