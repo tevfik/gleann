@@ -518,11 +518,15 @@ func computeCohesion(g *Graph, nodeIDs []string) float64 {
 	return math.Min((internalEdges/2)/maxEdges, 1.0)
 }
 
-// detectGodNodes finds high-degree hubs.
+// detectGodNodes finds the symbols with the most connections. Files are left
+// out: they connect to everything they declare, so they would fill the list.
 func detectGodNodes(g *Graph, threshold int) []GodNode {
 	var gods []GodNode
 	for _, id := range g.NodeIDs() {
 		n := g.nodes[id]
+		if n.Kind == "file" {
+			continue
+		}
 		in := g.inDeg[id]
 		out := g.outDeg[id]
 		total := in + out
@@ -546,7 +550,8 @@ func detectGodNodes(g *Graph, threshold int) []GodNode {
 	return gods
 }
 
-// detectSurprisingEdges finds edges crossing community boundaries.
+// detectSurprisingEdges finds edges crossing community boundaries. That a file
+// declares a symbol of another community is no surprise and left out.
 func detectSurprisingEdges(g *Graph, membership map[string]int, max int) []SurprisingEdge {
 	var edges []SurprisingEdge
 	adj := g.sortedAdjacency()
@@ -555,7 +560,7 @@ func detectSurprisingEdges(g *Graph, membership map[string]int, max int) []Surpr
 	for _, from := range g.sortedNeighborIDs() {
 		for _, nb := range adj[from] {
 			to, w := nb.id, nb.w
-			if from > to {
+			if from > to || g.nodes[from].Kind == "file" || g.nodes[to].Kind == "file" {
 				continue
 			}
 			fc := membership[from]

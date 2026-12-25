@@ -9,7 +9,8 @@ import (
 
 // chunkWithCalls chunks a non-Go source file and extracts its CALLS edges from
 // ONE tree-sitter parse (the parser goes back to the pool, the tree is closed).
-// The chunks are exactly those of ASTChunker.ChunkCode. ok is false when the
+// The chunks are those of ASTChunker.ChunkCode and the declarations of values
+// (chunking.ValueDeclarations). ok is false when the
 // language has no tree-sitter binding or the parse failed; the caller then
 // chunks with the regex fallback and the file has declarations only.
 //
@@ -26,13 +27,14 @@ func chunkWithCalls(chunker *chunking.ASTChunker, module, relPath, absPath, sour
 	defer chunking.ReturnParser(lang, parser)
 	defer tree.Close()
 
+	values := chunking.ValueDeclarations(lang, absPath, tree, src)
 	chunks = chunker.ChunkCodeWithTree(lang, absPath, source, tree, src)
-	if chunks == nil {
-		return nil, nil, nil, false
+	if chunks == nil { // a file of constants only
+		return values, nil, nil, len(values) > 0
 	}
 	// Merge split pieces of oversized declarations before charging calls so
 	// edges use the logical symbol name rather than "<sym>_part1".
 	chunks = mergeSplitChunks(chunks)
 	nodes, edges = collectTSCallsPrecise(module, relPath, lang, tree, src, chunks)
-	return chunks, nodes, edges, true
+	return append(chunks, values...), nodes, edges, true
 }

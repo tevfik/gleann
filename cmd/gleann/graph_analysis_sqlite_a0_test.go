@@ -104,11 +104,11 @@ func TestGraphAnalysisSQLiteMatchesKuzuGolden(t *testing.T) {
 		t.Errorf("SQLite-only Go edges:\n%s\nwant:\n%s", strings.Join(extra, "\n"), strings.Join(wantExtra, "\n"))
 	}
 
-	// Communities: the god nodes made of Go files hold the same degrees.
+	// Communities: the hubs are symbols; the Kùzu output listed files too.
 	comm := c.run(cmdGraphCommunities)
 	for _, want := range []string{
-		"[file] service/service.go (in=0, out=9, total=9)",
-		"[file] store/store.go (in=0, out=7, total=7)",
+		"[function] main (in=1, out=5, total=6)",
+		"[method] Service.Save (in=4, out=2, total=6)",
 	} {
 		if !strings.Contains(comm, want) {
 			t.Errorf("communities output lacks god node %q:\n%s", want, comm)

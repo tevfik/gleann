@@ -57,8 +57,6 @@
 - `service.Service.Save` ↔ `service.TestReport`
 - `service.Service.Save` ↔ `service.TestSaveLoad`
 - `service.Service.Save` ↔ `store.Store`
-- `service.Service.Save` ↔ `service.go`
-- `service.validate` ↔ `service.go`
 
 ---
 [← Back to Index](index.md)
@@ -81,7 +79,6 @@
 - `service.Service.Load` ↔ `service.TestSaveLoad`
 - `service.Service.Save` ↔ `service.TestSaveLoad`
 - `service.TestReport` ↔ `store.NewMemStore`
-- `service.TestSaveLoad` ↔ `service_test.go`
 
 ---
 [← Back to Index](index.md)
@@ -96,10 +93,6 @@
 |--------|------|
 | `store.MemStore.Put` | method |
 | `store.normalize` | function |
-
-## External Connections
-
-- `store.MemStore.Put` ↔ `store.go`
 
 ---
 [← Back to Index](index.md)
@@ -142,14 +135,10 @@ Auto-generated graph wiki. 14 communities, 51 symbols, modularity=0.480
 
 ## God Nodes (Hub Symbols)
 
-- **service/service.go** [file] — degree 9
-- **store/store.go** [file] — degree 7
 - **main** [function] — degree 6
 - **Service.Save** [method] — degree 6
-- **py/app.py** [file] — degree 6
 - **Service.Load** [method] — degree 5
 - **Service.Report** [method] — degree 5
 - **TestReport** [function] — degree 5
 - **TestSaveLoad** [function] — degree 5
 - **Store** [interface] — degree 5
-- **ts/app.ts** [file] — degree 5

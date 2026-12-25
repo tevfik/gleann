@@ -58,14 +58,20 @@ func TestGodNodeDetection(t *testing.T) {
 		g.AddNode(Node{ID: id, Name: id, Kind: "function"})
 		g.AddEdge("hub", id, 1.0)
 	}
+	// A file declares all of them and is no hub.
+	g.AddNode(Node{ID: "a.go", Name: "a.go", Kind: "file"})
+	for i := 0; i < 10; i++ {
+		g.AddEdge("a.go", string(rune('a'+i)), 1.0)
+	}
+	g.AddEdge("a.go", "hub", 1.0)
 
 	result, err := Detect(g, 5, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len(result.GodNodes) == 0 {
-		t.Error("expected at least one god node")
+	if len(result.GodNodes) != 1 {
+		t.Fatalf("god nodes = %+v, want only the hub", result.GodNodes)
 	}
 	if result.GodNodes[0].ID != "hub" {
 		t.Errorf("expected 'hub' as top god node, got %q", result.GodNodes[0].ID)

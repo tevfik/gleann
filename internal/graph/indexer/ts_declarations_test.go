@@ -81,7 +81,7 @@ def helper():
   enum K { X; void km() { start(); } }
   record R(int x) { void rm() { start(); } }
 }
-`, []string{"class E 1", "constructor E::E 2", "method E::toString 6", "method E::start 7", "enum E::K 8", "method E::K::km 8", "class E::R 9", "method E::R::rm 9"},
+`, []string{"class E 1", "constructor E::E 2", "method E::toString 6", "method E::start 7", "enum E::K 8", "method E::K::km 8", "class E::R 9", "method E::R::rm 9", "const E::K::X 8"},
 			[]string{"E::E > start", "E::K::km > start", "E::R::rm > start", "E::toString > start"}},
 		{"f.rb", `class Foo
   def bar
@@ -100,7 +100,7 @@ enum Suit {
   public function label() { h(); }
 }
 function h() {}
-`, []string{"enum Suit 2", "method Suit::label 4", "function h 6"}, []string{"Suit::label > h"}},
+`, []string{"enum Suit 2", "method Suit::label 4", "function h 6", "const Suit::H 3"}, []string{"Suit::label > h"}},
 		{"c.rs", `mod outer {
     pub mod inner {
         pub fn deep() {

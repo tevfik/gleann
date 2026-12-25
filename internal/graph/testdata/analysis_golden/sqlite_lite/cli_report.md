@@ -11,8 +11,8 @@ Source: `<FIXTURE>`
 | Edges (CALLS + IMPLEMENTS + DECLARES) | 62 |
 | Communities | 14 |
 | Modularity (Q) | 0.4798 |
-| God Nodes | 9 |
-| Cross-Community Edges | 20 |
+| God Nodes | 5 |
+| Cross-Community Edges | 12 |
 
 **Modularity interpretation:** Strong community structure (Q > 0.4). Code is well-modularized.
 
@@ -22,15 +22,11 @@ These symbols have an unusually high number of connections, making them central 
 
 | Rank | Symbol | Kind | In° | Out° | Total° |
 |------|--------|------|-----|------|--------|
-| 1 | `service.go` | file | 0 | 9 | 9 |
-| 2 | `store.go` | file | 0 | 7 | 7 |
-| 3 | `fixture.main` | function | 1 | 5 | 6 |
-| 4 | `service.Service.Save` | method | 4 | 2 | 6 |
-| 5 | `app.py` | file | 0 | 6 | 6 |
-| 6 | `service.Service.Load` | method | 4 | 1 | 5 |
-| 7 | `service.Service.Report` | method | 3 | 2 | 5 |
-| 8 | `store.Store` | interface | 5 | 0 | 5 |
-| 9 | `app.ts` | file | 0 | 5 | 5 |
+| 1 | `fixture.main` | function | 1 | 5 | 6 |
+| 2 | `service.Service.Save` | method | 4 | 2 | 6 |
+| 3 | `service.Service.Load` | method | 4 | 1 | 5 |
+| 4 | `service.Service.Report` | method | 3 | 2 | 5 |
+| 5 | `store.Store` | interface | 5 | 0 | 5 |
 
 > **Tip:** God nodes are potential coupling hotspots. If a god node changes, many dependents may be affected.
 
@@ -141,13 +137,6 @@ Ranked by composite score: cross-community edges involving different packages sc
 | `fixture.main` | `store.NewMemStore` | 5 → 12 | 1.80 |
 | `fixture.run` | `service.Service.Load` | 5 → 4 | 1.50 |
 | `service.Service.Save` | `store.Store` | 11 → 4 | 1.80 |
-| `service.New` | `service.go` | 8 → 3 | 0.54 |
-| `service.Service.Load` | `service.go` | 4 → 3 | 0.45 |
-| `service.Service.Report` | `service.go` | 4 → 3 | 0.45 |
-| `service.Service.Save` | `service.go` | 11 → 3 | 0.54 |
-| `service.validate` | `service.go` | 11 → 3 | 0.54 |
-| `store.MemStore` | `store.go` | 4 → 9 | 0.54 |
-| `store.MemStore.Put` | `store.go` | 13 → 9 | 0.54 |
 
 > **Tip:** Many cross-community edges between the same two communities may indicate they should be merged, or there's a missing abstraction layer.
 
@@ -155,8 +144,8 @@ Ranked by composite score: cross-community edges involving different packages sc
 
 Based on graph structure, these questions may reveal useful insights:
 
-1. What would break if `service/service.go` (degree 9) were refactored?
-2. Is `store/store.go` a genuine hub or should it be split into smaller interfaces?
+1. What would break if `main` (degree 6) were refactored?
+2. Is `Service.Save` a genuine hub or should it be split into smaller interfaces?
 3. Why do communities 'app' and 'app' share cross-module edges?
 4. What is the relationship between `fixture.main` and `service.New` (surprising cross-community edge)?
 

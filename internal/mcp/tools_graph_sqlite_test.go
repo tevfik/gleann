@@ -100,11 +100,14 @@ func TestMCPNavigateSQLiteMatchesKuzuGolden(t *testing.T) {
 		t.Errorf("caller line must be the func line (21):\n%s", got["mcp_navigate_validate.txt"])
 	}
 	// Communities: the counts differ (the SQLite graph has no phantom nodes);
-	// the god nodes made of Go files are the same.
-	for _, want := range []string{"service/service.go", "store/store.go"} {
+	// the hubs are the same symbols, without the files Kùzu listed among them.
+	for _, want := range []string{"example.com/fixture.main", "example.com/fixture/service.Service.Save"} {
 		if !strings.Contains(got["mcp_communities.txt"], `"id":"`+want+`"`) {
 			t.Errorf("communities lack the god node %s", want)
 		}
+	}
+	if strings.Contains(got["mcp_communities.txt"], `"id":"service/service.go"`) {
+		t.Error("a file is listed as a god node")
 	}
 }
 
