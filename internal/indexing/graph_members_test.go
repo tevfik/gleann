@@ -49,3 +49,25 @@ func TestMemberIndexResolve(t *testing.T) {
 		t.Errorf("root member = %v", got)
 	}
 }
+
+// this.items.push() in TypeScript is no call of the method push of a Rust type.
+func TestMemberIndexKeepsLanguagesApart(t *testing.T) {
+	m := make(memberIndex)
+	m.add("p.Ring::push", "Ring::push", "ring.rs")
+	m.add("p.Node::attach", "Node::attach", "Node.java")
+	m.add("p.View::show", "View::show", "View.m")
+	for _, c := range []struct {
+		file, dst string
+		want      []string
+	}{
+		{"cart.ts", "p.push", nil},
+		{"main.rs", "p.push", []string{"p.Ring::push"}},
+		{"App.kt", "p.attach", []string{"p.Node::attach"}},
+		{"App.swift", "p.show", []string{"p.View::show"}},
+		{"app.py", "p.show", nil},
+	} {
+		if got, _ := m.resolve("run", c.file, c.dst, false); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s calls %s: %v, want %v", c.file, c.dst, got, c.want)
+		}
+	}
+}

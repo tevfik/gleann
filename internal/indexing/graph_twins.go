@@ -54,6 +54,22 @@ func langFamily(file string) chunking.Language {
 	}
 }
 
+// callsInto reports whether code of file from can call a declaration of file to
+// by its name: in one language, or in two that share their classes.
+func callsInto(from, to string) bool {
+	group := func(file string) chunking.Language {
+		switch lang := langFamily(file); lang {
+		case chunking.LangKotlin, chunking.LangScala:
+			return chunking.LangJava
+		case chunking.LangSwift:
+			return chunking.LangC
+		default:
+			return lang
+		}
+	}
+	return group(from) == group(to)
+}
+
 // isForward reports whether a C or C++ symbol announces something defined
 // elsewhere, as a function prototype does.
 func isForward(file, kind string) bool {

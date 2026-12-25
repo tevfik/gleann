@@ -87,7 +87,7 @@ func (m memberIndex) resolve(srcName, srcFile, dst string, declared bool) ([]str
 		if declared && c.Class != "" || !declared && c.FQN == dst {
 			continue
 		}
-		if c.Class == "" && c.File != "" && srcFile != "" && langFamily(c.File) != langFamily(srcFile) {
+		if c.File != "" && srcFile != "" && !callsInto(srcFile, c.File) {
 			continue // a namesake in another language
 		}
 		cands = append(cands, c)

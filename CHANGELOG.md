@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **The code graph keeps languages apart.** `items.push()` in a TypeScript file was a caller of the method `push` of a Rust type in the same directory. Run `gleann graph build <name>` on indexes with several languages.
+
 ## [v1.29.5] — 2026-12-25
 
 ### Security
