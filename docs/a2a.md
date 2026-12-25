@@ -91,7 +91,8 @@ curl -X POST http://127.0.0.1:8081/a2a/v1/message:send \
 The optional top-level `metadata` object, next to `message`, takes `skill`, the index as `index`, `target` or
 `project` (the `X-Gleann-Target` and `X-Gleann-Index` headers work too, and pin the request: a body that names another
 index is refused), `symbol`, `llm_model` and `llm_provider`. Without an index,
-`semantic-search` searches every accessible index, and `ask-rag` and `code-analysis` use the first accessible one.
+`semantic-search` and
+`ask-rag` search every accessible index together, and `code-analysis` uses the first accessible one.
 A part is `{"text": "..."}` or `{"file": {"name", "mimeType", "bytes"}}` with base64 `bytes`.
 
 The answer is `{"task": {...}}`; the text of the result is in `task.artifacts[0].parts[0].text`.

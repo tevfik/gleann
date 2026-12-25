@@ -237,7 +237,14 @@ func (s *Server) notIndexedMessage(ref docRef, indexed bool) string {
 // text it returns blocked (the message for the agent). Neither is set for text
 // files and for paths no index holds, which the caller reads from disk.
 func (s *Server) indexedDocument(ctx context.Context, refs []docRef) (text string, info gleann.DocumentInfo, ref docRef, blocked string, ok bool) {
+	here := "" // the first file that exists; one of the same path elsewhere is another document
 	for _, r := range refs {
+		if here != "" && r.Full != here {
+			continue
+		}
+		if _, err := os.Stat(r.Full); err == nil {
+			here = r.Full
+		}
 		if !isBinaryOnDisk(r.Full) {
 			continue
 		}

@@ -123,14 +123,9 @@ func (s *Server) a2aSearchHandler(ctx a2a.SkillContext) (string, error) {
 		}
 		targetIndexes = []string{target}
 	} else {
-		indexes, err := gleann.ListIndexes(s.cfg().IndexDir)
-		if err != nil || len(indexes) == 0 {
-			return "", fmt.Errorf("no indexes available; build one with 'gleann index build'")
-		}
-		for _, idx := range indexes {
-			if s.isIndexAccessibleMeta(&idx) {
-				targetIndexes = append(targetIndexes, idx.Name)
-			}
+		var err error
+		if targetIndexes, err = s.a2aIndexes(); err != nil {
+			return "", err
 		}
 		if len(targetIndexes) == 0 {
 			return "No accessible indexes found", nil
@@ -141,28 +136,17 @@ func (s *Server) a2aSearchHandler(ctx a2a.SkillContext) (string, error) {
 	if rctx == nil {
 		rctx = context.Background()
 	}
-	// Search across targetIndexes.
+	hits, err := indexesSearcher{s, targetIndexes}.Search(rctx, ctx.Query)
+	if err != nil {
+		return "", fmt.Errorf("search failed: %w", err)
+	}
 	var results []string
-	for _, idxName := range targetIndexes {
-		searcher, release, err := s.acquireSearcher(rctx, idxName)
-		if err != nil {
-			continue
+	for _, h := range hits {
+		snippet := h.Text
+		if runes := []rune(snippet); len(runes) > 300 {
+			snippet = string(runes[:300]) + "..."
 		}
-		hits, err := searcher.Search(rctx, ctx.Query)
-		release()
-		if err != nil {
-			continue
-		}
-		for _, h := range hits {
-			snippet := h.Text
-			if runes := []rune(snippet); len(runes) > 300 {
-				snippet = string(runes[:300]) + "..."
-			}
-			results = append(results, fmt.Sprintf("[%s] (score: %.3f) %s", idxName, h.Score, snippet))
-		}
-		if len(results) >= 10 {
-			break
-		}
+		results = append(results, fmt.Sprintf("[%s] (score: %.3f) %s", h.Metadata["_index"], h.Score, snippet))
 	}
 
 	if len(results) == 0 {
@@ -185,18 +169,16 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 		if !s.isIndexAccessible(targetIndex) {
 			return "", fmt.Errorf("index %q not available or access denied", targetIndex)
 		}
-	} else {
-		indexes, err := gleann.ListIndexes(s.cfg().IndexDir)
-		if err != nil || len(indexes) == 0 {
-			return "", fmt.Errorf("no indexes available for RAG")
+	}
+	// Without an index all of them are searched: the first by name would have
+	// to answer for the others.
+	targetIndexes := []string{targetIndex}
+	if targetIndex == "" {
+		var err error
+		if targetIndexes, err = s.a2aIndexes(); err != nil {
+			return "", err
 		}
-		for _, idx := range indexes {
-			if s.isIndexAccessibleMeta(&idx) {
-				targetIndex = idx.Name
-				break
-			}
-		}
-		if targetIndex == "" {
+		if len(targetIndexes) == 0 {
 			return "", fmt.Errorf("no accessible index available for RAG")
 		}
 	}
@@ -205,11 +187,15 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 	if rctx == nil {
 		rctx = context.Background()
 	}
-	searcher, release, err := s.acquireSearcher(rctx, targetIndex)
-	if err != nil {
-		return "", fmt.Errorf("index %q not available: %v", targetIndex, err)
+	var searcher gleann.Searcher = indexesSearcher{s, targetIndexes}
+	if len(targetIndexes) == 1 {
+		one, release, err := s.acquireSearcher(rctx, targetIndexes[0])
+		if err != nil {
+			return "", fmt.Errorf("index %q not available: %v", targetIndexes[0], err)
+		}
+		defer release()
+		searcher = one
 	}
-	defer release()
 
 	// Build LLM config from server settings.
 	chatCfg := s.proxyLLMConfig()

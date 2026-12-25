@@ -67,6 +67,10 @@ func cmdGraph(args []string) {
 	if fs, ok := graphFlagSets[subCmd]; ok {
 		rejectUnknownFlags("graph "+subCmd, args[1:], fs)
 	}
+	if _, ok := graphFlagSets[subCmd]; !ok && subCmd != "help" && subCmd != "--help" {
+		unknownSubcommand("unknown graph command", "graph", subCmd, graphFlagSets, printGraphUsage)
+		return
+	}
 	config := getConfig(args)
 	// The saved config supplies index_dir (as for every other index command);
 	// without it the graph looked in the default directory only.
@@ -218,10 +222,6 @@ func runGraphSymbolCommand(subCmd string, args []string, symbol string, db glean
 			depth = n
 		}
 		cmdGraphQuery(symbol, depth, db)
-	default:
-		fmt.Fprintf(os.Stderr, "unknown graph command: %s\n", subCmd)
-		printGraphUsage()
-		exitFunc(1)
 	}
 }
 

@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"runtime/debug"
+	"slices"
+	"strings"
 
 	"github.com/tevfik/gleann/internal/editdist"
 	"github.com/tevfik/gleann/internal/tui"
@@ -49,6 +52,9 @@ func main() {
 
 	cmd := os.Args[1]
 	args := os.Args[2:]
+	if cmd == "help" && len(args) > 0 && !strings.HasPrefix(args[0], "-") && args[0] != "help" {
+		cmd, args = args[0], append(slices.Clone(args[1:]), "--help") // help search = search --help
+	}
 
 	// Switches removed in v1.20 are ignored with a one-line notice.
 	gleann.NoticeRemovedEnv(os.Stderr)
@@ -125,6 +131,10 @@ func main() {
 	case "completion":
 		cmdCompletion(args)
 	case "version", "--version", "-v":
+		if wantsHelpIn(args, flagSet{}) {
+			fmt.Println("Usage: gleann version\n\nPrint the version.")
+			return
+		}
 		rejectUnknownFlags("version", args, flagSet{})
 		fmt.Printf("gleann %s\n", version)
 	case "update", "upgrade", "self-update":
@@ -153,6 +163,27 @@ func commandHint(cmd string) string {
 		return sub
 	}
 	return editdist.Closest(cmd, commandNames, 2)
+}
+
+// unknownSubcommand reports a subcommand that does not exist: with the one that
+// was probably meant, or else with the usage of the group. It exits.
+func unknownSubcommand(message, group, sub string, sets map[string]flagSet, usage func()) {
+	fmt.Fprintf(os.Stderr, "%s: %s\n", message, sub)
+	hint := map[string]string{
+		"index delete": "remove", "index rm": "remove", "index show": "info", "index stats": "info", "index ls": "list",
+		"index create": "build", "index add": "build", "index update": "sync",
+		"graph dependencies": "deps", "graph impact": "explain", "graph clusters": "communities", "graph hotspots": "risk",
+		"memory delete": "forget", "memory remove": "forget", "memory ls": "list",
+	}[group+" "+sub]
+	if hint == "" {
+		hint = editdist.Closest(sub, slices.Sorted(maps.Keys(sets)), 2)
+	}
+	if hint == "" {
+		usage()
+	} else {
+		fmt.Fprintf(os.Stderr, "Did you mean \"gleann %s %s\"?\nRun 'gleann %s help' for the list.\n", group, hint, group)
+	}
+	exitFunc(1)
 }
 
 // commandNames are the commands of main.

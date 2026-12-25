@@ -667,3 +667,26 @@ func TestReadTool_IndexChoosesTheFile(t *testing.T) {
 		t.Errorf("missing file: err=%v %q", isErr, text)
 	}
 }
+
+// A PDF of the current project whose text is not in the index is said to have
+// none; the text of a PDF of the same path in another index is not its text.
+func TestReadTool_NoTextFromAnotherProject(t *testing.T) {
+	srv, src := serverWithSource(t)
+	other := t.TempDir()
+	for _, dir := range []string{src, other} {
+		writeBinary(t, filepath.Join(dir, "report.pdf"), "%PDF-1.4")
+	}
+	seedDocStore(t, srv, "src")
+	seedDocStore(t, srv, "zother", docSeed{source: "report.pdf", size: 14, passages: pdfPassages()})
+	meta := fmt.Sprintf(`{"name":"zother","source_dir":%q}`, other)
+	if err := os.WriteFile(filepath.Join(srv.config.IndexDir, "zother", "zother.meta.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GLEANN_INDEX", "src")
+	if text, isErr := callRead(t, srv, map[string]any{"path": "report.pdf"}); !isErr || strings.Contains(text, "Revenue") {
+		t.Errorf("err=%v %q", isErr, text)
+	}
+	if text, isErr := callRead(t, srv, map[string]any{"path": "report.pdf", "index": "zother"}); isErr || !strings.Contains(text, "Revenue") {
+		t.Errorf("named index: err=%v %q", isErr, text)
+	}
+}

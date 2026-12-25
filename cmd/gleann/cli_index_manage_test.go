@@ -25,6 +25,10 @@ func TestCLIIndexUsageErrors(t *testing.T) {
 	}{
 		{"no subcommand", []string{"index"}, 1, "gleann index"},
 		{"unknown subcommand", []string{"index", "frobnicate"}, 1, "unknown index subcommand: frobnicate"},
+		{"other word for a subcommand", []string{"index", "delete", "x"}, 1, `Did you mean "gleann index remove"?`},
+		{"mistyped subcommand", []string{"index", "biuld"}, 1, `Did you mean "gleann index build"?`},
+		{"mistyped graph command", []string{"graph", "calers", "x"}, 1, `Did you mean "gleann graph callers"?`},
+		{"help of a command", []string{"help", "search"}, 0, "Usage: gleann search"},
 		{"info without name", []string{"index", "info"}, 1, "usage: gleann index info <name>"},
 		{"info of missing index", []string{"index", "info", "nope"}, 1, `index "nope" not found`},
 		{"tag without name", []string{"index", "tag"}, 1, "usage: gleann index tag"},

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -576,8 +577,10 @@ func capDocumentText(s string, budget int) (kept string, shown, total int, trunc
 // rules). path may be absolute, relative to the working directory, or relative
 // to an index's source directory; indexName limits the search to one index.
 // The path is resolved (symlinks included) and must lie inside the index's
-// source directory. The first index that has stored data for the source wins;
-// otherwise the first index whose source directory contains it.
+// source directory. A file below the working directory comes first, as a shell
+// user expects; then the path is looked for in the index the working directory
+// belongs to, then in the others. When several of those have a file of that
+// path, the caller has to name the index.
 func LocateDocument(indexDir, indexName, path string) (index, source string, err error) {
 	if path == "" {
 		return "", "", fmt.Errorf("missing document path")
@@ -596,33 +599,88 @@ func LocateDocument(indexDir, indexName, path string) (index, source string, err
 		}
 		metas = all
 	}
-	var firstIdx, firstSrc string
-	for _, m := range metas {
-		if m.SourceDir == "" {
-			continue
-		}
-		// A relative path is tried against the source directory and against
-		// the working directory.
-		// The working directory comes first: a shell user expects it.
-		paths := []string{path}
-		if abs, e := filepath.Abs(path); e == nil && !filepath.IsAbs(path) {
-			paths = []string{abs, path}
-		}
-		for _, p := range paths {
+	type match struct{ index, source, file string }
+	// find looks for p in the given indexes: those that have stored data for
+	// it, and those whose source directory merely contains it.
+	find := func(p string, in []IndexMeta) (stored, inside []match) {
+		for _, m := range in {
+			if m.SourceDir == "" {
+				continue
+			}
 			for _, src := range DocumentSourceNames(m.SourceDir, p) {
-				if firstIdx == "" {
-					firstIdx, firstSrc = m.Name, src
-				}
+				hit := match{m.Name, src, filepath.Join(m.SourceDir, filepath.FromSlash(src))}
+				inside = append(inside, hit)
 				if _, ok, e := StoredDocumentInfo(context.Background(), indexDir, m.Name, src); e == nil && ok {
-					return m.Name, src, nil
+					stored = append(stored, hit)
+					break
 				}
 			}
 		}
+		return stored, inside
 	}
-	if firstIdx == "" {
+	abs, e := filepath.Abs(path)
+	if e != nil {
+		abs = path
+	}
+	stored, inside := find(abs, metas)
+	if len(stored) > 0 {
+		return stored[0].index, stored[0].source, nil
+	}
+	if len(inside) > 0 {
+		if _, e := os.Stat(abs); e == nil {
+			return inside[0].index, inside[0].source, nil
+		}
+	}
+	if !filepath.IsAbs(path) {
+		own, others := indexesAround(metas)
+		for _, m := range own {
+			hits, in := find(path, []IndexMeta{m})
+			if len(hits) > 0 {
+				return hits[0].index, hits[0].source, nil
+			}
+			for _, h := range in {
+				if _, e := os.Stat(h.file); e == nil {
+					return h.index, h.source, nil
+				}
+			}
+			inside = append(inside, in...)
+		}
+		hits, in := find(path, others)
+		inside = append(inside, in...)
+		for _, h := range hits[min(1, len(hits)):] {
+			if h.file != hits[0].file {
+				names := make([]string, len(hits))
+				for i, h := range hits {
+					names[i] = h.index
+				}
+				return "", "", fmt.Errorf("several indexes have a file %s: %s; choose one with --index", path, strings.Join(names, ", "))
+			}
+		}
+		if len(hits) > 0 {
+			return hits[0].index, hits[0].source, nil
+		}
+	}
+	if len(inside) == 0 {
 		return "", "", fmt.Errorf("%s is not inside the source directory of any index", path)
 	}
-	return firstIdx, firstSrc, nil
+	return inside[0].index, inside[0].source, nil
+}
+
+// indexesAround splits metas into those whose source directory holds the
+// working directory, the closest first, and the rest.
+func indexesAround(metas []IndexMeta) (own, others []IndexMeta) {
+	cwd, err := pathpolicy.Resolve(".")
+	for _, m := range metas {
+		if err == nil && m.SourceDir != "" {
+			if root, e := pathpolicy.Resolve(m.SourceDir); e == nil && pathpolicy.Within(root, cwd) {
+				own = append(own, m)
+				continue
+			}
+		}
+		others = append(others, m)
+	}
+	sort.SliceStable(own, func(i, j int) bool { return len(own[i].SourceDir) > len(own[j].SourceDir) })
+	return own, others
 }
 
 // IsStoreBusy reports whether err says the index database was locked or the

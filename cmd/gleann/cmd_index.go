@@ -61,9 +61,7 @@ func cmdIndex(args []string) {
 	case "help", "--help", "-h":
 		printIndexUsage()
 	default:
-		fmt.Fprintf(os.Stderr, "unknown index subcommand: %s\n", sub)
-		printIndexUsage()
-		exitFunc(1)
+		unknownSubcommand("unknown index subcommand", "index", sub, indexFlagSets, printIndexUsage)
 	}
 }
 

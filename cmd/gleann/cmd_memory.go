@@ -79,9 +79,7 @@ func cmdMemory(args []string) {
 	case "failure":
 		cmdMemoryFailure(subArgs)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown memory subcommand: %s\n", sub)
-		printMemoryUsage()
-		exitFunc(1)
+		unknownSubcommand("unknown memory subcommand", "memory", sub, memoryFlagSets, printMemoryUsage)
 	}
 }
 
