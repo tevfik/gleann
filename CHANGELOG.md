@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.29.5] — 2026-12-25
+
 ### Security
 - **Conversations and memory follow the tenant rules.** On servers that separate tenants with `GLEANN_TAGS` or pin clients to an index, conversations, memory blocks (REST, A2A and the MCP memory tools), background tasks, the storage report and the server log showed the data of others. A client now sees and changes only what belongs to its own indexes; the log answers 403. Servers without tags and pins behave as before.
 - **A pin holds on every surface.** `X-Gleann-Target`, `X-Gleann-Index`, `?target=` and `?index=` mean the same for REST, the OpenAI proxy, A2A and `/mcp`, and a request whose pins disagree gets 403. `/mcp` ignored them before. In the proxy, `X-Gleann-Index` and `?index=` still choose the indexes to search.
