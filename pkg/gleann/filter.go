@@ -81,6 +81,18 @@ func ValidateMetadataFilters(filters []MetadataFilter) error {
 	return nil
 }
 
+// ParseFilterLogic returns how filters are combined, "and" or "or", in any
+// case; "" is "and". Another word is an error: it was taken for "and".
+func ParseFilterLogic(logic string) (string, error) {
+	switch l := strings.ToLower(strings.TrimSpace(logic)); l {
+	case "":
+		return "and", nil
+	case "and", "or":
+		return l, nil
+	}
+	return "", fmt.Errorf("filter_logic must be and or or, got %q", logic)
+}
+
 // UnmarshalJSON rejects keys other than field, operator and value, so a typo
 // such as "op" fails loudly instead of leaving the operator empty.
 func (f *MetadataFilter) UnmarshalJSON(data []byte) error {

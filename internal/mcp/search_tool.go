@@ -99,10 +99,10 @@ func (s *Server) buildSearchTool() mcp.Tool {
 // REST). value is optional: exists needs none.
 func parseFilters(args map[string]interface{}) ([]gleann.MetadataFilter, string, error) {
 	var filters []gleann.MetadataFilter
-	logic := "and"
-
-	if l, ok := args["filter_logic"].(string); ok && (l == "and" || l == "or") {
-		logic = l
+	logic, _ := args["filter_logic"].(string)
+	logic, err := gleann.ParseFilterLogic(logic)
+	if err != nil {
+		return nil, "", err
 	}
 
 	rawVal, present := args["filters"]

@@ -57,14 +57,14 @@ func TestParseFiltersExtended(t *testing.T) {
 			1, "or",
 		},
 		{
-			"invalid logic falls back to and",
+			"invalid logic is refused",
 			map[string]interface{}{
 				"filter_logic": "invalid",
 				"filters": []interface{}{
 					map[string]interface{}{"field": "a", "operator": "eq", "value": "b"},
 				},
 			},
-			1, "and",
+			0, "",
 		},
 		{
 			"malformed filter entry",

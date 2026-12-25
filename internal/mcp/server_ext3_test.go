@@ -707,9 +707,8 @@ func TestParseFiltersInvalidLogicExt3(t *testing.T) {
 	args := map[string]interface{}{
 		"filter_logic": "xor",
 	}
-	_, logic, _ := parseFilters(args)
-	if logic != "and" {
-		t.Errorf("expected default and, got %s", logic)
+	if _, logic, err := parseFilters(args); err == nil {
+		t.Errorf("xor was taken for %q", logic)
 	}
 }
 

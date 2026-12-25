@@ -143,12 +143,12 @@ func TestParseFilters(t *testing.T) {
 			wantLogic: "and",
 		},
 		{
-			name: "invalid logic defaults to and",
+			name: "logic in capitals",
 			args: map[string]interface{}{
-				"filter_logic": "xor",
+				"filter_logic": "OR",
 			},
 			wantCount: 0,
-			wantLogic: "and",
+			wantLogic: "or",
 		},
 	}
 

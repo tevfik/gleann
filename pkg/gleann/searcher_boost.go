@@ -27,12 +27,23 @@ func (s *LeannSearcher) buildBoostedResults(query, rq string, searchOpts SearchC
 		containsLower = strings.ToLower(rq)
 	}
 
-	results := make([]SearchResult, 0, len(finalScores))
-	for id, score := range finalScores {
+	passages := make(map[int64]Passage, len(finalScores))
+	var fqns []string
+	for id := range finalScores {
 		passage, err := s.passages.Get(id)
 		if err != nil {
 			continue
 		}
+		passages[id] = passage
+		if fqn, ok := passage.Metadata["fqn"].(string); ok && fqn != "" {
+			fqns = append(fqns, fqn)
+		}
+	}
+	callers := s.callerCounts(fqns)
+
+	results := make([]SearchResult, 0, len(passages))
+	for id, passage := range passages {
+		score := finalScores[id]
 
 		// Kind filter: "code" vs "docs"
 		if searchOpts.Kind != "" && searchOpts.Kind != "all" {
@@ -58,14 +69,12 @@ func (s *LeannSearcher) buildBoostedResults(query, rq string, searchOpts SearchC
 				score += 0.5 // Exact FQN match
 			}
 			// Graph-assisted ranking (T13): boost symbols with verified AST callers/centrality
-			if s.graphDB != nil {
-				if callers, err := s.graphDB.Callers(fqn); err == nil && len(callers) > 0 {
-					boost := float32(math.Log(1.0+float64(len(callers)))) * 0.05
-					if boost > 0.15 {
-						boost = 0.15
-					}
-					score += boost
+			if n := callers[fqn]; n > 0 {
+				boost := float32(math.Log(1.0+float64(n))) * 0.05
+				if boost > 0.15 {
+					boost = 0.15
 				}
+				score += boost
 			}
 		}
 
@@ -148,4 +157,26 @@ func (s *LeannSearcher) buildBoostedResults(query, rq string, searchOpts SearchC
 		return false
 	})
 	return results
+}
+
+// callerCounts returns how many callers the code graph knows for each of fqns.
+func (s *LeannSearcher) callerCounts(fqns []string) map[string]int {
+	if s.graphDB == nil || len(fqns) == 0 {
+		return nil
+	}
+	if many, ok := s.graphDB.(interface {
+		CallerCounts([]string) (map[string]int, error)
+	}); ok {
+		if counts, err := many.CallerCounts(fqns); err == nil {
+			return counts
+		}
+		return nil
+	}
+	counts := make(map[string]int, len(fqns))
+	for _, fqn := range fqns {
+		if callers, err := s.graphDB.Callers(fqn); err == nil {
+			counts[fqn] = len(callers)
+		}
+	}
+	return counts
 }

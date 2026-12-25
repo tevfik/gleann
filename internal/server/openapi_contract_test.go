@@ -599,6 +599,7 @@ func TestSearchFilterSpecMatchesHandler(t *testing.T) {
 	for name, body := range map[string]string{
 		"op instead of operator": `{"query":"q","metadata_filters":[{"field":"kind","op":"eq","value":"x"}]}`,
 		"missing operator":       `{"query":"q","metadata_filters":[{"field":"kind","value":"x"}]}`,
+		"unknown filter logic":   `{"query":"q","metadata_filters":[{"field":"kind","operator":"eq","value":"x"}],"filter_logic":"xor"}`,
 		"unknown operator":       `{"query":"q","metadata_filters":[{"field":"kind","operator":"equals","value":"x"}]}`,
 		"missing field":          `{"query":"q","metadata_filters":[{"operator":"eq","value":"x"}]}`,
 	} {

@@ -127,6 +127,12 @@ func (d *sqliteGraphDB) Callers(calleeFQN string) ([]Callee, error) {
 	return out, nil
 }
 
+// CallerCounts returns the number of callers of each reference that has any,
+// as len(Callers(ref)) would.
+func (d *sqliteGraphDB) CallerCounts(refs []string) (map[string]int, error) {
+	return d.g.CallerCounts(refs)
+}
+
 // SymbolsInFile returns every symbol declared in filePath, ordered by FQN.
 func (d *sqliteGraphDB) SymbolsInFile(filePath string) ([]Callee, error) {
 	syms, err := d.g.SymbolsInFile(filePath)

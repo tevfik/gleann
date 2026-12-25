@@ -168,6 +168,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	logic, err := gleann.ParseFilterLogic(req.FilterLogic)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	searcher, release, err := s.acquireSearcher(r.Context(), name)
 	if err != nil {
@@ -192,7 +197,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, gleann.WithMetadataFilter(req.MetadataFilters...))
 	}
 	if req.FilterLogic != "" {
-		opts = append(opts, gleann.WithFilterLogic(req.FilterLogic))
+		opts = append(opts, gleann.WithFilterLogic(logic))
 	}
 	if req.GraphContext {
 		opts = append(opts, gleann.WithGraphContext(true))
