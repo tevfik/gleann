@@ -27,7 +27,7 @@ type DefinitionResult struct {
 
 // DefinitionOptions configures definition lookup.
 type DefinitionOptions struct {
-	TopK    int    // Max definitions to return (default: 5)
+	TopK    int    // Max definitions to return; 0 means 5, or up to 20 when that many symbols have the name
 	Kind    string // Filter by kind (e.g., "function", "method", "struct", "class", "interface")
 	RootDir string // Base directory for resolving relative file paths
 }
@@ -84,11 +84,11 @@ func ExtractSignature(content string, targetLine int) (string, string) {
 	return signature, doc
 }
 
-// valueSignature cuts the lines after a constant, variable, field or macro off
+// valueSignature cuts the lines after a constant, variable, plain type or macro off
 // its signature: unlike a function it has no "{" or ":" that ends it.
 func valueSignature(kind, sig string) string {
 	switch kind {
-	case "const", "var", "field", "macro":
+	case "const", "var", "field", "macro", "type":
 		if first, _, more := strings.Cut(sig, "\n"); more && !strings.ContainsAny(first[max(0, len(first)-1):], "({[,=\\") {
 			return first
 		}
@@ -104,6 +104,19 @@ func ExtractSignatureFromFile(filePath string, targetLine int) (string, string) 
 	}
 	return ExtractSignature(textenc.Decode(data), targetLine)
 }
+
+// cutSuffixFold is strings.CutSuffix without regard to upper and lower case,
+// for a suffix shorter than s.
+func cutSuffixFold(s, suffix string) (string, bool) {
+	i := len(s) - len(suffix)
+	if i <= 0 || !strings.EqualFold(s[i:], suffix) {
+		return s, false
+	}
+	return s[:i], true
+}
+
+// maxSameName is how many symbols of one name are listed when no number is asked for.
+const maxSameName = 20
 
 // FindDefinitions locates where a symbol is defined in the codebase.
 func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string, opts DefinitionOptions) ([]DefinitionResult, error) {
@@ -137,12 +150,19 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 					Score: 0.70,
 				}
 
+				// The same name in other upper and lower case comes after it.
 				if strings.EqualFold(sym.Name, query) {
 					def.Score = 1.0
+					if sym.Name != query {
+						def.Score = 0.8
+					}
 				} else if strings.EqualFold(sym.FQN, query) {
 					def.Score = 0.95
-				} else if strings.HasSuffix(strings.ToLower(sym.FQN), "."+strings.ToLower(query)) {
+				} else if head, ok := cutSuffixFold(sym.FQN, query); ok && strings.ContainsAny(head[len(head)-1:], ".:/") {
 					def.Score = 0.85
+					if !strings.HasSuffix(sym.FQN, query) {
+						def.Score = 0.75
+					}
 				}
 
 				if sym.IsTest {
@@ -205,6 +225,11 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 		return results[i].Score > results[j].Score
 	})
 
+	if opts.TopK <= 0 { // "Config" of the seventh package counts as much as that of the first
+		for topK < min(len(results), maxSameName) && results[topK].Score == 1 {
+			topK++
+		}
+	}
 	if len(results) > topK {
 		results = results[:topK]
 	}

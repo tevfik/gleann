@@ -282,7 +282,7 @@ On Windows, a directory that has subdirectories cannot be renamed while it is wa
 | Ask (RAG) | `gleann ask <name> <question>` |
 | Chat | `gleann chat <name>` |
 | Find a definition | `gleann def <symbol> [--index <name>] [--kind <kind>] [-k <N>] [--json]` |
-| List documents (PDFs, scans, recordings) | `gleann doc list [--index <name>] [--type pdf\|office\|audio\|video\|image\|all] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]` |
+| List documents (PDFs, scans, recordings) | `gleann doc list [<name>] [--type pdf\|office\|audio\|video\|image\|all] [--prefix <p>] [--limit <n>] [--offset <n>] [--json]` |
 | Describe a document | `gleann doc info <path> [--index <name>] [--json]` |
 | Read a document's extracted text | `gleann doc read <path> [--mode full\|map\|lines\|task] [--lines a:b] [--query <q>] [--section <id\|title>] [--max-lines <n>] [--max-tokens <n>]` |
 | Graph explain | `gleann graph explain <symbol> --index <name>` |

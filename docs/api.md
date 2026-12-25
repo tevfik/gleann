@@ -603,6 +603,11 @@ matches returns 0. A passage's score is the same with and without a filter
 that keeps it, and the pre-selected path applies the same `min_score`, `kind`
 and ranking boosts as the main path.
 
+A text that is in the index several times, such as the passages of a backup copy,
+is one result: `copies` says how many further passages have the same text and
+`also_in` names their files (up to ten; `"<index>: <file>"` in a search over
+several indexes).
+
 `one_per_file` (boolean, default `false`) returns at most one result per source
 file. Retrieval widens first, so the surviving hits stay relevant; it answers
 "which files mention X" without one large file crowding out the rest. The same
@@ -631,7 +636,7 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
 | `llm_provider` | string | — | LLM provider (`ollama`, `openai`, `anthropic`, `eif`; `eif` requires a `-tags eif` build) |
 | `system_prompt` | string | — | Custom system prompt for the LLM |
 | `role` | string | — | Named role (e.g. `code`, `shell`). Resolves to a system prompt from the role registry. |
-| `conversation_id` | string | — | Continue an existing conversation by ID (full or prefix) or title. Restores message history. A streamed answer is saved to that conversation, and the index asked is added to its list. |
+| `conversation_id` | string | — | Continue an existing conversation by ID (full or prefix) or title. Restores message history; a question that refers to earlier ones ("and how long does it take?") is searched together with them. A streamed answer is saved to that conversation, and the index asked is added to its list. |
 | `stream` | boolean | false | Enable SSE streaming |
 | `tree_search` | boolean | `rag.context.tree_search.enabled` | Two-stage hybrid + LLM TOC tree navigation for long structured documents |
 | `cite` | boolean | false | Link each answer sentence to its closest source passage (`citations` in the response) |

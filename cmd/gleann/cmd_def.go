@@ -30,7 +30,7 @@ Arguments:
 
 Options:
   --index <name>         Index name to search (default: the index of this directory, or the only one)
-  -k <N>                 Maximum number of definitions to return (default: 5)
+  -k <N>                 Maximum number of definitions to return (default: 5, or up to 20 with exactly that name)
   --kind <kind>          Filter by symbol kind (function, method, struct, class, interface, type)
   --json                 Output raw JSON response
   -h, --help             Show this help message
@@ -55,7 +55,7 @@ func cmdDef(args []string) {
 	indexName := getFlag(args, "--index")
 	kind := getFlag(args, "--kind")
 	asJSON := hasFlag(args, "--json")
-	topK := 5
+	topK := 0
 
 	if n, ok := numberFlag(args, "-k", 1); ok {
 		topK = n

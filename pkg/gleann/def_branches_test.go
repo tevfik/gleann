@@ -2,6 +2,7 @@ package gleann
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func TestFindDefinitionsGraphScoring(t *testing.T) {
 	s := &LeannSearcher{graphDB: &mockGraphDBForDef{symbols: []Callee{
 		{FQN: "p.Handle", Name: "Handle", Kind: "function", File: "h.go", Line: 4},              // exact name
 		{FQN: "Handle", Name: "HandleX", Kind: "function", File: "h.go", Line: 4, IsTest: true}, // FQN == query, but a test
-		{FQN: "pkg.sub.handle", Name: "other", Kind: "function"},                                // FQN suffix
+		{FQN: "pkg.sub.handle", Name: "other", Kind: "function"},                                // FQN suffix in other case
 		{FQN: "p.HandleAll", Name: "HandleAll", Kind: "method"},                                 // substring only
 	}}}
 
@@ -46,7 +47,7 @@ func TestFindDefinitionsGraphScoring(t *testing.T) {
 	for _, d := range got {
 		scores[d.Name] = d.Score
 	}
-	if scores["other"] != 0.85 || scores["HandleAll"] != 0.70 {
+	if scores["other"] != 0.75 || scores["HandleAll"] != 0.70 {
 		t.Errorf("scores = %v", scores)
 	}
 	// FQN equality is 0.95, and a test symbol is demoted by a fifth.
@@ -153,5 +154,22 @@ func TestFindDefinitionsInCopiedFiles(t *testing.T) {
 	got, err := FindDefinitions(context.Background(), s, "Resolve", DefinitionOptions{})
 	if err != nil || len(got) != 2 || got[0].File == got[1].File {
 		t.Errorf("definitions = %+v, %v, want both files", got, err)
+	}
+}
+
+func TestFindDefinitionsListsAllOfTheSameName(t *testing.T) {
+	db := &mockGraphDBForDef{}
+	for i := range 30 {
+		db.symbols = append(db.symbols, Callee{FQN: fmt.Sprintf("p%02d.Config", i), Name: "Config", Kind: "struct"},
+			Callee{FQN: fmt.Sprintf("p%02d.LoadOnce", i), Name: "LoadOnce", Kind: "function"})
+	}
+	s := &LeannSearcher{graphDB: db}
+	for _, c := range []struct {
+		name       string
+		topK, want int
+	}{{"Config", 0, maxSameName}, {"Config", 3, 3}, {"Load", 0, 5}} {
+		if got, err := FindDefinitions(context.Background(), s, c.name, DefinitionOptions{TopK: c.topK}); err != nil || len(got) != c.want {
+			t.Errorf("%s with TopK %d: %d definitions, %v, want %d", c.name, c.topK, len(got), err, c.want)
+		}
 	}
 }

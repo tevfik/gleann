@@ -494,7 +494,7 @@ func TestSymbolsSubstringSemantics(t *testing.T) {
 		t.Fatalf("ReplaceAll: %v", err)
 	}
 	// Brute-force reference: case-insensitive substring on fqn OR name,
-	// ordered by fqn, capped at 50.
+	// capped at 50.
 	reference := func(q string) []string {
 		lq := strings.ToLower(q)
 		var hits []string
@@ -520,6 +520,7 @@ func TestSymbolsSubstringSemantics(t *testing.T) {
 		for _, sym := range got {
 			gotFQNs = append(gotFQNs, sym.FQN)
 		}
+		sort.Strings(gotFQNs) // the order is TestSymbolsBestMatchesFirst's
 		want := reference(q)
 		if strings.Join(gotFQNs, ",") != strings.Join(want, ",") {
 			t.Errorf("Symbols(%q) = %v; want %v", q, gotFQNs, want)

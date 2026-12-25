@@ -51,17 +51,15 @@ const ftsJoinLimit = 4096
 const symbolColsS = `s.fqn, s.name, s.kind, s.file, s.start_line, s.end_line, s.start_col, s.byte_offset, s.is_test, s.weight, s.doc`
 
 // Symbols searches first-party declarations whose FQN or short name contains
-// q, case-insensitive, ordered by FQN and capped at symbolSearchLimit (the
-// port of kuzu.SymbolSearch). An empty q matches every symbol.
+// q, case-insensitive, the best matches first (matchRank, then by FQN) and
+// capped at symbolSearchLimit. An empty q matches every symbol.
 //
 // Substrings of three or more characters are answered by the trigram FTS5
 // index over symbols(fqn, name) (symbols_fts): a quoted MATCH is a literal,
 // case-insensitive substring search across both columns, so a rare query
 // touches only its few postings instead of scanning every symbol. Queries
 // shorter than three characters (a trigram needs three) and very common
-// substrings use the fqn-ordered LIKE scan, which preserves the exact
-// case-insensitive substring semantics and the LIMIT/ORDER BY and stops early
-// once the cap is reached.
+// substrings use a LIKE scan with the same semantics.
 func (g *SQLite) Symbols(q string) ([]Symbol, error) {
 	if q == "" {
 		return g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols ORDER BY fqn LIMIT ?`, symbolSearchLimit)
@@ -79,17 +77,35 @@ func (g *SQLite) Symbols(q string) ([]Symbol, error) {
 	}
 	return g.symbolsQuery(`SELECT `+symbolColsS+` FROM symbols_fts f
 JOIN symbols s ON s.id = f.rowid
-WHERE symbols_fts MATCH ? ORDER BY s.fqn LIMIT ?`, match, symbolSearchLimit)
+WHERE symbols_fts MATCH ? ORDER BY `+matchRank("s.")+`, s.fqn LIMIT ?`, append([]any{match}, append(matchRankArgs(q), symbolSearchLimit)...)...)
 }
 
-// symbolsLike is the case-insensitive substring scan over symbols, ordered by
-// fqn so the LIMIT terminates it early for common substrings. likePattern
+// matchRank orders the matches of a name search: the symbols of that name, then
+// the members of a type with that name, both also in other upper and lower
+// case, and then those that only contain it. Without it the limit cut "Config"
+// off when 50 names with "config" in them came first in the alphabet. t is the
+// table prefix; matchRankArgs has the arguments.
+func matchRank(t string) string {
+	fqn, name := t+"fqn", t+"name"
+	return `CASE WHEN ` + fqn + ` = ? OR ` + name + ` = ? THEN 0
+WHEN ` + fqn + ` LIKE ? ESCAPE '\' OR ` + fqn + ` LIKE ? ESCAPE '\' OR ` + fqn + ` LIKE ? ESCAPE '\' THEN
+ CASE WHEN substr(` + fqn + `, -length(?)) = ? THEN 1 ELSE 2 END
+ELSE 3 END`
+}
+
+func matchRankArgs(q string) []any {
+	p := strings.TrimPrefix(strings.TrimSuffix(likePattern(q), "%"), "%")
+	return []any{q, q, "%." + p, "%:" + p, "%/" + p, q, q}
+}
+
+// symbolsLike is the case-insensitive substring scan over symbols, in the order
+// of matchRank. likePattern
 // escapes the LIKE metacharacters so % and _ in q match literally.
 func (g *SQLite) symbolsLike(q string) ([]Symbol, error) {
 	p := likePattern(q)
 	return g.symbolsQuery(`SELECT `+symbolCols+` FROM symbols
 WHERE lower(fqn) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
-ORDER BY fqn LIMIT ?`, p, p, symbolSearchLimit)
+ORDER BY `+matchRank("")+`, fqn LIMIT ?`, append([]any{p, p}, append(matchRankArgs(q), symbolSearchLimit)...)...)
 }
 
 // symbolsQuery runs a symbol SELECT and scans the rows.

@@ -9,6 +9,8 @@ func TestValueSignature(t *testing.T) {
 		{"var", "NAMES = [\n  1,", "NAMES = [\n  1,"},
 		{"macro", "#define A(x) \\\n  (x)", "#define A(x) \\\n  (x)"},
 		{"var", "\nx", ""},
+		{"type", "type Level int\n\nconst (", "type Level int"},
+		{"type", "type F func(\n  a int)", "type F func(\n  a int)"},
 		{"function", "def f(a,\n  b):", "def f(a,\n  b):"},
 	} {
 		if got := valueSignature(tc[0], tc[1]); got != tc[2] {

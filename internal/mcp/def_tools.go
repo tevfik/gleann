@@ -31,7 +31,7 @@ func (s *Server) buildDefTool() mcp.Tool {
 				},
 				"top_k": map[string]interface{}{
 					"type":        "integer",
-					"description": "Maximum number of definition candidates to return (default 5)",
+					"description": "Maximum number of definition candidates to return (default 5, or up to 20 with exactly that name)",
 				},
 			},
 			Required: []string{"symbol"},
@@ -62,7 +62,7 @@ func (s *Server) handleDef(ctx context.Context, request mcp.CallToolRequest) (*m
 	}
 	defer release()
 
-	topK := 5
+	topK := 0
 	if limit, ok := args["top_k"].(float64); ok && limit > 0 {
 		topK = int(limit)
 	}
