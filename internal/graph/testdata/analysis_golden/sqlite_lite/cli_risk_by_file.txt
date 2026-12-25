@@ -1,11 +1,10 @@
-🔥 File Risk Analysis — fixture (top 10)
+🔥 File Risk Analysis — fixture (top 9)
 
 FILE                                               RISK       SCORE    TOP SYMBOL
 ──────────────────────────────────────────────────────────────────────────────────────────
-service/service.go                                 🟠 high       0.5445   Service.Save
-store/store.go                                     🟡 medium     0.4530   Store
-main.go                                            🟡 medium     0.2654   run
-service/service_test.go                            🟢 low        0.2038   TestReport
+service/service.go                                 🟡 medium     0.4412   Service.Save
+store/store.go                                     🟡 medium     0.4192   Store
+main.go                                            🟢 low        0.1452   run
 py/app.py                                          🟢 low        0.0754   Registry
 py/util.py                                         🟢 low        0.0754   clean
 rs/main.rs                                         🟢 low        0.0754   Counter

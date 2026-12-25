@@ -146,8 +146,16 @@ func TestMCPGraphPoolEviction(t *testing.T) {
 	}
 }
 
-// A graph above 2000 symbols takes the aggregate path (no PageRank).
+func setRiskFullLimit(t *testing.T, n int) {
+	old := riskFullLimit
+	riskFullLimit = n
+	t.Cleanup(func() { riskFullLimit = old })
+}
+
+// A graph above riskFullLimit symbols takes the aggregate path (no PageRank).
 func TestMCPRiskFastPathSQLite(t *testing.T) {
+	full := riskFullLimit
+	setRiskFullLimit(t, 2000)
 	dir := t.TempDir()
 	idx := filepath.Join(dir, "big")
 	if err := os.MkdirAll(idx, 0o755); err != nil {
@@ -198,6 +206,11 @@ func TestMCPRiskFastPathSQLite(t *testing.T) {
 	}
 	if !strings.Contains(text, "CRITICAL") {
 		t.Fatalf("hub with 50+ callers must be CRITICAL:\n%s", text)
+	}
+	riskFullLimit = full // the full analysis ranks them the same
+	text = callTool(t, s.handleRiskAnalysis, map[string]interface{}{"index": "big", "top": 3.0})
+	if i, j := strings.Index(text, "F0000"), strings.Index(text, "F0002"); i < 0 || j < i || strings.Contains(text, "F0001") {
+		t.Fatalf("full analysis:\n%s", text)
 	}
 	byFile := callTool(t, s.handleRiskAnalysis, map[string]interface{}{"index": "big", "top": 3.0, "by_file": true})
 	if !strings.Contains(byFile, "big.go") || !strings.Contains(byFile, "File Risk Analysis") {

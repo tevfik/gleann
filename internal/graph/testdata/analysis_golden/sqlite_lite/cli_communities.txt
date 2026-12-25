@@ -21,8 +21,6 @@ Community 13: store (2 nodes, cohesion=0.500)
   [method] Service.Save (in=4, out=2, total=6)
   [method] Service.Load (in=4, out=1, total=5)
   [method] Service.Report (in=3, out=2, total=5)
-  [function] TestReport (in=1, out=4, total=5)
-  [function] TestSaveLoad (in=1, out=4, total=5)
   [interface] Store (in=5, out=0, total=5)
 
 ⚡ Surprising cross-community edges:

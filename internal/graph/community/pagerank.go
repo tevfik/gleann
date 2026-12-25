@@ -2,6 +2,7 @@ package community
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -91,66 +92,95 @@ type RankedNode struct {
 	Score float64 `json:"score"`
 }
 
-// BlastRadius computes the set of nodes reachable from a starting node
-// within maxDepth hops, along with an impact score based on PageRank.
-// Returns the affected nodes and the total "blast" score (sum of their PageRank).
+// BlastRadius computes the symbols a change of startID can affect: its callers,
+// their callers and so on, up to maxDepth hops, along with an impact score based
+// on PageRank. Returns them and the "blast" score, their share of all ranks.
 func BlastRadius(startID string, edges []Edge, ranks map[string]float64, maxDepth int) ([]string, float64) {
+	b := newBlastIndex(edges, ranks)
+	start, ok := b.index[startID]
+	if !ok {
+		return []string{}, 0
+	}
+	reached, score := b.radius(start, maxDepth)
+	affected := make([]string, len(reached))
+	for i, n := range reached {
+		affected[i] = b.ids[n]
+	}
+	return affected, score
+}
+
+// blastIndex answers the blast radius of one symbol after the other: building
+// the caller lists anew for each took minutes on a graph of 20,000 symbols.
+type blastIndex struct {
+	ids     []string // sorted, so that sums are reproducible
+	index   map[string]int
+	callers [][]int
+	ranks   []float64
+	total   float64
+	seen    []int // the search that reached the node last
+	search  int
+}
+
+func newBlastIndex(edges []Edge, ranks map[string]float64) *blastIndex {
+	b := &blastIndex{index: make(map[string]int, len(ranks))}
+	add := func(id string) {
+		if _, ok := b.index[id]; !ok {
+			b.index[id] = 0
+			b.ids = append(b.ids, id)
+		}
+	}
+	for id := range ranks {
+		add(id)
+	}
+	for _, e := range edges {
+		add(e.From)
+		add(e.To)
+	}
+	sort.Strings(b.ids)
+	b.ranks = make([]float64, len(b.ids))
+	for i, id := range b.ids {
+		b.index[id] = i
+		b.ranks[i] = ranks[id]
+		b.total += ranks[id]
+	}
+	b.callers = make([][]int, len(b.ids))
+	for _, e := range edges {
+		to := b.index[e.To]
+		b.callers[to] = append(b.callers[to], b.index[e.From])
+	}
+	b.seen = make([]int, len(b.ids))
+	return b
+}
+
+// radius returns the nodes that reach start by at most maxDepth calls, in
+// order, and their share of all ranks.
+func (b *blastIndex) radius(start, maxDepth int) ([]int, float64) {
 	if maxDepth <= 0 {
 		maxDepth = 3
 	}
-
-	// Build adjacency list (both directions for impact).
-	adj := make(map[string][]string)
-	for _, e := range edges {
-		adj[e.From] = append(adj[e.From], e.To)
-		// Reverse edges too: if A calls B, changing B impacts A.
-		adj[e.To] = append(adj[e.To], e.From)
-	}
-
-	// BFS from startID.
-	visited := map[string]bool{startID: true}
-	frontier := []string{startID}
-
+	b.search++
+	b.seen[start] = b.search
+	var reached []int
+	frontier := []int{start}
 	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
-		var next []string
-		for _, nodeID := range frontier {
-			for _, neighbor := range adj[nodeID] {
-				if !visited[neighbor] {
-					visited[neighbor] = true
-					next = append(next, neighbor)
+		from := len(reached)
+		for _, n := range frontier {
+			for _, c := range b.callers[n] {
+				if b.seen[c] != b.search {
+					b.seen[c] = b.search
+					reached = append(reached, c)
 				}
 			}
 		}
-		frontier = next
+		frontier = slices.Clone(reached[from:])
 	}
-
-	affected := make([]string, 0, len(visited))
-	for id := range visited {
-		if id != startID {
-			affected = append(affected, id)
-		}
+	slices.Sort(reached)
+	score := 0.0
+	for _, n := range reached {
+		score += b.ranks[n]
 	}
-	sort.Strings(affected) // fixed summation order: reproducible floats
-	totalScore := 0.0
-	if ranks != nil {
-		for _, id := range affected {
-			totalScore += ranks[id]
-		}
+	if b.total > 0 {
+		score /= b.total
 	}
-
-	// Normalize by total rank mass for a 0-1 score.
-	ids := make([]string, 0, len(ranks))
-	for id := range ranks {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	totalMass := 0.0
-	for _, id := range ids {
-		totalMass += ranks[id]
-	}
-	if totalMass > 0 {
-		totalScore /= totalMass
-	}
-
-	return affected, math.Min(1.0, totalScore)
+	return reached, math.Min(1.0, score)
 }

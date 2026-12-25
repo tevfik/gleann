@@ -21,6 +21,4 @@ God Nodes:
   [method] Service.Save (in=4, out=2)
   [method] Service.Load (in=4, out=1)
   [method] Service.Report (in=3, out=2)
-  [function] TestReport (in=1, out=4)
-  [function] TestSaveLoad (in=1, out=4)
   [interface] Store (in=5, out=0)

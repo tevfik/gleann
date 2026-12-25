@@ -2,6 +2,7 @@ package community
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -103,12 +104,14 @@ func TestBlastRadius(t *testing.T) {
 		"A": 0.2, "B": 0.2, "C": 0.2, "D": 0.2, "E": 0.2,
 	}
 
+	// Only what uses C: B calls it and A calls B. D and E are used by it.
 	affected, score := BlastRadius("C", edges, ranks, 1)
-	if len(affected) < 2 {
-		t.Errorf("blast radius of C at depth 1 should include B and D, got %d nodes", len(affected))
+	if !slices.Equal(affected, []string{"B"}) || math.Abs(score-0.2) > 1e-9 {
+		t.Errorf("depth 1: %v, %f", affected, score)
 	}
-	if score <= 0 {
-		t.Errorf("blast score should be > 0, got %f", score)
+	affected, score = BlastRadius("C", edges, ranks, 3)
+	if !slices.Equal(affected, []string{"A", "B"}) || math.Abs(score-0.4) > 1e-9 {
+		t.Errorf("depth 3: %v, %f", affected, score)
 	}
 }
 

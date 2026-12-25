@@ -469,7 +469,7 @@ Token-saving utilities that help agents work smarter with large codebases.
 |------|-------------|
 | `gleann_shell` | Compress noisy CLI output (git, npm, go, docker, cargo) before injecting into context. Reports compression ratio and token savings. |
 | `gleann_doc_info` | Describe an indexed document (type, how its text was obtained, pages, size, staleness) or list an index's documents and recordings; see [Documents](#documents-pdfs-scans-office-files-recordings) |
-| `gleann_read` | Read a file using one of 10 context-aware modes (`full`, `map`, `signatures`, `diff`, `entropy`, `lines:N`, `task`, `reference`, `aggressive`, `auto`). Saves 60–90% of tokens vs. raw cat. For an indexed PDF, scan, office file or recording it returns the extracted text instead of the bytes. |
+| `gleann_read` | Read a file using one of 10 context-aware modes (`full`, `map`, `signatures`, `diff`, `entropy`, `lines:N`, `task`, `reference`, `aggressive`, `auto`). Saves 60–90% of tokens vs. raw cat. For an indexed PDF, scan, office file or recording it returns the extracted text instead of the bytes. With `index` the path is looked for in that index only; without it, a file of the current project wins. |
 | `gleann_gain` | Report cumulative estimated token savings recorded by this server's `gleann_shell` and `gleann_read` calls since the server started (or the last `reset`). Gain per call = estimated tokens of the raw input (shell output, or whole file) minus estimated tokens of the compressed payload returned (~4 characters per token heuristic; metadata wrappers not counted). The counter lives in one MCP server process and is not persisted across restarts — useful for budget tracking. |
 
 **Example: compress git log output**
@@ -931,7 +931,7 @@ Required parameters are in bold.
 | `gleann_risk_analysis` | `index`, `by_file`, `top` |
 | `gleann_graph_stats`, `gleann_communities`, `gleann_index_delete` | **`index`** |
 | `gleann_shell` | **`command`**, **`output`** |
-| `gleann_read` | **`path`**, `mode`, `lines`, `max_lines`, `query`, `section` |
+| `gleann_read` | **`path`**, `index`, `mode`, `lines`, `max_lines`, `query`, `section` |
 | `gleann_gain` | `reset` |
 
 ---

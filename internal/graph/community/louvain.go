@@ -16,6 +16,7 @@ type Node struct {
 	Name string
 	Kind string // "function", "method", "type", "file", etc.
 	File string // source file (empty for file nodes)
+	Test bool   // declared in test code
 }
 
 // Edge represents a directed edge in the graph.
@@ -520,11 +521,12 @@ func computeCohesion(g *Graph, nodeIDs []string) float64 {
 
 // detectGodNodes finds the symbols with the most connections. Files are left
 // out: they connect to everything they declare, so they would fill the list.
+// So are the helpers of the tests, which every test calls.
 func detectGodNodes(g *Graph, threshold int) []GodNode {
 	var gods []GodNode
 	for _, id := range g.NodeIDs() {
 		n := g.nodes[id]
-		if n.Kind == "file" {
+		if n.Kind == "file" || n.Test {
 			continue
 		}
 		in := g.inDeg[id]

@@ -91,6 +91,10 @@ func (s *Server) buildReadTool() mcp.Tool {
 					"type":        "string",
 					"description": "Path to a file inside the current project or an indexed source directory (absolute, or relative to either).",
 				},
+				"index": map[string]interface{}{
+					"type":        "string",
+					"description": "Index the path comes from; needed when it is not the current project's, as the file of the current project wins otherwise.",
+				},
 				"mode": map[string]interface{}{
 					"type":        "string",
 					"description": "Read mode: full, map, signatures, diff, entropy, lines, task, reference, aggressive, auto",
@@ -130,6 +134,13 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 		return mcp.NewToolResultError("missing required parameter: path"), nil
 	}
 
+	// A path of a named index is looked for there and nowhere else.
+	indexName, _ := args["index"].(string)
+	metas, mErr := s.docIndexes(ctx, indexName)
+	if indexName != "" && mErr != nil {
+		return mcp.NewToolResultError(mErr.Error()), nil
+	}
+
 	modeStr, _ := args["mode"].(string)
 	if modeStr == "" {
 		modeStr = "auto"
@@ -158,7 +169,7 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	// A binary file (PDF, scan, office file, recording) is served as the text
 	// the index extracted from it, never as raw bytes. Text files take the
 	// path below, unchanged.
-	if metas, mErr := s.docIndexes(ctx, ""); mErr == nil {
+	if mErr == nil {
 		if text, info, ref, blocked, ok := s.indexedDocument(ctx, locateDocs(path, metas)); ok {
 			if section != "" {
 				if sec, found, err := gleann.ReadIndexedSection(ctx, s.currentConfig().IndexDir, ref.Index, ref.Source, section); err == nil && found {
@@ -185,7 +196,12 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 	var resolvedFull string
 	err := errors.New("file not found in any indexed source directory")
 	binaryMsg := ""
-	for _, root := range s.readRoots(ctx) {
+	roots := s.readRoots(ctx)
+	if indexName != "" {
+		roots = []string{metas[0].SourceDir}
+		err = fmt.Errorf("file not found in the source directory of index %q", indexName)
+	}
+	for _, root := range roots {
 		full, ok := containedSourcePath(root, path)
 		if !ok {
 			continue

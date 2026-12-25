@@ -324,6 +324,24 @@ func xmlEscape(s string) string {
 	return s
 }
 
+// wikiArticleNames returns the file name of each community's article. Labels
+// repeat (a "main" in several packages); the later ones get a number.
+func wikiArticleNames(communities []community.Community) []string {
+	r := strings.NewReplacer(" ", "-", "/", "-", "\\", "-", "..", "-", ":", "-")
+	used := make(map[string]bool, len(communities))
+	names := make([]string, len(communities))
+	for i, c := range communities {
+		slug := r.Replace(strings.ToLower(c.Label))
+		name := "community-" + slug + ".md"
+		for n := 2; used[name]; n++ {
+			name = fmt.Sprintf("community-%s-%d.md", slug, n)
+		}
+		used[name] = true
+		names[i] = name
+	}
+	return names
+}
+
 // cmdGraphWiki generates per-community wiki articles.
 func cmdGraphWiki(args []string, config gleann.Config) {
 	indexName := graphIndexName(args, config)
@@ -362,14 +380,10 @@ func cmdGraphWiki(args []string, config gleann.Config) {
 		len(result.Communities), result.NodeCount, result.Modularity)
 	fmt.Fprintln(indexFile, "## Communities")
 	fmt.Fprintln(indexFile)
-	wikiSlug := func(label string) string {
-		r := strings.NewReplacer(" ", "-", "/", "-", "\\", "-", "..", "-", ":", "-")
-		return r.Replace(strings.ToLower(label))
-	}
-	for _, c := range result.Communities {
-		slug := wikiSlug(c.Label)
-		fmt.Fprintf(indexFile, "- [%s](community-%s.md) — %d symbols, cohesion=%.3f\n",
-			c.Label, slug, c.NodeCount, c.Cohesion)
+	articles := wikiArticleNames(result.Communities)
+	for i, c := range result.Communities {
+		fmt.Fprintf(indexFile, "- [%s](%s) — %d symbols, cohesion=%.3f\n",
+			c.Label, articles[i], c.NodeCount, c.Cohesion)
 	}
 	if len(result.GodNodes) > 0 {
 		fmt.Fprintln(indexFile)
@@ -382,13 +396,14 @@ func cmdGraphWiki(args []string, config gleann.Config) {
 	indexFile.Close()
 
 	// Generate per-community articles
-	for _, c := range result.Communities {
-		slug := wikiSlug(c.Label)
-		fname := filepath.Join(output, fmt.Sprintf("community-%s.md", slug))
-		f, err := os.Create(fname)
+	written := 1 // the index
+	for i, c := range result.Communities {
+		f, err := os.Create(filepath.Join(output, articles[i]))
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "warning: article left out: %v\n", err)
 			continue
 		}
+		written++
 		fmt.Fprintf(f, "# Community: %s\n\n", c.Label)
 		fmt.Fprintf(f, "**%d symbols** | Cohesion: %.3f\n\n", c.NodeCount, c.Cohesion)
 		fmt.Fprintln(f, "## Symbols")
@@ -424,7 +439,7 @@ func cmdGraphWiki(args []string, config gleann.Config) {
 		f.Close()
 	}
 
-	fmt.Printf("✅ Wiki generated: %d articles in %s/\n", len(result.Communities)+1, output)
+	fmt.Printf("✅ Wiki generated: %d articles in %s/\n", written, output)
 }
 
 const (
@@ -834,7 +849,7 @@ func cmdGraphRisk(args []string, config gleann.Config) {
 		for _, rs := range top {
 			icon := riskIcon(rs.RiskLevel)
 			fmt.Printf("%-40s %-10s %s %-10s %-6d %-6d %-6d %.4f\n",
-				truncStr(rs.ID, 38), rs.Kind, icon, rs.RiskLevel,
+				truncStr(shortFQN(rs.ID), 38), rs.Kind, icon, rs.RiskLevel,
 				rs.InDegree, rs.OutDegree, rs.BlastRadiusSize, rs.Score)
 		}
 	}

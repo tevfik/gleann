@@ -4,11 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/tevfik/gleann/internal/graph/analysisgolden"
+	"github.com/tevfik/gleann/internal/graph/community"
 )
 
 var gmlNodeRe = regexp.MustCompile(`(?s)<node id="([^"]*)">\s*<data key="d0">([^<]*)</data>\s*<data key="d1">([^<]*)</data>\s*<data key="d2">([^<]*)</data>`)
@@ -113,5 +115,16 @@ func TestGraphAnalysisSQLiteMatchesKuzuGolden(t *testing.T) {
 		if !strings.Contains(comm, want) {
 			t.Errorf("communities output lacks god node %q:\n%s", want, comm)
 		}
+	}
+}
+
+func TestWikiArticleNames(t *testing.T) {
+	var cs []community.Community
+	for _, l := range []string{"main", "Main", "main-2", "a/b", "main"} {
+		cs = append(cs, community.Community{Label: l})
+	}
+	want := []string{"community-main.md", "community-main-2.md", "community-main-2-2.md", "community-a-b.md", "community-main-3.md"}
+	if got := wikiArticleNames(cs); !slices.Equal(got, want) {
+		t.Errorf("names: %v, want %v", got, want)
 	}
 }

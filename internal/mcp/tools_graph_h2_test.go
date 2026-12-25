@@ -97,8 +97,8 @@ func TestH2GraphTools_BackendErrorsAreToolErrors(t *testing.T) {
 	}{
 		{"communities", &h2Graph{commErr: boom}, func(s *Server) toolHandler { return s.handleCommunities }, nil, "Community detection failed: disk I/O error"},
 		{"risk count", &h2Graph{countErr: boom}, func(s *Server) toolHandler { return s.handleRiskAnalysis }, nil, "Query error: disk I/O error"},
-		{"risk large by file", &h2Graph{count: 2500, inErr: boom}, func(s *Server) toolHandler { return s.handleRiskAnalysis }, map[string]any{"by_file": true}, "Query error: disk I/O error"},
-		{"risk large", &h2Graph{count: 2500, inErr: boom}, func(s *Server) toolHandler { return s.handleRiskAnalysis }, nil, "Query error: disk I/O error"},
+		{"risk large by file", &h2Graph{count: riskFullLimit + 1, inErr: boom}, func(s *Server) toolHandler { return s.handleRiskAnalysis }, map[string]any{"by_file": true}, "Query error: disk I/O error"},
+		{"risk large", &h2Graph{count: riskFullLimit + 1, inErr: boom}, func(s *Server) toolHandler { return s.handleRiskAnalysis }, nil, "Query error: disk I/O error"},
 		{"risk small", &h2Graph{count: 3, callErr: boom}, func(s *Server) toolHandler { return s.handleRiskAnalysis }, nil, `Error loading graph "fake": disk I/O error`},
 		{"navigate search", &h2Graph{db: &h2GraphDB{searchErr: boom}}, func(s *Server) toolHandler { return s.handleNavigateSymbol }, map[string]any{"symbol": "x"}, "Symbol search failed: disk I/O error"},
 	}
@@ -148,7 +148,7 @@ func TestH2RiskAnalysis_EmptyGraphs(t *testing.T) {
 }
 
 func TestH2RiskAnalysis_LargeGraphFastPath(t *testing.T) {
-	g := &h2Graph{count: 2500, in: []graphstore.InDegree{
+	g := &h2Graph{count: riskFullLimit + 1, in: []graphstore.InDegree{
 		{FQN: "p.A", Name: "p.A", Kind: "function", File: "a.go", InDegree: 60},
 		{FQN: "p.B", Name: "p.B", Kind: "method", File: "b.go", InDegree: 25},
 		{FQN: "p.C", Name: "p.C", Kind: "function", File: "c.go", InDegree: 7},

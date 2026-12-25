@@ -121,3 +121,13 @@ func TestClassifyRisk(t *testing.T) {
 		}
 	}
 }
+
+// Test code calls symbols and makes them risky, but is no risk itself.
+func TestRiskLeavesTestCodeOut(t *testing.T) {
+	nodes := []Node{{ID: "a"}, {ID: "b"}, {ID: "helper", Test: true}, {ID: "TestA", Test: true}}
+	edges := []Edge{{From: "TestA", To: "a"}, {From: "TestA", To: "helper"}, {From: "a", To: "b"}}
+	scores := ComputeRiskScores(nodes, edges, DefaultRiskConfig())
+	if len(scores) != 2 || scores[0].ID != "a" || scores[0].BlastRadiusSize != 1 || scores[1].BlastRadiusSize != 2 {
+		t.Errorf("scores: %+v", scores)
+	}
+}

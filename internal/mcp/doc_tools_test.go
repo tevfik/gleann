@@ -644,3 +644,26 @@ SELECT 'src/f' || x || '.go', 1, 1, '', NULL, 0, 1 FROM c`); err != nil {
 		t.Errorf("late summary took %v", d)
 	}
 }
+
+// The same relative path can exist in the working directory and in the source
+// directory of an index: naming the index has to decide which one is read.
+func TestReadTool_IndexChoosesTheFile(t *testing.T) {
+	srv, src := serverWithSource(t)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	for dir, body := range map[string]string{cwd: "from the working directory\n", src: "from the index\n"} {
+		if err := os.WriteFile(filepath.Join(dir, "same.txt"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, isErr := callRead(t, srv, map[string]any{"path": "same.txt", "mode": "full", "index": "src"})
+	if isErr || !strings.Contains(text, "from the index") {
+		t.Errorf("index src: err=%v %q", isErr, text)
+	}
+	if text, isErr = callRead(t, srv, map[string]any{"path": "same.txt", "mode": "full", "index": "nosuch"}); !isErr {
+		t.Errorf("unknown index was ignored: %q", text)
+	}
+	if text, isErr = callRead(t, srv, map[string]any{"path": "missing.txt", "index": "src"}); !isErr || !strings.Contains(text, `"src"`) {
+		t.Errorf("missing file: err=%v %q", isErr, text)
+	}
+}

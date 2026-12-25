@@ -2,8 +2,8 @@ Symbol Risk Analysis — fixture (top 5)
 
 SYMBOL                                   KIND       RISK       IN     OUT    BLAST  SCORE
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-Service.Save                             method     high       3      2      10     0.5445
-Service.Load                             method     medium     3      1      10     0.4767
-Store                                    interface  medium     3      0      10     0.4530
-Service.Report                           method     medium     2      2      10     0.4300
-run                                      function   medium     1      1      10     0.2654
+Service.Save                             method     medium     3      2      3      0.4412
+Store                                    interface  medium     3      0      7      0.4192
+Service.Load                             method     medium     3      1      5      0.3994
+Service.Report                           method     medium     2      2      2      0.3182
+validate                                 function   low        1      0      4      0.1585

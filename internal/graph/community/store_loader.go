@@ -20,7 +20,7 @@ func LoadCallGraphFromStore(g *graphstore.SQLite) (*Graph, error) {
 		return nil, fmt.Errorf("load symbols: %w", err)
 	}
 	for _, s := range syms {
-		graph.AddNode(Node{ID: s.FQN, Name: s.Name, Kind: s.Kind, File: s.File})
+		graph.AddNode(Node{ID: s.FQN, Name: s.Name, Kind: s.Kind, File: s.File, Test: s.IsTest})
 	}
 
 	edges, err := g.AllEdges()

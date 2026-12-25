@@ -1,4 +1,4 @@
-=== community-app.md
+=== community-app-2.md
 # Community: app
 
 **6 symbols** | Cohesion: 0.050
@@ -16,7 +16,26 @@
 
 ---
 [← Back to Index](index.md)
-=== community-main.md
+=== community-app.md
+# Community: app
+
+**7 symbols** | Cohesion: 0.043
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `py.Registry` | class |
+| `py.__init__` | method |
+| `py.add` | method |
+| `py.build_registry` | function |
+| `py.describe` | method |
+| `py.main` | function |
+| `app.py` |  |
+
+---
+[← Back to Index](index.md)
+=== community-main-2.md
 # Community: main
 
 **3 symbols** | Cohesion: 0.267
@@ -39,7 +58,48 @@
 
 ---
 [← Back to Index](index.md)
-=== community-service.md
+=== community-main.md
+# Community: main
+
+**5 symbols** | Cohesion: 0.060
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `rs.Counter` | struct |
+| `rs.main` | function |
+| `rs.run_all` | function |
+| `rs.util` | module |
+| `main.rs` |  |
+
+---
+[← Back to Index](index.md)
+=== community-service-2.md
+# Community: service
+
+**4 symbols** | Cohesion: 0.317
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `service.Service.Load` | method |
+| `service.Service.Report` | method |
+| `store.MemStore` | struct |
+| `store.Store` | interface |
+
+## External Connections
+
+- `fixture.main` ↔ `service.Service.Report`
+- `fixture.run` ↔ `service.Service.Load`
+- `service.Service.Load` ↔ `service.TestSaveLoad`
+- `service.Service.Report` ↔ `service.TestReport`
+- `service.Service.Save` ↔ `store.Store`
+
+---
+[← Back to Index](index.md)
+=== community-service-3.md
 # Community: service
 
 **2 symbols** | Cohesion: 0.500
@@ -60,7 +120,24 @@
 
 ---
 [← Back to Index](index.md)
-=== community-service_test.md
+=== community-service.md
+# Community: service
+
+**5 symbols** | Cohesion: 0.060
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `service.Service` | struct |
+| `service.emptyError` | struct |
+| `service.emptyError.Error` | method |
+| `service.errEmpty` | var |
+| `service.go` |  |
+
+---
+[← Back to Index](index.md)
+=== community-service_test-2.md
 # Community: service_test
 
 **2 symbols** | Cohesion: 0.500
@@ -82,7 +159,30 @@
 
 ---
 [← Back to Index](index.md)
-=== community-store.md
+=== community-service_test.md
+# Community: service_test
+
+**3 symbols** | Cohesion: 0.217
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `service.New` | function |
+| `service.TestReport` | function |
+| `service_test.go` |  |
+
+## External Connections
+
+- `fixture.main` ↔ `service.New`
+- `service.New` ↔ `service.TestSaveLoad`
+- `service.Service.Report` ↔ `service.TestReport`
+- `service.Service.Save` ↔ `service.TestReport`
+- `service.TestReport` ↔ `store.NewMemStore`
+
+---
+[← Back to Index](index.md)
+=== community-store-2.md
 # Community: store
 
 **2 symbols** | Cohesion: 0.500
@@ -96,7 +196,37 @@
 
 ---
 [← Back to Index](index.md)
-=== community-util.md
+=== community-store.md
+# Community: store
+
+**3 symbols** | Cohesion: 0.100
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `store.MemStore.Get` | method |
+| `store.MemStore.Keys` | method |
+| `store.go` |  |
+
+---
+[← Back to Index](index.md)
+=== community-util-2.md
+# Community: util
+
+**3 symbols** | Cohesion: 0.100
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `rs.clamp` | function |
+| `rs.double` | function |
+| `util.rs` |  |
+
+---
+[← Back to Index](index.md)
+=== community-util-3.md
 # Community: util
 
 **3 symbols** | Cohesion: 0.100
@@ -111,6 +241,21 @@
 
 ---
 [← Back to Index](index.md)
+=== community-util.md
+# Community: util
+
+**3 symbols** | Cohesion: 0.100
+
+## Symbols
+
+| Symbol | Kind |
+|--------|------|
+| `py.clean` | function |
+| `py.join_words` | function |
+| `util.py` |  |
+
+---
+[← Back to Index](index.md)
 === index.md
 # fixture — Knowledge Wiki
 
@@ -119,19 +264,19 @@ Auto-generated graph wiki. 14 communities, 51 symbols, modularity=0.480
 ## Communities
 
 - [app](community-app.md) — 7 symbols, cohesion=0.043
-- [app](community-app.md) — 6 symbols, cohesion=0.050
+- [app](community-app-2.md) — 6 symbols, cohesion=0.050
 - [main](community-main.md) — 5 symbols, cohesion=0.060
 - [service](community-service.md) — 5 symbols, cohesion=0.060
-- [service](community-service.md) — 4 symbols, cohesion=0.317
-- [main](community-main.md) — 3 symbols, cohesion=0.267
+- [service](community-service-2.md) — 4 symbols, cohesion=0.317
+- [main](community-main-2.md) — 3 symbols, cohesion=0.267
 - [util](community-util.md) — 3 symbols, cohesion=0.100
-- [util](community-util.md) — 3 symbols, cohesion=0.100
+- [util](community-util-2.md) — 3 symbols, cohesion=0.100
 - [service_test](community-service_test.md) — 3 symbols, cohesion=0.217
 - [store](community-store.md) — 3 symbols, cohesion=0.100
-- [util](community-util.md) — 3 symbols, cohesion=0.100
-- [service](community-service.md) — 2 symbols, cohesion=0.500
-- [service_test](community-service_test.md) — 2 symbols, cohesion=0.500
-- [store](community-store.md) — 2 symbols, cohesion=0.500
+- [util](community-util-3.md) — 3 symbols, cohesion=0.100
+- [service](community-service-3.md) — 2 symbols, cohesion=0.500
+- [service_test](community-service_test-2.md) — 2 symbols, cohesion=0.500
+- [store](community-store-2.md) — 2 symbols, cohesion=0.500
 
 ## God Nodes (Hub Symbols)
 
@@ -139,6 +284,4 @@ Auto-generated graph wiki. 14 communities, 51 symbols, modularity=0.480
 - **Service.Save** [method] — degree 6
 - **Service.Load** [method] — degree 5
 - **Service.Report** [method] — degree 5
-- **TestReport** [function] — degree 5
-- **TestSaveLoad** [function] — degree 5
 - **Store** [interface] — degree 5

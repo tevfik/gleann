@@ -50,6 +50,7 @@ func DefaultRiskConfig() RiskConfig {
 
 // ComputeRiskScores calculates risk scores for all nodes in the graph.
 // It combines PageRank centrality, coupling (fan-in × fan-out), and blast radius impact.
+// Test code counts as a caller but gets no score of its own.
 func ComputeRiskScores(nodes []Node, edges []Edge, cfg RiskConfig) []RiskScore {
 	if len(nodes) == 0 {
 		return nil
@@ -87,8 +88,12 @@ func ComputeRiskScores(nodes []Node, edges []Edge, cfg RiskConfig) []RiskScore {
 	}
 
 	// 4. Compute risk for each node.
+	blast := newBlastIndex(edges, ranks)
 	results := make([]RiskScore, 0, len(nodes))
 	for _, n := range nodes {
+		if n.Test {
+			continue
+		}
 		// Normalize centrality.
 		centralityNorm := 0.0
 		if maxRank > 0 {
@@ -103,7 +108,7 @@ func ComputeRiskScores(nodes []Node, edges []Edge, cfg RiskConfig) []RiskScore {
 		}
 
 		// Blast radius.
-		affected, blastScore := BlastRadius(n.ID, edges, ranks, cfg.MaxBlastDepth)
+		affected, blastScore := blast.radius(blast.index[n.ID], cfg.MaxBlastDepth)
 
 		// Composite score.
 		score := cfg.CentralityWeight*centralityNorm +

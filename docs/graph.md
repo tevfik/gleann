@@ -238,7 +238,7 @@ gleann graph risk --index my-code --by-file
 
 There is no REST endpoint for it; over MCP it is `gleann_risk_analysis` (`gleann mcp --tools full`).
 
-Each symbol gets a risk level: `critical` (≥0.8), `high` (≥0.6), `medium` (≥0.3), `low` (<0.3).
+Each symbol gets a risk level: `critical` (≥0.75), `high` (≥0.5), `medium` (≥0.25), `low` (<0.25). The blast radius is what calls the symbol, directly or through others. Test code counts as a caller and is not listed itself.
 
 `FileRiskSummary` aggregates per-symbol scores to file level (max score per file), useful for identifying the riskiest files in the codebase.
 

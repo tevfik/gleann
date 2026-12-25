@@ -19,6 +19,15 @@ type TokenBudgetOptions struct {
 	TokenizerName string // Tokenizer identifier for accounting note
 	IncludeTip    bool   // Whether to append tip about reading full source if budget allows
 	ReadToolName  string // Display name for the read tool (default "gleann_read")
+	ReadIndex     string // Index the read tool has to be told, when it is not the one it takes itself
+}
+
+// readIndex is the part of the tip that names the index.
+func (o TokenBudgetOptions) readIndex() string {
+	if o.ReadIndex == "" {
+		return ""
+	}
+	return fmt.Sprintf(" and index %q", o.ReadIndex)
 }
 
 // TokenBudgetReport records what was admitted, degraded, or dropped.
@@ -102,7 +111,7 @@ func FormatSearchResultsWithBudget(results []SearchResult, opts TokenBudgetOptio
 			if readTool == "" {
 				readTool = "gleann_read"
 			}
-			sb.WriteString(fmt.Sprintf("\n---\nTip: To read the full source code of any file above, use %s with the Source path.\n", readTool))
+			sb.WriteString(fmt.Sprintf("\n---\nTip: To read the full source code of any file above, use %s with the Source path%s.\n", readTool, opts.readIndex()))
 		}
 		res := sb.String()
 		report.FullCount = len(deduped)
@@ -188,7 +197,7 @@ func FormatSearchResultsWithBudget(results []SearchResult, opts TokenBudgetOptio
 	if readTool == "" {
 		readTool = "gleann_read"
 	}
-	tip := fmt.Sprintf("\n---\nTip: To read the full source code of any file above, use %s with the Source path.\n", readTool)
+	tip := fmt.Sprintf("\n---\nTip: To read the full source code of any file above, use %s with the Source path%s.\n", readTool, opts.readIndex())
 	tipTokens := EstimateTokens(tip)
 	if opts.IncludeTip && (currentTokens+tipTokens+summaryReserve <= maxTokens) {
 		sb.WriteString(tip)

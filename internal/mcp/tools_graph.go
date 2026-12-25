@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -373,6 +374,10 @@ func (s *Server) buildRiskAnalysisTool() mcpsdk.Tool {
 	}
 }
 
+// riskFullLimit is the number of symbols up to which the risk analysis runs in
+// full (a second or two for 20,000).
+var riskFullLimit = 50000
+
 func (s *Server) handleRiskAnalysis(ctx context.Context, request mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	args, ok := request.Params.Arguments.(map[string]interface{})
 	if !ok {
@@ -416,7 +421,7 @@ func (s *Server) handleRiskAnalysis(ctx context.Context, request mcpsdk.CallTool
 
 	var sb strings.Builder
 
-	if totalSymbols > 2000 {
+	if totalSymbols > riskFullLimit {
 		// Fast path for large graphs: aggregate hub symbols straight from the
 		// edge table (a GROUP BY, milliseconds) instead of running PageRank.
 		riskLevel := func(callers int) string {
@@ -472,7 +477,8 @@ func (s *Server) handleRiskAnalysis(ctx context.Context, request mcpsdk.CallTool
 	}
 
 	cfg := community.DefaultRiskConfig()
-	allScores := community.ComputeRiskScores(nodes, edges, cfg)
+	allScores := slices.DeleteFunc(community.ComputeRiskScores(nodes, edges, cfg),
+		func(r community.RiskScore) bool { return r.Kind == "macro" })
 
 	if byFile {
 		fileSummary := community.FileRiskSummary(allScores)

@@ -349,6 +349,9 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		IncludeTip:   s.isToolEnabled("gleann_read"),
 		ReadToolName: s.toolDisplayName("gleann_read"),
 	}
+	if indexName != s.resolveIndexNameCtx(ctx) {
+		budgetOpts.ReadIndex = indexName
+	}
 	output, _ := gleann.FormatSearchResultsWithBudget(results, budgetOpts)
 
 	// An agent reading this cannot see the server's log: tell it here when the
