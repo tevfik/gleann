@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -183,6 +184,13 @@ func FindDefinitions(ctx context.Context, searcher *LeannSearcher, query string,
 				results = append(results, def)
 			}
 		}
+	}
+
+	// The graph has no members of types: look for one when no symbol has the name.
+	if searcher != nil && !slices.ContainsFunc(results, func(d DefinitionResult) bool {
+		return d.Name == query || d.Score > 0.7 && strings.HasSuffix(d.FQN, query)
+	}) {
+		results = append(results, memberDefinitions(ctx, searcher, query, opts.Kind)...)
 	}
 
 	// Path 2: Fallback to passage search when GraphDB is not available or yields 0 results

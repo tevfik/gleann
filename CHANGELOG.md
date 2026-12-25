@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **`gleann def` finds the members of types.** The fields of Go structs, the methods of Go interfaces, and the members of TypeScript interfaces, object types and enums are found by name (`gleann def MaxRetries`) or with their type (`gleann def Config.MaxRetries`), also through `gleann_def`. Existing indexes need no rebuild.
 - **Functions of shell scripts are in the index and the code graph.** `gleann def`, `graph callers` and search know the functions of `.sh` and `.bash` files, which were plain text before. Run `gleann index rebuild <name>` to get them for files that have not changed.
 
 ### Fixed

@@ -242,7 +242,7 @@ model before the first tool call. They describe the intended routing:
 |------|-------------|
 | `gleann_search` | Hybrid semantic + lexical search; prefer it over grep for conceptual or cross-file questions |
 | `gleann_search_multi` | Fan-out search across multiple indexes |
-| `gleann_def` | Go-to-definition for symbols (functions, methods, types, structs) |
+| `gleann_def` | Go-to-definition for symbols (functions, methods, types, structs) and, in Go and TypeScript, the members of types (`Config.MaxRetries`) |
 | `gleann_list` | List available indexes with structured metadata (optional `all` includes private indexes subject to `GLEANN_TAGS`) |
 | `gleann_health` | Server health, version and capability features (structured) |
 | `gleann_storage` | Index directory and gleann data folder disk usage (structured) |
