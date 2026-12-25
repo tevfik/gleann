@@ -151,12 +151,34 @@ func TestMatcherSkipsIndexDirectories(t *testing.T) {
 			t.Errorf("ShouldIgnore(%q) = %v, want %v", dir, got, want)
 		}
 	}
-	for name, content := range map[string]string{"w.lock": "", "yarn.lock": "# yarn lockfile v1"} {
+	for name, content := range map[string]string{"w.lock": "", "other.lock": "in use by 7"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if got := m.ShouldIgnore(name, false); got != (content == "") {
 			t.Errorf("ShouldIgnore(%q) = %v", name, got)
 		}
+	}
+}
+
+// TestDefaultIgnoredFiles: dependency locks and key files are left out unless
+// an ignore file takes them back in.
+func TestDefaultIgnoredFiles(t *testing.T) {
+	root := t.TempDir()
+	m := NewMatcher(root, false, nil)
+	for name, want := range map[string]bool{
+		"package-lock.json": true, "web/package-lock.json": true, "go.sum": true, "Cargo.lock": true, "tls/server.pem": true, "id_ed25519": true,
+		"package.json": false, "go.mod": false, "id_ed25519.pub": false, "keys.go": false, "lock.json": false,
+	} {
+		if got := m.ShouldIgnore(name, false); got != want {
+			t.Errorf("ShouldIgnore(%q) = %v, want %v", name, got, want)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gleannignore"), []byte("!go.sum\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m = NewMatcher(root, false, nil)
+	if m.ShouldIgnore("go.sum", false) || !m.ShouldIgnore("yarn.lock", false) {
+		t.Error("!go.sum in .gleannignore does not take go.sum, and only it, back in")
 	}
 }

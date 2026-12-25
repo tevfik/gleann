@@ -66,6 +66,7 @@ var officeExts = map[string]bool{
 var documentationExts = map[string]bool{
 	".md": true, ".markdown": true, ".mdown": true,
 	".txt": true, ".rst": true, ".adoc": true,
+	".ipynb": true,
 }
 
 // IsCodeExtension reports whether ext (e.g. ".go") is a recognised source

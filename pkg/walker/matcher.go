@@ -31,6 +31,18 @@ var defaultIgnoredDirs = map[string]bool{
 	"Pods":         true,
 }
 
+// defaultIgnoredFiles are left out unless an ignore file takes them back in
+// ("!yarn.lock"): lists of exact dependency versions and checksums, which tools
+// write and nobody searches but which can be most of an index, and key files,
+// whose text must not reach an embedding server.
+var defaultIgnoredFiles = []string{
+	"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "deno.lock",
+	"go.sum", "go.work.sum", "Cargo.lock", "Gemfile.lock", "composer.lock", "poetry.lock", "uv.lock",
+	"pdm.lock", "Pipfile.lock", "packages.lock.json", "Podfile.lock", "pubspec.lock", "mix.lock",
+	"flake.lock", "gradle.lockfile",
+	"*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa", "id_ecdsa", "id_ed25519", "id_dsa",
+}
+
 // scopedPattern represents an ignore pattern tied to the directory where its file was found.
 type scopedPattern struct {
 	scopeDir string // relative to root with forward slashes (e.g. "" or "sub/dir")
@@ -121,6 +133,12 @@ func NewMatcher(root string, includeSubmodules bool, extraIgnores []string) *Mat
 		includeSubmodules: includeSubmodules,
 		submodules:        make(map[string]bool),
 		loadedDirs:        make(map[string]bool),
+	}
+
+	// Patterns are tried in order and the last match wins, so any ignore file
+	// overrides these.
+	for _, name := range defaultIgnoredFiles {
+		m.addPattern("", name)
 	}
 
 	// 1. Parse .gitmodules if submodules should be excluded

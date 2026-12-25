@@ -99,11 +99,7 @@ func (r *htmlReader) node(n *html.Node) {
 	case n.DataAtom == atom.Pre && r.depth == 0:
 		r.breakLine()
 		if text := strings.Trim(htmlText(n), "\r\n"); strings.TrimSpace(text) != "" {
-			fence := "```"
-			for strings.Contains(text, fence) {
-				fence += "`"
-			}
-			r.block(fence + "\n" + strings.TrimRight(text, " \t\r\n") + "\n" + fence)
+			r.block(fenced("", text))
 		}
 	case n.DataAtom == atom.Table && r.depth == 0 && htmlDataTable(n):
 		r.breakLine()

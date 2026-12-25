@@ -687,7 +687,7 @@ func readFileBatch(
 					continue
 				}
 
-				text := textenc.Decode(data)
+				text := textenc.WithoutBase64(textenc.Decode(data))
 				if len(strings.TrimSpace(text)) == 0 {
 					nt.empty = true
 					out[job.idx] = result{record: makeFileRecord(fe.Path, fe.Info, data)}
@@ -1184,7 +1184,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			continue
 		}
 
-		text := textenc.Decode(data)
+		text := textenc.WithoutBase64(textenc.Decode(data))
 		if len(strings.TrimSpace(text)) == 0 {
 			addRecord(filePath, info, data)
 			markEmpty(relPath)

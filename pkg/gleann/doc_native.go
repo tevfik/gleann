@@ -9,6 +9,7 @@
 //   - PPTX: archive/zip + encoding/xml (stdlib — OOXML)
 //   - PDF:  github.com/ledongthuc/pdf (pure Go)
 //   - HTML: golang.org/x/net/html (doc_native_html.go)
+//   - Jupyter notebooks: encoding/json (stdlib)
 //   - Markdown: passthrough (already text)
 //
 // Fallback chain:
@@ -92,6 +93,7 @@ var nativeExts = map[string]bool{
 	".md":   true,
 	".txt":  true,
 	".html": true, ".htm": true,
+	".ipynb": true,
 }
 
 // CanHandle returns true if this extension can be extracted natively.
@@ -127,6 +129,8 @@ func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
 		return n.extractText(filePath)
 	case ".html", ".htm":
 		return n.extractHTML(filePath)
+	case ".ipynb":
+		return n.extractNotebook(filePath)
 	default:
 		return "", fmt.Errorf("unsupported extension: %s", ext)
 	}
@@ -515,5 +519,5 @@ func (n *NativeExtractor) extractText(filePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return textenc.Decode(data), nil
+	return textenc.WithoutBase64(textenc.Decode(data)), nil
 }

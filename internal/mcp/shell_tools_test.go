@@ -158,6 +158,29 @@ func TestReadTool_HandleRead_Auto(t *testing.T) {
 	}
 }
 
+// TestReadToolLeavesPicturesOut: Base64 costs an agent tokens and says nothing.
+func TestReadToolLeavesPicturesOut(t *testing.T) {
+	srv, src := serverWithSource(t)
+	picture := strings.Repeat("iVBORw0K", 100)
+	for name, content := range map[string]string{
+		"n.ipynb": `{"cells":[{"cell_type":"code","source":["wanted = 1"],"outputs":[{"data":{"image/png":"` + picture + `"}}]}]}`,
+		"p.md":    "wanted = 1 ![x](data:image/png;base64," + picture + ")",
+	} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		req := mcp.CallToolRequest{}
+		req.Params.Arguments = map[string]any{"path": filepath.Join(src, name), "mode": "full"}
+		result, err := srv.handleRead(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := result.Content[0].(mcp.TextContent).Text; !strings.Contains(text, "wanted = 1") || strings.Contains(text, "iVBOR") || strings.Contains(text, "cell_type") {
+			t.Errorf("%s = %q", name, text)
+		}
+	}
+}
+
 func TestReadTool_HandleRead_Map(t *testing.T) {
 	srv, src := serverWithSource(t)
 

@@ -87,11 +87,23 @@ type ReadModeOptions struct {
 
 // ReadFileWithMode reads a file applying the specified mode.
 func ReadFileWithMode(filePath string, opts ReadModeOptions) (string, error) {
-	data, err := os.ReadFile(filePath)
+	content, err := ReadableText(filePath)
 	if err != nil {
 		return "", fmt.Errorf("read file: %w", err)
 	}
-	return readContentWithMode(filePath, textenc.Decode(data), opts)
+	return readContentWithMode(filePath, content, opts)
+}
+
+// ReadableText returns the text of a file the way an index holds it: a notebook
+// as its text and code, and any file without embedded pictures and fonts.
+func ReadableText(filePath string) (string, error) {
+	if strings.EqualFold(filepath.Ext(filePath), ".ipynb") {
+		if text, err := NewNativeExtractor().Extract(filePath); err == nil {
+			return text, nil
+		} // else show what is in the damaged file
+	}
+	data, err := os.ReadFile(filePath)
+	return textenc.WithoutBase64(textenc.Decode(data)), err
 }
 
 // ReadContentWithMode applies a read mode to text that is not a file on disk,

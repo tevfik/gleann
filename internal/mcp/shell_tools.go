@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/tevfik/gleann/internal/textenc"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -198,8 +197,8 @@ func (s *Server) handleRead(ctx context.Context, request mcp.CallToolRequest) (*
 			continue
 		}
 		if section != "" {
-			if raw, rErr := os.ReadFile(full); rErr == nil {
-				resolvedFull, content, err = full, textenc.Decode(raw), nil
+			if text, rErr := gleann.ReadableText(full); rErr == nil {
+				resolvedFull, content, err = full, text, nil
 				break
 			}
 		} else if c, rErr := gleann.ReadFileWithMode(full, opts); rErr == nil {

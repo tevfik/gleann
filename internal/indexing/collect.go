@@ -111,7 +111,8 @@ func fileEligible(path string, info os.FileInfo, co CollectOptions) bool {
 	case ModeCode:
 		// Code mode: source code, configs, and documentation text.
 		// Office docs, binary files, and massive data dumps (>1MB) are skipped.
-		if isStdOffice || info.Size() > 1<<20 {
+		// The size of a notebook is mostly its pictures, which are not indexed.
+		if isStdOffice || info.Size() > 1<<20 && ext != ".ipynb" {
 			return false
 		}
 		if !isStdCode && !isStdDoc {
