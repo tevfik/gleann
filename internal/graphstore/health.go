@@ -25,8 +25,10 @@ import (
 // ("c/util.c.helper" beside "c.helper"), Go external test packages have the
 // prefix "<package>_test", every name of a grouped Go declaration is a symbol,
 // package-level initialisers and functions held by constants are callers, and
-// the text between declarations is no symbol.
-const GraphExtractorVersion = "4"
+// the text between declarations is no symbol. 5: method calls stay within one
+// language, shell scripts, whole .tsx files, components used in JSX and
+// functions assigned to exports or a prototype are in the graph.
+const GraphExtractorVersion = "5"
 
 // Resolver modes recorded in store.MetaGraphResolver.
 const (

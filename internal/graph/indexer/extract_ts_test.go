@@ -173,6 +173,34 @@ export const After = () => { return fmt("y"); };
 	}
 }
 
+func TestExtractFileAssignedFunctions(t *testing.T) {
+	src := `const { outside, more } = require("./b");
+exports.make = function (x) { return helper(x); };
+exports.arrow = (x) => helper(x);
+module.exports.late = exports.later = async function () { return helper(1); };
+module.exports = { short() { return helper(2); } };
+Foo.prototype.proto = function () { return helper(3); };
+(function () {
+  exports.wrapped = function () { return helper(4); };
+  xhr.onload = function () { return helper(5); };
+})();
+exports.limit = 5;
+function helper(x) { return x; }
+`
+	fg, got := tsExtract(t, "a.js", src)
+	calls := strings.Join(got, "\n")
+	for _, want := range []string{"make -> helper", "arrow -> helper", "late -> helper", "short -> helper", "Foo::proto -> helper", "wrapped -> helper"} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("call %q missing in\n%s", want, calls)
+		}
+	}
+	for _, s := range fg.Symbols {
+		if s.File != "" && (strings.ContainsAny(s.Name, "{ ") || s.Name == "limit" || s.Name == "onload" || s.Name == "exports") {
+			t.Errorf("%q (%s) is no declaration", s.Name, s.Kind)
+		}
+	}
+}
+
 // Elixir's def/defp/defmodule are macros, i.e. `call` nodes: they declare
 // symbols and must not surface as CALLS edges themselves, while the calls in a
 // definition body are charged to it.

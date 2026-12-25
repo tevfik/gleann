@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **Empty lists of the REST API are `[]`.** `GET /api/conversations`, `POST /api/search` and the headings of a document answered `null` when there was nothing to list.
+- **Functions of CommonJS modules are in the code graph.** `exports.load = function …`, `module.exports.load = (x) => …` and `Store.prototype.load = function …` were no symbols, so `gleann def load` did not find them and the calls they make had no caller. `const { load } = require("./store")` was listed as the definition of `load`. Run `gleann graph build <name>` for existing indexes.
 - **React files are read to their end.** In `.tsx` files everything declared after the first JSX element was missing from `gleann def` and the code graph. A component used as an element (`<Row/>`) now counts as called, also in `.jsx` and `.js` files, and `.mts`, `.cts`, `.mjs` and `.cjs` files are read as code. Run `gleann index rebuild <name>` on indexes with such files.
 - **The code graph keeps languages apart.** `items.push()` in a TypeScript file was a caller of the method `push` of a Rust type in the same directory. Run `gleann graph build <name>` on indexes with several languages.
 

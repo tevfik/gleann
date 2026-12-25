@@ -144,6 +144,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"}, // const/let
+		{Type: "expression_statement", ChunkType: "function"},   // exports.f = function () {}
 		{Type: "export_statement", ChunkType: "export"},
 	},
 	LangTypeScript: {
@@ -152,6 +153,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
+		{Type: "expression_statement", ChunkType: "function"}, // exports.f = function () {}
 		{Type: "export_statement", ChunkType: "export"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "type_alias_declaration", ChunkType: "type"},
@@ -167,6 +169,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
+		{Type: "expression_statement", ChunkType: "function"}, // exports.f = function () {}
 		{Type: "export_statement", ChunkType: "export"},
 		{Type: "interface_declaration", ChunkType: "interface"},
 		{Type: "type_alias_declaration", ChunkType: "type"},
@@ -286,6 +289,7 @@ var nodeTypeRules = map[Language][]nodeRule{
 		{Type: "class_declaration", ChunkType: "class"},
 		{Type: "method_definition", ChunkType: "method"},
 		{Type: "lexical_declaration", ChunkType: "declaration"},
+		{Type: "expression_statement", ChunkType: "function"}, // exports.f = function () {}
 		{Type: "export_statement", ChunkType: "export"},
 	},
 	LangObjectiveC: {
@@ -516,6 +520,22 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 				name, chunkType = declName, declType
 			}
 
+			// exports.f = function () {}: other statements are walked through.
+			scopeCtx := parentScope
+			if nodeType == "expression_statement" {
+				owner, prop := assignedFunction(node, sourceBytes)
+				if prop == "" {
+					for i := 0; i < int(node.ChildCount()); i++ {
+						walk(node.Child(i), depth+1, parentScope)
+					}
+					return
+				}
+				name = prop
+				if owner != "" {
+					scopeCtx, chunkType = owner, "method"
+				}
+			}
+
 			// Handle decorated definitions (Python @decorator).
 			bodyNode := node
 			if nodeType == "decorated_definition" {
@@ -558,9 +578,6 @@ func treeSitterChunkFromTree(source, filename string, lang Language, config ASTC
 					}
 				}
 			}
-
-			// Build parent context header for chunk expansion.
-			scopeCtx := parentScope
 
 			text := joinLines(lines, startLine-1, endLine)
 			if config.SignaturesOnly && (chunkType == "function" || chunkType == "method") {
@@ -792,6 +809,9 @@ func extractNodeName(node *sitter.Node, nodeType string, lang Language, source [
 			if child.Type() == "variable_declarator" || child.Type() == "lexical_declaration" {
 				nameNode := child.ChildByFieldName("name")
 				if nameNode != nil {
+					if strings.HasSuffix(nameNode.Type(), "_pattern") {
+						return "" // const { a, b } = require("x") takes a and b from there
+					}
 					return nameNode.Content(source)
 				}
 				// Recurse one more level for export_statement.
@@ -901,6 +921,44 @@ func isDecoration(node *sitter.Node) bool {
 		return true
 	}
 	return false
+}
+
+// assignedFunction returns the name under which a JavaScript statement keeps a
+// function in an object: "f" for exports.f = function () {}, with the owner
+// "T" for T.prototype.f = function () {}. Below the top level only these two
+// forms count; there x.onload = function () {} is a part of its function.
+func assignedFunction(stmt *sitter.Node, source []byte) (owner, name string) {
+	assign := firstNamedChild(stmt)
+	if assign == nil || assign.Type() != "assignment_expression" {
+		return "", ""
+	}
+	left, right := assign.ChildByFieldName("left"), assign.ChildByFieldName("right")
+	for right != nil && right.Type() == "assignment_expression" { // exports.a = exports.b = function () {}
+		right = right.ChildByFieldName("right")
+	}
+	if left == nil || right == nil || left.Type() != "member_expression" {
+		return "", ""
+	}
+	switch right.Type() {
+	case "arrow_function", "function", "function_expression", "generator_function":
+	default:
+		return "", ""
+	}
+	object, prop := left.ChildByFieldName("object"), left.ChildByFieldName("property")
+	if object == nil || prop == nil {
+		return "", ""
+	}
+	of, name := object.Content(source), prop.Content(source)
+	if of == "module" { // module.exports = function () {} has no name of its own
+		return "", ""
+	}
+	if t, ok := strings.CutSuffix(of, ".prototype"); ok && object.Type() == "member_expression" {
+		return t, name
+	}
+	if p := stmt.Parent(); of == "exports" || of == "module.exports" || p != nil && p.Type() == "program" {
+		return "", name
+	}
+	return "", ""
 }
 
 // holdsFunction reports whether a JavaScript or TypeScript lexical_declaration
