@@ -165,7 +165,7 @@ func TestDefaultProxyHybridAlphaZero(t *testing.T) {
 	if !ok {
 		t.Fatal("header not parsed")
 	}
-	block, _, err := s.retrieveProxyContext(context.Background(), "zebra", []string{"animals"}, []gleann.SearchOption{o})
+	block, _, err := s.retrieveProxyContext(context.Background(), "zebra", nil, []string{"animals"}, []gleann.SearchOption{o})
 	if err != nil {
 		t.Fatal(err)
 	}

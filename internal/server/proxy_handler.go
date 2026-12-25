@@ -504,7 +504,14 @@ func (s *Server) buildProxyMessages(
 	if len(indexNames) == 0 {
 		return messages, nil
 	}
-	contextBlock, _, err := s.retrieveProxyContext(ctx, lastUserContent(messages), indexNames, searchOpts)
+	var earlier []string
+	for _, m := range messages {
+		if m.Role == "user" {
+			earlier = append(earlier, m.Content)
+		}
+	}
+	earlier = earlier[:max(0, len(earlier)-1)]
+	contextBlock, _, err := s.retrieveProxyContext(ctx, lastUserContent(messages), earlier, indexNames, searchOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -577,10 +584,11 @@ func proxyTopK(searchOpts []gleann.SearchOption) int {
 func (s *Server) retrieveProxyContext(
 	ctx context.Context,
 	query string,
+	earlier []string,
 	indexNames []string,
 	searchOpts []gleann.SearchOption,
 ) (string, []proxySource, error) {
-	block, sources, _, err := s.retrieveProxyContextLimited(ctx, query, indexNames, searchOpts, 0, nil)
+	block, sources, _, err := s.retrieveProxyContextLimited(ctx, query, earlier, indexNames, searchOpts, 0, nil)
 	return block, sources, err
 }
 
@@ -613,9 +621,11 @@ func skipReason(err error, searching bool) string {
 // overall best keeps it among several indexes' passages (selectProxyHits). With several indexes, one that cannot
 // be loaded or searched is left out and listed in skipped (and logged), so the answer does not silently miss it;
 // a private index is left out and only logged, so its name is not confirmed to the client.
+// earlier are the user's questions before query, which say what a follow-up question is about.
 func (s *Server) retrieveProxyContextLimited(
 	ctx context.Context,
 	query string,
+	earlier []string,
 	indexNames []string,
 	searchOpts []gleann.SearchOption,
 	maxChars int,
@@ -657,7 +667,9 @@ func (s *Server) retrieveProxyContextLimited(
 			skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(err, false)})
 			continue
 		}
-		results, err := searcher.Search(ctx, query, searchOpts...)
+		results, err := gleann.SearchFollowUp(earlier, query, func(q string) ([]gleann.SearchResult, error) {
+			return searcher.Search(ctx, q, searchOpts...)
+		})
 		release()
 		if err != nil {
 			if single {

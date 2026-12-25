@@ -221,7 +221,7 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 		if s.beforePassthroughRetrieve != nil {
 			s.beforePassthroughRetrieve(ctx)
 		}
-		block, sources, skipped, err := s.retrieveProxyContextLimited(ctx, retrievalQuery(question), indexNames,
+		block, sources, skipped, err := s.retrieveProxyContextLimited(ctx, retrievalQuery(question), earlierQuestions(messages), indexNames,
 			searchOpts, maxChars, coverFromRequest(s.cfg(), r))
 		if stopped() {
 			writeError(w, statusRequestStopped, "request stopped")
@@ -415,26 +415,40 @@ func (s *Server) proxyHeaderWarnings() []string {
 // lastUserText returns the text of the last user message (a string, or the text parts of a content list).
 func lastUserText(messages []map[string]any) string {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if role, _ := messages[i]["role"].(string); role != "user" {
-			continue
+		if role, _ := messages[i]["role"].(string); role == "user" {
+			return messageText(messages[i])
 		}
-		switch c := messages[i]["content"].(type) {
-		case string:
-			return c
-		case []any:
-			var parts []string
-			for _, p := range c {
-				if m, ok := p.(map[string]any); ok {
-					if t, _ := m["type"].(string); t == "text" {
-						if text, ok := m["text"].(string); ok {
-							parts = append(parts, text)
-						}
+	}
+	return ""
+}
+
+// earlierQuestions returns what the user asked before the last user message.
+func earlierQuestions(messages []map[string]any) []string {
+	var out []string
+	for _, m := range messages {
+		if role, _ := m["role"].(string); role == "user" {
+			out = append(out, retrievalQuery(messageText(m)))
+		}
+	}
+	return out[:max(0, len(out)-1)]
+}
+
+func messageText(message map[string]any) string {
+	switch c := message["content"].(type) {
+	case string:
+		return c
+	case []any:
+		var parts []string
+		for _, p := range c {
+			if m, ok := p.(map[string]any); ok {
+				if t, _ := m["type"].(string); t == "text" {
+					if text, ok := m["text"].(string); ok {
+						parts = append(parts, text)
 					}
 				}
 			}
-			return strings.Join(parts, "\n")
 		}
-		return ""
+		return strings.Join(parts, "\n")
 	}
 	return ""
 }

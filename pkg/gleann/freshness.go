@@ -297,12 +297,17 @@ func (c *LeannChat) searchFresh(ctx context.Context, question string, opts ...Se
 			return nil, err
 		}
 	}
-	results, err := c.searcher.Search(ctx, question, opts...)
+	search := func() ([]SearchResult, error) {
+		return SearchFollowUp(c.earlierQuestions(), question, func(query string) ([]SearchResult, error) {
+			return c.searcher.Search(ctx, query, opts...)
+		})
+	}
+	results, err := search()
 	if refreshable && errors.Is(err, ErrIndexChanged) {
 		if _, rerr := ls.Refresh(ctx); rerr != nil {
 			return nil, rerr
 		}
-		return c.searcher.Search(ctx, question, opts...)
+		return search()
 	}
 	return results, err
 }
