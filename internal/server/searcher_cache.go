@@ -31,6 +31,10 @@ import (
 // searcherLoadTimeout bounds a single index load.
 const searcherLoadTimeout = 10 * time.Minute
 
+// searcherRetryTime is how long a request tries again while the index keeps
+// changing under its searcher, as when a sync writes several times in a row.
+var searcherRetryTime = 5 * time.Second
+
 // searcherRef tracks borrowers of a cached searcher. Guarded by Server.mu.
 type searcherRef struct {
 	refs    int
@@ -95,8 +99,16 @@ func (s *Server) isDeleting(name string) bool {
 func (s *Server) acquireSearcherLocked(ctx context.Context, name string) (*gleann.LeannSearcher, func(), error) {
 
 	// A load may complete just after a concurrent invalidation, in which
-	// case it is discarded and we retry; bound the retries.
-	for attempt := 0; attempt < 3; attempt++ {
+	// case it is discarded and we retry, for a limited time.
+	deadline := time.Now().Add(searcherRetryTime)
+	for attempt := 0; attempt < 3 || time.Now().Before(deadline); attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			case <-time.After(min(time.Duration(attempt)*10*time.Millisecond, 200*time.Millisecond)):
+			}
+		}
 		s.mu.Lock()
 		if sr, ok := s.searchers[name]; ok && sr != nil {
 			s.touchSearcherLRULocked(name)
