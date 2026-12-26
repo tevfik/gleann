@@ -261,7 +261,7 @@ func NewServer(cfg Config) *Server {
 	s := server.NewMCPServer("gleann-mcp", version,
 		server.WithHooks(hooks),
 		server.WithRoots(),
-		server.WithInstructions(serverInstructionsWithDocsClean(toolsProfile, documentSummary(cfg.IndexDir), cfg.CleanToolNames)),
+		server.WithInstructions(serverInstructionsWithCatalogClean(toolsProfile, documentSummary(cfg.IndexDir), indexCatalogSummary(cfg.IndexDir), cfg.CleanToolNames)),
 	)
 
 	srv := &Server{

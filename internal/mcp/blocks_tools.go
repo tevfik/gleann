@@ -451,9 +451,9 @@ func (s *Server) handleMemoryForget(ctx context.Context, req mcpsdk.CallToolRequ
 // ── Tool: memory_search ───────────────────────────────────────────────────────
 
 func (s *Server) buildMemorySearchTool() mcpsdk.Tool {
-	desc := "Full-text search across memory blocks. Matches against content, label, and tags. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories."
+	desc := "Full-text search across memory blocks (content, label, and tags). Call this before claiming a decision was never made, a workaround was never tried, or a preference was never stated — source code only shows what exists now, not prior rationale or rejected approaches. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories."
 	if s.isToolEnabled("memory_list") {
-		desc = "Full-text search across memory blocks. Matches against content, label, and tags. PREFER this over memory_list when you are looking for a fact: it ranks by relevance instead of dumping everything. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories."
+		desc = "Full-text search across memory blocks (content, label, and tags). PREFER this over memory_list when you are looking for a fact: it ranks by relevance instead of dumping everything. Call this before claiming a decision was never made, a workaround was never tried, or a preference was never stated — source code only shows what exists now, not prior rationale or rejected approaches. Search before remembering to avoid duplicates. Scoped by default to the current repository plus global memories."
 	}
 	return mcpsdk.Tool{
 		Name:        "memory_search",
@@ -519,7 +519,13 @@ func (s *Server) handleMemorySearch(ctx context.Context, req mcpsdk.CallToolRequ
 	}
 
 	if len(blocks) == 0 {
-		return mcpsdk.NewToolResultText(fmt.Sprintf("No memories found for %q.", query)), nil
+		msg := fmt.Sprintf("No memories found for %q.", query)
+		if scope == "" || (!strings.EqualFold(scope, "all") && scope != "*") {
+			msg += " Try broader keywords, or pass scope=\"all\" to search across all repositories."
+		} else {
+			msg += " Try broader or different keywords."
+		}
+		return mcpsdk.NewToolResultText(msg), nil
 	}
 
 	var sb strings.Builder
@@ -632,9 +638,9 @@ func (s *Server) buildMemoryContextTool() mcpsdk.Tool {
 	return mcpsdk.Tool{
 		Name: "memory_context",
 		Description: "Build and return the compiled <memory_context> window — the exact string " +
-			"that gleann injects into LLM system prompts. Call this at the start of a task to load " +
-			"project conventions, past decisions and known command failures before searching or " +
-			"asking the user. Scoped by default to the current repository plus global memories.",
+			"that gleann injects into LLM system prompts. Call once at the start of a task to load " +
+			"project conventions, prior decisions and known command failures before re-deriving them " +
+			"or asking the user. Scoped by default to the current repository plus global memories.",
 		InputSchema: mcpsdk.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{

@@ -59,6 +59,14 @@ var cleanGleannToolRefRe = regexp.MustCompile(`\bgleann_([a-z0-9_]+)\b`)
 // (--clean-names), canonical gleann_* tool references drop the gleann_ prefix
 // while memory_* names and prose remain untouched.
 func serverInstructionsWithDocsClean(profile, docSummary string, cleanNames bool) string {
+	return serverInstructionsWithCatalogClean(profile, docSummary, "", cleanNames)
+}
+
+// serverInstructionsWithCatalogClean is serverInstructionsWithDocsClean plus a
+// concise catalog of accessible indexes that declare a Description, so agents
+// using the default core profile know which curated indexes exist and when to
+// target them with index="<name>" or index="@<tag>".
+func serverInstructionsWithCatalogClean(profile, docSummary, indexCatalog string, cleanNames bool) string {
 	enabled := func(name string) bool { return toolEnabledForProfile(profile, name) }
 
 	search, ids, fetch := enabled("gleann_search"), enabled("gleann_search_ids"), enabled("gleann_fetch")
@@ -185,6 +193,9 @@ func serverInstructionsWithDocsClean(profile, docSummary string, cleanNames bool
 			b.WriteString("; memory_failure_add after fixing a failing command so the fix is recalled")
 		}
 		b.WriteString(".")
+		if enabled("memory_search") {
+			b.WriteString("\n  Source code only shows what exists now, not why a decision was made or what was tried before — check memory_search before claiming something was never decided or discussed.")
+		}
 		switch {
 		case enabled("memory_remember") && enabled("memory_search"):
 			b.WriteString("\n  Deduplicate with memory_search before remembering")
@@ -295,6 +306,11 @@ func serverInstructionsWithDocsClean(profile, docSummary string, cleanNames bool
 	if docSummary != "" && (enabled("gleann_read") || search) {
 		b.WriteString("\nConverted documents in the configured indexes: " + docSummary + ".\n")
 	}
+	if indexCatalog != "" && (search || ids || enabled("gleann_search_multi")) {
+		b.WriteString("\nAvailable indexes (pass index=\"<name>\" or index=\"@<tag>\" to target the right one):\n")
+		b.WriteString(indexCatalog)
+		b.WriteString("\n")
+	}
 
 	switch strings.TrimSpace(strings.ToLower(profile)) {
 	case "", "core":
@@ -393,4 +409,55 @@ func documentSummaryCtx(ctx context.Context, indexDir string) string {
 		return ""
 	}
 	return strings.Join(parts, "; ")
+}
+
+const maxCatalogIndexes = 12
+const maxCatalogDescRunes = 160
+
+// indexCatalogSummary formats a concise, one-line-per-index catalog of
+// accessible indexes that carry a non-empty Description. Private indexes and
+// indexes excluded by GLEANN_TAGS are omitted.
+func indexCatalogSummary(indexDir string) string {
+	return indexCatalogSummaryCtx(context.Background(), indexDir)
+}
+
+func indexCatalogSummaryCtx(ctx context.Context, indexDir string) string {
+	if indexDir == "" {
+		return ""
+	}
+	indexes, err := gleann.ListIndexes(indexDir)
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for i := range indexes {
+		if len(lines) >= maxCatalogIndexes || ctx.Err() != nil {
+			break
+		}
+		idx := &indexes[i]
+		desc := strings.Join(strings.Fields(idx.Description), " ")
+		if desc == "" {
+			continue
+		}
+		if docIndexAllowed(ctx, idx) != nil {
+			continue
+		}
+		if runes := []rune(desc); len(runes) > maxCatalogDescRunes {
+			desc = string(runes[:maxCatalogDescRunes-3]) + "..."
+		}
+		var tagPart string
+		if len(idx.Tags) > 0 {
+			tags := make([]string, 0, len(idx.Tags))
+			for _, t := range idx.Tags {
+				if t = strings.TrimSpace(t); t != "" {
+					tags = append(tags, "@"+t)
+				}
+			}
+			if len(tags) > 0 {
+				tagPart = " (" + strings.Join(tags, ", ") + ")"
+			}
+		}
+		lines = append(lines, "- "+idx.Name+tagPart+": "+desc)
+	}
+	return strings.Join(lines, "\n")
 }
