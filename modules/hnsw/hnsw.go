@@ -13,6 +13,8 @@ import (
 	"slices"
 	"sort"
 	"sync"
+
+	"github.com/tevfik/gleann/modules/vecmath"
 )
 
 // DistanceFunc is a function that computes distance between two vectors.
@@ -904,10 +906,17 @@ func (g *Graph) randomLevel() int {
 	return int(math.Floor(-math.Log(r) * g.ml))
 }
 
+// simd selects the kernels of vecmath for the built-in metrics. It is fixed for
+// the life of the process: distances kept in a graph are compared with new ones.
+var simd = vecmath.Enabled()
+
 // L2DistanceSquared computes the squared L2 (Euclidean) distance between two vectors.
 func L2DistanceSquared(a, b []float32) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
+	}
+	if simd {
+		return vecmath.L2(a, b)
 	}
 	var sum float32
 	for i := range a {
@@ -924,10 +933,14 @@ func CosineDistance(a, b []float32) float32 {
 		return float32(math.MaxFloat32)
 	}
 	var dot, normA, normB float32
-	for i := range a {
-		dot += a[i] * b[i]
-		normA += a[i] * a[i]
-		normB += b[i] * b[i]
+	if simd {
+		dot, normA, normB = vecmath.Cosine(a, b)
+	} else {
+		for i := range a {
+			dot += a[i] * b[i]
+			normA += a[i] * a[i]
+			normB += b[i] * b[i]
+		}
 	}
 	denom := float32(math.Sqrt(float64(normA)) * math.Sqrt(float64(normB)))
 	if denom == 0 {
@@ -941,6 +954,9 @@ func CosineDistance(a, b []float32) float32 {
 func InnerProductDistance(a, b []float32) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
+	}
+	if simd {
+		return -vecmath.Dot(a, b)
 	}
 	var dot float32
 	for i := range a {

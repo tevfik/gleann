@@ -1,6 +1,15 @@
 package hnsw
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/tevfik/gleann/modules/vecmath"
+)
+
+// prefetchAhead is how many vectors ahead of the one being measured the next
+// ones are asked for: neighbours lie anywhere in memory, so without it every
+// distance starts by waiting for its vector.
+const prefetchAhead = 2
 
 // isL2Func reports whether f is L2DistanceSquared itself (not a wrapper).
 func isL2Func(f DistanceFunc) bool {
@@ -82,14 +91,15 @@ func plainL2Node(n *Node, d int) bool {
 	return len(n.VectorF16) == 0 && len(n.Vector) == d
 }
 
-// distBatch sets out[i] = g.vectorNodeDist(q, nodes[i]) for every node. With
-// the plain L2 metric, float32 vectors of the query's size are processed four
+// distBatch sets out[i] = g.vectorNodeDist(q, nodes[i]) for every node. A
+// processor with SIMD kernels measures one node after the other. Without them,
+// and with the plain L2 metric, float32 vectors of the query's size are processed four
 // at a time (l2Dist4) and the last two or three together as well (l2Dist2,
 // l2Dist3); every other case takes the scalar path. The values are identical
 // either way.
 func (g *Graph) distBatch(q []float32, nodes []*Node, out []float32) {
 	i := 0
-	if g.batchL2 && len(q) > 0 {
+	if g.batchL2 && !simd && len(q) > 0 {
 		for ; i+4 <= len(nodes); i += 4 {
 			n0, n1, n2, n3 := nodes[i], nodes[i+1], nodes[i+2], nodes[i+3]
 			if len(n0.VectorF16)|len(n1.VectorF16)|len(n2.VectorF16)|len(n3.VectorF16) != 0 ||
@@ -115,6 +125,9 @@ func (g *Graph) distBatch(q []float32, nodes []*Node, out []float32) {
 		}
 	}
 	for ; i < len(nodes); i++ {
+		if j := i + prefetchAhead; j < len(nodes) {
+			vecmath.Prefetch(nodes[j].Vector)
+		}
 		out[i] = g.vectorNodeDist(q, nodes[i])
 	}
 }

@@ -2,6 +2,8 @@ package hnsw
 
 import (
 	"math"
+
+	"github.com/tevfik/gleann/modules/vecmath"
 )
 
 // f16ToF32Table is a 256 KiB lookup table precomputed at init time.
@@ -181,6 +183,9 @@ func L2DistanceSquaredF16(a []float32, b []uint16) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
 	}
+	if simd {
+		return vecmath.L2F16(a, b)
+	}
 	var sum float32
 	for i := range a {
 		bf := f16ToF32Table[b[i]]
@@ -196,11 +201,15 @@ func CosineDistanceF16(a []float32, b []uint16) float32 {
 		return float32(math.MaxFloat32)
 	}
 	var dot, normA, normB float32
-	for i := range a {
-		bf := f16ToF32Table[b[i]]
-		dot += a[i] * bf
-		normA += a[i] * a[i]
-		normB += bf * bf
+	if simd {
+		dot, normA, normB = vecmath.CosineF16(a, b)
+	} else {
+		for i := range a {
+			bf := f16ToF32Table[b[i]]
+			dot += a[i] * bf
+			normA += a[i] * a[i]
+			normB += bf * bf
+		}
 	}
 	denom := float32(math.Sqrt(float64(normA)) * math.Sqrt(float64(normB)))
 	if denom == 0 {
@@ -214,6 +223,9 @@ func InnerProductDistanceF16(a []float32, b []uint16) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
 	}
+	if simd {
+		return -vecmath.DotF16(a, b)
+	}
 	var dot float32
 	for i := range a {
 		bf := f16ToF32Table[b[i]]
@@ -222,10 +234,23 @@ func InnerProductDistanceF16(a []float32, b []uint16) float32 {
 	return -dot
 }
 
+// widen appends the float32 values of src to dst: a stack buffer spares the
+// allocation for vectors of the usual sizes.
+func widen(dst []float32, src []uint16) []float32 {
+	for _, h := range src {
+		dst = append(dst, f16ToF32Table[h])
+	}
+	return dst
+}
+
 // L2DistanceSquaredF16F16 computes squared L2 distance between two float16 vectors.
 func L2DistanceSquaredF16F16(a, b []uint16) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
+	}
+	if simd {
+		var buf [1024]float32
+		return L2DistanceSquaredF16(widen(buf[:0], a), b)
 	}
 	var sum float32
 	for i := range a {
@@ -241,6 +266,10 @@ func L2DistanceSquaredF16F16(a, b []uint16) float32 {
 func CosineDistanceF16F16(a, b []uint16) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
+	}
+	if simd {
+		var buf [1024]float32
+		return CosineDistanceF16(widen(buf[:0], a), b)
 	}
 	var dot, normA, normB float32
 	for i := range a {
@@ -261,6 +290,10 @@ func CosineDistanceF16F16(a, b []uint16) float32 {
 func InnerProductDistanceF16F16(a, b []uint16) float32 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return float32(math.MaxFloat32)
+	}
+	if simd {
+		var buf [1024]float32
+		return InnerProductDistanceF16(widen(buf[:0], a), b)
 	}
 	var dot float32
 	for i := range a {

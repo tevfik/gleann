@@ -7,6 +7,16 @@ import (
 	"testing"
 )
 
+// scalarL2 is the loop L2DistanceSquared runs on a processor without SIMD.
+func scalarL2(a, b []float32) float32 {
+	var sum float32
+	for i := range a {
+		d := a[i] - b[i]
+		sum += d * d
+	}
+	return sum
+}
+
 func randVec(r *rand.Rand, d int) []float32 {
 	v := make([]float32, d)
 	for i := range v {
@@ -15,7 +25,7 @@ func randVec(r *rand.Rand, d int) []float32 {
 	return v
 }
 
-// l2Dist4 must return exactly what four L2DistanceSquared calls return.
+// l2Dist4 must return exactly what four scalar L2DistanceSquared calls return.
 func TestL2Dist4BitIdentical(t *testing.T) {
 	r := rand.New(rand.NewSource(3))
 	for _, d := range []int{1, 3, 8, 384, 1024} {
@@ -23,8 +33,8 @@ func TestL2Dist4BitIdentical(t *testing.T) {
 		a, b, c, e := randVec(r, d), randVec(r, d), randVec(r, d), randVec(r, d)
 		s0, s1, s2, s3 := l2Dist4(q, a, b, c, e)
 		for i, p := range []struct{ got, want float32 }{
-			{s0, L2DistanceSquared(q, a)}, {s1, L2DistanceSquared(q, b)},
-			{s2, L2DistanceSquared(q, c)}, {s3, L2DistanceSquared(q, e)},
+			{s0, scalarL2(q, a)}, {s1, scalarL2(q, b)},
+			{s2, scalarL2(q, c)}, {s3, scalarL2(q, e)},
 		} {
 			if math.Float32bits(p.got) != math.Float32bits(p.want) {
 				t.Fatalf("dims %d lane %d: %v != %v", d, i, p.got, p.want)
@@ -43,7 +53,7 @@ func TestIsL2Func(t *testing.T) {
 	}
 }
 
-// l2Dist2 and l2Dist3 must return exactly what L2DistanceSquared returns.
+// l2Dist2 and l2Dist3 must return exactly what the scalar L2DistanceSquared returns.
 func TestL2Dist2And3BitIdentical(t *testing.T) {
 	r := rand.New(rand.NewSource(4))
 	for _, d := range []int{1, 2, 3, 7, 100, 384, 768} {
@@ -52,7 +62,7 @@ func TestL2Dist2And3BitIdentical(t *testing.T) {
 		t0, t1, t2 := l2Dist3(q, a, b, c)
 		got := []float32{s0, s1, t0, t1, t2}
 		for i, v := range [][]float32{a, b, a, b, c} {
-			if want := L2DistanceSquared(q, v); math.Float32bits(got[i]) != math.Float32bits(want) {
+			if want := scalarL2(q, v); math.Float32bits(got[i]) != math.Float32bits(want) {
 				t.Fatalf("dims %d result %d: %v != %v", d, i, got[i], want)
 			}
 		}
