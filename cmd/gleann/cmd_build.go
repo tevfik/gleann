@@ -1068,7 +1068,11 @@ Options:
 
 	if _, err := indexing.Sync(context.Background(), opts); err != nil {
 		if errors.Is(err, indexing.ErrNoSourceDir) {
-			fmt.Fprintf(os.Stderr, "error: --docs flag required (index %q does not have a recorded source_dir)\n", name)
+			if meta, merr := gleann.GetIndexMeta(config.IndexDir, name); merr == nil && meta != nil && meta.Mode == indexing.ModeJSONL {
+				fmt.Fprintf(os.Stderr, "error: index %q was built from JSONL records (no source_dir); update it with: gleann index ingest %s --jsonl <file|->\n", name, name)
+			} else {
+				fmt.Fprintf(os.Stderr, "error: --docs flag required (index %q does not have a recorded source_dir)\n", name)
+			}
 		} else {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		}

@@ -46,6 +46,8 @@ func cmdIndex(args []string) {
 		cmdWatch(subArgs)
 	case "sync":
 		cmdSync(subArgs)
+	case "ingest":
+		cmdIngest(subArgs)
 	case "compact":
 		cmdCompact(subArgs)
 	case "repair":
@@ -71,7 +73,7 @@ func cmdIndex(args []string) {
 // refuses on its own) handle such an index (RFC 004 B2).
 func refuseOldFormat(sub string, args []string) {
 	switch sub {
-	case "info", "watch", "sync", "compact", "repair", "storage", "tag", "set":
+	case "info", "watch", "sync", "ingest", "compact", "repair", "storage", "tag", "set":
 	default:
 		return
 	}
@@ -92,6 +94,7 @@ func printIndexUsage() {
 Usage:
   gleann index list                         List all indexes
   gleann index build  <name> --docs <dir>   Build index from documents
+  gleann index ingest <name> --jsonl <file|-> Create/update index from JSONL records
   gleann index sync   <name> [--docs <dir>] [--quiet] Sync index incrementally with workspace changes
   gleann index remove <name>                Remove an index
   gleann index compact <name>|--all [--check] [--json]  Merge delta vectors and reclaim dead slots without re-embedding

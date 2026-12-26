@@ -22,8 +22,8 @@ type CompletionCommand struct {
 // must be free of quotes and colons (they are pasted into shell code).
 var CompletionCommands = []CompletionCommand{
 	{Name: "index", Description: "Build and manage indexes",
-		Subcommands:   []string{"build", "sync", "watch", "list", "info", "tag", "set", "storage", "compact", "repair", "rebuild", "migrate", "remove"},
-		SubTakesIndex: []string{"sync", "watch", "info", "tag", "set", "storage", "compact", "repair", "rebuild", "migrate", "remove"}},
+		Subcommands:   []string{"build", "ingest", "sync", "watch", "list", "info", "tag", "set", "storage", "compact", "repair", "rebuild", "migrate", "remove"},
+		SubTakesIndex: []string{"ingest", "sync", "watch", "info", "tag", "set", "storage", "compact", "repair", "rebuild", "migrate", "remove"}},
 	{Name: "search", Description: "Search an index", TakesIndex: true},
 	{Name: "def", Description: "Find where a symbol is defined"},
 	{Name: "doc", Description: "Read and describe indexed documents and recordings", Subcommands: []string{"list", "info", "read"}},

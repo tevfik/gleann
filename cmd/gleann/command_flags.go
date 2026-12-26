@@ -37,6 +37,11 @@ var indexFlagSets = map[string]flagSet{
 		"--files": true, "--include-submodules": false, "--progress": true,
 		"--multimodal-model": true,
 	}),
+	"ingest": configFlags.union(flagSet{
+		"--jsonl": true, "--desc": true, "--tags": true, "--tag": true,
+		"--mcp": true, "--instant": false, "--lexical-only": false,
+		"--skip-invalid": false, "--json": false, "--progress": true,
+	}),
 	"watch": configFlags.union(modeFlags, flagSet{
 		"--docs": true, "--graph": false, "--interval": true,
 		"--include-submodules": false,
