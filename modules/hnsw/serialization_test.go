@@ -112,7 +112,7 @@ func TestTruncatedIndexIsRejected(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cut in the last embedding: %v", err)
 			}
-			if got, want := len(cut.storedOffsets), len(mg.storedOffsets)-1; got != want {
+			if got, want := int(cut.numIndexed), int(mg.numIndexed)-1; got != want {
 				t.Fatalf("%d embeddings indexed from a file cut in the last one, want %d", got, want)
 			}
 		})
@@ -190,7 +190,7 @@ func TestMmapStoredCountBeyondFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := len(mg.storedOffsets)
+	want := int(mg.numIndexed)
 
 	b := append([]byte(nil), full...)
 	binary.LittleEndian.PutUint64(b[csrOffStored:], ^uint64(0))
@@ -208,8 +208,8 @@ func TestMmapStoredCountBeyondFile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NumStored %d: %v", n, err)
 		}
-		if len(got.storedOffsets) != want {
-			t.Fatalf("NumStored %d: indexed %d embeddings, want %d", n, len(got.storedOffsets), want)
+		if int(got.numIndexed) != want {
+			t.Fatalf("NumStored %d: indexed %d embeddings, want %d", n, int(got.numIndexed), want)
 		}
 		if grew := after.TotalAlloc - before.TotalAlloc; grew > 16<<20 {
 			t.Fatalf("NumStored %d: allocated %d MB", n, grew>>20)

@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
+	"unsafe"
+
+	"github.com/tevfik/gleann/modules/vecmath"
 )
 
 // MmapGraph is a zero-copy, memory-mapped representation of the CSRGraph.
@@ -33,8 +37,11 @@ type MmapGraph struct {
 	offsetLevels     int64
 	offsetEmbeddings int64
 
-	// Index of stored embeddings: external ID -> byte offset in mg.data of vector start
-	storedOffsets map[int64]int64
+	// storedPos[i] is the byte offset in mg.data of the stored embedding of the
+	// node with internal index i, 0 when it has none (offset 0 is the header).
+	storedPos []int64
+	// numIndexed is how many stored embeddings the file really holds.
+	numIndexed int64
 
 	// numIDs is the length of the ID map (and of the node levels array).
 	numIDs int64
@@ -258,19 +265,21 @@ func (mg *MmapGraph) parseHeaders() error {
 	vecBytes := int64(mg.Dimensions * mg.bytesPerElement())
 	// NumStored comes from the file. The reader tolerates a cut in the
 	// stored embeddings (it indexes the complete ones), so a count above
-	// what the file holds is not an error, but it must not size the map:
-	// one flipped high byte would allocate tens of gigabytes.
+	// what the file holds is not an error; nothing is sized by it.
 	if mg.NumStored < 0 {
 		return fmt.Errorf("invalid numStored: %d", mg.NumStored)
 	}
-	mg.storedOffsets = make(map[int64]int64, min(mg.NumStored, (dataLen-offset)/(8+vecBytes)))
+	mg.storedPos = make([]int64, mg.numIDs)
 	cur := offset
 	for i := int64(0); i < mg.NumStored; i++ {
 		if cur+8+vecBytes > dataLen {
 			break
 		}
 		id := int64(binary.LittleEndian.Uint64(mg.data[cur : cur+8]))
-		mg.storedOffsets[id] = cur + 8
+		if idx := mg.internalIndex(id); idx >= 0 {
+			mg.storedPos[idx] = cur + 8
+		}
+		mg.numIndexed++
 		cur += 8 + vecBytes
 	}
 
@@ -361,10 +370,15 @@ func (mg *MmapGraph) GetNodeLevel(internalIdx int64) int {
 }
 
 // GetNeighbors returns the internal neighbor indices for a node at a specific level.
-// This is the core operation of graph traversal; it allocates only the result.
 func (mg *MmapGraph) GetNeighbors(internalIdx int64, level int) []int64 {
+	return mg.appendNeighbors(nil, internalIdx, level)
+}
+
+// appendNeighbors appends to dst the internal neighbor indices of a node at a
+// level. This is the core operation of graph traversal.
+func (mg *MmapGraph) appendNeighbors(dst []int64, internalIdx int64, level int) []int64 {
 	if level < 0 || level >= len(mg.levels) || internalIdx < 0 {
-		return nil
+		return dst
 	}
 
 	lvl := &mg.levels[level]
@@ -374,161 +388,117 @@ func (mg *MmapGraph) GetNeighbors(internalIdx int64, level int) []int64 {
 	if level > 0 {
 		p, ok := mg.levelPos[level][internalIdx]
 		if !ok {
-			return nil
+			return dst
 		}
 		pos = p
 	}
 	if pos >= lvl.numNodes {
-		return nil
+		return dst
 	}
 
 	// 1. Read start and end offsets from NodeOffsets array
 	offsetsStart := lvl.offsetNodes + (pos * 8)
 	if offsetsStart+16 > int64(len(mg.data)) {
-		return nil
+		return dst
 	}
 	edgeStartPos := int64(binary.LittleEndian.Uint64(mg.data[offsetsStart : offsetsStart+8]))
 	edgeEndPos := int64(binary.LittleEndian.Uint64(mg.data[offsetsStart+8 : offsetsStart+16]))
-
-	count := edgeEndPos - edgeStartPos
-	if count <= 0 || edgeStartPos < 0 || edgeEndPos > lvl.numNeighbors {
-		return nil
+	if edgeStartPos < 0 || edgeEndPos <= edgeStartPos || edgeEndPos > lvl.numNeighbors {
+		return dst
 	}
 
-	// 2. Read the neighbor IDs directly
-	neighbors := make([]int64, count)
-	edgesByteStart := lvl.offsetEdges + (edgeStartPos * 8)
-	endByte := edgesByteStart + (count * 8)
-	if endByte > int64(len(mg.data)) {
-		return nil
-	}
-
-	// The lists hold external IDs; translate them to internal indices and
-	// drop any that are not in the graph.
-	n := 0
-	for i := int64(0); i < count; i++ {
-		bStart := edgesByteStart + (i * 8)
-		if idx := mg.internalIndex(int64(binary.LittleEndian.Uint64(mg.data[bStart : bStart+8]))); idx >= 0 {
-			neighbors[n] = idx
-			n++
+	// 2. Read the neighbor IDs directly. parseHeaders checked that the edges
+	// of the level lie in the file. The lists hold external IDs; translate
+	// them to internal indices and drop any that are not in the graph.
+	edges := mg.data[lvl.offsetEdges+edgeStartPos*8 : lvl.offsetEdges+edgeEndPos*8]
+	for ; len(edges) >= 8; edges = edges[8:] {
+		if idx := mg.internalIndex(int64(binary.LittleEndian.Uint64(edges))); idx >= 0 {
+			dst = append(dst, idx)
 		}
 	}
-
-	return neighbors[:n]
+	return dst
 }
 
 // GetStoredEmbedding tries to retrieve a stored embedding for an external ID.
 func (mg *MmapGraph) GetStoredEmbedding(externalID int64) []float32 {
-	if mg.NumStored == 0 || mg.storedOffsets == nil {
+	idx := mg.internalIndex(externalID)
+	if idx < 0 || idx >= int64(len(mg.storedPos)) || mg.storedPos[idx] == 0 || mg.Dimensions == 0 {
 		return nil
 	}
-
-	offset, ok := mg.storedOffsets[externalID]
-	if !ok {
-		return nil
-	}
-	vecBytes := int64(mg.Dimensions * mg.bytesPerElement())
-	if offset+vecBytes > int64(len(mg.data)) {
-		return nil
-	}
-
-	vec := make([]float32, mg.Dimensions)
+	pos := mg.storedPos[idx]
+	raw := mg.data[pos : pos+int64(mg.Dimensions*mg.bytesPerElement())]
 	if mg.VectorDType == VectorDTypeF16 {
-		for j := 0; j < mg.Dimensions; j++ {
-			hbits := binary.LittleEndian.Uint16(mg.data[offset+int64(j*2):])
-			vec[j] = f16ToF32Table[hbits]
-		}
-	} else {
-		for j := 0; j < mg.Dimensions; j++ {
-			fbits := binary.LittleEndian.Uint32(mg.data[offset+int64(j*4):])
-			vec[j] = math.Float32frombits(fbits)
-		}
+		return Float16SliceToFloat32(asUint16s(raw))
 	}
-	return vec
+	return slices.Clone(asFloat32s(raw))
 }
 
 // DistanceToStoredEmbedding computes the distance between query and a stored embedding directly
 // from memory-mapped data without allocating a full float32 slice.
 func (mg *MmapGraph) DistanceToStoredEmbedding(query []float32, externalID int64, metric DistanceMetric) (float32, bool) {
-	if mg.NumStored == 0 || mg.storedOffsets == nil {
-		return 0, false
-	}
-	offset, ok := mg.storedOffsets[externalID]
-	if !ok {
-		return 0, false
-	}
-	vecBytes := int64(mg.Dimensions * mg.bytesPerElement())
-	if offset+vecBytes > int64(len(mg.data)) || len(query) != mg.Dimensions {
-		return 0, false
-	}
+	return mg.storedDistance(query, mg.internalIndex(externalID), storedMetric(metric))
+}
 
-	if mg.VectorDType == VectorDTypeF16 {
-		switch metric {
-		case "cosine":
-			var dot, normA, normB float32
-			for j := 0; j < mg.Dimensions; j++ {
-				hbits := binary.LittleEndian.Uint16(mg.data[offset+int64(j*2):])
-				bf := f16ToF32Table[hbits]
-				dot += query[j] * bf
-				normA += query[j] * query[j]
-				normB += bf * bf
-			}
-			denom := float32(math.Sqrt(float64(normA)) * math.Sqrt(float64(normB)))
-			if denom == 0 {
-				return float32(math.MaxFloat32), true
-			}
-			return 1.0 - dot/denom, true
-		case "ip", "inner_product":
-			var dot float32
-			for j := 0; j < mg.Dimensions; j++ {
-				hbits := binary.LittleEndian.Uint16(mg.data[offset+int64(j*2):])
-				bf := f16ToF32Table[hbits]
-				dot += query[j] * bf
-			}
-			return -dot, true
-		default: // L2
-			var sum float32
-			for j := 0; j < mg.Dimensions; j++ {
-				hbits := binary.LittleEndian.Uint16(mg.data[offset+int64(j*2):])
-				bf := f16ToF32Table[hbits]
-				d := query[j] - bf
-				sum += d * d
-			}
-			return sum, true
-		}
-	} else {
-		switch metric {
-		case "cosine":
-			var dot, normA, normB float32
-			for j := 0; j < mg.Dimensions; j++ {
-				fbits := binary.LittleEndian.Uint32(mg.data[offset+int64(j*4):])
-				bf := math.Float32frombits(fbits)
-				dot += query[j] * bf
-				normA += query[j] * query[j]
-				normB += bf * bf
-			}
-			denom := float32(math.Sqrt(float64(normA)) * math.Sqrt(float64(normB)))
-			if denom == 0 {
-				return float32(math.MaxFloat32), true
-			}
-			return 1.0 - dot/denom, true
-		case "ip", "inner_product":
-			var dot float32
-			for j := 0; j < mg.Dimensions; j++ {
-				fbits := binary.LittleEndian.Uint32(mg.data[offset+int64(j*4):])
-				bf := math.Float32frombits(fbits)
-				dot += query[j] * bf
-			}
-			return -dot, true
-		default: // L2
-			var sum float32
-			for j := 0; j < mg.Dimensions; j++ {
-				fbits := binary.LittleEndian.Uint32(mg.data[offset+int64(j*4):])
-				bf := math.Float32frombits(fbits)
-				d := query[j] - bf
-				sum += d * d
-			}
-			return sum, true
-		}
+// metricFuncs is a distance metric for a query against either stored type.
+type metricFuncs struct {
+	f32 DistanceFunc
+	f16 func([]float32, []uint16) float32
+}
+
+func storedMetric(metric DistanceMetric) metricFuncs {
+	return metricFuncs{f32: GetDistanceFunc(string(metric)), f16: GetDistanceFuncF16(string(metric))}
+}
+
+// storedDistance returns the distance from query to the stored vector of the
+// node with internal index idx; false when it has none or the sizes differ.
+func (mg *MmapGraph) storedDistance(query []float32, idx int64, metric metricFuncs) (float32, bool) {
+	if uint64(idx) >= uint64(len(mg.storedPos)) || len(query) != mg.Dimensions || len(query) == 0 {
+		return 0, false
 	}
+	pos := mg.storedPos[idx]
+	if pos == 0 {
+		return 0, false
+	}
+	raw := mg.data[pos : pos+int64(len(query)*mg.bytesPerElement())]
+	if mg.VectorDType == VectorDTypeF16 {
+		return metric.f16(query, asUint16s(raw)), true
+	}
+	return metric.f32(query, asFloat32s(raw)), true
+}
+
+// prefetchStored asks for the stored vector of a node before it is measured.
+func (mg *MmapGraph) prefetchStored(idx int64) {
+	if pos := mg.storedPos[idx]; pos != 0 {
+		vecmath.PrefetchBytes(mg.data[pos : pos+int64(mg.Dimensions*mg.bytesPerElement())])
+	}
+}
+
+// littleEndian reports the byte order of this machine; index files are little
+// endian.
+var littleEndian = binary.NativeEndian.Uint16([]byte{1, 0}) == 1
+
+// asFloat32s views b as float32 values without copying when the machine can
+// (little endian, aligned data, which the file format gives a mapped file) and
+// decodes it otherwise. b must not be empty.
+func asFloat32s(b []byte) []float32 {
+	if p := unsafe.Pointer(&b[0]); littleEndian && uintptr(p)%4 == 0 {
+		return unsafe.Slice((*float32)(p), len(b)/4)
+	}
+	v := make([]float32, len(b)/4)
+	for i := range v {
+		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return v
+}
+
+// asUint16s is asFloat32s for half precision values.
+func asUint16s(b []byte) []uint16 {
+	if p := unsafe.Pointer(&b[0]); littleEndian && uintptr(p)%2 == 0 {
+		return unsafe.Slice((*uint16)(p), len(b)/2)
+	}
+	v := make([]uint16, len(b)/2)
+	for i := range v {
+		v[i] = binary.LittleEndian.Uint16(b[2*i:])
+	}
+	return v
 }
