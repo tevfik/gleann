@@ -53,13 +53,8 @@ func (b *Builder) Build(ctx context.Context, embeddings [][]float32) ([]byte, er
 	distFunc := GetDistanceFunc(string(hc.DistanceMetric))
 	graph := NewGraphWithOptions(m, efConstruction, dims, distFunc, hc.UseHeuristic)
 
-	for i, emb := range embeddings {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-		graph.Insert(int64(i), emb)
+	if err := graph.InsertAll(ctx, 0, embeddings); err != nil {
+		return nil, err
 	}
 
 	dtype := strings.ToLower(strings.TrimSpace(hc.VectorDType))
@@ -102,13 +97,8 @@ func (b *Builder) AddVectors(ctx context.Context, indexData []byte, embeddings [
 	}
 
 	// Add new vectors.
-	for i, emb := range embeddings {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-		graph.Insert(startID+int64(i), emb)
+	if err := graph.InsertAll(ctx, startID, embeddings); err != nil {
+		return nil, err
 	}
 
 	// Re-convert.

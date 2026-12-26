@@ -148,20 +148,30 @@ func (s *Store) Insert(ctx context.Context, ids []int64, vecs [][]float32, meta 
 	dims := len(vecs[0])
 	s.graph = hnsw.NewGraphWithOptions(m, efConstruction, dims, s.distFunc, true)
 
-	for i, vec := range vecs {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		id := ids[i]
-		s.graph.Insert(id, vec)
+	for i, id := range ids {
 		if i < len(meta) {
 			s.metas[id] = meta[i]
 		}
 	}
-
+	if consecutive(ids) {
+		return s.graph.InsertAll(ctx, ids[0], vecs) // as gleann builds
+	}
+	for i, vec := range vecs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.graph.Insert(ids[i], vec)
+	}
 	return nil
+}
+
+func consecutive(ids []int64) bool {
+	for i, id := range ids {
+		if id != ids[0]+int64(i) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) Upsert(ctx context.Context, ids []int64, vecs [][]float32, meta []vectordb.Meta) error {

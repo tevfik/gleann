@@ -212,7 +212,7 @@ func (sc *searchScratch) dists(n int) []float32 {
 }
 
 // insertScratch is the working memory of Insert, guarded by the graph's write
-// lock like the graph itself.
+// lock like the graph itself; InsertAll has one per goroutine.
 type insertScratch struct {
 	search searchScratch
 
@@ -220,6 +220,11 @@ type insertScratch struct {
 	selected []Candidate
 	selNodes []*Node
 	inSel    visitSet
+
+	// findNeighbors: the batch nodes placed before this one, and those merged
+	// with the candidates of the graph.
+	peers  []peer
+	merged []Candidate
 
 	// pruneConnections: the scored neighbours, their nodes and distances.
 	scored     []Candidate

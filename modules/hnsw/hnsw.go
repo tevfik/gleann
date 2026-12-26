@@ -190,8 +190,11 @@ func (g *Graph) Insert(id int64, vector []float32) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	level := g.randomLevel()
+	g.insert(id, vector, g.randomLevel())
+}
 
+// newNode returns a node without neighbours.
+func (g *Graph) newNode(id int64, vector []float32, level int) *Node {
 	node := &Node{
 		ID:        id,
 		Vector:    vector,
@@ -201,6 +204,14 @@ func (g *Graph) Insert(id int64, vector []float32) {
 	for i := range node.Neighbors {
 		node.Neighbors[i] = make([]int64, 0)
 	}
+	if g.nbrDistOK {
+		node.nbrDist = make([][]float32, level+1)
+	}
+	return node
+}
+
+// insert is Insert at a given level, with the write lock held.
+func (g *Graph) insert(id int64, vector []float32, level int) {
 
 	replaced := g.nodes.get(id) != nil
 	if g.nbrDistOK && replaced {
@@ -208,10 +219,7 @@ func (g *Graph) Insert(id int64, vector []float32) {
 		// kept are those of the old vector.
 		g.nbrDistOK = false
 	}
-	if g.nbrDistOK {
-		node.nbrDist = make([][]float32, level+1)
-	}
-
+	node := g.newNode(id, vector, level)
 	g.nodes.put(id, node)
 	if !replaced {
 		g.nodeCount++
@@ -252,48 +260,12 @@ func (g *Graph) Insert(id int64, vector []float32) {
 		if lc == 0 {
 			mMax = g.mMax0
 		}
-		neighbors := g.selectNeighbors(candidates, g.m, lc)
+		neighbors := g.selectNeighbors(&g.ins, candidates, g.m, lc)
 
-		// Connect the new node to its neighbors. The list gets room for the
-		// links other nodes add back later: it is pruned in place once it
-		// holds mMax+1 (pruneConnections) and so never has to grow.
-		own := make([]int64, len(neighbors), max(len(neighbors), mMax+1))
-		for i, c := range neighbors {
-			own[i] = c.ID
-		}
-		node.Neighbors[lc] = own
-		if g.nbrDistOK {
-			// c.Distance is vectorNodeDist(vector, c's node): what a prune of
-			// this node's list computes for c.
-			ownDist := make([]float32, len(neighbors), cap(own))
-			for i, c := range neighbors {
-				ownDist[i] = c.Distance
-			}
-			node.nbrDist[lc] = ownDist
-		}
-
-		// Add bidirectional connections.
+		// Connect the new node to its neighbors, then them to it.
+		g.setNeighbors(node, lc, mMax, neighbors)
 		for _, c := range neighbors {
-			neighbor := g.nodes.get(c.ID)
-			if neighbor == nil {
-				continue
-			}
-			// Ensure neighbor has enough levels.
-			for len(neighbor.Neighbors) <= lc {
-				neighbor.Neighbors = append(neighbor.Neighbors, make([]int64, 0))
-			}
-			neighbor.Neighbors[lc] = append(neighbor.Neighbors[lc], id)
-			if g.nbrDistOK {
-				// The distance from the neighbour back to the new node has the
-				// bits of c.Distance (see nbrDistOK).
-				neighbor.linkDist(lc, c.Distance)
-			}
-
-			// Prune if exceeds max connections.
-			if len(neighbor.Neighbors[lc]) > mMax {
-				// Keep the closest mMax neighbors.
-				g.pruneConnections(neighbor, lc, mMax)
-			}
+			g.linkBack(&g.ins, c, id, lc, mMax)
 		}
 
 		// Update entry point for next level.
@@ -306,6 +278,48 @@ func (g *Graph) Insert(id int64, vector []float32) {
 	if level > g.maxLevel {
 		g.entryPoint = id
 		g.maxLevel = level
+	}
+}
+
+// setNeighbors makes neighbors the list of the new node at a level. The list
+// gets room for the links other nodes add back later: it is pruned in place
+// once it holds mMax+1 (pruneConnections) and so never has to grow.
+func (g *Graph) setNeighbors(node *Node, level, mMax int, neighbors []Candidate) {
+	own := make([]int64, len(neighbors), max(len(neighbors), mMax+1))
+	for i, c := range neighbors {
+		own[i] = c.ID
+	}
+	node.Neighbors[level] = own
+	if g.nbrDistOK {
+		// c.Distance is vectorNodeDist(vector, c's node): what a prune of
+		// this node's list computes for c.
+		ownDist := make([]float32, len(neighbors), cap(own))
+		for i, c := range neighbors {
+			ownDist[i] = c.Distance
+		}
+		node.nbrDist[level] = ownDist
+	}
+}
+
+// linkBack adds the new node id to the list of its neighbour c and prunes that
+// list to the closest mMax once it is too long. It changes only the node of c.
+func (g *Graph) linkBack(ins *insertScratch, c Candidate, id int64, level, mMax int) {
+	neighbor := g.nodes.get(c.ID)
+	if neighbor == nil {
+		return
+	}
+	// Ensure neighbor has enough levels.
+	for len(neighbor.Neighbors) <= level {
+		neighbor.Neighbors = append(neighbor.Neighbors, make([]int64, 0))
+	}
+	neighbor.Neighbors[level] = append(neighbor.Neighbors[level], id)
+	if g.nbrDistOK {
+		// The distance from the neighbour back to the new node has the
+		// bits of c.Distance (see nbrDistOK).
+		neighbor.linkDist(level, c.Distance)
+	}
+	if len(neighbor.Neighbors[level]) > mMax {
+		g.pruneConnections(ins, neighbor, level, mMax)
 	}
 }
 
@@ -682,7 +696,7 @@ func (g *Graph) searchLevelWithRecompute(query []float32, entryID int64, ef, lev
 // and improves recall, especially for clustered data.
 //
 // level is the level the candidates were found at.
-func (g *Graph) selectNeighbors(candidates []Candidate, m, level int) []Candidate {
+func (g *Graph) selectNeighbors(ins *insertScratch, candidates []Candidate, m, level int) []Candidate {
 	if len(candidates) <= m {
 		return candidates
 	}
@@ -690,20 +704,20 @@ func (g *Graph) selectNeighbors(candidates []Candidate, m, level int) []Candidat
 		// Simple selection: closest M.
 		return candidates[:m]
 	}
-	return g.selectNeighborsHeuristic(candidates, m, level)
+	return g.selectNeighborsHeuristic(ins, candidates, m, level)
 }
 
 // selectNeighborsHeuristic implements Algorithm 4 from the HNSW paper.
 // It greedily picks candidates that are closer to the query than to any
 // already-selected neighbor, promoting diversity in the neighbor set.
-func (g *Graph) selectNeighborsHeuristic(candidates []Candidate, m, level int) []Candidate {
+func (g *Graph) selectNeighborsHeuristic(ins *insertScratch, candidates []Candidate, m, level int) []Candidate {
 	// The result and the nodes of selected that exist live in the insert
 	// scratch: the caller uses the result up before the next selection.
-	selected := g.ins.selected[:0]
-	selNodes := g.ins.selNodes[:0]
+	selected := ins.selected[:0]
+	selNodes := ins.selNodes[:0]
 
 	// inSel is the set of the IDs in selNodes, for the kept distances below.
-	inSel := &g.ins.inSel
+	inSel := &ins.inSel
 	if g.nbrDistOK {
 		inSel.reset(g.nodes.denseLen())
 	}
@@ -792,7 +806,7 @@ func (g *Graph) selectNeighborsHeuristic(candidates []Candidate, m, level int) [
 		}
 	}
 
-	g.ins.selected, g.ins.selNodes = selected, selNodes
+	ins.selected, ins.selNodes = selected, selNodes
 	return selected
 }
 
@@ -830,14 +844,14 @@ func (g *Graph) removeNode(id int64) {
 
 // pruneConnections prunes a node's connections at a given level to keep only the closest mMax.
 // The kept connections are written over the list they came from.
-func (g *Graph) pruneConnections(node *Node, level, mMax int) {
+func (g *Graph) pruneConnections(ins *insertScratch, node *Node, level, mMax int) {
 	neighbors := node.Neighbors[level]
 	if len(neighbors) <= mMax {
 		return
 	}
 
 	// Compute distances and sort.
-	scored := g.ins.scored[:0]
+	scored := ins.scored[:0]
 	if g.nbrDistOK && level < len(node.nbrDist) && len(node.nbrDist[level]) == len(neighbors) {
 		// Every distance is already known: from the insert that made the link
 		// or from the previous prune of this list.
@@ -845,7 +859,7 @@ func (g *Graph) pruneConnections(node *Node, level, mMax int) {
 			scored = append(scored, Candidate{ID: nID, Distance: node.nbrDist[level][i]})
 		}
 	} else {
-		nodes := g.ins.pruneNodes[:0]
+		nodes := ins.pruneNodes[:0]
 		for _, nID := range neighbors {
 			n := g.nodes.get(nID)
 			if n == nil {
@@ -854,10 +868,10 @@ func (g *Graph) pruneConnections(node *Node, level, mMax int) {
 			scored = append(scored, Candidate{ID: nID})
 			nodes = append(nodes, n)
 		}
-		if cap(g.ins.pruneDist) < len(nodes) {
-			g.ins.pruneDist = make([]float32, len(nodes), len(nodes)+len(nodes)/2)
+		if cap(ins.pruneDist) < len(nodes) {
+			ins.pruneDist = make([]float32, len(nodes), len(nodes)+len(nodes)/2)
 		}
-		dists := g.ins.pruneDist[:len(nodes)]
+		dists := ins.pruneDist[:len(nodes)]
 		if len(node.VectorF16) == 0 {
 			// nodeNodeDist(node, n) is vectorNodeDist(node.Vector, n) here.
 			g.distBatch(node.Vector, nodes, dists)
@@ -869,9 +883,9 @@ func (g *Graph) pruneConnections(node *Node, level, mMax int) {
 		for i := range scored {
 			scored[i].Distance = dists[i]
 		}
-		g.ins.pruneNodes = nodes
+		ins.pruneNodes = nodes
 	}
-	g.ins.scored = scored
+	ins.scored = scored
 
 	slices.SortFunc(scored, byDistance)
 

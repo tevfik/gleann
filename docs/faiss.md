@@ -90,6 +90,6 @@ All benchmarks on Intel i9-13900H (20 threads), Linux, single run on 2026-12-18 
 | **Cross-compile** | Yes | No (needs C toolchain) |
 | **Binary size** | ~70 MB (with embedded UI, linux/amd64) | Larger (bundled FAISS, OpenBLAS and OpenMP libraries) |
 | **Build speed** | Instant | Requires FAISS from source |
-| **SIMD** | No | AVX2/SSE (auto-detected) |
+| **SIMD** | AVX2 (amd64), NEON (arm64), detected at run time | AVX2/SSE (auto-detected) |
 | **Recall@10** | 98.8% (ef=128, 5K×128d benchmark) | Tunable via efSearch |
 | **Vector removal** | On `index sync`: marked dead, removed by a later rebuild of the vector file | Same |

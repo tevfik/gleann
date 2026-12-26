@@ -71,13 +71,13 @@ func TestPruneConnections(t *testing.T) {
 		g.Insert(i, []float32{float32(i), 0})
 	}
 	n := &Node{ID: 100, Vector: []float32{0, 0}, Neighbors: [][]int64{{1, 2}}}
-	g.pruneConnections(n, 0, 2)
+	g.pruneConnections(&g.ins, n, 0, 2)
 	if len(n.Neighbors[0]) != 2 {
 		t.Fatalf("at the cap nothing may be pruned, got %v", n.Neighbors[0])
 	}
 
 	n.Neighbors[0] = []int64{5, 777, 3, 1, 4}
-	g.pruneConnections(n, 0, 2)
+	g.pruneConnections(&g.ins, n, 0, 2)
 	if len(n.Neighbors[0]) != 2 || n.Neighbors[0][0] != 1 || n.Neighbors[0][1] != 3 {
 		t.Fatalf("kept %v, want the two nearest existing nodes [1 3] and no phantom 777", n.Neighbors[0])
 	}
@@ -99,15 +99,15 @@ func TestSelectNeighbors(t *testing.T) {
 	}
 	cands := []Candidate{{ID: 1, Distance: 1}, {ID: 2, Distance: 1.21}, {ID: 3, Distance: 1.44}, {ID: 10, Distance: 81}}
 
-	plain := build(false).selectNeighbors(cands, 2, 0)
+	plain := build(false).selectNeighbors(new(insertScratch), cands, 2, 0)
 	if len(plain) != 2 || plain[0].ID != 1 || plain[1].ID != 2 {
 		t.Fatalf("without the heuristic: %v, want the two closest [1 2]", plain)
 	}
-	if got := build(false).selectNeighbors(cands[:2], 2, 0); len(got) != 2 {
+	if got := build(false).selectNeighbors(new(insertScratch), cands[:2], 2, 0); len(got) != 2 {
 		t.Fatalf("at most M candidates are all kept, got %v", got)
 	}
 
-	div := build(true).selectNeighbors(cands, 2, 0)
+	div := build(true).selectNeighbors(new(insertScratch), cands, 2, 0)
 	if len(div) != 2 || div[0].ID != 1 {
 		t.Fatalf("with the heuristic: %v", div)
 	}
@@ -116,7 +116,7 @@ func TestSelectNeighbors(t *testing.T) {
 	// diversity check just has nothing to compare it with.
 	g := build(true)
 	g.removeNode(2)
-	if got := g.selectNeighbors(cands, 3, 0); len(got) != 3 {
+	if got := g.selectNeighbors(new(insertScratch), cands, 3, 0); len(got) != 3 {
 		t.Fatalf("with a vanished node: %v", got)
 	}
 }
@@ -269,7 +269,7 @@ func TestSelectNeighborsHeuristicTopsUpToM(t *testing.T) {
 	// 2 and 3 are nearer to 1 than to the query: the heuristic keeps 1 and 10.
 	cands := []Candidate{{ID: 1, Distance: 1}, {ID: 2, Distance: 1.21}, {ID: 3, Distance: 1.44}, {ID: 10, Distance: 81}}
 
-	got := g.selectNeighbors(cands, 3, 0)
+	got := g.selectNeighbors(new(insertScratch), cands, 3, 0)
 	if len(got) != 3 {
 		t.Fatalf("selectNeighbors(M=3) = %v, want 3 neighbours", got)
 	}
