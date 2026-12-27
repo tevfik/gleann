@@ -1,11 +1,22 @@
 package diskann
 
-import "math"
+import (
+	"math"
+
+	"github.com/tevfik/gleann/modules/vecmath"
+)
+
+// simdMin is the length from which the kernels of vecmath beat the loops here;
+// the sub-vectors of product quantization are shorter.
+const simdMin = 16
 
 // L2DistanceSquared computes the squared Euclidean distance.
 // Uses 8-way loop unrolling to maximize CPU instruction-level parallelism (ILP) and FMA throughput.
 func L2DistanceSquared(a, b []float32) float32 {
 	n := len(a)
+	if n >= simdMin && vecmath.Enabled() {
+		return vecmath.L2(a, b)
+	}
 	var s0, s1, s2, s3, s4, s5, s6, s7 float32
 	i := 0
 	for ; i+7 < n; i += 8 {
@@ -39,6 +50,13 @@ func L2DistanceSquared(a, b []float32) float32 {
 // Uses 4-way loop unrolling for inner dot product and norms.
 func CosineDistance(a, b []float32) float32 {
 	n := len(a)
+	if n >= simdMin && vecmath.Enabled() {
+		dot, normA, normB := vecmath.Cosine(a, b)
+		if normA == 0 || normB == 0 {
+			return 1.0
+		}
+		return 1.0 - dot/float32(math.Sqrt(float64(normA)*float64(normB)))
+	}
 	var d0, d1, d2, d3 float32
 	var na0, na1, na2, na3 float32
 	var nb0, nb1, nb2, nb3 float32

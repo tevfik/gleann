@@ -30,6 +30,23 @@ type PQCodebook struct {
 	Centroids [][][]float32
 }
 
+// trainPerCentroid is how many vectors train each centroid. k-means on all of a
+// large set was most of the build and the codes were hardly better: on 20,000
+// and 180,000 text embeddings recall@10 changed by 0.003 or less.
+const trainPerCentroid = 32
+
+// trainingSample returns n vectors spread evenly over vectors, or all of them.
+func trainingSample(vectors [][]float32, n int) [][]float32 {
+	if len(vectors) <= n {
+		return vectors
+	}
+	sample := make([][]float32, n)
+	for i := range sample {
+		sample[i] = vectors[i*len(vectors)/n]
+	}
+	return sample
+}
+
 // TrainPQ trains a PQ codebook from training vectors using k-means.
 func TrainPQ(vectors [][]float32, m, k int) (*PQCodebook, error) {
 	if len(vectors) == 0 {
@@ -64,7 +81,7 @@ func TrainPQ(vectors [][]float32, m, k int) (*PQCodebook, error) {
 		Centroids: make([][][]float32, m),
 	}
 
-	rng := rand.New(rand.NewSource(42))
+	vectors = trainingSample(vectors, trainPerCentroid*k)
 
 	subVectors := func(sq int) [][]float32 {
 		subVecs := make([][]float32, len(vectors))
@@ -75,14 +92,8 @@ func TrainPQ(vectors [][]float32, m, k int) (*PQCodebook, error) {
 		return subVecs
 	}
 
-	// The sub-quantizers are independent. Their k-means++ starting centroids
-	// are drawn one sub-quantizer after the other from the shared generator,
-	// as before; the Lloyd iterations, which use no random numbers and are
-	// nearly all of the cost, then run in parallel. The codebook is identical
-	// to a sequential run.
-	for sq := 0; sq < m; sq++ {
-		pq.Centroids[sq] = kmeansPlusPlusInit(subVectors(sq), k, subDim, rng)
-	}
+	// The sub-quantizers are independent: each has its own generator, so that
+	// they can be trained in any order.
 	workers := min(runtime.GOMAXPROCS(0), m)
 	next := make(chan int)
 	var wg sync.WaitGroup
@@ -91,7 +102,9 @@ func TrainPQ(vectors [][]float32, m, k int) (*PQCodebook, error) {
 		go func() {
 			defer wg.Done()
 			for sq := range next {
-				pq.Centroids[sq] = kmeansLloyd(subVectors(sq), pq.Centroids[sq], subDim)
+				sub := subVectors(sq)
+				rng := rand.New(rand.NewSource(42 + int64(sq)))
+				pq.Centroids[sq] = kmeansLloyd(sub, kmeansPlusPlusInit(sub, k, subDim, rng), subDim)
 			}
 		}()
 	}
@@ -115,12 +128,19 @@ func (pq *PQCodebook) Encode(vec []float32) []byte {
 	return codes
 }
 
-// EncodeAll encodes multiple vectors.
+// EncodeAll encodes multiple vectors on all processors.
 func (pq *PQCodebook) EncodeAll(vectors [][]float32) [][]byte {
 	codes := make([][]byte, len(vectors))
-	for i, vec := range vectors {
-		codes[i] = pq.Encode(vec)
+	workers := runtime.GOMAXPROCS(0)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for i := w * len(vectors) / workers; i < (w+1)*len(vectors)/workers; i++ {
+				codes[i] = pq.Encode(vectors[i])
+			}
+		})
 	}
+	wg.Wait()
 	return codes
 }
 
@@ -152,16 +172,31 @@ func ADCDistance(table [][]float32, codes []byte) float32 {
 
 // nearestCentroid finds the closest centroid for a sub-vector.
 func (pq *PQCodebook) nearestCentroid(sq int, sub []float32) byte {
-	bestK := 0
-	bestDist := float32(math.MaxFloat32)
-	for k := 0; k < pq.K; k++ {
-		d := L2DistanceSquared(sub, pq.Centroids[sq][k])
-		if d < bestDist {
-			bestDist = d
-			bestK = k
+	return byte(nearest(sub, pq.Centroids[sq]))
+}
+
+// nearest returns the index of the centroid closest to sub. It is nearly all of
+// the training and the encoding, hence the loop written out for 4 dimensions,
+// the usual size (see DiskANNConfig.PQDim).
+func nearest(sub []float32, centroids [][]float32) int {
+	best, bestDist := 0, float32(math.MaxFloat32)
+	if len(sub) == 4 {
+		s0, s1, s2, s3 := sub[0], sub[1], sub[2], sub[3]
+		for k, c := range centroids {
+			c := (*[4]float32)(c)
+			d0, d1, d2, d3 := s0-c[0], s1-c[1], s2-c[2], s3-c[3]
+			if d := d0*d0 + d1*d1 + d2*d2 + d3*d3; d < bestDist {
+				best, bestDist = k, d
+			}
+		}
+		return best
+	}
+	for k, c := range centroids {
+		if d := L2DistanceSquared(sub, c); d < bestDist {
+			best, bestDist = k, d
 		}
 	}
-	return byte(bestK)
+	return best
 }
 
 // kmeansLloyd refines the starting centroids with Lloyd iterations and returns
@@ -178,15 +213,7 @@ func kmeansLloyd(subVecs [][]float32, centroids [][]float32, subDim int) [][]flo
 
 		// Assign each vector to nearest centroid.
 		for i, sub := range subVecs {
-			bestK := 0
-			bestDist := float32(math.MaxFloat32)
-			for j := 0; j < k; j++ {
-				d := L2DistanceSquared(sub, centroids[j])
-				if d < bestDist {
-					bestDist = d
-					bestK = j
-				}
-			}
+			bestK := nearest(sub, centroids)
 			if assignments[i] != bestK {
 				changed++
 				assignments[i] = bestK

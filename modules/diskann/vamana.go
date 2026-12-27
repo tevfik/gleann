@@ -1,9 +1,11 @@
 package diskann
 
 import (
+	"cmp"
 	"math"
 	"math/rand"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -39,6 +41,7 @@ type VamanaGraph struct {
 	dims     int
 	distFunc DistanceFunc
 	rng      *rand.Rand
+	visits   sync.Pool // of *visitSet, for the walks of the build
 
 	// nodeOrder is insertion order for deterministic iteration.
 	nodeOrder []int64
@@ -67,6 +70,7 @@ func NewVamanaGraph(r, l, dims int, alpha float64, distFunc DistanceFunc) *Vaman
 		distFunc:  distFunc,
 		rng:       rand.New(rand.NewSource(42)),
 		numLocks:  defaultNumLocks,
+		visits:    sync.Pool{New: func() any { return new(visitSet) }},
 		nodeLocks: make([]sync.Mutex, defaultNumLocks),
 	}
 }
@@ -294,8 +298,10 @@ func (g *VamanaGraph) buildCandidates(query []float32, l int) []Candidate {
 		return nil
 	}
 
-	visited := make(map[int64]bool)
-	visited[g.medoid] = true
+	visited := g.visits.Get().(*visitSet)
+	defer g.visits.Put(visited)
+	visited.reset(len(g.nodes))
+	visited.visit(g.medoid)
 
 	medoidDist := g.distFunc(query, g.nodes[g.medoid])
 	candidates := []Candidate{{ID: g.medoid, Distance: medoidDist}}
@@ -309,31 +315,50 @@ func (g *VamanaGraph) buildCandidates(query []float32, l int) []Candidate {
 		g.unlockNode(current.ID)
 
 		for _, nID := range nIDs {
-			if visited[nID] {
+			if !visited.visit(nID) {
 				continue
 			}
-			visited[nID] = true
-
 			dist := g.distFunc(query, g.nodes[nID])
 			candidates = append(candidates, Candidate{ID: nID, Distance: dist})
 		}
 
 		// Keep sorted and trim to L.
 		if len(candidates) > l*2 {
-			sort.Slice(candidates, func(a, b int) bool {
-				return candidates[a].Distance < candidates[b].Distance
-			})
+			slices.SortFunc(candidates, byDistance)
 			candidates = candidates[:l]
 		}
 	}
 
-	sort.Slice(candidates, func(a, b int) bool {
-		return candidates[a].Distance < candidates[b].Distance
-	})
+	slices.SortFunc(candidates, byDistance)
 	if len(candidates) > l {
 		candidates = candidates[:l]
 	}
 	return candidates
+}
+
+func byDistance(a, b Candidate) int { return cmp.Compare(a.Distance, b.Distance) }
+
+// visitSet marks the nodes one walk has seen. Its marks outlast the walk, so
+// that the next one does not have to clear them.
+type visitSet struct {
+	mark  []uint32
+	epoch uint32
+}
+
+func (v *visitSet) reset(nodes int) {
+	v.epoch++
+	if len(v.mark) != nodes || v.epoch == 0 {
+		v.mark, v.epoch = make([]uint32, nodes), 1
+	}
+}
+
+// visit reports whether id was not seen yet, and marks it.
+func (v *visitSet) visit(id int64) bool {
+	if v.mark[id] == v.epoch {
+		return false
+	}
+	v.mark[id] = v.epoch
+	return true
 }
 
 // greedySearch is the query search on the in-memory graph (Search): a beam
@@ -421,9 +446,7 @@ func (g *VamanaGraph) robustPrune(nodeID int64, candidates []Candidate, alpha fl
 	}
 
 	// Sort by distance ascending.
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].Distance < filtered[j].Distance
-	})
+	slices.SortFunc(filtered, byDistance)
 
 	result := make([]int64, 0, g.r)
 

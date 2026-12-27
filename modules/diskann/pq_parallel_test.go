@@ -8,8 +8,7 @@ import (
 )
 
 // TestTrainPQParallelMatchesSequential: the parallel training must give the
-// codebook of a sequential run, sub-quantizer after sub-quantizer on one
-// random generator (how TrainPQ worked before), whatever GOMAXPROCS is.
+// codebook of a sequential run, whatever GOMAXPROCS is.
 func TestTrainPQParallelMatchesSequential(t *testing.T) {
 	const n, dims, m, k = 1500, 32, 8, 64
 	rng := rand.New(rand.NewSource(5))
@@ -25,12 +24,12 @@ func TestTrainPQParallelMatchesSequential(t *testing.T) {
 	// Sequential reference: init and Lloyd of one sub-quantizer, then the next.
 	subDim := dims / m
 	ref := make([][][]float32, m)
-	refRng := rand.New(rand.NewSource(42))
 	for sq := 0; sq < m; sq++ {
 		sub := make([][]float32, n)
 		for i, v := range vecs {
 			sub[i] = v[sq*subDim : (sq+1)*subDim]
 		}
+		refRng := rand.New(rand.NewSource(42 + int64(sq)))
 		ref[sq] = kmeansLloyd(sub, kmeansPlusPlusInit(sub, k, subDim, refRng), subDim)
 	}
 
