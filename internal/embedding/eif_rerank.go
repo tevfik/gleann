@@ -34,6 +34,7 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -58,10 +59,18 @@ func init() {
 // EIFRanker scores (query, document) pairs with a GGUF cross-encoder in
 // process. Like EIFComputer it keeps several engine instances (the weights are
 // mapped read-only and shared) and gives each one pair at a time.
+//
+// Calls are served in the order they come: turn is held until the last pair of
+// a call is handed out, not until it is scored. So the next call gets the
+// instances that become free while the last pairs of the one before still run.
 type EIFRanker struct {
 	modelPath string
-	mu        sync.Mutex
-	workers   []*C.eif_bert_t
+	turn      sync.Mutex
+
+	mu   sync.Mutex // guards the fields below
+	free sync.Cond  // an instance came back
+	idle []*C.eif_bert_t
+	busy int
 }
 
 var (
@@ -103,9 +112,45 @@ func GetOrLoadEIFRanker(model string) (*EIFRanker, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &EIFRanker{modelPath: path, workers: []*C.eif_bert_t{b}}
+	r := &EIFRanker{modelPath: path, idle: []*C.eif_bert_t{b}}
+	r.free.L = &r.mu
 	eifRankerCache[path] = r
 	return r, nil
+}
+
+// acquire returns an instance when fewer than limit are in use, and waits for
+// one otherwise. Only the call that holds turn may call it.
+func (r *EIFRanker) acquire(limit int) (*C.eif_bert_t, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for {
+		if r.busy < limit {
+			if n := len(r.idle); n > 0 {
+				b := r.idle[n-1]
+				r.idle = r.idle[:n-1]
+				r.busy++
+				return b, nil
+			}
+			b, err := loadRankEngine(r.modelPath)
+			if err == nil {
+				r.busy++
+				return b, nil
+			}
+			if r.busy == 0 {
+				return nil, err
+			}
+			// Run with the instances there are.
+		}
+		r.free.Wait()
+	}
+}
+
+func (r *EIFRanker) release(b *C.eif_bert_t) {
+	r.mu.Lock()
+	r.idle = append(r.idle, b)
+	r.busy--
+	r.mu.Unlock()
+	r.free.Signal()
 }
 
 // Rank returns one relevance logit per doc.
@@ -113,64 +158,54 @@ func (r *EIFRanker) Rank(ctx context.Context, query string, docs []string) ([]fl
 	if len(docs) == 0 {
 		return nil, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	n := embedThreads()
-	if n > len(docs) {
-		n = len(docs)
+	// The longest first: a long one that starts last would run on alone.
+	order := make([]int, len(docs))
+	for i := range order {
+		order[i] = i
 	}
-	for len(r.workers) < n {
-		b, err := loadRankEngine(r.modelPath)
-		if err != nil {
-			break // run with the instances we have
-		}
-		r.workers = append(r.workers, b)
-	}
-	workers := r.workers
-	if len(workers) > n {
-		workers = workers[:n]
-	}
+	slices.SortStableFunc(order, func(a, b int) int { return len(docs[b]) - len(docs[a]) })
 
 	cQuery := C.CString(query)
 	defer C.free(unsafe.Pointer(cQuery))
 
 	scores := make([]float32, len(docs))
 	var (
-		next     atomic.Int64
 		wg       sync.WaitGroup
 		errOnce  sync.Once
 		firstErr error
 		failed   atomic.Bool
 	)
-	for _, w := range workers {
+	fail := func(err error) { errOnce.Do(func() { firstErr = err; failed.Store(true) }) }
+
+	r.turn.Lock()
+	limit := embedThreads()
+	for _, i := range order {
+		if err := ctx.Err(); err != nil {
+			fail(err)
+		}
+		if failed.Load() {
+			break
+		}
+		b, err := r.acquire(limit)
+		if err != nil {
+			fail(err)
+			break
+		}
 		wg.Add(1)
-		go func(b *C.eif_bert_t) {
+		go func() {
 			defer wg.Done()
-			for !failed.Load() {
-				i := int(next.Add(1) - 1)
-				if i >= len(docs) {
-					return
-				}
-				if err := ctx.Err(); err != nil {
-					errOnce.Do(func() { firstErr = err; failed.Store(true) })
-					return
-				}
-				cDoc := C.CString(docs[i])
-				var s C.float
-				rc := rankOne(b, cQuery, cDoc, &s)
-				C.free(unsafe.Pointer(cDoc))
-				if rc != 0 {
-					errOnce.Do(func() {
-						firstErr = fmt.Errorf("eif_bert_rank failed on document %d with code %d", i, int(rc))
-						failed.Store(true)
-					})
-					return
-				}
-				scores[i] = float32(s)
+			defer r.release(b)
+			cDoc := C.CString(docs[i])
+			defer C.free(unsafe.Pointer(cDoc))
+			var s C.float
+			if rc := rankOne(b, cQuery, cDoc, &s); rc != 0 {
+				fail(fmt.Errorf("eif_bert_rank failed on document %d with code %d", i, int(rc)))
+				return
 			}
-		}(w)
+			scores[i] = float32(s)
+		}()
 	}
+	r.turn.Unlock()
 	wg.Wait()
 	if firstErr != nil {
 		return nil, firstErr

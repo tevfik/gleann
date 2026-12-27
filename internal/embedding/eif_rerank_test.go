@@ -4,9 +4,12 @@ package embedding
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tevfik/gleann/internal/modelcatalog"
@@ -85,5 +88,56 @@ func TestResolveRerankModelPath_CatalogID(t *testing.T) {
 	got, err := ResolveRerankModelPath("ms-marco-minilm-l6")
 	if err != nil || got != e.Path() {
 		t.Fatalf("got %q, %v; want %q", got, err, e.Path())
+	}
+}
+
+// Calls at the same time share the instances: each gets the scores of its own documents, in their order, and a
+// cancelled one neither blocks the others nor keeps an instance.
+func TestEIFRanker_CallsAtOnce(t *testing.T) {
+	model := os.Getenv("GLEANN_TEST_RERANK_MODEL")
+	if model == "" {
+		t.Skip("GLEANN_TEST_RERANK_MODEL not set")
+	}
+	r, err := GetOrLoadEIFRanker(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMP_NUM_THREADS", "3")
+	queries := []string{"Which PAM sequence does SpCas9 recognize?", "What is the CAP theorem?", "Are bananas healthy?"}
+	docs := []string{
+		"Bananas are yellow and rich in potassium.",
+		"SpCas9 recognizes and binds NGG PAM sequences immediately 3' of the target site.",
+		"The CAP theorem is about consistency, availability and partition tolerance. " + strings.Repeat("It is often cited. ", 30),
+		"",
+		"Süper iletken kübitler 15 milikelvinde çalışır.",
+	}
+	want := make([][]float32, len(queries))
+	for i, q := range queries {
+		if want[i], err = r.Rank(context.Background(), q, docs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	var wg sync.WaitGroup
+	for n := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if n%4 == 3 {
+				if _, err := r.Rank(cancelled, queries[0], docs); !errors.Is(err, context.Canceled) {
+					t.Errorf("cancelled call: %v", err)
+				}
+				return
+			}
+			got, err := r.Rank(context.Background(), queries[n%len(queries)], docs)
+			if err != nil || !slices.Equal(got, want[n%len(queries)]) {
+				t.Errorf("call %d = %v, %v; want %v", n, got, err, want[n%len(queries)])
+			}
+		}()
+	}
+	wg.Wait()
+	if r.busy != 0 || len(r.idle) == 0 {
+		t.Errorf("after all calls: %d instances busy, %d idle", r.busy, len(r.idle))
 	}
 }
