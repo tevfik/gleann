@@ -151,6 +151,8 @@ In `recompute` storage mode (opt-in since v1.8.11; the default is `store`, which
 2. **Search time**: Traverse graph structure, recompute embeddings only for visited nodes
 3. **Result**: Dimension-dependent storage reduction with full pruning — about 54% at 128d, 78% at 384d, 88% at 768d — at 98.8%+ recall@10 (see `modules/hnsw/csr_test.go` and the recall gate)
 
+The `flat` backend keeps 4-bit codes of all vectors instead of a graph and recomputes only its best candidates, about 50 per search ([RFC 020](plans/020-flat-backend.md)).
+
 ## Design Decisions
 
 ### Pure Go HNSW (default, no FAISS/CGo)
@@ -281,7 +283,7 @@ External Agent (e.g. Cursor, Claude)
 | Concurrency | asyncio / threading | Goroutines + channels |
 | AST Parser | tree-sitter (C bindings) | go/ast for Go + regex for other languages (default), optional tree-sitter (`-tags treesitter`) |
 | Storage Format | Custom binary | CSR binary (`GLEN` magic) |
-| Backends | 3 (HNSW, DiskANN, IVF) | 4 (`diskann`, `hnsw`, `faiss`, `faiss-hybrid`) |
+| Backends | 3 (HNSW, DiskANN, IVF) | 6 (`hnsw`, `auto`, `flat`, `diskann`, `faiss`, `faiss-hybrid`) |
 | CLI Framework | Click | hand-written dispatch + Bubble Tea TUI |
 | File Walker | os.walk | unified `pkg/walker` + `.gleannignore` |
 | External Dependencies | ~40 PyPI packages | 0 (pure Go default) |

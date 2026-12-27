@@ -441,3 +441,94 @@ line:
 	SUBQ       $64, CX
 	JGT        line
 	RET
+
+DATA nibble<>+0(SB)/8, $0x0F0F0F0F0F0F0F0F
+GLOBL nibble<>(SB), RODATA|NOPTR, $8
+DATA ones16<>+0(SB)/8, $0x0001000100010001
+GLOBL ones16<>(SB), RODATA|NOPTR, $8
+
+// One 32-byte block of codes, 64 products. The products of a byte pair and the
+// sum of two such pairs stay below 4*15*127, inside 16 bits.
+#define DOT4BLOCK(mem, acc) \
+	VMOVDQU mem, Y4 \
+	VPSRLW $4, Y4, Y5 \
+	VPAND Y15, Y4, Y4 \
+	VPAND Y15, Y5, Y5 \
+	VPMADDUBSW Y12, Y4, Y4 \
+	VPMADDUBSW Y13, Y5, Y5 \
+	VPADDW Y4, Y5, Y4 \
+	VPMADDWD Y14, Y4, Y4 \
+	VPADDD Y4, acc, acc
+
+// func dot4SIMD(dst *int32, codes *byte, n int, q *int8, blocks int)
+TEXT ·dot4SIMD(SB), NOSPLIT, $0-40
+	MOVQ dst+0(FP), DI
+	MOVQ codes+8(FP), SI
+	MOVQ n+16(FP), CX
+	MOVQ blocks+32(FP), R9
+	MOVQ R9, R10
+	SHLQ $5, R10
+	LEAQ (R10)(R10*2), R11
+	VPBROADCASTQ nibble<>(SB), Y15
+	VPBROADCASTQ ones16<>(SB), Y14
+	CMPQ CX, $4
+	JLT  one
+
+four:
+	MOVQ q+24(FP), DX
+	MOVQ R9, BX
+	VPXOR Y0, Y0, Y0
+	VPXOR Y1, Y1, Y1
+	VPXOR Y2, Y2, Y2
+	VPXOR Y3, Y3, Y3
+
+four_block:
+	VMOVDQU (DX), Y12
+	VMOVDQU 32(DX), Y13
+	DOT4BLOCK((SI), Y0)
+	DOT4BLOCK((SI)(R10*1), Y1)
+	DOT4BLOCK((SI)(R10*2), Y2)
+	DOT4BLOCK((SI)(R11*1), Y3)
+	ADDQ $32, SI
+	ADDQ $64, DX
+	DECQ BX
+	JNZ  four_block
+	ADDQ R11, SI
+	VPHADDD Y1, Y0, Y0
+	VPHADDD Y3, Y2, Y2
+	VPHADDD Y2, Y0, Y0
+	VEXTRACTI128 $1, Y0, X1
+	VPADDD X1, X0, X0
+	VMOVDQU X0, (DI)
+	ADDQ $16, DI
+	SUBQ $4, CX
+	CMPQ CX, $4
+	JGE  four
+
+one:
+	TESTQ CX, CX
+	JZ    done
+	MOVQ q+24(FP), DX
+	MOVQ R9, BX
+	VPXOR Y0, Y0, Y0
+
+one_block:
+	VMOVDQU (DX), Y12
+	VMOVDQU 32(DX), Y13
+	DOT4BLOCK((SI), Y0)
+	ADDQ $32, SI
+	ADDQ $64, DX
+	DECQ BX
+	JNZ  one_block
+	VEXTRACTI128 $1, Y0, X1
+	VPADDD X1, X0, X0
+	VPHADDD X0, X0, X0
+	VPHADDD X0, X0, X0
+	VMOVD X0, (DI)
+	ADDQ $4, DI
+	DECQ CX
+	JMP  one
+
+done:
+	VZEROUPPER
+	RET

@@ -68,6 +68,25 @@ type mmapLevel struct {
 	numNeighbors int64
 }
 
+// MapFile returns the contents of an index file, memory-mapped where that does
+// not stop the file from being replaced (not on Windows, see
+// releaseFileAfterLoad), and the function that releases them.
+func MapFile(path string) (data []byte, release func() error, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close() // a mapping outlives its file descriptor
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if data, err = mmapFile(f, info.Size()); err != nil {
+		return nil, nil, err
+	}
+	return data, func() error { return munmapFile(data) }, nil
+}
+
 // OpenMmapGraph opens a CSR binary file and maps it directly into memory.
 func OpenMmapGraph(path string) (*MmapGraph, error) {
 	f, err := os.Open(path)

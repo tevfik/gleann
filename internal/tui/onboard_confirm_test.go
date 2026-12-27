@@ -140,7 +140,7 @@ func TestOnboardMenuEscDiscardsTheStep(t *testing.T) {
 	m, _ = step(t, m, "down", "enter")
 	m = menuAt(t, m, phaseMCP)
 	m, _ = step(t, m, "down", "esc")
-	if r := menuSave(t, m); r.Backend != "diskann" || r.MCPEnabled {
+	if r := menuSave(t, m); r.Backend != "auto" || r.MCPEnabled {
 		t.Errorf("a confirmed step must survive esc in the next one: backend=%q mcp=%v", r.Backend, r.MCPEnabled)
 	}
 }
@@ -182,7 +182,7 @@ func TestOnboardMenuEscOnUnsupportedBackend(t *testing.T) {
 		t.Skip("FAISS build")
 	}
 	m := menuAt(t, h2aMenu(t, ollamaCfg()), phaseBackend)
-	m, _ = step(t, m, "down", "down", "enter", "esc") // enter is refused
+	m, _ = step(t, m, "down", "down", "down", "down", "enter", "esc") // enter is refused
 	if r := menuSave(t, m); r.Backend != "hnsw" {
 		t.Errorf("backend = %q", r.Backend)
 	}

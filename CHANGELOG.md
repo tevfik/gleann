@@ -4,9 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Vector backends without a graph: `flat` and `auto`.** `flat` measures every vector on 4-bit codes and the best candidates exactly. Its index is built in 0.07 s for 180,000 vectors, where HNSW takes 28 s, and it finds practically all true neighbours, also with metadata filters. `auto` uses it up to 200,000 vectors and HNSW beyond. Choose one with `--backend` or `backend` in the settings; the default stays `hnsw`. Older versions cannot open such an index.
+- **`recompute` storage without the wait.** With `flat` or `auto` a search re-embeds about 50 passages; with `hnsw` it is thousands. The index file is less than half as large.
+
 ### Changed
 - **HNSW search is about five times faster.** Distances are computed with AVX2 on amd64 and NEON on arm64, still without CGo; other processors keep the Go loops. The search through the mapped index file no longer copies vectors or allocates per step. On 180,000 vectors of 384 dimensions a search at `ef` 128 takes 0.61 ms instead of 3.05 ms on an i9-13900H, with the same recall. Existing indexes need no rebuild.
 - **HNSW indexes are built on all processors.** The same 180,000 vectors take 28 s instead of over five minutes. The graph depends on the vectors only, not on the number of processors. It differs from the one older versions build; recall is the same or slightly better, and the file format has not changed.
+- **DiskANN indexes are built about ten times faster**: 38 s instead of 385 s for 180,000 vectors, with the same recall.
 
 ## [v1.29.6] — 2026-12-25
 

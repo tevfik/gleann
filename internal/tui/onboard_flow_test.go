@@ -383,8 +383,8 @@ func TestOnboardOptionToggleHandlers(t *testing.T) {
 	// Backend: FAISS is refused in a build without it; menu mode just returns.
 	m = NewOnboardModel()
 	m.phase = phaseBackend
-	m, _ = step(t, m, "up", "j", "k", "down", "down")
-	if m.backendOptionIdx != 2 {
+	m, _ = step(t, m, "up", "j", "k", "down", "down", "down", "down")
+	if m.backendOptionIdx != 4 {
 		t.Fatalf("backend idx = %d", m.backendOptionIdx)
 	}
 	m, _ = step(t, m, "enter")
@@ -392,7 +392,7 @@ func TestOnboardOptionToggleHandlers(t *testing.T) {
 		t.Fatalf("an unavailable FAISS must say so, got %q", m.fetchErr)
 	}
 	m.phase, m.menuMode = phaseBackend, true
-	m.backendOptionIdx = 2 // faiss
+	m.backendOptionIdx = 4 // faiss
 	m, _ = step(t, m, "enter")
 	if !gleann.IsFaissSupported() && (m.phase != phaseBackend || !strings.Contains(m.fetchErr, "FAISS")) {
 		t.Fatalf("menu mode must also refuse unavailable FAISS, got phase=%d err=%q", m.phase, m.fetchErr)
@@ -402,7 +402,7 @@ func TestOnboardOptionToggleHandlers(t *testing.T) {
 	if m.phase != phaseMenu {
 		t.Fatal("menu mode returns for supported backend")
 	}
-	for i, want := range []string{"hnsw", "diskann", "faiss", "faiss-hybrid", "hnsw"} {
+	for i, want := range []string{"hnsw", "auto", "flat", "diskann", "faiss", "faiss-hybrid", "hnsw"} {
 		m.backendOptionIdx = i
 		if got := m.selectedBackend(); got != want {
 			t.Errorf("backend %d = %q, want %q", i, got, want)

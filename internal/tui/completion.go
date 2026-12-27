@@ -67,7 +67,7 @@ var completionValues = map[string]string{
 	"--code-provider": "ollama openai llamacpp gemini native eif bitllm",
 	"--doc-provider":  "ollama openai llamacpp gemini native eif bitllm",
 	"--llm-provider":  "ollama openai anthropic llamacpp eif bitllm",
-	"--backend":       "hnsw diskann",
+	"--backend":       "hnsw auto flat diskann",
 	"--metric":        "l2 cosine ip",
 	"--storage":       "store recompute",
 	"--fusion":        "rrf convex",

@@ -87,7 +87,13 @@ func (c Config) vectorMetric() string {
 
 // prunedIndex reports whether the configured backend drops stored embeddings.
 func (c Config) prunedIndex() bool {
-	return c.Backend == "hnsw" && c.HNSWConfig.PruneEmbeddings
+	return c.usesHNSWStorage() && c.HNSWConfig.PruneEmbeddings
+}
+
+// usesHNSWStorage reports whether the configured backend stores its vectors as
+// HNSWConfig says: in its VectorDType, or not at all with PruneEmbeddings.
+func (c Config) usesHNSWStorage() bool {
+	return c.Backend == "hnsw" || c.Backend == "flat" || c.Backend == "auto"
 }
 
 // emptyDeltaFile is the delta a publication of a new main vector file stages
@@ -95,7 +101,7 @@ func (c Config) prunedIndex() bool {
 // were numbered for the old file) survives a rebuild.
 func (b *LeannBuilder) emptyDeltaFile(dims int) stagedVectorFile {
 	dtype := deltaDTypeF32
-	if b.config.Backend == "hnsw" && b.config.HNSWConfig.VectorDType == deltaDTypeF16 {
+	if b.config.usesHNSWStorage() && b.config.HNSWConfig.VectorDType == deltaDTypeF16 {
 		dtype = deltaDTypeF16
 	}
 	return stagedVectorFile{Suffix: suffixDelta, Data: newVectorDelta(dims, dtype, b.config.vectorMetric()).Marshal()}
@@ -787,7 +793,7 @@ func (b *LeannBuilder) compactVectors(ctx context.Context, name string, st *Upda
 		cfg.Backend = meta.Backend
 		needClone = true
 	}
-	if meta.VectorDType != "" && cfg.Backend == "hnsw" && cfg.HNSWConfig.VectorDType != meta.VectorDType {
+	if meta.VectorDType != "" && cfg.usesHNSWStorage() && cfg.HNSWConfig.VectorDType != meta.VectorDType {
 		cfg.HNSWConfig.VectorDType = meta.VectorDType
 		needClone = true
 	}

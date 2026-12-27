@@ -64,6 +64,16 @@ func InspectVectorStorage(indexDir string, meta IndexMeta) VectorStorage {
 		vs.Note = "DiskANN always stores its vectors"
 	case vs.FullBytes == 0:
 		vs.Mode = "unknown"
+	case meta.Backend == "flat" || meta.Backend == "auto":
+		// The codes of a pruned index take an eighth of FullBytes, the vectors
+		// at least half of it. "auto" never prunes an HNSW index.
+		if vs.IndexBytes >= vs.FullBytes/2 {
+			vs.Mode = StorageStore
+			vs.Note = "fast search (query embedding only)"
+		} else {
+			vs.Mode = StorageRecompute
+			vs.Note = "small index, but every search re-embeds about 50 passages"
+		}
 	case vs.IndexBytes >= vs.FullBytes*7/10:
 		vs.Mode = StorageStore
 		vs.Note = "fast search (query embedding only)"

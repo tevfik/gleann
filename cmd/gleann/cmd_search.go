@@ -97,7 +97,7 @@ Embeddings (must match the index):
 
 Index settings (shared with gleann index build):
   --index-dir <dir>       Index directory (default: ~/.gleann/indexes)
-  --backend <name>        Vector backend to open the index with: hnsw, diskann, faiss
+  --backend <name>        Vector backend to open the index with: hnsw, auto, flat, diskann, faiss
   --storage <mode>        How vectors are kept: store (fast search, default) or
                           recompute (small index, slower search; HNSW only)
   --no-mmap               Read index files without memory mapping

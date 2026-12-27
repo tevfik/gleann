@@ -350,7 +350,7 @@ func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []It
 		m.VectorGeneration = nextGen
 		m.VectorMainGeneration = nextGen
 		m.VectorSlots = int64(len(ids))
-		if b.config.Backend == "hnsw" && b.config.HNSWConfig.VectorDType != "" {
+		if b.config.usesHNSWStorage() && b.config.HNSWConfig.VectorDType != "" {
 			m.VectorDType = b.config.HNSWConfig.VectorDType
 		}
 		m.UpdatedAt = time.Now()

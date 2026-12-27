@@ -382,3 +382,46 @@ line:
 	SUBS $64, R1
 	BGT  line
 	RET
+
+// func dot4SIMD(dst *int32, codes *byte, n int, q *int8, blocks int)
+//
+// One block is 32 bytes of codes, 64 products: eight to each 16-bit lane of
+// V7, below 8*15*127.
+TEXT ·dot4SIMD(SB), NOSPLIT, $0-40
+	MOVD dst+0(FP), R0
+	MOVD codes+8(FP), R1
+	MOVD n+16(FP), R2
+	MOVD blocks+32(FP), R4
+	VMOVI $15, V20.B16
+
+vector:
+	CBZ  R2, done
+	MOVD q+24(FP), R3
+	MOVD R4, R5
+	VEOR V0.B16, V0.B16, V0.B16
+
+block:
+	VLD1.P 32(R1), [V1.B16, V2.B16]
+	VLD1.P 64(R3), [V16.B16, V17.B16, V18.B16, V19.B16]
+	VAND  V20.B16, V1.B16, V3.B16
+	VAND  V20.B16, V2.B16, V4.B16
+	VUSHR $4, V1.B16, V5.B16
+	VUSHR $4, V2.B16, V6.B16
+	WORD $0x0E30C067 // SMULL V16.B8, V3.B8, V7.H8
+	WORD $0x4E308067 // SMLAL2 V16.B16, V3.B16, V7.H8
+	WORD $0x0E318087 // SMLAL V17.B8, V4.B8, V7.H8
+	WORD $0x4E318087 // SMLAL2 V17.B16, V4.B16, V7.H8
+	WORD $0x0E3280A7 // SMLAL V18.B8, V5.B8, V7.H8
+	WORD $0x4E3280A7 // SMLAL2 V18.B16, V5.B16, V7.H8
+	WORD $0x0E3380C7 // SMLAL V19.B8, V6.B8, V7.H8
+	WORD $0x4E3380C7 // SMLAL2 V19.B16, V6.B16, V7.H8
+	WORD $0x4E6068E0 // SADALP V7.H8, V0.S4
+	SUB  $1, R5
+	CBNZ R5, block
+	VADDV V0.S4, V0
+	FMOVS.P F0, 4(R0)
+	SUB  $1, R2
+	B    vector
+
+done:
+	RET

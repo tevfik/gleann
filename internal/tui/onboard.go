@@ -473,6 +473,8 @@ func NewOnboardModel() OnboardModel {
 func buildBackendOptions() []string {
 	opts := []string{
 		"HNSW (default — in-memory, fast)",
+		"Auto (flat for small indexes, HNSW for large ones)",
+		"Flat (no graph: built at once, most exact)",
 		"DiskANN (disk-efficient, low RAM)",
 	}
 	if gleann.IsFaissSupported() {
@@ -613,7 +615,7 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	m.docEmbeddingProvider = cfg.DocEmbeddingProvider
 	m.docEmbeddingModel = cfg.DocEmbeddingModel
 
-	for i, b := range []string{"hnsw", "diskann", "faiss", "faiss-hybrid"} {
+	for i, b := range onboardBackends() {
 		if b == cfg.Backend {
 			m.backendOptionIdx = i
 			break

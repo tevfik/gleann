@@ -375,7 +375,9 @@ type Config struct {
 	// CLI is not restricted.
 	AllowedRoots []string `json:"allowed_roots,omitempty"`
 
-	// Backend is the backend to use (e.g., "hnsw", "ivf").
+	// Backend is the vector backend: "hnsw", "auto" (flat for small indexes,
+	// HNSW for large ones), "flat", "diskann", or in a build with FAISS "faiss"
+	// and "faiss-hybrid".
 	Backend string `json:"backend"`
 
 	// EmbeddingModel is the model to use for embedding computation.

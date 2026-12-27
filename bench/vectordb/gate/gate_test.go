@@ -100,6 +100,20 @@ func TestRecallGate(t *testing.T) {
 			{"gleann search, filter 50%", "t50", truth.Filtered50Pct, gateSearch50},
 		})
 	})
+	t.Run("gleann-search-auto", func(t *testing.T) { // a flat index at this size
+		ctx := context.Background()
+		s, _, err := gleannsearch.Open(ctx, t.TempDir(), ds, gleannsearch.Options{Backend: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		runSearchRows(t, s, ds, []searchRow{
+			{"gleann search auto, no filter", "", truth.ExactTop100, gateFlat},
+			{"gleann search auto, filter 1%", "t1", truth.Filtered1Pct, gateFlat},
+			{"gleann search auto, filter 10%", "t10", truth.Filtered10Pct, gateFlat},
+			{"gleann search auto, filter 50%", "t50", truth.Filtered50Pct, gateFlat},
+		})
+	})
 	t.Run("gleann-search-diskann", func(t *testing.T) {
 		ctx := context.Background()
 		s, _, err := gleannsearch.Open(ctx, t.TempDir(), ds, gleannsearch.Options{Backend: "diskann"})

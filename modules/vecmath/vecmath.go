@@ -1,6 +1,7 @@
 // Package vecmath holds the distance kernels of the vector indexes: squared L2
 // distance, inner product and the three sums of a cosine, between two float32
-// vectors or a float32 and a half precision one. They run on AVX2+FMA (amd64)
+// vectors or a float32 and a half precision one, and the inner product with
+// vectors of 4-bit codes. They run on AVX2+FMA (amd64)
 // or NEON (arm64) in Go assembly, so the build stays free of cgo, and report
 // through Enabled when the processor has neither; the callers then use their
 // own scalar loops.
@@ -70,6 +71,27 @@ func CosineF16(a []float32, b []uint16) (dot, aa, bb float32) {
 	}
 	b = b[:len(a)]
 	return cosF16SIMD(&a[0], &b[0], len(a))
+}
+
+// Dot4Block is the number of dimensions Dot4 takes at a time; shorter vectors
+// are padded with zeros.
+const Dot4Block = 64
+
+// Dot4 sets dst[i] to the inner product of q and the i-th of the len(dst)
+// vectors of 4-bit values in codes. len(q) must be a multiple of Dot4Block, and
+// its values at least -127. A vector takes len(q)/2 bytes: in every 32 bytes,
+// byte j holds dimension j of the block in its low half and dimension j+32 in
+// its high half.
+func Dot4(dst []int32, codes []byte, q []int8) {
+	if len(dst) == 0 || len(q) == 0 {
+		clear(dst)
+		return
+	}
+	if len(q)%Dot4Block != 0 {
+		panic("vecmath: Dot4 needs whole blocks")
+	}
+	_ = codes[len(dst)*len(q)/2-1]
+	dot4SIMD(&dst[0], &codes[0], len(dst), &q[0], len(q)/Dot4Block)
 }
 
 // Prefetch asks the processor to load v into its cache, for a vector that is

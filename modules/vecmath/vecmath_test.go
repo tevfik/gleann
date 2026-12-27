@@ -94,6 +94,52 @@ func TestKernelsAreSymmetricToTheBit(t *testing.T) {
 	}
 }
 
+func TestDot4MatchesLoop(t *testing.T) {
+	if !Enabled() {
+		t.Skip("no SIMD on this processor")
+	}
+	rng := rand.New(rand.NewSource(4))
+	for blocks := 1; blocks <= 17; blocks++ {
+		for n := 0; n <= 9; n++ {
+			for _, extreme := range []bool{false, true} {
+				q := make([]int8, blocks*Dot4Block)
+				codes := make([]byte, n*len(q)/2)
+				for i := range q {
+					q[i] = int8(rng.Intn(255) - 127)
+				}
+				rng.Read(codes)
+				if extreme { // the largest sums there are
+					for i := range q {
+						q[i] = int8(-127 + 254*(blocks%2))
+					}
+					for i := range codes {
+						codes[i] = 0xFF
+					}
+				}
+				got := make([]int32, n+1)
+				got[n] = 77
+				Dot4(got[:n], codes, q)
+				if got[n] != 77 {
+					t.Fatal("wrote past the end")
+				}
+				for i := range n {
+					var want int32
+					for j, w := range q {
+						b := codes[i*len(q)/2+j/64*32+j%32]
+						if j%64 >= 32 {
+							b >>= 4
+						}
+						want += int32(b&15) * int32(w)
+					}
+					if got[i] != want {
+						t.Fatalf("blocks=%d n=%d vector %d: %d want %d", blocks, n, i, got[i], want)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestShorterSecondVectorPanics(t *testing.T) {
 	if !Enabled() {
 		t.Skip("no SIMD on this processor")
@@ -118,4 +164,13 @@ func BenchmarkL2(b *testing.B) {
 			L2F16(x, h)
 		}
 	})
+}
+
+func BenchmarkDot4(b *testing.B) {
+	q, dst := make([]int8, 384), make([]int32, 256)
+	codes := make([]byte, len(dst)*len(q)/2)
+	for b.Loop() {
+		Dot4(dst, codes, q)
+	}
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*len(dst)), "ns/vector")
 }

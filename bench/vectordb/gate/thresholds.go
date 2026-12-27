@@ -7,6 +7,8 @@ package gate
 const (
 	// 0.9993.
 	gateHNSW = 0.99
+	// The flat backend measures every vector, so a filter costs it nothing.
+	gateFlat = 0.999
 	// 0.9763; 0.92 before the neighbour top-up fix (selectNeighborsHeuristic
 	// left nodes with fewer than M neighbours on near-duplicate data).
 	gateHNSWDup = 0.95

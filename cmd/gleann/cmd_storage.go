@@ -19,9 +19,9 @@ Show or change how an index keeps its vectors.
 
   store       vectors are kept in the index file. A search embeds only the query
               (milliseconds). Disk: about passages x dims x 4 bytes extra.
-  recompute   LEANN style: no vectors on disk, the neighbours visited by a search
-              are re-embedded every time (seconds per query, hundreds of embedding
-              calls). Smallest index.
+  recompute   LEANN style: no vectors on disk, a search re-embeds the passages it
+              compares: with the hnsw backend thousands (seconds per query and
+              more), with flat and auto about fifty. Smallest index.
 
 Without --set the command lists the indexes with their mode and sizes.
 --set rebuilds the vector index from the stored passages (embeddings come from

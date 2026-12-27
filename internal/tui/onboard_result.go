@@ -200,9 +200,13 @@ func (m OnboardModel) OpenSettings() bool {
 }
 
 func (m OnboardModel) selectedBackend() string {
-	names := []string{"hnsw", "diskann", "faiss", "faiss-hybrid"}
-	if m.backendOptionIdx < len(names) {
+	if names := onboardBackends(); m.backendOptionIdx < len(names) {
 		return names[m.backendOptionIdx]
 	}
 	return "hnsw"
+}
+
+// onboardBackends are the backends in the order of OnboardModel.backendOptions.
+func onboardBackends() []string {
+	return []string{"hnsw", "auto", "flat", "diskann", "faiss", "faiss-hybrid"}
 }

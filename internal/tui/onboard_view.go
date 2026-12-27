@@ -685,14 +685,9 @@ func (m OnboardModel) renderSummary() string {
 	} else {
 		rows = append(rows, row{"Reranker", "disabled"})
 	}
-	backendNames := []string{"hnsw", "diskann", "faiss", "faiss-hybrid"}
-	backendName := "hnsw"
-	if m.backendOptionIdx < len(backendNames) {
-		backendName = backendNames[m.backendOptionIdx]
-	}
 	rows = append(rows,
 		row{"Index Directory", m.indexDirInput.Value()},
-		row{"Vector Backend", backendName},
+		row{"Vector Backend", m.selectedBackend()},
 	)
 	if m.mcpEnabled {
 		rows = append(rows, row{"MCP Server", "enabled"})
