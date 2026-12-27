@@ -34,7 +34,6 @@ import "C"
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -158,12 +157,7 @@ func (r *EIFRanker) Rank(ctx context.Context, query string, docs []string) ([]fl
 	if len(docs) == 0 {
 		return nil, nil
 	}
-	// The longest first: a long one that starts last would run on alone.
-	order := make([]int, len(docs))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return len(docs[b]) - len(docs[a]) })
+	order := longestFirst(docs)
 
 	cQuery := C.CString(query)
 	defer C.free(unsafe.Pointer(cQuery))

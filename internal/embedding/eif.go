@@ -40,6 +40,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -293,6 +294,7 @@ func (e *EIFComputer) computeBatch(ctx context.Context, texts []string) ([][]flo
 		n = len(texts)
 	}
 	workers := e.growWorkers(n)
+	order := longestFirst(texts)
 
 	var (
 		next     atomic.Int64
@@ -306,10 +308,11 @@ func (e *EIFComputer) computeBatch(ctx context.Context, texts []string) ([][]flo
 		go func(b *C.eif_bert_t) {
 			defer wg.Done()
 			for !failed.Load() {
-				i := int(next.Add(1) - 1)
-				if i >= len(texts) {
+				k := int(next.Add(1) - 1)
+				if k >= len(texts) {
 					return
 				}
+				i := order[k]
 				if err := ctx.Err(); err != nil {
 					errOnce.Do(func() { firstErr = err; failed.Store(true) })
 					return
@@ -331,6 +334,17 @@ func (e *EIFComputer) computeBatch(ctx context.Context, texts []string) ([][]flo
 		return nil, firstErr
 	}
 	return results, nil
+}
+
+// longestFirst returns the indices of texts, the longest text first. A long
+// text that starts last keeps one worker busy while the others wait.
+func longestFirst(texts []string) []int {
+	order := make([]int, len(texts))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return len(texts[b]) - len(texts[a]) })
+	return order
 }
 
 func (c *Computer) computeEIF(ctx context.Context, texts []string) ([][]float32, error) {

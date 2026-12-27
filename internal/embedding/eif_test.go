@@ -5,6 +5,7 @@ package embedding
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,12 @@ func TestEIFParallelMatchesSerial(t *testing.T) {
 	}
 	if len(eng.extra) == 0 && embedThreads() > 1 {
 		t.Fatalf("expected extra worker instances to be created")
+	}
+}
+
+func TestLongestFirst(t *testing.T) {
+	got := longestFirst([]string{"bb", "a", "dddd", "ee", ""})
+	if want := []int{2, 0, 3, 1, 4}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
