@@ -375,6 +375,9 @@ func cmdSearch(args []string) {
 			return
 		}
 	}
+	if n := searchStatus.LanguageNotice(); n != "" {
+		fmt.Fprintf(os.Stderr, "note: %s\n", n)
+	}
 
 	// --explain: occlusion-based segment importance + BM25 term breakdown.
 	var explanations []*gleann.Explanation

@@ -30,7 +30,7 @@ func (s *Server) buildSearchTool() mcp.Tool {
 				},
 				"query": map[string]interface{}{
 					"type":        "string",
-					"description": "The search query, question, or context to find related material for.",
+					"description": "The search query, question, or context to find related material for. Write it in the language of the indexed text, for source code usually English, whatever language the user writes in.",
 				},
 				"top_k": map[string]interface{}{
 					"type":        "integer",
@@ -290,6 +290,9 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		warnings = searcher.Warnings()
 		if lw := status.LexicalWarning(); lw != "" {
 			warnings = append(warnings, lw)
+		}
+		if n := status.LanguageNotice(); n != "" {
+			warnings = append(warnings, n)
 		}
 		results = res
 	}

@@ -144,6 +144,7 @@ func WithStrictRerank(strict bool) SearchOption {
 type SearchStatus struct {
 	mu      sync.Mutex
 	reasons []string
+	foreign bool
 }
 
 // markLexical records that a search fell back to lexical retrieval.
@@ -181,7 +182,7 @@ func (st *SearchStatus) Reset() {
 		return
 	}
 	st.mu.Lock()
-	st.reasons = nil
+	st.reasons, st.foreign = nil, false
 	st.mu.Unlock()
 }
 
@@ -192,6 +193,30 @@ func (st *SearchStatus) LexicalWarning() string {
 		return ""
 	}
 	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason()
+}
+
+// markForeign records that the index does not know the language of the query.
+func (st *SearchStatus) markForeign() {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.foreign = true
+	st.mu.Unlock()
+}
+
+// LanguageNotice tells the caller that the query is most likely not in the
+// language of the index, and what helps: "" when it is.
+func (st *SearchStatus) LanguageNotice() string {
+	if st == nil {
+		return ""
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.foreign {
+		return ""
+	}
+	return "most words of the query do not occur in this index, so its text is probably in another language; the same query in the language of the text (for source code usually English) finds more"
 }
 
 // The embedder circuit breaker lives in a loaded searcher, so it does not apply

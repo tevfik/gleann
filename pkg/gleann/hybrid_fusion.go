@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/tevfik/gleann/internal/store"
 )
 
 const (
@@ -23,6 +25,12 @@ const (
 	rareTermPassages         = 3
 	rareTermShare            = 100
 	rareTermAlpha    float32 = 0.4
+
+	// foreignMinWords is the shortest query that can count as written in another
+	// language than the index (foreignQuery): fewer words say too little.
+	// foreignAlpha is the least vector weight of such a query.
+	foreignMinWords         = 3
+	foreignAlpha    float32 = 0.85
 
 	// minLexicalSeatSize is the smallest result list in which the best lexical
 	// hit gets a place of its own (seatLexical).
@@ -238,16 +246,41 @@ func fuseHybridScores(
 	return finalScores
 }
 
-// queryAlpha is the vector weight of a query on this index: effectiveHybridAlpha,
-// lowered further when the query has a word that is rare in the index.
-func (s *LeannSearcher) queryAlpha(query string, opts SearchConfig) float32 {
-	alpha := effectiveHybridAlpha(query, opts.HybridAlpha, opts.AdaptiveAlpha)
-	if alpha > rareTermAlpha && alpha < 1 {
-		if f, ok := s.scorer.(*FTSScorer); ok && f.hasRareTerm(query) {
-			return rareTermAlpha
-		}
+// queryFusion is the vector weight and the fusion mode of a query on this index:
+// effectiveHybridAlpha and the configured mode; a lower weight when the query has
+// a word that is rare in the index; and a high weight on scores instead of ranks
+// when the index does not know the language of the query (foreignQuery). rq is the
+// query with its expansion, if any: that has words of the index.
+func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha float32, mode string) {
+	alpha, mode = effectiveHybridAlpha(query, opts.HybridAlpha, opts.AdaptiveAlpha), opts.Fusion
+	if alpha <= 0 || alpha >= 1 || IsIdentifierQuery(query) {
+		return alpha, mode
 	}
-	return alpha
+	f, ok := s.scorer.(*FTSScorer)
+	if !ok {
+		return alpha, mode
+	}
+	w, err := f.queryWords(query)
+	switch {
+	case err != nil:
+		return alpha, mode
+	case rq == query && foreignQuery(w):
+		opts.Status.markForeign()
+		return max(alpha, foreignAlpha), FusionConvex
+	case alpha > rareTermAlpha && w.Rarest > 0 && w.Rarest <= rareTermPassages && w.Rarest*rareTermShare <= w.Rows:
+		return rareTermAlpha, mode
+	}
+	return alpha, mode
+}
+
+// foreignQuery reports whether a query is most likely written in a language
+// that the index does not hold, for example a Turkish question about English
+// documents or code: fewer than two thirds of its words occur there. Those that
+// do are names, and words that got into some passage by chance. By rank fusion
+// the passages of the latter pushed down what the vector search found, and as
+// rare words they even got more weight. Scores keep the names useful.
+func foreignQuery(w store.QueryWords) bool {
+	return w.Words >= foreignMinWords && 3*w.Found < 2*w.Words
 }
 
 // seatLexical makes sure that the best lexical hit is among the first size

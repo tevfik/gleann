@@ -157,7 +157,7 @@ func (s *LeannSearcher) searchPreselectedLimitNorm(ctx context.Context, query, r
 					}
 					finalScores := vectorScores
 					bm25Raw := map[int64]float32{}
-					alpha := s.queryAlpha(query, searchOpts)
+					alpha, fusion := s.queryFusion(query, rq, searchOpts)
 					if alpha < 1.0 {
 						if fts, ok := s.scorer.(*FTSScorer); ok {
 							// As in the main loop, fusion runs only when the
@@ -193,7 +193,7 @@ func (s *LeannSearcher) searchPreselectedLimitNorm(ctx context.Context, query, r
 								}
 								return bOrder[i] < bOrder[j]
 							})
-							finalScores = fuseHybridScores(searchOpts.Fusion, alpha, vOrder, rawDistances, bOrder, bm25Raw, vectorScores)
+							finalScores = fuseHybridScores(fusion, alpha, vOrder, rawDistances, bOrder, bm25Raw, vectorScores)
 						}
 					}
 					// Like the unfiltered path, which builds results for its

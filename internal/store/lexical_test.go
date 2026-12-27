@@ -584,12 +584,14 @@ func TestLexicalTurkishEndings(t *testing.T) {
 			t.Errorf("Search(%q) = %v; want passages %v", query, hits, want)
 		}
 	}
-	df, rows, err := s.RarestTerm(ctx, LexQuery{Text: "okulda", Analyzer: tr})
-	if err != nil || rows != 6 || df != 0 {
-		t.Errorf("RarestTerm(okulda) = %d of %d, %v; want 0: the index holds no word that starts with okuld", df, rows, err)
-	}
-	if df, _, err := s.RarestTerm(ctx, LexQuery{Text: "okul", Analyzer: tr}); err != nil || df != 2 {
-		t.Errorf("RarestTerm(okul) = %d, %v; want 2, its forms counted together", df, err)
+	for query, want := range map[string]QueryWords{
+		"okulda":      {Rows: 6, Words: 1},                      // the index holds no word that starts with okuld
+		"okul":        {Rows: 6, Words: 1, Found: 1, Rarest: 2}, // its forms counted together
+		"okul okulda": {Rows: 6, Words: 2, Found: 1, Rarest: 2},
+	} {
+		if w, err := s.QueryWords(ctx, LexQuery{Text: query, Analyzer: tr}); err != nil || w != want {
+			t.Errorf("QueryWords(%q) = %+v, %v; want %+v", query, w, err, want)
+		}
 	}
 	terms, err := s.ExplainTerms(ctx, LexQuery{Text: "okul", Analyzer: tr}, ids[0])
 	if err != nil || len(terms) != 1 || terms[0].TF != 1 || terms[0].Score <= 0 {

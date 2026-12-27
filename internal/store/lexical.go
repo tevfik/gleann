@@ -431,13 +431,21 @@ func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermS
 	return out, nil
 }
 
-// RarestTerm returns how many passages hold the rarest term of the query, not
-// counting terms that no passage holds (0: none is in the index), and how many
-// passages the lexical index has.
-func (s *Store) RarestTerm(ctx context.Context, q LexQuery) (df, rows int64, err error) {
-	if rows, err = s.lexRowCount(ctx); err != nil {
-		return 0, 0, err
+// QueryWords says how well the words of a query are known to an index.
+type QueryWords struct {
+	Rows   int64 // passages in the lexical index
+	Words  int   // words of the query, stop words not counted
+	Found  int   // words of the query that a passage holds
+	Rarest int64 // passages that hold the rarest found word (0: none is found)
+}
+
+// QueryWords looks up the words of a query in the vocabulary of the index.
+func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) {
+	rows, err := s.lexRowCount(ctx)
+	if err != nil {
+		return QueryWords{}, err
 	}
+	w := QueryWords{Rows: rows}
 	for _, group := range q.Analyzer.QueryTokens(q.Text) {
 		var most int64
 		for _, form := range group {
@@ -446,15 +454,19 @@ func (s *Store) RarestTerm(ctx context.Context, q LexQuery) (df, rows int64, err
 			}
 			doc, err := s.docFreq(ctx, form)
 			if err != nil {
-				return 0, 0, err
+				return QueryWords{}, err
 			}
 			most = max(most, doc)
 		}
-		if most > 0 && (df == 0 || most < df) {
-			df = most
+		w.Words++
+		if most > 0 {
+			w.Found++
+			if w.Rarest == 0 || most < w.Rarest {
+				w.Rarest = most
+			}
 		}
 	}
-	return df, rows, nil
+	return w, nil
 }
 
 // docFreq is how many passages hold a form. For a prefix it is the sum over

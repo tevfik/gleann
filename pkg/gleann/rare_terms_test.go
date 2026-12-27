@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/store"
 )
 
 // A word that one passage of a large index holds must find that passage however
@@ -47,11 +49,41 @@ func TestSearchFindsRareWords(t *testing.T) {
 	if rs, err := s.Search(ctx, "quokka", WithTopK(10), WithHybridAlpha(1)); err != nil || rs[0].Metadata["source"] == "rare.md" {
 		t.Errorf("a pure vector search must stay one: %v", err)
 	}
-	if a := s.queryAlpha("where is the quokka item of the store", cfg.SearchConfig); a != rareTermAlpha {
+	if a, _ := s.queryFusion("where is the quokka item of the store", "where is the quokka item of the store", cfg.SearchConfig); a != rareTermAlpha {
 		t.Errorf("a query with a rare word has weight %v", a)
 	}
-	if a := s.queryAlpha("where is the common item of the store", cfg.SearchConfig); a != cfg.SearchConfig.HybridAlpha {
+	if a, _ := s.queryFusion("where is the common item of the store", "where is the common item of the store", cfg.SearchConfig); a != cfg.SearchConfig.HybridAlpha {
 		t.Errorf("a query without rare words has weight %v", a)
+	}
+	const foreign = "mağazadaki quokka ürünü hangi rafta duruyor"
+	if a, mode := s.queryFusion(foreign, foreign, cfg.SearchConfig); a != foreignAlpha || mode != FusionConvex {
+		t.Errorf("a query in another language has weight %v, %q", a, mode)
+	}
+	if a, _ := s.queryFusion(foreign, foreign+" common item of the store", cfg.SearchConfig); a != rareTermAlpha {
+		t.Errorf("an expanded query has words of the index, but weight %v", a)
+	}
+	for q, want := range map[string]bool{foreign: true, "where is the common item of the store": false, "quokka": false} {
+		var st SearchStatus
+		if _, err := s.Search(ctx, q, WithSearchStatus(&st)); err != nil || (st.LanguageNotice() != "") != want {
+			t.Errorf("%q: notice %q, %v", q, st.LanguageNotice(), err)
+		}
+	}
+}
+
+// TestForeignQuery: a question in a language that the index does not hold is
+// answered by the vector search, and the caller hears about it.
+func TestForeignQuery(t *testing.T) {
+	for _, c := range []struct {
+		words, found int
+		want         bool
+	}{
+		{8, 1, true}, {6, 3, true}, {3, 1, true},
+		{3, 2, false}, {6, 4, false}, {9, 9, false},
+		{2, 0, false}, {0, 0, false}, // too short to tell
+	} {
+		if got := foreignQuery(store.QueryWords{Words: c.words, Found: c.found}); got != c.want {
+			t.Errorf("%d of %d words found: foreign = %v", c.found, c.words, got)
+		}
 	}
 }
 

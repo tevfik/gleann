@@ -34,6 +34,7 @@ left out. Use it before re-running an idea that was already measured.
 | Feature | Result | Cost |
 |---|---|---|
 | Less vector weight for identifiers (0.45) and rare words (0.4), a place for the best lexical hit | a word that one passage holds: R@10 0.13 → **0.99**; with other words around it 0.31–0.46 → 1.00, MRR 0.25–0.39 → 0.75–0.85; symbols MRR 0.93 → 0.97; NL questions R@10 0.65 → 0.69, MRR 0.434 → 0.438 | none |
+| More vector weight and score fusion when the index does not know the language of the query | Turkish → English documents MRR 0.479 → **0.624**, English → Turkish 0.558 → **0.766**; same language unchanged | none |
 | `--expand` (HyDE, qwen3.5:9b) | NL questions MRR 0.485 → **0.629** (+0.144, p<0.001), R@1 0.34 → 0.49, R@10 0.71 → 0.81; symbol lookups +0.10 (n.s.); doc-comment paraphrases −0.05 (p=0.02) | one LLM call (~1.5–3 s on GPU) |
 | `--expand` + `--rerank` | NL +0.123 (p<0.001); no set loses; overall MRR +0.048 | LLM call + ~0.4 s |
 | Reranker pool 20, 500 chars, identifier gate (MiniLM-L6, in-process) | MRR +0.03–0.04, R@1 +0.06–0.07 over 391 tasks; NL questions +0.07–0.08; no significant loss on any set | ~0.4 s on CPU |
@@ -54,6 +55,42 @@ always gets one of the places that are returned or reranked. With the reranker
 the two-word queries went from MRR 0.30 to 0.85 (35 tasks). Lowering the weight
 for all queries to 0.5 does the same for rare words, but gave less than 0.7 on
 questions with nomic-embed-text (docs/benchmarks.md).
+
+### Questions in another language
+
+A Turkish question has few words in common with English text, and those are names
+("Panthers") or got there by chance. By rank fusion the passages of the latter
+pushed down what the vector search had found, and as rare words they even got
+more weight. When fewer than two thirds of the words of a query (three or more,
+stop words not counted) occur in the index, the vector weight is now at least
+0.85 and the fusion is by score (`convex`), so that names still help. An expanded
+query (`--expand`) and identifiers are left alone.
+
+Setup: multilingual-e5-small, no reranker, MRR by file. XQuAD has the same 1,190
+questions in both languages; the English index holds the 2,067 paragraphs of the
+SQuAD development set, the Turkish one the 240 of XQuAD and 278 articles of the
+Turkish Wikipedia. The rule was chosen on a quarter of the questions, the table
+shows the others. The code questions are 116 about this repository, translated
+into Turkish by hand; all of them are shown, and they were seen while choosing.
+
+| question → text | before | now | same question in the language of the text |
+|---|---|---|---|
+| Turkish → English documents | 0.479 | **0.624** [+0.123, +0.167] | 0.887 |
+| English → Turkish documents | 0.558 | **0.766** [+0.181, +0.232] | 0.939 |
+| Turkish → source code | 0.080 | **0.119** | 0.544 |
+
+- **Same language:** no change on the held-out questions (XQuAD and 580 on the
+  Wikipedia articles), and none on six small indexes of ten paragraphs, where the
+  vocabulary is small.
+- **With the mMARCO reranker:** Turkish → English 0.727 → 0.762 (298 questions),
+  Turkish → code 0.123 → 0.158.
+- **Notice:** the rule also makes the CLI, REST and MCP search say that the text
+  is probably in another language. It appeared for 97% of the Turkish questions on
+  English text and code, for 75% of the English ones on Turkish text, and wrongly
+  for 8 of 3,269 questions in the language of the text.
+- **Limits:** an index that holds both languages knows the words of both, so the
+  rule does not apply there. On code the way to good results is an English query;
+  an agent can translate it, and the description of `gleann_search` asks for that.
 
 ### Turkish word forms
 

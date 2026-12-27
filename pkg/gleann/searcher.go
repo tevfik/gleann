@@ -618,7 +618,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		}
 
 		// Hybrid search with BM25 (RRF by default, optional convex combination)
-		alpha := s.queryAlpha(query, searchOpts)
+		alpha, fusion := s.queryFusion(query, rq, searchOpts)
 
 		// If BM25 scorer is configured and alpha < 1.0, perform full-corpus lexical retrieval
 		var bm25IDs []int64
@@ -635,7 +635,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 			}
 		}
 
-		finalScores := fuseHybridScores(searchOpts.Fusion, alpha, ids, rawDistances, bm25IDs, bm25Raw, vectorScores)
+		finalScores := fuseHybridScores(fusion, alpha, ids, rawDistances, bm25IDs, bm25Raw, vectorScores)
 
 		results = s.buildBoostedResults(query, rq, searchOpts, finalScores, rawDistances, bm25Raw)
 		results = applyDocPrior(query, results, searchOpts)
