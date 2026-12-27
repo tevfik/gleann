@@ -463,7 +463,7 @@ Gleann supports these vector search backends, selectable via config (`backend` f
 | `auto` | No | No | `flat` up to 200,000 vectors, `hnsw` beyond. Chosen again whenever the vector file is written, so an index changes over as it grows. |
 | `flat` | No | No | No graph: a search measures every vector on 4-bit codes and the best candidates exactly. Built in well under a second, finds practically all true neighbours, also with filters. Its search time grows with the index: 0.2 ms for 20,000 vectors, 2 ms for 180,000 on one core. |
 | `diskann` | No | No | Pure-Go Vamana graph with PQ prefiltering. Disk-resident search designed to use less RAM than HNSW for large datasets (the ~2.7x figure is unmeasured). |
-| `faiss` | In a build with FAISS | Yes | C FAISS via CGo. SIMD-accelerated with IVF_FLAT, IVF_PQ, and IVF_SQ8 index types. Best throughput with GPU/AVX2 hardware. |
+| `faiss` | In a build with FAISS | Yes | C FAISS via CGo. Adds the IVF_FLAT, IVF_PQ and IVF_SQ8 index types; its HNSW is about as fast as the pure-Go one. |
 | `faiss-hybrid` | No | Build only | FAISS builds the index (requires CGo at build time), but search is pure Go. No CGo needed at query time. |
 
 #### Which one to choose

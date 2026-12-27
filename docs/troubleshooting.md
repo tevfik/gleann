@@ -67,7 +67,6 @@ ollama list
 **Tips:**
 - Ollama already gets batches of 256 texts, 2 at a time. With little VRAM lower them: `--batch-size 64 --concurrency 1`
 - With plenty of VRAM raise `--concurrency`
-- Consider [FAISS backend](faiss.md) for larger datasets
 
 ### "GPU not detected / Running on CPU"
 

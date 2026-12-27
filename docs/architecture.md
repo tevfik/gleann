@@ -163,7 +163,7 @@ The `flat` backend keeps 4-bit codes of all vectors instead of a graph and recom
 
 ### Optional FAISS Backend (CGo)
 
-- Faster builds and search via AVX2 SIMD + OpenMP; hardware-dependent (the current `TestFAISSvsPureGo` run measures 4.4–8.6x build and 1.7–2.2x search speedups — see `docs/faiss.md`)
+- FAISS index types (IVF, PQ, SQ8) and a slightly faster search: 1.2–1.3x that of the pure-Go HNSW, whose builds are as fast or faster (see `docs/faiss.md`)
 - Same `BackendFactory` interface — just change backend name
 - Enabled via `-tags faiss` build flag — excluded by default
 - Implementation in `pkg/backends/faiss`; `pkg/backends/faiss_hybrid.go` registers the `faiss-hybrid` backend
