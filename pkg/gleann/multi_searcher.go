@@ -143,7 +143,7 @@ func (ms *MultiSearcher) Search(ctx context.Context, query string, opts ...Searc
 		opt(&searchOpts)
 	}
 	// Ranked together by their raw relevance (FuseAcrossIndexes), not by each index's own Score.
-	merged = mergeCopies(FuseAcrossIndexes(merged, len(allParts), searchOpts.HybridAlpha), searchOpts)
+	merged = mergeCopies(query, FuseAcrossIndexes(merged, len(allParts), searchOpts.HybridAlpha), searchOpts)
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10

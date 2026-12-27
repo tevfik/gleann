@@ -608,6 +608,13 @@ is one result: `copies` says how many further passages have the same text and
 `also_in` names their files (up to ten; `"<index>: <file>"` in a search over
 several indexes).
 
+Versions of a document, such as `offer.docx`, `offer_v2.docx` and the PDF made
+from it, are one result too when a passage shares 80 % of its word triples with
+a better one from another file: `similar_in` names the files of the versions
+left out (up to ten). Documents made from one template stay apart when a word of
+the query is in only one of the two passages, or when each has a number the
+other lacks. Code and passages under 25 words are never compared this way.
+
 `one_per_file` (boolean, default `false`) returns at most one result per source
 file. Retrieval widens first, so the surviving hits stay relevant; it answers
 "which files mention X" without one large file crowding out the rest. The same

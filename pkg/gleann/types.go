@@ -92,6 +92,9 @@ type SearchResult struct {
 	// of the results; AlsoIn names their files, up to ten.
 	Copies int      `json:"copies,omitempty"`
 	AlsoIn []string `json:"also_in,omitempty"`
+	// SimilarIn names up to ten files with another version of this passage:
+	// nearly the same text, left out of the results.
+	SimilarIn []string `json:"similar_in,omitempty"`
 
 	// pid is the stable passage identity (format 2 only), kept unexported so
 	// equal-score results can be ordered by it without changing the API

@@ -61,7 +61,7 @@ func TestSearchMergesCopies(t *testing.T) {
 	}
 
 	// The same code in several files differs in the first line and the line numbers.
-	merged := mergeCopies([]SearchResult{
+	merged := mergeCopies("", []SearchResult{
 		{Text: items[60].Text, Metadata: items[60].Metadata}, {Text: items[62].Text, Metadata: items[62].Metadata},
 		{Text: items[61].Text}, {Text: ""}, {Text: ""},
 	}, SearchConfig{})

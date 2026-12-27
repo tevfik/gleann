@@ -8,17 +8,18 @@ const maxAlsoIn = 10
 // mergeCopies keeps the best of several results with the same text, such as
 // the passages of backup copies of a file, and names the files of the others
 // in it. results are ordered best first. Without copies they come back as
-// they are, and so do all with WithSeparateCopies.
-func mergeCopies(results []SearchResult, opts SearchConfig) []SearchResult {
+// they are, and so do all with WithSeparateCopies. Versions of a document that
+// are nearly the same are merged as well (mergeSimilar).
+func mergeCopies(query string, results []SearchResult, opts SearchConfig) []SearchResult {
 	if opts.SeparateCopies {
 		return results
 	}
-	return mergeCopiesOf(results, func(r *SearchResult) (*SearchResult, string) {
+	return mergeSimilar(query, mergeCopiesOf(results, func(r *SearchResult) (*SearchResult, string) {
 		if name := resultIndex(*r); name != "" {
 			return r, name + ": " + resultFile(*r)
 		}
 		return r, resultFile(*r)
-	})
+	}))
 }
 
 // MergeMultiSearchCopies is the merging of copies for the results of several
@@ -62,14 +63,19 @@ func resultFile(r SearchResult) string {
 	return f
 }
 
-// CopiesNote is a line that names the files with the same text, or "".
+// CopiesNote is a line that names the files with the same text and those with
+// another version of it, or "".
 func (r SearchResult) CopiesNote() string {
-	if len(r.AlsoIn) == 0 {
-		return ""
+	var notes []string
+	if len(r.AlsoIn) > 0 {
+		note := "Also in: " + strings.Join(r.AlsoIn, ", ")
+		if r.Copies > len(r.AlsoIn) {
+			note += ", ..."
+		}
+		notes = append(notes, note)
 	}
-	note := "Also in: " + strings.Join(r.AlsoIn, ", ")
-	if r.Copies > len(r.AlsoIn) {
-		note += ", ..."
+	if len(r.SimilarIn) > 0 {
+		notes = append(notes, "Other versions (not the same text) in: "+strings.Join(r.SimilarIn, ", "))
 	}
-	return note
+	return strings.Join(notes, "; ")
 }

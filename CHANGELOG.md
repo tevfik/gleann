@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - **`recompute` storage without the wait.** With `flat` or `auto` a search re-embeds about 50 passages; with `hnsw` it is thousands. The index file is less than half as large.
 
 ### Changed
+- **Versions of a document take one place in the results.** With `offer.docx`, `offer_v2.docx` and a PDF of it in one folder, the same passage came back three times and pushed other passages out. The best one is now shown and names the files of the others (`similar_in`). Contracts or invoices made from one template stay apart when the query names one of them or their numbers differ.
 - **HNSW search is about five times faster.** Distances are computed with AVX2 on amd64 and NEON on arm64, still without CGo; other processors keep the Go loops. The search through the mapped index file no longer copies vectors or allocates per step. On 180,000 vectors of 384 dimensions a search at `ef` 128 takes 0.61 ms instead of 3.05 ms on an i9-13900H, with the same recall. Existing indexes need no rebuild.
 - **HNSW indexes are built on all processors.** The same 180,000 vectors take 28 s instead of over five minutes. The graph depends on the vectors only, not on the number of processors. It differs from the one older versions build; recall is the same or slightly better, and the file format has not changed.
 - **DiskANN indexes are built about ten times faster**: 38 s instead of 385 s for 180,000 vectors, with the same recall.
