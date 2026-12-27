@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 func TestCLIConfigGet(t *testing.T) {
@@ -11,7 +13,7 @@ func TestCLIConfigGet(t *testing.T) {
 		wantExit(t, e.run("config", "set", kv[0], kv[1]), 0)
 	}
 	for key, want := range map[string]string{
-		"llm_model": "m1", "LLM-Model": "m1", "top_k": "7", "backend": "hnsw", "api-key": "sk-…",
+		"llm_model": "m1", "LLM-Model": "m1", "top_k": "7", "backend": gleann.DefaultConfig().Backend, "api-key": "sk-…",
 	} {
 		r := e.run("config", "get", key)
 		wantExit(t, r, 0)

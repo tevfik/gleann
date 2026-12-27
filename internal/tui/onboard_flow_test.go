@@ -397,7 +397,7 @@ func TestOnboardOptionToggleHandlers(t *testing.T) {
 	if !gleann.IsFaissSupported() && (m.phase != phaseBackend || !strings.Contains(m.fetchErr, "FAISS")) {
 		t.Fatalf("menu mode must also refuse unavailable FAISS, got phase=%d err=%q", m.phase, m.fetchErr)
 	}
-	m.backendOptionIdx = 0 // hnsw
+	m.phase, m.backendOptionIdx = phaseBackend, 0 // hnsw; a build with FAISS is back in the menu already
 	m, _ = step(t, m, "enter")
 	if m.phase != phaseMenu {
 		t.Fatal("menu mode returns for supported backend")

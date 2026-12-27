@@ -310,6 +310,50 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
+  # ── build with FAISS (-tags faiss, CGo) ──
+  # An optional source build with another default backend, so tests that take
+  # "hnsw" for granted fail only here. FAISS itself is compiled once and
+  # cached; a push to main only fills the cache, because lanes can read the
+  # caches of main but not those of each other.
+  test-faiss:
+    name: Test (faiss)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CGO_ENABLED: "1"
+      CGO_CFLAGS: -w -I${{ github.workspace }}/deps/faiss_install/include
+      CGO_CXXFLAGS: -w -I${{ github.workspace }}/deps/faiss_install/include
+      CGO_LDFLAGS: -L${{ github.workspace }}/deps/faiss_install/lib
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore FAISS
+        id: faiss
+        uses: actions/cache@v4
+        with:
+          path: deps/faiss_install
+          key: faiss-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-faiss.sh') }}
+
+      - name: Install OpenBLAS
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libopenblas-dev
+
+      - name: Build FAISS
+        if: steps.faiss.outputs.cache-hit != 'true'
+        run: scripts/build-faiss.sh
+
+      - name: Set up Go
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test (packages that depend on the backend)
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        run: GOTOOLCHAIN=auto go test -tags faiss -timeout 20m ./cmd/gleann ./internal/tui ./internal/indexing ./pkg/backends/... ./pkg/gleann
+        shell: bash
+
   # ── tests must leave the home directory alone ──
   # Runs the suite (-short, no race) with HOME and USERPROFILE pointing at an
   # empty directory and fails if a file appears in it (Go's telemetry under

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tevfik/gleann/internal/indexing"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 func TestCLIIngest_HelpAndLifecycle(t *testing.T) {
@@ -34,7 +35,7 @@ func TestCLIIngest_HelpAndLifecycle(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.Out), &out); err != nil {
 		t.Fatalf("invalid json output %q: %v", r.Out, err)
 	}
-	if !out.Created || out.Backend != "hnsw" || out.Upserted != 2 {
+	if !out.Created || out.Backend != gleann.DefaultConfig().Backend || out.Upserted != 2 {
 		t.Fatalf("unexpected ingest result: %+v", out)
 	}
 

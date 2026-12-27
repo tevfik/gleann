@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tevfik/gleann/pkg/benchmark"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // CLI tests of `gleann benchmark` / `gleann bench` against an index built
@@ -137,7 +138,7 @@ func TestCLICBenchContextSuite(t *testing.T) {
 	r = e.run("bench", "--index", "demo", "--tasks", tasks, "--top-k", "3", "--output", report)
 	wantExit(t, r, 0)
 	mustContain(t, "bench report", r.Out, `retrieval suite on index "demo" (2 tasks)`,
-		"BM25", "Hybrid (default, α=0.7)", "Hybrid (α=0.5)", "Vector (HNSW)",
+		"BM25", "Hybrid (default, α=0.7)", "Hybrid (α=0.5)", "Vector ("+strings.ToUpper(gleann.DefaultConfig().Backend)+")",
 		"Hybrid (1 chunk/file)", "GraphRAG", "Report saved to "+report)
 	if b, err := os.ReadFile(report); err != nil || !strings.Contains(string(b), "Hybrid") {
 		t.Errorf("report file: %v %.200s", err, b)
