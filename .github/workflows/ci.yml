@@ -354,6 +354,70 @@ jobs:
         run: GOTOOLCHAIN=auto go test -tags faiss -timeout 20m ./cmd/gleann ./internal/tui ./internal/indexing ./pkg/backends/... ./pkg/gleann
         shell: bash
 
+  # ── the built-in engine (-tags eif, CGo, ext/bitllm.c) ──
+  # The release files gleann-eif-* are built with this tag. Three small models
+  # of the catalog (182 MB, cached) make the embedding and reranking tests run
+  # instead of skip, on both processor types because each has its own kernels.
+  # As with FAISS, a push to main only fills the cache.
+  test-eif:
+    name: Test (eif, ${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    env:
+      CGO_ENABLED: "1"
+      GOTOOLCHAIN: auto
+      MODELS: granite-embedding-30m-english multilingual-e5-small ms-marco-minilm-l6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Restore models
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: ~/.gleann/models
+          key: eif-models-1-${{ hashFiles('internal/modelcatalog/models.json') }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Download models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          go build -o "$RUNNER_TEMP/gleann" ./cmd/gleann
+          for m in $MODELS; do
+            "$RUNNER_TEMP/gleann" models download "$m" || { sleep 30; "$RUNNER_TEMP/gleann" models download "$m"; }
+          done
+        shell: bash
+
+      - name: Build bitllm.c
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        run: |
+          cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF
+          cmake --build ext/bitllm.c/build --target bitllm_static --parallel
+
+      - name: Test (packages that depend on the engine)
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        run: |
+          export GLEANN_TEST_EIF_MODEL="$HOME/.gleann/models/granite-embedding-30m-english-Q8_0.gguf"
+          export GLEANN_TEST_EMBED_MODEL="$HOME/.gleann/models/multilingual-e5-small-q8_0.gguf"
+          export GLEANN_TEST_RERANK_MODEL="$HOME/.gleann/models/ms-marco-MiniLM-L6-v2-pooler-Q8_0.gguf"
+          for f in "$GLEANN_TEST_EIF_MODEL" "$GLEANN_TEST_EMBED_MODEL" "$GLEANN_TEST_RERANK_MODEL"; do test -s "$f"; done
+          go vet -tags eif ./internal/embedding ./pkg/gleann
+          go test -tags eif -timeout 25m ./internal/embedding ./internal/indexing ./internal/server ./internal/tui ./pkg/gleann ./cmd/gleann
+        shell: bash
+
   # ── tests must leave the home directory alone ──
   # Runs the suite (-short, no race) with HOME and USERPROFILE pointing at an
   # empty directory and fails if a file appears in it (Go's telemetry under

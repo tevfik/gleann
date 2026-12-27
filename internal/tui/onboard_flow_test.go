@@ -875,13 +875,18 @@ func TestOnboardModelsFetchedSuccess(t *testing.T) {
 		}
 		m = NewOnboardModel()
 		m = feed(t, m, modelsFetchedMsg{models: models("llama3.2:3b"), forReranker: true})
-		if m.phase != phaseRerankModel || !m.rerankShowAll || m.rerankOptionIdx != 0 {
-			t.Fatalf("phase=%d showAll=%v", m.phase, m.rerankShowAll)
+		if m.phase != phaseRerankModel || m.rerankOptionIdx != 0 {
+			t.Fatalf("phase=%d option=%d", m.phase, m.rerankOptionIdx)
+		}
+		// A build with the built-in reranker offers its models instead of
+		// everything the server has.
+		if builtIn := gleann.EIFRerankAvailable(); m.rerankShowAll == builtIn || hasModel(m.rerankModels, "llama3.2:3b") == builtIn || len(m.rerankModels) == 0 {
+			t.Fatalf("built-in=%v showAll=%v models=%+v", builtIn, m.rerankShowAll, m.rerankModels)
 		}
 		m = NewOnboardModel()
 		m.embProviderIdx = provIdx(m.embProviders, "llamacpp")
 		m = feed(t, m, modelsFetchedMsg{forReranker: true})
-		if m.phase != phaseRerankModel || !strings.Contains(m.fetchErr, "gguf") {
+		if m.phase != phaseRerankModel || len(m.rerankModels) == 0 || (!gleann.EIFRerankAvailable() && !strings.Contains(m.fetchErr, "gguf")) {
 			t.Fatalf("phase=%d err=%q", m.phase, m.fetchErr)
 		}
 	})

@@ -162,7 +162,13 @@ func TestOnboardH2ARerankFetchLocal(t *testing.T) {
 		t.Fatalf("rerank fetch: %+v", msg)
 	}
 	m = feed(t, m, msg)
-	if m.phase != phaseRerankModel || len(m.rerankModels) == 0 || m.rerankModels[0].Name != "bge-reranker-v2-m3-Q4.gguf" {
+	// The local file is offered; the built-in reranker's models, if this build
+	// has one, come before it.
+	local := 0
+	if gleann.EIFRerankAvailable() {
+		local = len(modelcatalog.OfKind(modelcatalog.Reranker))
+	}
+	if m.phase != phaseRerankModel || len(m.rerankModels) != local+1 || m.rerankModels[local].Name != "bge-reranker-v2-m3-Q4.gguf" {
 		t.Errorf("rerank models: %+v", m.rerankModels)
 	}
 
@@ -171,7 +177,7 @@ func TestOnboardH2ARerankFetchLocal(t *testing.T) {
 	m.phase = phaseRerankFetching
 	m.rerankEnabled = true
 	m = feed(t, m, modelsFetchedMsg{models: models("plain-embed.gguf"), forReranker: true})
-	if m.phase != phaseRerankModel || !strings.Contains(m.fetchErr, ".gguf") {
+	if m.phase != phaseRerankModel || (!gleann.EIFRerankAvailable() && !strings.Contains(m.fetchErr, ".gguf")) {
 		t.Fatalf("phase %d fetchErr %q", m.phase, m.fetchErr)
 	}
 	if want := len(catalogOptions(modelcatalog.Reranker, false, nil)); len(m.rerankModels) != want || want == 0 {
