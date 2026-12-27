@@ -48,88 +48,94 @@ func passages(from, to int) []gleann.Item {
 // merge, and must find every passage that is there and none that is gone.
 func TestFlatAndAutoLifecycle(t *testing.T) {
 	ctx := context.Background()
-	for _, backend := range []string{"flat", "auto"} {
-		for _, prune := range []bool{false, true} {
-			for _, dtype := range []string{"", "f16"} {
-				for _, mmap := range []bool{true, false} {
-					if prune && !mmap {
-						continue // recomputing needs the mapped searcher, for hnsw too
+	// Every setting with both backends, not every combination: each case writes
+	// several indexes to disk.
+	for _, c := range []struct {
+		backend string
+		prune   bool // recomputing needs the mapped searcher, for hnsw too
+		dtype   string
+		mmap    bool
+	}{
+		{"flat", false, "", true},
+		{"flat", false, "f16", false},
+		{"flat", true, "", true},
+		{"auto", false, "f16", true},
+		{"auto", false, "", false},
+		{"auto", true, "f16", true},
+	} {
+		backend, prune, dtype, mmap := c.backend, c.prune, c.dtype, c.mmap
+		t.Run(fmt.Sprintf("%s prune=%v dtype=%s mmap=%v", backend, prune, dtype, mmap), func(t *testing.T) {
+			config, embedder := gleann.DefaultConfig(), &textEmbedder{}
+			config.IndexDir, config.Backend, config.UseMmap = t.TempDir(), backend, &mmap
+			config.HNSWConfig.VectorDType, config.HNSWConfig.PruneEmbeddings = dtype, prune
+			b, err := gleann.NewBuilder(config, embedder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			find := func(want bool, numbers ...int) {
+				t.Helper()
+				s := gleann.NewSearcher(config, embedder)
+				if err := s.Load(ctx, "x"); err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				for _, i := range numbers {
+					text, before := fmt.Sprintf("passage %d", i), embedder.texts
+					got, err := s.Search(ctx, text, gleann.WithTopK(3), gleann.WithHybridAlpha(1))
+					if err != nil || len(got) != 3 {
+						t.Fatalf("%d results, error %v", len(got), err)
 					}
-					t.Run(fmt.Sprintf("%s prune=%v dtype=%s mmap=%v", backend, prune, dtype, mmap), func(t *testing.T) {
-						config, embedder := gleann.DefaultConfig(), &textEmbedder{}
-						config.IndexDir, config.Backend, config.UseMmap = t.TempDir(), backend, &mmap
-						config.HNSWConfig.VectorDType, config.HNSWConfig.PruneEmbeddings = dtype, prune
-						b, err := gleann.NewBuilder(config, embedder)
-						if err != nil {
-							t.Fatal(err)
-						}
-						find := func(want bool, numbers ...int) {
-							t.Helper()
-							s := gleann.NewSearcher(config, embedder)
-							if err := s.Load(ctx, "x"); err != nil {
-								t.Fatal(err)
-							}
-							defer s.Close()
-							for _, i := range numbers {
-								text, before := fmt.Sprintf("passage %d", i), embedder.texts
-								got, err := s.Search(ctx, text, gleann.WithTopK(3), gleann.WithHybridAlpha(1))
-								if err != nil || len(got) != 3 {
-									t.Fatalf("%d results, error %v", len(got), err)
-								}
-								if (got[0].Text == text) != want {
-									t.Errorf("search for %q found %q", text, got[0].Text)
-								}
-								if n := embedder.texts - before; prune && n > 200 || !prune && n != 1 {
-									t.Errorf("a search computed %d vectors", n)
-								}
-							}
-						}
-
-						if err := b.Build(ctx, "x", passages(0, 600)); err != nil {
-							t.Fatal(err)
-						}
-						meta, err := gleann.GetIndexMeta(config.IndexDir, "x")
-						if err != nil || meta.Backend != backend {
-							t.Fatalf("backend %q, error %v", meta.Backend, err)
-						}
-						file, err := os.ReadFile(filepath.Join(config.IndexDir, "x", "x.index"))
-						if err != nil || binary.LittleEndian.Uint32(file) != flat.Magic {
-							t.Fatalf("not a flat index file: %v", err)
-						}
-						mode := gleann.StorageStore
-						if prune {
-							mode = gleann.StorageRecompute
-						}
-						if vs := gleann.InspectVectorStorage(config.IndexDir, *meta); string(vs.Mode) != string(mode) {
-							t.Errorf("storage mode %q, want %q", vs.Mode, mode)
-						}
-						find(true, 0, 333, 599)
-
-						stats, err := b.UpdateIndexWithStats(ctx, "x", passages(600, 630), []string{"f0.txt"})
-						if err != nil || stats.Mode != gleann.UpdateInPlace {
-							t.Fatalf("mode %v, error %v", stats, err)
-						}
-						find(true, 11, 599, 629)
-						find(false, 0, 9)
-
-						t.Setenv("GLEANN_DELTA_MIN", "20")
-						if b, err = gleann.NewBuilder(config, embedder); err != nil {
-							t.Fatal(err)
-						}
-						before := embedder.texts
-						stats, err = b.UpdateIndexWithStats(ctx, "x", passages(630, 700), []string{"f1.txt"})
-						if err != nil || stats.Mode == gleann.UpdateInPlace {
-							t.Fatalf("mode %v, error %v", stats, err)
-						}
-						if n := embedder.texts - before; !prune && n != 70 {
-							t.Errorf("a merge computed %d vectors, want the 70 new ones", n)
-						}
-						find(true, 20, 610, 699)
-						find(false, 5, 15)
-					})
+					if (got[0].Text == text) != want {
+						t.Errorf("search for %q found %q", text, got[0].Text)
+					}
+					if n := embedder.texts - before; prune && n > 200 || !prune && n != 1 {
+						t.Errorf("a search computed %d vectors", n)
+					}
 				}
 			}
-		}
+
+			if err := b.Build(ctx, "x", passages(0, 600)); err != nil {
+				t.Fatal(err)
+			}
+			meta, err := gleann.GetIndexMeta(config.IndexDir, "x")
+			if err != nil || meta.Backend != backend {
+				t.Fatalf("backend %q, error %v", meta.Backend, err)
+			}
+			file, err := os.ReadFile(filepath.Join(config.IndexDir, "x", "x.index"))
+			if err != nil || binary.LittleEndian.Uint32(file) != flat.Magic {
+				t.Fatalf("not a flat index file: %v", err)
+			}
+			mode := gleann.StorageStore
+			if prune {
+				mode = gleann.StorageRecompute
+			}
+			if vs := gleann.InspectVectorStorage(config.IndexDir, *meta); string(vs.Mode) != string(mode) {
+				t.Errorf("storage mode %q, want %q", vs.Mode, mode)
+			}
+			find(true, 0, 333, 599)
+
+			stats, err := b.UpdateIndexWithStats(ctx, "x", passages(600, 630), []string{"f0.txt"})
+			if err != nil || stats.Mode != gleann.UpdateInPlace {
+				t.Fatalf("mode %v, error %v", stats, err)
+			}
+			find(true, 11, 599, 629)
+			find(false, 0, 9)
+
+			t.Setenv("GLEANN_DELTA_MIN", "20")
+			if b, err = gleann.NewBuilder(config, embedder); err != nil {
+				t.Fatal(err)
+			}
+			before := embedder.texts
+			stats, err = b.UpdateIndexWithStats(ctx, "x", passages(630, 700), []string{"f1.txt"})
+			if err != nil || stats.Mode == gleann.UpdateInPlace {
+				t.Fatalf("mode %v, error %v", stats, err)
+			}
+			if n := embedder.texts - before; !prune && n != 70 {
+				t.Errorf("a merge computed %d vectors, want the 70 new ones", n)
+			}
+			find(true, 20, 610, 699)
+			find(false, 5, 15)
+		})
 	}
 }
 

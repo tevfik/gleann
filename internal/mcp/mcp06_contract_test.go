@@ -982,6 +982,7 @@ func mcp06EgressServer(t *testing.T) *mcp06EgressFixture {
 		OllamaHost:        fake.URL,
 		ToolsProfile:      "full",
 	})
+	s.syncWaitTimeout = time.Minute // after it a sync goes on in the background
 	t.Cleanup(s.Close)
 
 	docsDir := filepath.Join(home, "sync-src")

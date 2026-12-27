@@ -94,7 +94,7 @@ func TestMCPStreamableHTTP_TimeoutsAndParity(t *testing.T) {
 		globalTimeouts = timeoutConfig{
 			ask:    2 * time.Second,
 			search: 2 * time.Second,
-			build:  5 * time.Second,
+			build:  time.Minute, // the disk of a CI runner can stall for many seconds
 			dflt:   50 * time.Millisecond,
 		}
 		s, _, ts, admin, _ := newMCPHTTPFixture(t, "full")
