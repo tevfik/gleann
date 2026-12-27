@@ -193,8 +193,10 @@ func TestOpenFile(t *testing.T) {
 	if _, err := x.Search(vecs[0][:29], 5); err == nil {
 		t.Fatal("a query of another size must fail")
 	}
-	if x.Close() != nil || x.Close() != nil {
-		t.Fatal("closing twice must be harmless")
+	for range 2 { // closing twice must be harmless
+		if err := x.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
