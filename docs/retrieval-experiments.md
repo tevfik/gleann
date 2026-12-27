@@ -92,6 +92,28 @@ into Turkish by hand; all of them are shown, and they were seen while choosing.
   rule does not apply there. On code the way to good results is an English query;
   an agent can translate it, and the description of `gleann_search` asks for that.
 
+**Translation.** With `--expand` such a query is translated by the language model
+(bonsai-2-9b here, about 0.5 s) and the translation is searched. Compared on the
+116 code questions without a reranker:
+
+| searched text | MRR |
+|---|---|
+| Turkish question | 0.119 |
+| + code sketch from the Turkish question (`--expand` before) | 0.308 |
+| question and translation (other prompt) | 0.365 |
+| **translation** | **0.436** |
+| translation + code sketch from the translation (other prompt) | 0.421 |
+| English original | 0.544 |
+
+End to end, MRR without and with the mMARCO reranker (a quarter of the XQuAD
+questions, those the rule above was chosen on):
+
+| question → text | not translated | translated |
+|---|---|---|
+| Turkish → source code | 0.119 / 0.158 | **0.433** [+0.232, +0.395] / **0.458** [+0.218, +0.381] |
+| Turkish → English documents | 0.630 / 0.762 | **0.741** [+0.064, +0.157] / **0.833** [+0.041, +0.104] |
+| English → Turkish documents | 0.751 / 0.849 | 0.779 [−0.005, +0.063] / 0.835 [−0.038, +0.012] |
+
 ### Turkish word forms
 
 Turkish puts its grammar into endings ("okul", "okulda", "okullarımızdan"),

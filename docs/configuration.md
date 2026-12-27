@@ -246,6 +246,13 @@ language of the index; gleann then embeds and BM25-matches the question
 plus that snippet. Identifier-like queries (`LeannSearcher`, `parse_args`,
 `func NewServer`) are searched as typed. Snippets are cached per query.
 
+A question in another language than the index, for example a Turkish one about
+English code, is translated instead (into Turkish for a Turkish index, else into
+English), and the translation takes its place in the search and the reranker.
+When the index knows the translation no better than the question, it is not used.
+On code this took Turkish questions from MRR 0.12 to 0.43 with a 9B model, for
+about 0.5 s per new question. The response names the translation that was searched.
+
 ```bash
 gleann search my-repo "how are results reranked" --expand
 gleann ask my-repo "how does sync detect deleted files?" --expand --expand-model qwen3.5:9b

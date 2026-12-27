@@ -756,10 +756,11 @@ type SearchConfig struct {
 	StrictRerank bool `json:"strict_rerank,omitempty"`
 
 	// Expand adds an LLM-written hypothetical code snippet to
-	// natural-language queries before retrieval (HyDE). Needs an expander.
+	// natural-language queries before retrieval (HyDE), or translates the query
+	// when the index does not know its language. Needs an expander.
 	Expand bool `json:"expand,omitempty"`
 
-	// ExpandModel is the LLM that writes the snippet ("" = the chat model).
+	// ExpandModel is the LLM that writes the snippet or translation ("" = the chat model).
 	// Use a capable model: on the gleann benchmark qwen3.5:9b raised
 	// question MRR by 0.14 end to end, llama3.2:3b by only 0.03.
 	ExpandModel string `json:"expand_model,omitempty"`

@@ -2,6 +2,7 @@ package gleann
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -67,6 +68,74 @@ func TestSearchFindsRareWords(t *testing.T) {
 		if _, err := s.Search(ctx, q, WithSearchStatus(&st)); err != nil || (st.LanguageNotice() != "") != want {
 			t.Errorf("%q: notice %q, %v", q, st.LanguageNotice(), err)
 		}
+	}
+}
+
+// translator answers every query with out.
+type translator struct {
+	fakeExpander
+	langs []string
+}
+
+func (f *translator) Translate(_ context.Context, _, language string) (string, error) {
+	f.langs = append(f.langs, language)
+	return f.out, f.err
+}
+
+// TestTranslateForeign: with expansion a query in another language is translated,
+// and the translation is searched only when the index knows it better.
+func TestTranslateForeign(t *testing.T) {
+	initTestHNSW()
+	cfg := Config{IndexDir: t.TempDir(), Backend: "hnsw", SearchConfig: DefaultConfig().SearchConfig}
+	emb := &testEmbedder{dim: 8}
+	b, err := NewBuilder(cfg, emb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for name, text := range map[string]string{"en": "limit the requests of one client address", "tr": "bir istemcinin istek sayısını sınırla, ağ adresi başına"} {
+		if err := b.Build(ctx, name, []Item{{Text: text, Metadata: map[string]any{"source": "a.md"}}, {Text: text + " 2", Metadata: map[string]any{"source": "b.md"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const en, tr = "limit the requests of a client", "bir istemcinin istek sayısını sınırla"
+	for _, c := range []struct {
+		name, index, query, out string
+		err                     error
+		want, asked             string // the query that is searched, the language asked for
+	}{
+		{"to English", "en", tr, en, nil, en, "English"},
+		{"quoted, over lines", "en", tr, "\"limit the requests\nof a client\"", nil, en, "English"},
+		{"to Turkish", "tr", en, tr, nil, tr, "Turkish"},
+		{"known language", "en", en, "x", nil, en, ""},
+		{"not translated", "en", tr, tr, nil, tr, "English"},
+		{"explained", "en", tr, strings.Repeat("limit the requests of a client ", 20), nil, tr, "English"},
+		{"empty", "en", tr, " ", nil, tr, "English"},
+		{"model down", "en", tr, "", errors.New("down"), tr, "English"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := NewSearcher(cfg, emb)
+			if err := s.Load(ctx, c.index); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			e := &translator{fakeExpander: fakeExpander{out: c.out, err: c.err}}
+			got, ok := s.translateForeign(ctx, c.query, SearchConfig{Expand: true, Expander: e})
+			if got != c.want || ok != (c.want != c.query) || strings.Join(e.langs, ",") != c.asked {
+				t.Errorf("translated to %q, %v, asked for %v", got, ok, e.langs)
+			}
+			if _, ok := s.translateForeign(ctx, c.query, SearchConfig{Expander: e}); ok {
+				t.Error("translated although expansion is off")
+			}
+			e.langs = nil
+			var st SearchStatus
+			if _, err := s.Search(ctx, c.query, WithQueryExpander(e), WithSearchStatus(&st)); err != nil || strings.Contains(st.LanguageNotice(), "its translation") != ok {
+				t.Errorf("notice %q, %v", st.LanguageNotice(), err)
+			}
+			if ok && e.calls != 0 {
+				t.Error("a code sketch was made besides the translation")
+			}
+		})
 	}
 }
 

@@ -77,7 +77,7 @@ func (s *Server) buildSearchTool() mcp.Tool {
 				},
 				"expand": map[string]interface{}{
 					"type":        "boolean",
-					"description": "If true, an LLM first sketches code that would answer the query and the search uses it too (HyDE). Much better for natural-language 'how/where is X done' questions (benchmark question MRR 0.49 -> 0.63 with a 9B model); adds 1-3 s. Ignored for identifier queries.",
+					"description": "If true, an LLM first sketches code that would answer the query and the search uses it too (HyDE). Much better for natural-language 'how/where is X done' questions (benchmark question MRR 0.49 -> 0.63 with a 9B model); adds 1-3 s. A query in another language than the index is translated instead. Ignored for identifier queries.",
 				},
 				"focus": map[string]interface{}{
 					"type":        "boolean",

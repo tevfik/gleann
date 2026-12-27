@@ -16,6 +16,12 @@ type QueryExpander interface {
 	Expand(ctx context.Context, query, language string) (string, error)
 }
 
+// QueryTranslator is a QueryExpander that can also translate a query.
+type QueryTranslator interface {
+	// Translate returns the query in language, an English language name.
+	Translate(ctx context.Context, query, language string) (string, error)
+}
+
 // LLMQueryExpander implements HyDE (hypothetical document embeddings) for
 // code search: an LLM writes the code that would answer the question, and
 // the question plus that code is embedded and matched lexically. The code
@@ -59,14 +65,24 @@ func HyDEPrompt(query, language string) string {
 
 // Expand returns a hypothetical code snippet for query.
 func (e *LLMQueryExpander) Expand(ctx context.Context, query, language string) (string, error) {
-	key := language + "\x00" + query
+	return e.complete(ctx, language+"\x00"+query, HyDEPrompt(query, language))
+}
+
+// Translate returns query in language, for an index whose text is in it.
+func (e *LLMQueryExpander) Translate(ctx context.Context, query, language string) (string, error) {
+	return e.complete(ctx, "translate\x00"+language+"\x00"+query, "Translate this search query into "+language+
+		". Keep names and identifiers as they are. Answer with the translation only.\n\n"+query)
+}
+
+// complete asks the LLM once per key.
+func (e *LLMQueryExpander) complete(ctx context.Context, key, prompt string) (string, error) {
 	e.mu.Lock()
 	if v, ok := e.cache[key]; ok {
 		e.mu.Unlock()
 		return v, nil
 	}
 	e.mu.Unlock()
-	out, err := e.Chat.Complete(ctx, []ChatMessage{{Role: "user", Content: HyDEPrompt(query, language)}})
+	out, err := e.Chat.Complete(ctx, []ChatMessage{{Role: "user", Content: prompt}})
 	if err != nil {
 		return "", fmt.Errorf("query expansion: %w", err)
 	}
@@ -176,16 +192,58 @@ func WithQueryExpander(e QueryExpander) SearchOption {
 	}
 }
 
+// expanderFor is the expander for a query: nil when expansion is off or does
+// not apply to it.
+func (s *LeannSearcher) expanderFor(query string, opts SearchConfig) QueryExpander {
+	if !opts.Expand || IsIdentifierQuery(query) {
+		return nil
+	}
+	if opts.Expander != nil {
+		return opts.Expander
+	}
+	return s.expander
+}
+
+// translateForeign returns the query in the language of the index when expansion
+// is on and the index does not know the language of the query (foreignQuery). A
+// translation finds much more than a code sketch made from the foreign question,
+// and a sketch on top of it adds nothing (docs/retrieval-experiments.md). ok is
+// false, and the query stays, when there is nothing to translate or the index
+// knows the translation no better.
+func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts SearchConfig) (translated string, ok bool) {
+	t, can := s.expanderFor(query, opts).(QueryTranslator)
+	f, fts := s.scorer.(*FTSScorer)
+	if !can || !fts {
+		return query, false
+	}
+	was, err := f.queryWords(query)
+	if err != nil || !foreignQuery(was) {
+		return query, false
+	}
+	language := "English"
+	if f.analyzer.Language == "tr" {
+		language = "Turkish"
+	}
+	out, err := t.Translate(ctx, query, language)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "query translation warning: %v (searching the query as it is)\n", err)
+		return query, false
+	}
+	out = strings.Trim(strings.Join(strings.Fields(out), " "), `"`)
+	if out == "" || len(out) > 4*len(query)+100 { // an explanation, not a translation
+		return query, false
+	}
+	is, err := f.queryWords(out)
+	if err != nil || is.Found*was.Words <= was.Found*is.Words {
+		return query, false
+	}
+	return out, true
+}
+
 // retrievalQuery returns the text used for embedding and BM25: the query
 // plus its expansion when expansion is enabled and applicable.
 func (s *LeannSearcher) retrievalQuery(ctx context.Context, query string, opts SearchConfig) string {
-	if !opts.Expand || IsIdentifierQuery(query) {
-		return query
-	}
-	e := opts.Expander
-	if e == nil {
-		e = s.expander
-	}
+	e := s.expanderFor(query, opts)
 	if e == nil {
 		return query
 	}

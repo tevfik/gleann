@@ -464,7 +464,14 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 
 	// Text used for embedding and BM25 (query + HyDE expansion when
 	// enabled). Symbol boosts and the reranker keep the original query.
-	rq := s.retrievalQuery(ctx, query, searchOpts)
+	// A translation replaces the query, for the reranker too.
+	var rq string
+	if t, ok := s.translateForeign(ctx, query, searchOpts); ok {
+		searchOpts.Status.markTranslated(t)
+		query, rq = t, t
+	} else {
+		rq = s.retrievalQuery(ctx, query, searchOpts)
+	}
 
 	// Metadata filters (WP-2.5): the widen-until-k loop below runs first for
 	// both store formats — it is cheap and answers the common case. Only when

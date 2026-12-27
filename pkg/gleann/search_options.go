@@ -142,9 +142,10 @@ func WithStrictRerank(strict bool) SearchOption {
 // safe for concurrent use, so one value can be passed to a search over several
 // indexes (MultiSearch): it then reports lexical when any index fell back.
 type SearchStatus struct {
-	mu      sync.Mutex
-	reasons []string
-	foreign bool
+	mu         sync.Mutex
+	reasons    []string
+	foreign    bool
+	translated string
 }
 
 // markLexical records that a search fell back to lexical retrieval.
@@ -182,7 +183,7 @@ func (st *SearchStatus) Reset() {
 		return
 	}
 	st.mu.Lock()
-	st.reasons, st.foreign = nil, false
+	st.reasons, st.foreign, st.translated = nil, false, ""
 	st.mu.Unlock()
 }
 
@@ -205,18 +206,32 @@ func (st *SearchStatus) markForeign() {
 	st.mu.Unlock()
 }
 
+// markTranslated records the translation that was searched instead of the query.
+func (st *SearchStatus) markTranslated(query string) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.translated = query
+	st.mu.Unlock()
+}
+
 // LanguageNotice tells the caller that the query is most likely not in the
-// language of the index, and what helps: "" when it is.
+// language of the index: the translation that was searched, or that one would
+// help. It is "" when the query is.
 func (st *SearchStatus) LanguageNotice() string {
 	if st == nil {
 		return ""
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.translated != "" {
+		return fmt.Sprintf("the query is not in the language of this index; searched its translation %q", st.translated)
+	}
 	if !st.foreign {
 		return ""
 	}
-	return "most words of the query do not occur in this index, so its text is probably in another language; the same query in the language of the text (for source code usually English) finds more"
+	return "most words of the query do not occur in this index, so its text is probably in another language; the same query in the language of the text (for source code usually English) finds more, and expand translates it with the language model"
 }
 
 // The embedder circuit breaker lives in a loaded searcher, so it does not apply

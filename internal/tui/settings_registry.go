@@ -484,7 +484,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 		{Key: "expand", Label: "Expand questions (HyDE)", Type: settings.Bool, Group: groupReranker,
 			Help: "Before searching, the language model sketches the code that would answer a natural-language question, " +
 				"and the search uses it too. On gleann's code benchmark question MRR rose by 0.14 with a 9B model; costs one LLM call " +
-				"(1-3 s on a GPU) per new question. Identifier queries are never expanded. Best together with reranking.",
+				"(1-3 s on a GPU) per new question. A question in another language than the index is translated instead. Identifier queries are never expanded. Best together with reranking.",
 			Bind: func(c *OnboardResult) any { return &c.QueryExpand }},
 		{Key: "expand_model", Label: "Expansion model", Type: settings.Text, Group: groupReranker,
 			Help:      "LLM that writes the hypothetical code (empty = the chat model). Use a capable model (about 9B, e.g. qwen3.5:9b): a 3B model gained little on the benchmark.",

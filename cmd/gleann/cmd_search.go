@@ -71,7 +71,8 @@ Reranking:
 
 Query expansion (HyDE):
   --expand                HyDE: an LLM sketches the code for the question and the
-                          search uses it too (+1-3 s; best for "how/where" questions)
+                          search uses it too (+1-3 s; best for "how/where" questions);
+                          a question in another language than the index is translated
   --no-expand             Do not expand, even when the saved settings enable it
   --expand-model <m>      LLM for --expand (default: expand_model setting or chat model)
 

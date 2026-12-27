@@ -102,6 +102,11 @@ func TestLLMQueryExpanderCaches(t *testing.T) {
 	if _, err := e.Expand(context.Background(), "parse flags", "Python"); err != nil || calls.Load() != 2 {
 		t.Fatalf("language must be part of the cache key (calls %d, err %v)", calls.Load(), err)
 	}
+	for range 2 {
+		if _, err := e.Translate(context.Background(), "parse flags", "Go"); err != nil || calls.Load() != 3 {
+			t.Fatalf("a translation is cached on its own (calls %d, err %v)", calls.Load(), err)
+		}
+	}
 }
 
 func TestDominantLanguageBeforeLoad(t *testing.T) {
