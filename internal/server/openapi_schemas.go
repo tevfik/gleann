@@ -17,7 +17,7 @@ func openAPISchemasSearch() map[string]any {
 				"rerank_model":         map[string]any{"type": "string", "description": "Reranker model name (default: bge-reranker-v2-m3)"},
 				"rerank_pool":          map[string]any{"type": "integer", "description": "Candidates sent to the reranker"},
 				"reranker_config":      map[string]any{"type": "object", "description": "Reranker settings for this request only: base_url (a /v1/rerank server such as llama-server --reranking; always uses the llamacpp engine; a URL other than the configured one needs the admin scope, else 400) and max_doc_chars (cut each candidate to this many characters; 0 = default, -1 = no cut)", "properties": map[string]any{"base_url": map[string]any{"type": "string"}, "max_doc_chars": map[string]any{"type": "integer"}}},
-				"expand":               map[string]any{"type": "boolean", "default": false, "description": "HyDE query expansion: an LLM sketches code for the question, or translates a question in another language than the index, and the search uses it (+1-3 s, better for natural-language questions)"},
+				"expand":               map[string]any{"type": "boolean", "description": "HyDE query expansion: an LLM sketches code for the question, or translates a question in another language than the index, and the search uses it (+1-3 s, better for natural-language questions)"},
 				"graph_context":        map[string]any{"type": "boolean", "default": false, "description": "Include code graph context (callers/callees) in results"},
 				"metadata_filters": map[string]any{
 					"type":        "array",
@@ -78,7 +78,7 @@ func openAPISchemasSearch() map[string]any {
 				"format":               map[string]any{"description": "Output format passed to the LLM: \"json\" or a JSON schema object"},
 				"vision_rag":           map[string]any{"type": "boolean", "default": false, "description": "Enable Deep Vision RAG. When true, dynamically extracts specific page images from PDF context and passes them to the VLM during generation."},
 				"cite":                 map[string]any{"type": "boolean", "default": false, "description": "Link each answer sentence to the source passage it is closest to (embedding similarity, no prompt change) and return them in `citations` (with stream=true in the event after the last token)."},
-				"expand":               map[string]any{"type": "boolean", "default": false, "description": "HyDE query expansion for the retrieval step (see the search endpoint)"},
+				"expand":               map[string]any{"type": "boolean", "description": "HyDE query expansion for the retrieval step (see the search endpoint). Omit to use the saved setting; false also keeps a question in another language than the index untranslated"},
 				"tree_search":          map[string]any{"type": "boolean", "description": "Two-stage hybrid + LLM TOC tree navigation for long structured documents. Omit to inherit rag.context.tree_search.enabled; true/false overrides for this request."},
 				"temperature":          map[string]any{"type": "number", "format": "float", "description": "Per-request chat temperature override"},
 				"rerank":               map[string]any{"type": "boolean", "description": "Per-request reranker override (omit = inherit saved setting)"},

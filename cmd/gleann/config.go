@@ -523,6 +523,10 @@ func mergeSavedConfig(config *gleann.Config, args []string, chatFlags bool) {
 		v := *savedCfg.A2AEnabled
 		config.A2AEnabled = &v
 	}
+	if savedCfg.TranslateQuestions != nil {
+		v := *savedCfg.TranslateQuestions
+		config.TranslateQuestions = &v
+	}
 	// The documented a2a_base_url key was never copied, so it had no effect.
 	if savedCfg.A2ABaseURL != "" {
 		config.A2ABaseURL = savedCfg.A2ABaseURL

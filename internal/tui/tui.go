@@ -352,6 +352,7 @@ func loadConfig() gleann.Config {
 		if saved.RerankEnabled {
 			cfg.SearchConfig.UseReranker = true
 		}
+		cfg.TranslateQuestions = saved.TranslateQuestions
 		if saved.QueryExpand {
 			cfg.SearchConfig.Expand = true
 		}

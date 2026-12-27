@@ -146,6 +146,8 @@ func TestPassthroughSendsIntroInQuestionLanguage(t *testing.T) {
 	s.config.LLMProvider = "openai"
 	s.config.OpenAIBaseURL = ts.URL + "/v1"
 	s.config.LLMModel = "llm"
+	off := false // only the forwarded request reaches the upstream
+	s.config.TranslateQuestions = &off
 	buildFormat2DocsIndex(t, s, "handbook", map[string]string{
 		"zebra.md": "# Zebra\n\nThe zebra has black and white stripes.\n",
 	})

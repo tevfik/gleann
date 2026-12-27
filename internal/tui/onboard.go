@@ -138,6 +138,8 @@ type OnboardResult struct {
 
 	// A2A Protocol integration.
 	A2AEnabled *bool `json:"a2a_enabled,omitempty"`
+	// TranslateQuestions: chats translate a question in another language than the index for the search. Unset means on.
+	TranslateQuestions *bool `json:"translate_questions,omitempty"`
 	// A2ABaseURL overrides the agent card base URL derived from the server
 	// address (GLEANN_A2A_BASE_URL still wins over it).
 	A2ABaseURL string `json:"a2a_base_url,omitempty"`

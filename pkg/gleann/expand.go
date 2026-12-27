@@ -8,6 +8,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/tevfik/gleann/internal/textlang"
 )
 
 // QueryExpander rewrites a natural-language query into extra retrieval text.
@@ -22,6 +25,16 @@ type QueryTranslator interface {
 	Translate(ctx context.Context, query, language string) (string, error)
 }
 
+const (
+	// translateMaxTokens is room for the translation of translateMaxQuery bytes.
+	// A longer query is most likely a pasted text and stays as it is.
+	translateMaxTokens = 400
+	translateMaxQuery  = 1200
+	// translateTimeout bounds the wait for a translation: the search works
+	// without it.
+	translateTimeout = 30 * time.Second
+)
+
 // LLMQueryExpander implements HyDE (hypothetical document embeddings) for
 // code search: an LLM writes the code that would answer the question, and
 // the question plus that code is embedded and matched lexically. The code
@@ -35,6 +48,8 @@ type QueryTranslator interface {
 // reranker recovers. Results are cached per query.
 type LLMQueryExpander struct {
 	Chat *LeannChat
+
+	translate *LeannChat // the same model, with room for a longer answer
 
 	mu    sync.Mutex
 	cache map[string]string
@@ -51,7 +66,10 @@ func NewLLMQueryExpander(searcher Searcher, cfg ChatConfig) *LLMQueryExpander {
 	if cfg.Think == nil {
 		cfg.Think = &off
 	}
-	return &LLMQueryExpander{Chat: NewChat(searcher, cfg), cache: map[string]string{}}
+	e := &LLMQueryExpander{Chat: NewChat(searcher, cfg), cache: map[string]string{}}
+	cfg.MaxTokens = translateMaxTokens
+	e.translate = NewChat(NullSearcher{}, cfg)
+	return e
 }
 
 // HyDEPrompt builds the instruction for a hypothetical code snippet.
@@ -65,24 +83,24 @@ func HyDEPrompt(query, language string) string {
 
 // Expand returns a hypothetical code snippet for query.
 func (e *LLMQueryExpander) Expand(ctx context.Context, query, language string) (string, error) {
-	return e.complete(ctx, language+"\x00"+query, HyDEPrompt(query, language))
+	return e.complete(ctx, e.Chat, language+"\x00"+query, HyDEPrompt(query, language))
 }
 
 // Translate returns query in language, for an index whose text is in it.
 func (e *LLMQueryExpander) Translate(ctx context.Context, query, language string) (string, error) {
-	return e.complete(ctx, "translate\x00"+language+"\x00"+query, "Translate this search query into "+language+
+	return e.complete(ctx, e.translate, "translate\x00"+language+"\x00"+query, "Translate this search query into "+language+
 		". Keep names and identifiers as they are. Answer with the translation only.\n\n"+query)
 }
 
 // complete asks the LLM once per key.
-func (e *LLMQueryExpander) complete(ctx context.Context, key, prompt string) (string, error) {
+func (e *LLMQueryExpander) complete(ctx context.Context, chat *LeannChat, key, prompt string) (string, error) {
 	e.mu.Lock()
 	if v, ok := e.cache[key]; ok {
 		e.mu.Unlock()
 		return v, nil
 	}
 	e.mu.Unlock()
-	out, err := e.Chat.Complete(ctx, []ChatMessage{{Role: "user", Content: prompt}})
+	out, err := chat.Complete(ctx, []ChatMessage{{Role: "user", Content: prompt}})
 	if err != nil {
 		return "", fmt.Errorf("query expansion: %w", err)
 	}
@@ -205,26 +223,34 @@ func (s *LeannSearcher) expanderFor(query string, opts SearchConfig) QueryExpand
 }
 
 // translateForeign returns the query in the language of the index when expansion
-// is on and the index does not know the language of the query (foreignQuery). A
+// is on or a translator is set, and the index does not know the language of the query (foreignQuery). A
 // translation finds much more than a code sketch made from the foreign question,
 // and a sketch on top of it adds nothing (docs/retrieval-experiments.md). ok is
 // false, and the query stays, when there is nothing to translate or the index
 // knows the translation no better.
 func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts SearchConfig) (translated string, ok bool) {
-	t, can := s.expanderFor(query, opts).(QueryTranslator)
+	t, ok := s.expanderFor(query, opts).(QueryTranslator)
+	if !ok {
+		t = opts.Translator
+	}
 	f, fts := s.scorer.(*FTSScorer)
-	if !can || !fts {
+	if t == nil || !fts || len(query) > translateMaxQuery || IsIdentifierQuery(query) {
 		return query, false
 	}
 	was, err := f.queryWords(query)
 	if err != nil || !foreignQuery(was) {
 		return query, false
 	}
-	language := "English"
+	language, code := "English", textlang.English
 	if f.analyzer.Language == "tr" {
-		language = "Turkish"
+		language, code = "Turkish", textlang.Turkish
 	}
-	out, err := t.Translate(ctx, query, language)
+	if textlang.Detect(query) == code { // a small index just does not have the words
+		return query, false
+	}
+	tctx, cancel := context.WithTimeout(ctx, translateTimeout)
+	defer cancel()
+	out, err := t.Translate(tctx, query, language)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "query translation warning: %v (searching the query as it is)\n", err)
 		return query, false
@@ -238,6 +264,28 @@ func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts
 		return query, false
 	}
 	return out, true
+}
+
+// WithQueryTranslator has t translate a query when the index does not know its
+// language, without expanding other queries.
+func WithQueryTranslator(t QueryTranslator) SearchOption {
+	return func(c *SearchConfig) {
+		c.Translator = t
+	}
+}
+
+// translator is the chat's own model as the translator of its questions; nil
+// when that is switched off or there is no index to search.
+func (c *LeannChat) translator() QueryTranslator {
+	if _, none := c.searcher.(NullSearcher); none || c.config.NoTranslate {
+		return nil
+	}
+	if t := c.translate; t == nil || t.Chat.config.Model != c.config.Model || t.Chat.config.Provider != c.config.Provider || t.Chat.config.BaseURL != c.config.BaseURL {
+		cc := c.config // new, or the chat has another model now
+		cc.Think, cc.Format = nil, nil
+		c.translate = NewLLMQueryExpander(NullSearcher{}, cc)
+	}
+	return c.translate
 }
 
 // retrievalQuery returns the text used for embedding and BM25: the query

@@ -127,6 +127,7 @@ Location: `~/.gleann/config.json`
 | `rerank_url` | — | A `/v1/rerank` server (`llama-server --reranking`), for example `http://127.0.0.1:8791`. Setting it selects the `llamacpp` engine when `rerank_provider` is `auto`; an explicit `rerank_provider` stays. With `llamacpp` and no URL gleann uses `http://localhost:8787`. CLI: `--rerank-url`; REST: `reranker_config.base_url` (only this URL for a query-scope token; another one needs admin) |
 | `rerank_max_chars` | `2000` for the built-in engine; no cut for a server | Each candidate is cut to this many characters before the reranker reads it. `0` = the default for the engine, `-1` = never cut. The same value is accepted as `search_config.reranker_config.max_doc_chars` in `config.json` (the flat key wins). The `llamacpp` engine also cuts to what the server's context holds. CLI: `--rerank-chars`; REST: `reranker_config.max_doc_chars` |
 | `expand` / `expand_model` | `false` / chat model | HyDE query expansion (see Query expansion), off by default. `--expand` turns it on for one command, `--no-expand` off; save `expand: true` to enable it for every search |
+| `translate_questions` | `true` | In `ask`, chats, the OpenAI proxy, MCP `gleann_ask` and A2A, a question in another language than the index is translated by the model that answers, and the search uses the translation (see Query expansion). `--no-expand` or `"expand": false` turns it off for one question |
 | `top_k` | `10` | Passages retrieved per question (1–100). CLI: `--top-k` |
 | `storage_mode` | `store` | Vector storage of new indexes: `store` or `recompute` (see below) |
 | `proxy_cover` | `false` | Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps it in the context (`X-Gleann-Cover` per request). See [REST API](api.md) |
@@ -251,7 +252,16 @@ English code, is translated instead (into Turkish for a Turkish index, else into
 English), and the translation takes its place in the search and the reranker.
 When the index knows the translation no better than the question, it is not used.
 On code this took Turkish questions from MRR 0.12 to 0.43 with a 9B model, for
-about 0.5 s per new question. The response names the translation that was searched.
+about 0.5 s per new question. The response of a search names the translation.
+
+`ask`, the chats, the OpenAI proxy, `gleann_ask` and A2A have a language model at
+hand and translate such questions without `--expand`; the answer stays in the
+language of the question. The model that answers translates, and the search does
+not wait longer than 30 s for it. In pass-through mode this is one more short
+request to the configured LLM server; a request that chooses another server with
+`X-Gleann-Upstream` is searched untranslated. Pasted texts over 1,200 bytes are not
+translated. `translate_questions: false` turns it off, for example on a machine
+where the model is slow.
 
 ```bash
 gleann search my-repo "how are results reranked" --expand

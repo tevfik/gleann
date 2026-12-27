@@ -87,11 +87,20 @@ func (c Config) ChatEndpoint(p LLMProvider) (baseURL, apiKey string) {
 	}
 }
 
-// ApplyChatEndpoint sets cc.BaseURL and cc.APIKey from c for cc.Provider.
+// ApplyChatEndpoint sets cc.BaseURL and cc.APIKey from c for cc.Provider, and
+// whether the chat translates questions for the search.
 // Call it after the provider is final (saved config, flags, request fields),
 // so a provider switch never keeps the previous provider's endpoint or key.
 func (c Config) ApplyChatEndpoint(cc *ChatConfig) {
 	cc.BaseURL, cc.APIKey = c.ChatEndpoint(cc.Provider)
+	cc.NoTranslate = !c.TranslatesQuestions()
+}
+
+// TranslatesQuestions reports whether chats and the OpenAI proxy translate a
+// question in another language than the index for the search: yes unless
+// translate_questions is false.
+func (c Config) TranslatesQuestions() bool {
+	return c.TranslateQuestions == nil || *c.TranslateQuestions
 }
 
 // Environment variables that point the openai embedding provider at its own

@@ -511,6 +511,7 @@ func (s *Server) buildProxyMessages(
 		}
 	}
 	earlier = earlier[:max(0, len(earlier)-1)]
+	searchOpts = append(searchOpts, s.proxyTranslation(s.proxyLLMConfig())...)
 	contextBlock, _, err := s.retrieveProxyContext(ctx, lastUserContent(messages), earlier, indexNames, searchOpts)
 	if err != nil {
 		return nil, err
@@ -526,6 +527,17 @@ func (s *Server) buildProxyMessages(
 
 	// Prepend context system message; keep any existing system messages after it.
 	return append([]oaiMessage{systemMsg}, messages...), nil
+}
+
+// proxyTranslation has cc, the LLM that answers the request, translate a question
+// in another language than the index for the search; none when that is off.
+func (s *Server) proxyTranslation(cc gleann.ChatConfig) []gleann.SearchOption {
+	if !s.cfg().TranslatesQuestions() {
+		return nil
+	}
+	return []gleann.SearchOption{gleann.WithQueryTranslator(s.expanderFor(gleann.ChatConfig{
+		Provider: cc.Provider, Model: cc.Model, BaseURL: cc.BaseURL, APIKey: cc.APIKey,
+	}))}
 }
 
 // proxySource is the shared source entry written to X-Gleann-Sources.

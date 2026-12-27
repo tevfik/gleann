@@ -102,6 +102,15 @@ func (s *Server) passthroughUpstream() (string, string, error) {
 	return gleann.NormalizeOpenAIBaseURL(cfg.BaseURL), cfg.APIKey, nil
 }
 
+// upstreamModel is the model a pass-through request asks the LLM server for:
+// the configured one in place of a gleann/<index> name.
+func (s *Server) upstreamModel(model string) string {
+	if m := s.cfg().LLMModel; m != "" && strings.HasPrefix(model, "gleann/") {
+		return m
+	}
+	return model
+}
+
 func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The upstream is chosen first: a refused X-Gleann-Upstream header ends the request before the body is read,
 	// an id is registered or anything is searched, and nothing goes upstream.
@@ -217,6 +226,11 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 				searchOpts = append(searchOpts, gleann.WithRerankPool(n))
 			}
 		}
+		if !up.alt { // the question goes to the configured server only, for the model that answers
+			searchOpts = append(searchOpts, s.proxyTranslation(gleann.ChatConfig{
+				Provider: gleann.LLMOpenAI, Model: s.upstreamModel(model), BaseURL: up.base, APIKey: up.key,
+			})...)
+		}
 		maxChars, _ := strconv.Atoi(r.Header.Get("X-Gleann-Max-Context-Chars"))
 		if s.beforePassthroughRetrieve != nil {
 			s.beforePassthroughRetrieve(ctx)
@@ -250,12 +264,8 @@ func (s *Server) passthroughChatCompletions(w http.ResponseWriter, r *http.Reque
 			}
 		}
 	}
-	if strings.HasPrefix(model, "gleann/") {
-		upstreamModel := s.cfg().LLMModel
-		if upstreamModel == "" {
-			upstreamModel = model
-		}
-		req["model"], _ = json.Marshal(upstreamModel)
+	if m := s.upstreamModel(model); m != model {
+		req["model"], _ = json.Marshal(m)
 	}
 	out, _ := json.Marshal(req)
 

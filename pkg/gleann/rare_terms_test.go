@@ -107,6 +107,8 @@ func TestTranslateForeign(t *testing.T) {
 		{"to English", "en", tr, en, nil, en, "English"},
 		{"quoted, over lines", "en", tr, "\"limit the requests\nof a client\"", nil, en, "English"},
 		{"to Turkish", "tr", en, tr, nil, tr, "Turkish"},
+		{"language seen by its words", "en", "where are the zebra stripes", "the requests of a client", nil, "where are the zebra stripes", ""},
+		{"pasted text", "en", strings.Repeat(tr+" ", 40), en, nil, strings.Repeat(tr+" ", 40), ""},
 		{"known language", "en", en, "x", nil, en, ""},
 		{"not translated", "en", tr, tr, nil, tr, "English"},
 		{"explained", "en", tr, strings.Repeat("limit the requests of a client ", 20), nil, tr, "English"},
@@ -127,6 +129,9 @@ func TestTranslateForeign(t *testing.T) {
 			if _, ok := s.translateForeign(ctx, c.query, SearchConfig{Expander: e}); ok {
 				t.Error("translated although expansion is off")
 			}
+			if got, _ := s.translateForeign(ctx, c.query, SearchConfig{Translator: e}); got != c.want {
+				t.Errorf("without expansion the translator gives %q", got)
+			}
 			e.langs = nil
 			var st SearchStatus
 			if _, err := s.Search(ctx, c.query, WithQueryExpander(e), WithSearchStatus(&st)); err != nil || strings.Contains(st.LanguageNotice(), "its translation") != ok {
@@ -136,6 +141,38 @@ func TestTranslateForeign(t *testing.T) {
 				t.Error("a code sketch was made besides the translation")
 			}
 		})
+	}
+}
+
+// TestChatTranslator: a chat translates with its own model, and stops when told to.
+func TestChatTranslator(t *testing.T) {
+	cc := DefaultChatConfig()
+	cc.Model = "a"
+	yes := true
+	cc.Think = &yes
+	c := NewChat(&LeannSearcher{}, cc)
+	first, _ := c.translator().(*LLMQueryExpander)
+	if first == nil || first != c.translator() || first.translate.config.MaxTokens != translateMaxTokens || *first.translate.config.Think {
+		t.Fatalf("translator %+v", first)
+	}
+	c.config.Model = "b"
+	if e, _ := c.translator().(*LLMQueryExpander); e == nil || e.translate.config.Model != "b" {
+		t.Error("the translator does not follow the model of the chat")
+	}
+	c.config.NoTranslate = true
+	if c.translator() != nil {
+		t.Error("translator although switched off")
+	}
+	cc.NoTranslate = false
+	if NewChat(NullSearcher{}, cc).translator() != nil {
+		t.Error("translator without an index")
+	}
+	no := false
+	for want, cfg := range map[bool]Config{false: {}, true: {TranslateQuestions: &no}} {
+		cfg.ApplyChatEndpoint(&cc)
+		if cc.NoTranslate != want {
+			t.Errorf("NoTranslate = %v, want %v", cc.NoTranslate, want)
+		}
 	}
 }
 

@@ -75,6 +75,7 @@ type ChatConfig struct {
 	CrossRefMaxRefs         int           `json:"crossref_max_refs,omitempty"`
 	CrossRefScanTopK        int           `json:"crossref_scan_top_k,omitempty"`
 	Trace                   bool          `json:"trace,omitempty"`
+	NoTranslate             bool          `json:"no_translate,omitempty"` // Search with a question in another language than the index as it is (translate_questions: false)
 }
 
 // DefaultChatTimeout is the default HTTP timeout for LLM chat requests.
@@ -203,6 +204,8 @@ type ChatMessage struct {
 // The searcher field accepts the Searcher interface, so LeannChat works
 // transparently with a single LeannSearcher or a MultiSearcher.
 type LeannChat struct {
+	translate *LLMQueryExpander // see translator
+
 	searcher      Searcher
 	config        ChatConfig
 	history       []ChatMessage

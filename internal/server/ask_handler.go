@@ -35,8 +35,9 @@ type askRequest struct {
 	// to (gleann.Attribute) and returns the result in "citations".
 	Cite bool `json:"cite,omitempty"`
 	// Expand enables HyDE query expansion for the retrieval step (see
-	// searchRequest.Expand); the expand setting turns it on by default.
-	Expand bool `json:"expand,omitempty"`
+	// searchRequest.Expand); the expand setting turns it on by default. An
+	// explicit false also keeps a question in another language untranslated.
+	Expand *bool `json:"expand,omitempty"`
 	// TreeSearch enables two-stage hybrid + LLM TOC tree navigation for long
 	// structured documents. nil inherits rag.context.tree_search.enabled from
 	// config; an explicit true/false overrides it for this request.
@@ -232,6 +233,9 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	// to openai gets openai_base_url and the OpenAI key (or fails when no
 	// endpoint is set), never the Ollama host.
 	cfg.ApplyChatEndpoint(&chatConfig)
+	if req.Expand != nil && !*req.Expand {
+		chatConfig.NoTranslate = true
+	}
 	chat := gleann.NewChat(searcher, chatConfig)
 
 	// Restore conversation history if continuing.
@@ -265,7 +269,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 			opts = append(opts, gleann.WithStrictRerank(true))
 		}
 	}
-	if req.Expand || cfg.SearchConfig.Expand {
+	if wantExpand(req.Expand, cfg) {
 		opts = append(opts, gleann.WithQueryExpander(s.queryExpander(cfg)))
 	}
 	var searchStatus gleann.SearchStatus

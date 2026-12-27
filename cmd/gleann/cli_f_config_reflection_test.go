@@ -287,6 +287,9 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 		"MultimodalModel": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "MultimodalModel", c.MultimodalModel, s.MultimodalModel)
 		},
+		"TranslateQuestions": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
+			eq(t, "TranslateQuestions", c.TranslateQuestions, s.TranslateQuestions)
+		},
 		"A2AEnabled": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "A2AEnabled", c.A2AEnabled, s.A2AEnabled)
 		},

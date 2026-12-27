@@ -28,6 +28,14 @@ func (s *Server) queryExpander(cfg gleann.Config) *gleann.LLMQueryExpander {
 		cc.Provider = gleann.LLMProvider(cfg.LLMProvider)
 	}
 	cfg.ApplyChatEndpoint(&cc)
+	return s.expanderFor(cc)
+}
+
+// maxExpanders bounds the cached expanders: a pass-through client names the model.
+const maxExpanders = 32
+
+// expanderFor returns the shared expander of an LLM.
+func (s *Server) expanderFor(cc gleann.ChatConfig) *gleann.LLMQueryExpander {
 	cc.MaxTokens = 120
 	// The key includes a digest of the API key (never the key itself) so a
 	// rotated key gets a fresh expander instead of the old credential.
@@ -38,7 +46,7 @@ func (s *Server) queryExpander(cfg gleann.Config) *gleann.LLMQueryExpander {
 	if e, ok := s.expanders[key]; ok {
 		return e
 	}
-	if s.expanders == nil {
+	if s.expanders == nil || len(s.expanders) >= maxExpanders {
 		s.expanders = map[string]*gleann.LLMQueryExpander{}
 	}
 	e := gleann.NewLLMQueryExpander(gleann.NullSearcher{}, cc)
@@ -79,7 +87,16 @@ type searchRequest struct {
 	AdaptiveAlpha bool `json:"adaptive_alpha,omitempty"`
 	// Expand enables HyDE query expansion: the LLM sketches code for the
 	// question and the search uses it too (+1-3 s; ignored for identifiers).
-	Expand bool `json:"expand,omitempty"`
+	// Absent: the saved setting.
+	Expand *bool `json:"expand,omitempty"`
+}
+
+// wantExpand is the request's choice of query expansion, else the saved one.
+func wantExpand(req *bool, cfg gleann.Config) bool {
+	if req != nil {
+		return *req
+	}
+	return cfg.SearchConfig.Expand
 }
 
 // validHybridAlpha refuses a request weight outside [0, 1].
@@ -243,7 +260,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if cfg := s.cfg(); req.Expand || cfg.SearchConfig.Expand {
+	if cfg := s.cfg(); wantExpand(req.Expand, cfg) {
 		opts = append(opts, gleann.WithQueryExpander(s.queryExpander(cfg)))
 	}
 

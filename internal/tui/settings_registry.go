@@ -490,6 +490,17 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Help:      "LLM that writes the hypothetical code (empty = the chat model). Use a capable model (about 9B, e.g. qwen3.5:9b): a 3B model gained little on the benchmark.",
 			VisibleIf: &settings.Cond{Key: "expand", Equals: true},
 			Bind:      func(c *OnboardResult) any { return &c.ExpandModel }},
+		{Key: "translate_questions", Label: "Translate questions for the search", Type: settings.Bool, Group: groupReranker,
+			Help: "In chats, ask and the OpenAI proxy, a question in another language than the index is translated by the chat model, " +
+				"and the search uses the translation; the answer stays in the language of the question. Costs one short LLM call per such question.",
+			Bind: func(c *OnboardResult) any {
+				val := true
+				if c.TranslateQuestions != nil { // unset means on
+					val = *c.TranslateQuestions
+				}
+				c.TranslateQuestions = &val
+				return c.TranslateQuestions
+			}},
 
 		// ── Provider endpoints & keys ──
 		{Key: "ollama_host", Label: "Ollama URL", Type: settings.Text, Group: groupProviders, Default: gleann.DefaultOllamaHost,

@@ -510,6 +510,7 @@ type Config struct {
 	LLMModel    string `json:"llm_model,omitempty"`    // e.g. nemotron-3-nano:4b, gpt-4o
 
 	// Server features (also configurable via env vars, which take precedence)
+	TranslateQuestions   *bool  `json:"translate_questions,omitempty"`     // Chats translate a question in another language than the index for the search (default: true)
 	A2AEnabled           *bool  `json:"a2a_enabled,omitempty"`             // Enable A2A protocol (default: true)
 	A2ABaseURL           string `json:"a2a_base_url,omitempty"`            // A2A Agent Card base URL
 	MultimodalModel      string `json:"multimodal_model,omitempty"`        // Multimodal Ollama model (e.g. gemma4)
@@ -767,6 +768,10 @@ type SearchConfig struct {
 
 	// Expander is a per-request query expander (see WithQueryExpander).
 	Expander QueryExpander `json:"-"`
+
+	// Translator translates a query when the index does not know its language,
+	// also without Expand (see WithQueryTranslator).
+	Translator QueryTranslator `json:"-"`
 }
 
 // DefaultConfig returns a Config with sensible defaults.

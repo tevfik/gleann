@@ -740,6 +740,7 @@ Options:
 	// --llm-provider): openai gets openai_base_url, never the Ollama host,
 	// and fails without an endpoint instead of falling back to OpenAI's cloud.
 	cfg.ApplyChatEndpoint(&chatCfg)
+	chatCfg.NoTranslate = chatCfg.NoTranslate || hasFlag(args, "--no-expand")
 	if chatCfg.Provider == gleann.LLMAnthropic && savedCfg != nil {
 		chatCfg.APIKey = savedCfg.AnthropicKey
 	}
@@ -864,7 +865,7 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --rerank-chars N     Cut each candidate to N characters for the reranker (0 = default, -1 = no cut)")
 	fmt.Fprintln(os.Stderr, "  --rerank-pool N      Candidates sent to the reranker")
 	fmt.Fprintln(os.Stderr, "  --rerank-provider P  Reranker provider: auto, eif, llamacpp, ollama, jina, cohere, voyage")
-	fmt.Fprintln(os.Stderr, "  --no-expand          Do not expand the query, even when the saved settings enable it")
+	fmt.Fprintln(os.Stderr, "  --no-expand          Do not expand or translate the question for the search")
 	fmt.Fprintln(os.Stderr, "  -h, --help           Show this help message")
 	fmt.Fprintln(os.Stderr, "")
 	fmt.Fprintln(os.Stderr, configFlagsHelp)
@@ -1195,6 +1196,7 @@ func buildChatConfig(args []string, config gleann.Config) gleann.ChatConfig {
 		chatConfig.RepeatPenalty = val
 	}
 
+	chatConfig.NoTranslate = !config.TranslatesQuestions() || hasFlag(args, "--no-expand")
 	if hasFlag(args, "--smart-context") || hasFlag(args, "--compress-context") {
 		chatConfig.CompressContext = true
 	}

@@ -187,6 +187,9 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	}
 
 	// Booleans & toggles
+	if incoming.TranslateQuestions != nil {
+		merged.TranslateQuestions = incoming.TranslateQuestions
+	}
 	if incoming.Completed {
 		merged.Completed = true
 		merged.RerankEnabled = incoming.RerankEnabled
@@ -346,6 +349,9 @@ func SaveConfig(r OnboardResult) error {
 				if k == "a2a_enabled" && merged.A2AEnabled != nil {
 					continue
 				}
+				if k == "translate_questions" && merged.TranslateQuestions != nil {
+					continue
+				}
 				if k == "embedding_max_chars" && merged.EmbeddingMaxChars != nil {
 					continue
 				}
@@ -412,6 +418,9 @@ func saveExactAdjusted(path string, merged OnboardResult, cleared []string, skip
 			// embedding_max_chars: 0) on first save: their zero values differ
 			// from being absent.
 			if k == "a2a_enabled" && merged.A2AEnabled != nil {
+				continue
+			}
+			if k == "translate_questions" && merged.TranslateQuestions != nil {
 				continue
 			}
 			if k == "embedding_max_chars" && merged.EmbeddingMaxChars != nil {

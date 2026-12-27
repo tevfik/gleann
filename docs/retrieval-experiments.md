@@ -92,7 +92,8 @@ into Turkish by hand; all of them are shown, and they were seen while choosing.
   rule does not apply there. On code the way to good results is an English query;
   an agent can translate it, and the description of `gleann_search` asks for that.
 
-**Translation.** With `--expand` such a query is translated by the language model
+**Translation.** With `--expand`, and always in `ask`, the chats and the OpenAI
+proxy, such a query is translated by the language model
 (bonsai-2-9b here, about 0.5 s) and the translation is searched. Compared on the
 116 code questions without a reranker:
 
