@@ -9,20 +9,20 @@ func TestResolveRerankerConfig_EIFDefaults(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.SearchConfig.RerankerConfig.Provider = RerankerEIF
 	rc := ResolveRerankerConfig(cfg, "")
-	if rc.Pool != DefaultEIFRerankPool || rc.MaxDocChars != DefaultEIFRerankChars || !rc.autoCodeModel || rc.Model != DefaultEIFRerankModel {
+	if rc.Pool != DefaultEIFRerankPool || rc.MaxDocChars != DefaultEIFRerankChars || !rc.autoCodeChars || rc.Model != DefaultEIFRerankModel {
 		t.Fatalf("eif defaults = %+v", rc)
 	}
 	// A chosen model is used as is; explicit pool and length win.
 	cfg.SearchConfig.RerankerConfig.Pool, cfg.SearchConfig.RerankerConfig.MaxDocChars = 7, 900
 	rc = ResolveRerankerConfig(cfg, "my.gguf")
-	if rc.autoCodeModel || rc.Model != "my.gguf" || rc.Pool != 7 || rc.MaxDocChars != 900 {
+	if rc.autoCodeChars || rc.Model != "my.gguf" || rc.Pool != 7 || rc.MaxDocChars != 900 {
 		t.Fatalf("explicit settings = %+v", rc)
 	}
 	// Server rerankers keep scoring every candidate in full.
 	cfg = DefaultConfig()
 	cfg.SearchConfig.RerankerConfig.Provider = RerankerJina
 	rc = ResolveRerankerConfig(cfg, "")
-	if rc.Pool != 0 || rc.MaxDocChars != 0 || rc.autoCodeModel {
+	if rc.Pool != 0 || rc.MaxDocChars != 0 || rc.autoCodeChars {
 		t.Fatalf("server defaults = %+v", rc)
 	}
 }
@@ -47,42 +47,53 @@ func TestRerankStage_PreferredPool(t *testing.T) {
 	}
 }
 
-func TestRerankEIF_PicksCodeModel(t *testing.T) {
-	oldRank, oldCheck := eifRank, eifRerankModelInstalled
-	t.Cleanup(func() { eifRank, eifRerankModelInstalled = oldRank, oldCheck })
+// The built-in reranker decides alone about documents, and together with the
+// first stage about source code. One model serves both.
+func TestRerankEIF_BlendsOnCode(t *testing.T) {
+	oldRank := eifRank
+	t.Cleanup(func() { eifRank = oldRank })
 	var used string
+	scores := []float32{-3, -1, 4, 2} // the reranker's order: 3, 4, 2, 1
 	eifRank = func(_ context.Context, model, _ string, docs []string) ([]float32, error) {
 		used = model
-		return make([]float32, len(docs)), nil
+		return scores[:len(docs)], nil
 	}
-	installed := true
-	eifRerankModelInstalled = func(m string) bool { return installed && m == DefaultEIFCodeRerankModel }
-
-	code := []SearchResult{{ID: 1, Metadata: map[string]any{"source": "a.go"}}, {ID: 2, Metadata: map[string]any{"source": "b.py"}}, {ID: 3, Metadata: map[string]any{"source": "c.md"}}}
-	docs := []SearchResult{{ID: 1, Metadata: map[string]any{"source": "a.pdf"}}, {ID: 2, Metadata: map[string]any{"source": "b.md"}}, {ID: 3, Metadata: map[string]any{"source": "c.go"}}}
-
+	candidates := func(ext string) []SearchResult {
+		out := make([]SearchResult, 4)
+		for i := range out {
+			out[i] = SearchResult{ID: int64(i + 1), Metadata: map[string]any{"source": "a" + ext}}
+		}
+		return out
+	}
 	cfg := DefaultConfig()
 	cfg.SearchConfig.RerankerConfig.Provider = RerankerEIF
-	auto := NewReranker(ResolveRerankerConfig(cfg, ""))
-	cases := []struct {
-		name      string
-		r         *CrossEncoderReranker
-		in        []SearchResult
-		installed bool
-		want      string
+	for _, c := range []struct {
+		ext, model string
+		want       []int64
 	}{
-		{"code candidates", auto, code, true, DefaultEIFCodeRerankModel},
-		{"document candidates", auto, docs, true, DefaultEIFRerankModel},
-		{"code model not downloaded", auto, code, false, DefaultEIFRerankModel},
-		{"user's model", NewReranker(ResolveRerankerConfig(cfg, "mine.gguf")), code, true, "mine.gguf"},
-	}
-	for _, c := range cases {
-		installed = c.installed
-		if _, err := c.r.rerankEIF(context.Background(), "q", c.in, 0); err != nil {
+		{".pdf", "", []int64{3, 4, 2, 1}},
+		{".go", "", []int64{3, 1, 2, 4}},
+		{".go", "mine.gguf", []int64{3, 1, 2, 4}},
+	} {
+		rc := ResolveRerankerConfig(cfg, c.model)
+		in := candidates(c.ext)
+		got, err := NewReranker(rc).rerankEIF(context.Background(), "q", in, 0)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if used != c.want {
-			t.Errorf("%s: model %q, want %q", c.name, used, c.want)
+		if used != rc.Model {
+			t.Errorf("%+v: model %q, want %q", c, used, rc.Model)
+		}
+		for i, r := range got {
+			if r.ID != c.want[i] {
+				t.Errorf("%+v: place %d is %d, want %d", c, i+1, r.ID, c.want[i])
+			}
+			if i > 0 && r.Score > got[i-1].Score {
+				t.Errorf("%+v: scores rise at place %d", c, i+1)
+			}
+		}
+		if in[0].Score != 0 || in[0].ID != 1 {
+			t.Errorf("%+v: the input was changed", c)
 		}
 	}
 }

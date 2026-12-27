@@ -126,7 +126,8 @@ four sets.
 | RRF of reranker and first-stage order | +0.009 | |
 
 The identifier gate is now on by default (`SearchConfig.RerankSkipIdentifiers`). The
-blend and RRF modes were not kept, because neither beat plain replacement.
+blend and RRF modes were not kept at the time, because neither beat plain
+replacement with this model; see the next section for source code.
 
 Model comparison (replace + gate, same settings):
 
@@ -153,6 +154,32 @@ default mmarco-mMiniLMv2 GGUF has the pooler.
 embeddings: MRR −0.017, and it crashed for bge-reranker-v2-m3. It now returns
 an error that points to `eif` or llama-server `--reranking`.
 
+### Reranker on source code without comments
+
+The sets above ask about gleann's own code, which is full of comments. Here the
+questions are first sentences of doc comments, and the comments were removed
+from the code before indexing: 1,500 questions, 500 each on gleann, the Go
+standard library and the Python standard library (2.6 MB of source each). A hit
+is a passage of the right function. Hybrid search with multilingual-e5-small,
+pool 20, 500 characters. The settings were chosen on the first 750 questions;
+the other 750 confirm them.
+
+| Order of the 20 candidates | ΔMRR, first 750 | ΔMRR, other 750 |
+|---|---|---|
+| MiniLM-L6 replaces the first stage (default for code up to v1.29.6) | −0.062 | −0.051 |
+| MiniLM-L6 and first stage, equal weights | −0.005 | −0.006 |
+| mMiniLMv2 mMARCO replaces the first stage | +0.020 | +0.030 |
+| **mMiniLMv2 mMARCO and first stage, equal weights (shipped)** | **+0.037** | **+0.038** |
+
+Equal weights means reciprocal rank fusion with k = 10. The 95% interval of the
+last row is [+0.024, +0.052] on the other 750 questions. Measured through
+`gleann serve`, MRR rises from 0.356 to 0.396 and R@1 from 0.23 to 0.28. On the
+116 questions of `gleann_nl.json` whose files are still there, MRR is 0.530
+without a reranker, 0.566 with the old default and 0.574 with the new one.
+
+Three other things did not help: 2000 characters instead of 500, passages
+without line numbers and path, and one result per function (+0.006).
+
 ### Reranker character cut (documents)
 
 The 500-character cut above was chosen on source code with MiniLM-L6. On
@@ -177,9 +204,8 @@ natural-language passages it is too short. Setup:
 With 500 characters the reranker was worse than no reranker on all three
 sets. 2000 characters is within 0.001 of no cut on every set (1500 loses 0.006
 on TurHistQuad), and about the 512 tokens the model reads, so it is the
-default; `rerank_max_chars: 500` keeps the old speed. The code reranker keeps
-500, which is the value measured above for source code; the
-document-reranker default was not measured on code.
+default; `rerank_max_chars: 500` keeps the old speed. Source code keeps 500,
+the value measured above.
 
 ### CPU cost of reranking
 

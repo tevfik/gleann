@@ -498,22 +498,18 @@ func TestRerankStageWarnsPerSearchWithCount(t *testing.T) {
 func TestResolveRerankerConfig_ExplicitCodeModelKeepsCodeCut(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.SearchConfig.RerankerConfig.Provider = RerankerEIF
-	if rc := ResolveRerankerConfig(cfg, DefaultEIFCodeRerankModel); rc.MaxDocChars != DefaultEIFCodeRerankChars {
-		t.Errorf("explicit %s: MaxDocChars %d, want %d", DefaultEIFCodeRerankModel, rc.MaxDocChars, DefaultEIFCodeRerankChars)
+	if rc := ResolveRerankerConfig(cfg, EIFCodeRerankModel); rc.MaxDocChars != DefaultEIFCodeRerankChars {
+		t.Errorf("explicit %s: MaxDocChars %d, want %d", EIFCodeRerankModel, rc.MaxDocChars, DefaultEIFCodeRerankChars)
 	}
 	cfg.SearchConfig.RerankerConfig.MaxDocChars = 1200
-	if rc := ResolveRerankerConfig(cfg, DefaultEIFCodeRerankModel); rc.MaxDocChars != 1200 {
+	if rc := ResolveRerankerConfig(cfg, EIFCodeRerankModel); rc.MaxDocChars != 1200 {
 		t.Errorf("an explicit cut must win: %d", rc.MaxDocChars)
 	}
 }
 
-// The code reranker keeps the cut it was measured with unless the user set
-// one.
-func TestEIFCodeModelUsesCodeCut(t *testing.T) {
+// Source code is cut shorter than documents unless the user set a cut.
+func TestEIFCodeUsesCodeCut(t *testing.T) {
 	lens := fakeEIF(t)
-	oldCheck := eifRerankModelInstalled
-	t.Cleanup(func() { eifRerankModelInstalled = oldCheck })
-	eifRerankModelInstalled = func(m string) bool { return m == DefaultEIFCodeRerankModel }
 	code := make([]SearchResult, 2)
 	for i := range code {
 		code[i] = SearchResult{ID: int64(i), Text: strings.Repeat("x", 3000), Metadata: map[string]any{"source": "a.go"}}

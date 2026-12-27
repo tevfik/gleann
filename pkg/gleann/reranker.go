@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -61,11 +62,12 @@ var eifRank EIFRankFunc
 func RegisterEIFRanker(fn EIFRankFunc) { eifRank = fn }
 
 // eifRerankModelInstalled reports whether a reranker model resolves to a
-// local file (set by the eif build of internal/embedding).
+// local file (set by the eif build of internal/embedding), so that catalog ids
+// are recognised.
 var eifRerankModelInstalled func(model string) bool
 
-// RegisterEIFRerankModelCheck installs the check used to pick the code
-// reranker only when it is downloaded.
+// RegisterEIFRerankModelCheck installs the check behind
+// eifRerankModelInstalled.
 func RegisterEIFRerankModelCheck(fn func(model string) bool) { eifRerankModelInstalled = fn }
 
 // RerankerConfig configures the reranker.
@@ -105,14 +107,10 @@ type RerankerConfig struct {
 	// request-supplied base URLs). Not serialized.
 	Transport http.RoundTripper `json:"-"`
 
-	// autoCodeModel is set when the model was not chosen by the user: the
-	// in-process engine then reranks mostly-code candidates with
-	// DefaultEIFCodeRerankModel when that model is installed.
-	autoCodeModel bool
-
-	// autoChars is set when MaxDocChars is the built-in default, not the
-	// user's: the code reranker then uses DefaultEIFCodeRerankChars.
-	autoChars bool
+	// autoCodeChars is set when neither the cut nor another model than the
+	// built-in default was chosen: mostly-code candidates are then cut to
+	// DefaultEIFCodeRerankChars.
+	autoCodeChars bool
 }
 
 // DefaultRerankerConfig returns a default config using Ollama with bge-reranker.
@@ -284,14 +282,10 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 	if eifRank == nil {
 		return nil, fmt.Errorf("eif reranker: this gleann build has no in-process engine (build with -tags eif), or use --rerank-url (or rerank_url) with a llama-server --reranking")
 	}
-	model := r.config.Model
+	code := mostlyCode(results)
 	cut := r.config.MaxDocChars
-	if r.config.autoCodeModel && mostlyCode(results) && eifRerankModelInstalled != nil &&
-		eifRerankModelInstalled(DefaultEIFCodeRerankModel) {
-		model = DefaultEIFCodeRerankModel
-		if r.config.autoChars {
-			cut = DefaultEIFCodeRerankChars
-		}
+	if code && r.config.autoCodeChars {
+		cut = DefaultEIFCodeRerankChars
 	}
 	docs := make([]string, len(results))
 	for i, res := range results {
@@ -300,23 +294,48 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 			docs[i] = truncateRunes(res.Text, cut)
 		}
 	}
-	scores, err := eifRank(ctx, model, query, docs)
+	scores, err := eifRank(ctx, r.config.Model, query, docs)
 	if err != nil {
 		return nil, fmt.Errorf("eif reranker: %w", err)
 	}
 	if len(scores) != len(results) {
 		return nil, fmt.Errorf("eif reranker: got %d scores for %d documents", len(scores), len(results))
 	}
-	reranked := make([]SearchResult, len(results))
-	copy(reranked, results)
-	for i := range reranked {
-		reranked[i].Score = scores[i]
+	byScore := make([]int, len(results)) // places in results, the best score first
+	for i := range byScore {
+		byScore[i] = i
 	}
-	sort.SliceStable(reranked, func(i, j int) bool { return reranked[i].Score > reranked[j].Score })
+	sort.SliceStable(byScore, func(a, b int) bool { return scores[byScore[a]] > scores[byScore[b]] })
+	order := byScore
+	if code {
+		order = blendFirstStage(byScore)
+	}
+	reranked := make([]SearchResult, len(results))
+	for place, i := range order {
+		reranked[place] = results[i]
+		// After blending, the scores still fall along the list.
+		reranked[place].Score = scores[byScore[place]]
+	}
 	if topN > 0 && len(reranked) > topN {
 		reranked = reranked[:topN]
 	}
 	return reranked, nil
+}
+
+// blendFirstStage orders source code by the reranker and the first stage
+// together: reciprocal rank fusion with equal weights. byScore holds places in
+// the first-stage order, the best reranker score first. The built-in rerankers
+// learned from questions and prose; on code their order alone is not always
+// better than the first stage, both together are (docs/retrieval-experiments.md).
+func blendFirstStage(byScore []int) []int {
+	const k = 10
+	fused := make([]float64, len(byScore))
+	for place, i := range byScore {
+		fused[i] = 1/float64(k+place) + 1/float64(k+i)
+	}
+	order := slices.Clone(byScore)
+	sort.SliceStable(order, func(a, b int) bool { return fused[order[a]] > fused[order[b]] })
+	return order
 }
 
 // ── Jina Reranker API ──────────────────────────────────────────

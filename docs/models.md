@@ -30,7 +30,7 @@ Cross-encoders evaluate the query and candidate passage simultaneously, computin
 | Model | Provider | Strengths | MCP / CLI Flag |
 |---|---|---|---|
 | **`mmarco-mMiniLMv2-L12-H384-v1`** *(Default, built-in)* | Built-in bitllm.c (eif builds) | Multilingual (Turkish included), 118M, ~0.4 s per query for 20 candidates on CPU | `gleann models download mmarco-mminilmv2-l12` |
-| **`ms-marco-minilm-l6`** *(default for mostly-code results when downloaded)* | Built-in bitllm.c | English code and docs, fastest | `gleann models download ms-marco-minilm-l6` |
+| **`ms-marco-minilm-l6`** | Built-in bitllm.c | English only, fastest | `gleann models download ms-marco-minilm-l6` |
 | **`bge-reranker-v2-m3`** | Built-in bitllm.c / llama.cpp server | Multilingual, most accurate; ~3 s per query on CPU, use a GPU server for interactive use | `gleann models download bge-reranker-v2-m3` |
 | **`jina-reranker-v2-base-multilingual`** | Jina AI / HTTP | 8K context, high code rank accuracy | `--rerank-provider jina --rerank-model jina-reranker-v2-base-multilingual` (key: `JINA_API_KEY`) |
 | **`rerank-v3.5`** | Cohere API | Industry standard accuracy for complex reasoning | `--rerank-provider cohere --rerank-model rerank-v3.5` (key: `COHERE_API_KEY`) |

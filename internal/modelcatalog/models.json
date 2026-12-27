@@ -123,7 +123,7 @@
     },
     {
       "id": "ms-marco-minilm-l6",
-      "name": "MS MARCO MiniLM-L6 Reranker Q8 (English, fastest — best for code)",
+      "name": "MS MARCO MiniLM-L6 Reranker Q8 (English only, fastest)",
       "kind": "reranker",
       "file": "ms-marco-MiniLM-L6-v2-pooler-Q8_0.gguf",
       "url": "https://huggingface.co/keisuke-miyako/ms-marco-MiniLM-L6-v2-gguf-q8_0/resolve/main/ms-marco-MiniLM-L6-v2-Q8_0.gguf",

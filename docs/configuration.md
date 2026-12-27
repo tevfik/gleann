@@ -123,7 +123,7 @@ Location: `~/.gleann/config.json`
 | `system_prompt` | — (gleann default) | Instructions given to the model before every conversation in the interactive chat, REST `/ask` and the OpenAI proxy. Empty uses gleann's built-in system prompt |
 | `rerank_enabled` | `false` | Rerank search results (CLI `search`/`ask`, REST, MCP, chat). `--rerank` turns it on for one command, `--no-rerank` off |
 | `rerank_provider` | `auto` | Reranker engine: `auto`, `eif` (built-in bitllm.c cross-encoder), `ollama`, `llamacpp`, `jina`, `cohere`, `voyage`. `auto` uses the built-in engine when the build has it and the model is a local GGUF, otherwise the embedding provider |
-| `rerank_model` | built-in: `ms-marco-minilm-l6` for mostly-code results when downloaded, else `mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf`; server: `bge-reranker-v2-m3` | Reranker model: a catalog id, a GGUF in `~/.gleann/models` or a path for the built-in engine, a model name for a server |
+| `rerank_model` | built-in: `mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf`; server: `bge-reranker-v2-m3` | Reranker model: a catalog id, a GGUF in `~/.gleann/models` or a path for the built-in engine, a model name for a server |
 | `rerank_url` | — | A `/v1/rerank` server (`llama-server --reranking`), for example `http://127.0.0.1:8791`. Setting it selects the `llamacpp` engine when `rerank_provider` is `auto`; an explicit `rerank_provider` stays. With `llamacpp` and no URL gleann uses `http://localhost:8787`. CLI: `--rerank-url`; REST: `reranker_config.base_url` (only this URL for a query-scope token; another one needs admin) |
 | `rerank_max_chars` | `2000` for the built-in engine; no cut for a server | Each candidate is cut to this many characters before the reranker reads it. `0` = the default for the engine, `-1` = never cut. The same value is accepted as `search_config.reranker_config.max_doc_chars` in `config.json` (the flat key wins). The `llamacpp` engine also cuts to what the server's context holds. CLI: `--rerank-chars`; REST: `reranker_config.max_doc_chars` |
 | `expand` / `expand_model` | `false` / chat model | HyDE query expansion (see Query expansion), off by default. `--expand` turns it on for one command, `--no-expand` off; save `expand: true` to enable it for every search |
@@ -284,16 +284,18 @@ needed:
 ```bash
 gleann models download mmarco-mminilmv2-l12     # recommended: multilingual, ~0.4 s/query for 20 candidates on CPU
 gleann models download bge-reranker-v2-m3       # most accurate, ~3 s/query on CPU (up to 13 s on long passages)
-gleann models download ms-marco-minilm-l6       # English code and docs: fastest, best on the code benchmark
-gleann search my-docs "query" --rerank          # uses rerank_model; when none is set: ms-marco-minilm-l6 for code, mmarco otherwise
+gleann models download ms-marco-minilm-l6       # English only, fastest
+gleann search my-docs "query" --rerank          # uses rerank_model; mmarco when none is set
 ```
 
 Measured on MTEB TurHistQuadRetrieval (Turkish) on an ARM CPU, hybrid
 retrieval with multilingual-e5-small, 20 candidates: nDCG@10 0.436 → 0.493
 with mmarco, MRR@10 0.57 → 0.72 (full report: the gleann-rag-test benchmark).
-On English source code (gleann's own benchmark, 391 tasks, 20 candidates of
-500 characters) ms-marco-minilm-l6 raised question MRR by 0.07 and mMiniLMv2
-by 0.01. Identifier queries (`LeannSearcher`, `parse_args`, `func NewServer`)
+When most candidates are source code, the built-in engine blends the order of
+the reranker with that of the first stage. On 1,500 questions about functions
+in three code bases without comments this raised MRR from 0.36 to 0.40, where
+ms-marco-minilm-l6 alone, the default for code up to v1.29.6, lowered it to
+0.31. Identifier queries (`LeannSearcher`, `parse_args`, `func NewServer`)
 are left in first-stage order, since passage rerankers demote exact symbol
 hits. The published GGUF of ms-marco-MiniLM-L6 lacks the model's pooler
 layer, which makes its scores nearly constant; `gleann models download`
@@ -320,7 +322,7 @@ gleann search my-docs "query" --top-k 10 --rerank --rerank-url http://127.0.0.1:
 
 With `--rerank` gleann fetches `max(top-k * 4, 50)` candidates. The built-in
 engine scores the best 20 of them, using the first 2000 characters of each
-(500 for the code reranker, which was measured that way). A server reranker
+(500 when most candidates are source code, and for ms-marco-minilm-l6). A server reranker
 scores all of them in full, cut only to what the server's context holds
 (gleann asks the server for its context size and token counts and learns its
 batch limit from a refusal, so a passage longer than a 512-token model's

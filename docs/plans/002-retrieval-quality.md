@@ -173,7 +173,9 @@ Both questions this RFC raised were accepted.
    engine reranks candidates that are mostly source code (by file
    extension) with `ms-marco-minilm-l6` when it is downloaded. In every
    other case it uses mMiniLMv2, which stays the choice for multilingual
-   documents.
+   documents. *(Changed after v1.29.6: mMiniLMv2 serves code too, blended
+   with the first-stage order; see
+   [retrieval-experiments.md](../retrieval-experiments.md).)*
 2. **Pool and truncation.** The in-process engine defaults to 20
    candidates of 500 characters each (`RerankerConfig.Pool`,
    `MaxDocChars`). Server rerankers keep scoring every candidate in full:

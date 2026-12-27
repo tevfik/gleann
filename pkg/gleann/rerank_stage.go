@@ -70,9 +70,8 @@ func rerankPool(rr Reranker, topK int, opts SearchConfig) int {
 // rerankStage applies the reranker to the first-stage results according to
 // opts (pool size, identifier gate) and returns the top-k in reranker order.
 // On a reranker error the first-stage order is kept unless opts.StrictRerank
-// is true, in which case the error is returned. (Fusing the reranker with the
-// first-stage order by RRF or a score blend was measured and did not beat plain
-// replacement; see docs/retrieval-experiments.md.)
+// is true, in which case the error is returned. (Only the built-in reranker on
+// source code blends its order with the first stage, see blendFirstStage.)
 func rerankStage(ctx context.Context, rr Reranker, query string, results []SearchResult, topK int, opts SearchConfig) ([]SearchResult, error) {
 	cut := func(rs []SearchResult) []SearchResult {
 		if len(rs) > topK {

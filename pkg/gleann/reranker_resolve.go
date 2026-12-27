@@ -14,10 +14,11 @@ const (
 	DefaultEIFRerankModel    = "mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf"
 	DefaultServerRerankModel = "bge-reranker-v2-m3"
 
-	// DefaultEIFCodeRerankModel reranks candidates that are mostly source
-	// code when no model is configured and it is downloaded: on English
-	// code questions it raised MRR by 0.07, mMiniLMv2 by 0.01.
-	DefaultEIFCodeRerankModel = "ms-marco-minilm-l6"
+	// EIFCodeRerankModel is the small English reranker of the catalog. It was
+	// the default for code up to v1.29.6: it helps on questions about commented
+	// code, but on code without comments it ranked worse than no reranker
+	// (docs/retrieval-experiments.md).
+	EIFCodeRerankModel = "ms-marco-minilm-l6"
 
 	// In-process defaults: 20 candidates of 2000 characters. On a CPU the
 	// cost is about linear in both; 50 full candidates cost ~2.5x as much
@@ -30,9 +31,9 @@ const (
 	DefaultEIFRerankPool  = 20
 	DefaultEIFRerankChars = 2000
 
-	// DefaultEIFCodeRerankChars is the cut for the code reranker when none
-	// is configured: it was measured with 500 characters on source code
-	// (docs/retrieval-experiments.md); the document default was not.
+	// DefaultEIFCodeRerankChars is the cut for source code when none is
+	// configured: code passages are short, and 2000 characters ranked no
+	// better (docs/retrieval-experiments.md).
 	DefaultEIFCodeRerankChars = 500
 )
 
@@ -103,7 +104,6 @@ func ResolveRerankerConfig(cfg Config, model string) RerankerConfig {
 		rc.Model = DefaultServerRerankModel
 		if rc.Provider == RerankerEIF {
 			rc.Model = DefaultEIFRerankModel
-			rc.autoCodeModel = true
 		}
 	}
 	if rc.Provider == RerankerEIF {
@@ -112,10 +112,9 @@ func ResolveRerankerConfig(cfg Config, model string) RerankerConfig {
 		}
 		if rc.MaxDocChars == 0 {
 			rc.MaxDocChars = DefaultEIFRerankChars // -1 stays: no cut
-			rc.autoChars = true
-			if rc.Model == DefaultEIFCodeRerankModel {
-				// Asked for by name: the cut it was measured with.
-				rc.MaxDocChars = DefaultEIFCodeRerankChars
+			rc.autoCodeChars = rc.Model == DefaultEIFRerankModel
+			if rc.Model == EIFCodeRerankModel {
+				rc.MaxDocChars = DefaultEIFCodeRerankChars // the cut it was measured with
 			}
 		}
 	}
