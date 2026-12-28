@@ -132,7 +132,7 @@ func installOpenCode(dir, home string) error {
 		} else if name, err := bootstrapOpenCodeIndex(dir); err == nil {
 			activeIdx = name
 			fmt.Printf("  • Built instant code + AST graph index %q (BM25 + graph, zero embedder required)\n", name)
-			fmt.Printf("    Tip: upgrade to hybrid semantic vectors anytime with: gleann setup && gleann index repair %s\n", name)
+			fmt.Printf("    Tip: upgrade to hybrid semantic vectors anytime with: gleann setup && %s\n", vectorsCommand(name, string(indexing.ModeCode)))
 		} else {
 			fmt.Printf("  ⚠ Could not auto-build instant index: %v\n", err)
 		}

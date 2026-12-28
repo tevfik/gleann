@@ -1079,6 +1079,31 @@ Options:
 		exitFunc(1)
 		return
 	}
+	if meta, err := gleann.GetIndexMeta(config.IndexDir, name); err == nil && !quiet && !instant {
+		if hint := noVectorsHint(meta); hint != "" {
+			fmt.Println(hint)
+		}
+	}
+}
+
+// noVectorsHint says how an index that was built for its words only (--instant) gets
+// vectors; "" for any other. A sync keeps it as it is, which looked like a sync that
+// forgot them.
+func noVectorsHint(meta *gleann.IndexMeta) string {
+	if !meta.LexicalOnly || meta.NumPassages == 0 || meta.EmbeddingModel != "" || meta.SourceDir == "" {
+		return ""
+	}
+	return fmt.Sprintf("ℹ️  Index %q has no vectors and is searched by its words only. To add them: %s", meta.Name, vectorsCommand(meta.Name, meta.Mode))
+}
+
+// vectorsCommand is the command that builds an index again with vectors. The mode is
+// named because a rebuild does not keep it.
+func vectorsCommand(name, mode string) string {
+	cmd := "gleann index rebuild " + name
+	if mode != "" && mode != string(indexing.ModeAll) {
+		cmd += " --mode " + mode
+	}
+	return cmd
 }
 
 // ── Thin wrappers kept for the rest of package main and its tests ─────
