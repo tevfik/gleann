@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.30.0] — 2026-12-28
+
 ### Added
 - **Vector backends without a graph: `flat` and `auto`.** `flat` measures every vector on 4-bit codes and the best candidates exactly. Its index is built in 0.07 s for 180,000 vectors, where HNSW takes 28 s, and it finds practically all true neighbours, also with metadata filters. `auto` uses it up to 200,000 vectors and HNSW beyond. Choose one with `--backend` or `backend` in the settings; the default stays `hnsw`. Older versions cannot open such an index.
 - **`recompute` storage without the wait.** With `flat` or `auto` a search re-embeds about 50 passages; with `hnsw` it is thousands. The index file is less than half as large.
@@ -11,6 +13,8 @@ All notable changes to this project will be documented in this file.
 - **Mailboxes (`.mbox`), calendars (`.ics`) and contacts (`.vcf`) are read.** They were indexed in the encoding they are stored in, so nobody's phone number and no message in them was found. Each message, event and person is now a section of its own, also from the mailbox of Google Takeout and the contacts of an old phone, and deleted messages of Thunderbird stay out. An electronic invoice, an invitation and a contact attached to a mail are read too. In a test with 400 messages, 300 people and 300 events the right one came first for 98 to 100% of the questions with a reranker. The dates of all mail are written in digits, so "Eylül 2026" finds them. The next `gleann index sync` reads files of these kinds again that are in an index already.
 - **UYAP documents (`.udf`) and Office files with macros are indexed.** Petitions and decisions of the Turkish courts are read with their tables and lists, and `.docm`, `.xlsm`, `.pptm`, slide shows and templates like the usual Office files. They were skipped without a word. Run `gleann index sync` to add them.
 - **Mail saved by Outlook (`.msg`) is indexed.** Such files were skipped without a word. Subject, sender, recipients, date and text are now read, with attachments that a built-in reader knows, forwarded messages and signed mail. Messages attached to `.eml` files are read too. Text files named `.msg`, like the message definitions of ROS, stay text. Run `gleann index sync` to add such files.
+- **An index from records instead of files.** `gleann index ingest <name> --jsonl <file|->` takes one JSON object per line with `source`, `text` and `metadata`: commit messages, tickets, notes, an export of another program. A record with a known `source` replaces the earlier one, and `"delete": true` removes it.
+- **Agents know what an index is for.** An index with a description (`gleann index set <name> --desc "…"`) is listed with it in the instructions of the MCP server, so an agent finds the notes or the decision log without asking. The descriptions of the memory tools now say when to look there first.
 
 ### Changed
 - **Versions of a document take one place in the results.** With `offer.docx`, `offer_v2.docx` and a PDF of it in one folder, the same passage came back three times and pushed other passages out. The best one is now shown and names the files of the others (`similar_in`). Contracts or invoices made from one template stay apart when the query names one of them or their numbers differ.
