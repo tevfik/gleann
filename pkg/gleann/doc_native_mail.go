@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -52,11 +53,19 @@ func (n *NativeExtractor) extractMail(filePath string) (string, error) {
 // "From ali@example.com Mon Sep 14 10:00:00 2026".
 var mailStart = regexp.MustCompile(`^From \S+.* \d\d:\d\d(:\d\d)? .*\d{4}\s*$`)
 
-// maxMailSize limits one message of a mailbox that is read: 64 MB.
-const maxMailSize = 64 << 20
+// mailHeader is how the line after it starts.
+var mailHeader = regexp.MustCompile(`^>?[A-Za-z][\w-]*:`)
+
+const (
+	// maxMailSize limits one message of a mailbox that is read.
+	maxMailSize = 64 << 20
+	// maxMailboxText limits the text of a mailbox, which is kept in memory.
+	maxMailboxText = 256 << 20
+)
 
 // extractMailbox reads a mailbox (.mbox), as Google Takeout, Thunderbird and Apple
-// Mail write it, message by message: a mailbox can be larger than the memory.
+// Mail write it, message by message: with its attachments a mailbox can be larger
+// than the memory.
 func (n *NativeExtractor) extractMailbox(filePath string) (string, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -77,8 +86,18 @@ func (n *NativeExtractor) extractMailbox(filePath string) (string, error) {
 	blank, whole := true, true // the line before was empty, and it was a whole line
 	for {
 		line, err := in.ReadSlice('\n')
-		if blank && whole && mailStart.Match(line) {
+		start := whole && mailStart.Match(line)
+		if start && !blank { // some programs leave out the empty line before it
+			line = bytes.Clone(line) // Peek may move what it points to
+			next, _ := in.Peek(64)
+			start = mailHeader.Match(next)
+		}
+		if start {
 			flush()
+			if r.b.Len() > maxMailboxText {
+				log.Printf("%s: only the first %d MB of its text are read; split the mailbox to index all of it", filePath, maxMailboxText>>20)
+				return r.b.String(), nil
+			}
 		} else {
 			if quoted := bytes.TrimLeft(line, ">"); whole && len(quoted) < len(line) && bytes.HasPrefix(quoted, []byte("From ")) {
 				line = line[1:] // such a line inside a message has a > before it
@@ -146,7 +165,7 @@ func (r *mailReader) message(data []byte, depth int) bool {
 		v := strings.Join(strings.Fields(r.header(m.Header.Get(name))), " ")
 		if name == "Date" { // in digits a date is found by the month in either language
 			if t, err := mail.ParseDate(v); err == nil {
-				v = t.Format("2006-01-02 15:04")
+				v = t.Format("2006-01-02 15:04 -0700")
 			}
 		}
 		if v != "" && (name != "Subject" || !r.titled) {

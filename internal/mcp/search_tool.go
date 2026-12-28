@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -260,18 +259,8 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 			}
 		}
 
-		// Normalize cross-index scores so one index cannot dominate raw scores.
-		alpha := s.currentConfig().SearchConfig.HybridAlpha
-		if len(targetNames) > 1 && len(results) > 0 {
-			if scores, ok := gleann.CrossIndexScores(results, len(targetNames), alpha); ok {
-				for i := range results {
-					results[i].Score = scores[i]
-				}
-			}
-		}
-		sort.Slice(results, func(i, j int) bool {
-			return results[i].Score > results[j].Score
-		})
+		// Ranked together, so that no index dominates by the scale of its scores.
+		results = gleann.LatestFirst(query, gleann.FuseAcrossIndexes(results, len(targetNames), s.currentConfig().SearchConfig.HybridAlpha))
 		if len(results) > topK {
 			results = results[:topK]
 		}

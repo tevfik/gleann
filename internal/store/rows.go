@@ -14,6 +14,7 @@ type RowScorer struct {
 	words   [][]string // the words of the query that the index knows, with their forms
 	weights []float64  // rare words count more
 	total   float64
+	unknown float64 // the weight of the words that it does not know
 }
 
 // NewRowScorer prepares q for RowScorer.Share.
@@ -23,6 +24,7 @@ func (s *Store) NewRowScorer(ctx context.Context, q LexQuery) (*RowScorer, error
 		return nil, err
 	}
 	r := &RowScorer{an: q.Analyzer}
+	unknown := 0
 	for _, forms := range q.groups() {
 		var most int64
 		for _, form := range forms {
@@ -35,7 +37,14 @@ func (s *Store) NewRowScorer(ctx context.Context, q LexQuery) (*RowScorer, error
 		if most > 0 {
 			w := math.Log(1 + float64(rows)/float64(most))
 			r.words, r.weights, r.total = append(r.words, forms), append(r.weights, w), r.total+w
+		} else {
+			unknown++
 		}
+	}
+	// For Holds a word that no passage holds counts like the others: who is not in the index is
+	// not somebody else with the same surname.
+	if len(r.words) > 0 {
+		r.unknown = r.total / float64(len(r.words)) * float64(unknown)
 	}
 	return r, nil
 }
@@ -66,6 +75,19 @@ func (r *RowScorer) Share(source, text string) float64 {
 		best = max(best, r.weigh(row))
 	}
 	return max(best, r.weigh(above)) / r.total
+}
+
+// Any reports whether the index knows a word of the query.
+func (r *RowScorer) Any() bool { return r.total > 0 }
+
+// Holds is the part of the words of the query, by their weight, that text holds.
+func (r *RowScorer) Holds(text string) float64 {
+	if r.total == 0 {
+		return 0
+	}
+	found := make([]bool, len(r.words))
+	r.find("", text, found)
+	return r.weigh(found) / (r.total + r.unknown)
 }
 
 func (r *RowScorer) weigh(found []bool) (sum float64) {

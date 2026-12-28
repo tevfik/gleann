@@ -18,7 +18,7 @@ func TestSearchCorrectsTypingErrors(t *testing.T) {
 	if err := b.Build(ctx, "idx", []Item{
 		{Text: "electricity invoice for march, amount due", Metadata: map[string]any{"source": "power.md"}},
 		{Text: "water statement of april, please keep", Metadata: map[string]any{"source": "water.md"}},
-		{Text: "minutes of the garden committee", Metadata: map[string]any{"source": "garden.md"}},
+		{Text: "minutes of the garden committee, nadir whose kimdin", Metadata: map[string]any{"source": "garden.md"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +32,9 @@ func TestSearchCorrectsTypingErrors(t *testing.T) {
 		"the Invocie, (march)?":            "the invoice, (march)?",
 		"gardne comittee":                  "garden committee", // all unknown words are near one
 		"electricity march":                "electricity march",
+		"march water nedir":                "march water nedir", // question words are no errors
+		"march water kimden":               "march water kimden",
+		"where march water":                "where march water",
 		"stat march":                       "stat march",                       // too short
 		"statement2 march":                 "statement2 march",                 // a digit
 		"invoceTotal":                      "invoceTotal",                      // an identifier

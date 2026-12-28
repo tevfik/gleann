@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -28,7 +29,9 @@ func FuseAcrossIndexes(results []SearchResult, indexes int, alpha float32) []Sea
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool { return results[i].Score > results[j].Score })
-	placeTables(results)
+	if indexes > 1 { // one index has placed its own
+		placeTables(results)
+	}
 	return results
 }
 
@@ -114,4 +117,27 @@ func crossKeywordScores(results []SearchResult, alpha float32) []float32 {
 		}
 	}
 	return scores
+}
+
+// RankAcrossIndexes ranks the results of a query from several indexes together, best
+// first (FuseAcrossIndexes, LatestFirst). items hold a result each, which result
+// returns, and index is the name of the index it is from.
+func RankAcrossIndexes[T any](query string, items []T, result func(*T) *SearchResult, index func(T) string, indexes int, alpha float32) []T {
+	results := make([]SearchResult, len(items))
+	for i := range items {
+		r := *result(&items[i])
+		meta := make(map[string]any, len(r.Metadata)+1)
+		maps.Copy(meta, r.Metadata)
+		meta[indexMetaKey] = index(items[i])
+		r.Metadata, r.place = meta, i
+		results[i] = r
+	}
+	out := make([]T, 0, len(items))
+	for _, r := range LatestFirst(query, FuseAcrossIndexes(results, indexes, alpha)) {
+		item := items[r.place]
+		to := result(&item)
+		to.Score, to.Reranked, to.asked = r.Score, r.Reranked, r.asked
+		out = append(out, item)
+	}
+	return out
 }

@@ -44,6 +44,7 @@ type LeannSearcher struct {
 	graphDB          GraphDB
 	embedderResolver EmbedderResolver
 	expander         QueryExpander
+	now              func() time.Time // nil: time.Now; tests set it
 
 	langOnce sync.Once
 	language string // dominant source language, for query expansion
@@ -429,7 +430,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	if topK <= 0 {
 		topK = 10
 	}
-	query = s.withTurkishLetters(ctx, query)
+	query = s.withTurkishLetters(ctx, s.withDates(ctx, query, searchOpts))
 	if f, ok := s.scorer.(*FTSScorer); ok {
 		query = store.SpellQueryDates(query, f.analyzer.Language == textlang.Turkish)
 	}
@@ -754,6 +755,7 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		size = rerankPool(activeReranker, topK, searchOpts)
 	}
 	results = seatLexical(results, size)
+	preferDated(rq, results)
 	results = s.rankTables(ctx, rq, results, func(more []SearchResult) []SearchResult {
 		if filterEngine != nil {
 			more = filterEngine.FilterResults(more)

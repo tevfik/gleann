@@ -55,6 +55,7 @@ type Hit struct {
 
 // BuildInput configures the shared context builder.
 type BuildInput struct {
+	Query    string // what was searched
 	PerIndex map[string][]gleann.SearchResult
 	Names    []string
 	Single   bool
@@ -73,10 +74,10 @@ type BuildResult struct {
 }
 
 // RankHits ranks the results of several indexes together: by their raw
-// relevance when they carry it (gleann.CrossIndexScores), else by score
+// relevance when they carry it (gleann.RankAcrossIndexes), else by score
 // (highest first; equal scores keep the order of names, then each index's own
-// order). It returns every hit of every index, best first.
-func RankHits(perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []Hit {
+// order). query is what was searched. It returns every hit of every index, best first.
+func RankHits(query string, perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []Hit {
 	var hits []Hit
 	indexes := 0
 	for _, name := range names {
@@ -87,17 +88,8 @@ func RankHits(perIndex map[string][]gleann.SearchResult, names []string, alpha f
 			hits = append(hits, Hit{Index: name, Result: r})
 		}
 	}
-	plain := make([]gleann.SearchResult, len(hits))
-	for i, h := range hits {
-		plain[i] = h.Result
-	}
-	if scores, ok := gleann.CrossIndexScores(plain, indexes, alpha); ok {
-		for i := range hits {
-			hits[i].Result.Score = scores[i]
-		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Result.Score > hits[j].Result.Score })
-	return hits
+	return gleann.RankAcrossIndexes(query, hits, func(h *Hit) *gleann.SearchResult { return &h.Result },
+		func(h Hit) string { return h.Index }, indexes, alpha)
 }
 
 // SelectHits picks the passages for the context from ranked: the first k
@@ -194,7 +186,7 @@ func SelectHits(ranked []Hit, k, maxChars int, cover *CoverConfig, alpha float32
 // injects. REST and MCP both call this so the block and source order cannot
 // drift.
 func Build(in BuildInput) BuildResult {
-	ranked := RankHits(in.PerIndex, in.Names, in.Alpha)
+	ranked := RankHits(in.Query, in.PerIndex, in.Names, in.Alpha)
 	selected := SelectHits(ranked, in.K, in.MaxChars, in.Cover, in.Alpha)
 	var parts []string
 	var sources []Source

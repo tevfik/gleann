@@ -258,13 +258,13 @@ func TestFormat2_AnalyzerUpgradeRebuilds(t *testing.T) {
 		return len(rs), an
 	}
 
-	if hits, an := load(t, stamp(t, "tr", "gleann-tok/1")); hits == 0 || an != "gleann-tok/2+names" {
-		t.Errorf("Turkish index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/2+names", hits, an)
+	if hits, an := load(t, stamp(t, "tr", "gleann-tok/1")); hits == 0 || an != "gleann-tok/2+names+days" {
+		t.Errorf("Turkish index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/2+names+days", hits, an)
 	}
-	if hits, an := load(t, stamp(t, "", "gleann-tok/1")); hits == 0 || an != "gleann-tok/1+names" {
-		t.Errorf("index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/1+names", hits, an)
+	if hits, an := load(t, stamp(t, "", "gleann-tok/1")); hits == 0 || an != "gleann-tok/1+names+days" {
+		t.Errorf("index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/1+names+days", hits, an)
 	}
-	if hits, an := load(t, stamp(t, "", "gleann-tok/1+names")); hits != 0 || an != "gleann-tok/1+names" {
+	if hits, an := load(t, stamp(t, "", "gleann-tok/1+names+days")); hits != 0 || an != "gleann-tok/1+names+days" {
 		t.Errorf("current index: %d hits, stamp %q; want no rebuild", hits, an)
 	}
 }

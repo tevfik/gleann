@@ -106,6 +106,14 @@ type SearchResult struct {
 	keywords bool
 	// tableRow is how much of the query one row of this table holds (rankTables).
 	tableRow float32
+	// wholeName: this is a contact whose whole name the query holds (rankTables).
+	wholeName bool
+	// entry: this is the message or event that the query asks for (entriesFirst).
+	entry *entryOrder
+	// asked: this one was put first as the last or next one (latestForm, entriesFirst).
+	asked bool
+	// place is the place among the items that RankAcrossIndexes ranks.
+	place int
 }
 
 // Item represents a text item to be indexed.

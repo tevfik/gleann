@@ -508,7 +508,7 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 	context_text := strings.Join(contextParts, "\n\n")
 
 	// Step 3: Build prompt.
-	userPrompt := askPrompt(context_text, question)
+	userPrompt := askPrompt(context_text, question, results)
 
 	// Step 4: Generate answer.
 	messages := []ChatMessage{
@@ -556,9 +556,11 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 // askPrompt is the message that carries the context and the question. It names
 // the language of the answer: with a context in another language, which a
 // translated search brings, models tend to answer in that of the context.
-func askPrompt(contextText, question string) string {
-	return fmt.Sprintf("Context:\n%s\n\nQuestion: %s\n\nAnswer based on the context above, in %s unless told otherwise:",
-		contextText, question, textlang.AnswerLanguage(question))
+// It also says which dates "last month" and the like mean: the model does not know
+// what day it is.
+func askPrompt(contextText, question string, results []SearchResult) string {
+	return fmt.Sprintf("Context:\n%s\n\nQuestion: %s%s\n\nAnswer based on the context above, in %s unless told otherwise:",
+		contextText, question, dateNote(question, results, time.Now()), textlang.AnswerLanguage(question))
 }
 
 // StreamCallback is called for each token received from the LLM.
@@ -589,7 +591,7 @@ func (c *LeannChat) AskStream(ctx context.Context, question string, callback Str
 	contextText := strings.Join(contextParts, "\n\n")
 
 	// Step 3: Build prompt.
-	userPrompt := askPrompt(contextText, question)
+	userPrompt := askPrompt(contextText, question, results)
 
 	// Step 4: Build messages.
 	messages := []ChatMessage{

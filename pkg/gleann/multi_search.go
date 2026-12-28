@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -14,6 +13,13 @@ import (
 type MultiSearchResult struct {
 	SearchResult
 	Index string `json:"index"`
+}
+
+// RankMultiSearch ranks the results of several indexes together, best first
+// (RankAcrossIndexes).
+func RankMultiSearch(query string, results []MultiSearchResult, indexes int, alpha float32) []MultiSearchResult {
+	return RankAcrossIndexes(query, results, func(r *MultiSearchResult) *SearchResult { return &r.SearchResult },
+		func(r MultiSearchResult) string { return r.Index }, indexes, alpha)
 }
 
 // SearchMultiple searches across multiple indexes concurrently and merges
@@ -136,19 +142,7 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 	for _, opt := range opts {
 		opt(&searchOpts)
 	}
-	// Ranked together by their raw relevance (CrossIndexScores), not by each index's own Score.
-	plain := make([]SearchResult, len(merged))
-	for i := range merged {
-		plain[i] = merged[i].SearchResult
-	}
-	if scores, ok := CrossIndexScores(plain, len(allParts), searchOpts.HybridAlpha); ok {
-		for i := range merged {
-			merged[i].Score = scores[i]
-		}
-	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		return merged[i].Score > merged[j].Score
-	})
+	merged = RankMultiSearch(query, merged, len(allParts), searchOpts.HybridAlpha)
 	if !searchOpts.SeparateCopies {
 		merged = MergeMultiSearchCopies(merged)
 	}

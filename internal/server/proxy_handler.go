@@ -554,7 +554,7 @@ type proxyHit struct {
 
 // rankProxyHits delegates to the shared multi-index ranking.
 func rankProxyHits(perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []proxyHit {
-	return retrievalHitsToProxy(retrieval.RankHits(perIndex, names, alpha))
+	return retrievalHitsToProxy(retrieval.RankHits("", perIndex, names, alpha))
 }
 
 // hybridAlphaOption reads X-Gleann-Hybrid-Alpha: the weight of the vector leg against the lexical (BM25) leg, a
@@ -705,6 +705,7 @@ func (s *Server) retrieveProxyContextLimited(
 		cover = nil
 	}
 	built := retrieval.Build(retrieval.BuildInput{
+		Query:    query,
 		PerIndex: perIndex,
 		Names:    resolvedNames,
 		Single:   single,

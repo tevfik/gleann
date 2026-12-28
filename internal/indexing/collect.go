@@ -141,7 +141,8 @@ func fileEligible(path string, info os.FileInfo, co CollectOptions) bool {
 		}
 	case ModeDocs:
 		// Docs mode: office docs, PDFs, and documentation text. Pure code files are skipped.
-		if (!isStdOffice && !isStdDoc && !canHandle) || info.Size() > 100<<20 {
+		// The size of a mailbox is mostly its attachments, which it is read without.
+		if (!isStdOffice && !isStdDoc && !canHandle) || info.Size() > 100<<20 && ext != ".mbox" {
 			return false
 		}
 		if !isStdOffice && !canHandle {

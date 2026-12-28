@@ -109,44 +109,44 @@ func (f *FTSScorer) TopK(query string, k int) ([]int64, []float32) {
 	if err != nil {
 		return nil, nil
 	}
-	if f.slotIDs {
-		// Translate lex rowids to searcher IDs, keeping the store's ranking
-		// (bm25, then rowid): a vec_slot for a vector-addressed passage, the
-		// negative rowid for a slotless one (see PassageStore). No hit is
-		// dropped: a slotless passage is still lexically retrievable.
-		rowids := make([]int64, len(hits))
-		for i, h := range hits {
-			rowids[i] = h.ID
-		}
-		ps, err := f.store.GetMany(ctx, rowids)
-		if err != nil {
-			return nil, nil
-		}
-		slotOf := make(map[int64]int64, len(ps))
-		for _, p := range ps {
-			if p.VecSlot != nil {
-				slotOf[p.ID] = *p.VecSlot
-			}
-		}
-		ids := make([]int64, 0, len(hits))
-		scores := make([]float32, 0, len(hits))
-		for _, h := range hits {
-			if slot, ok := slotOf[h.ID]; ok {
-				ids = append(ids, slot)
-			} else {
-				ids = append(ids, -h.ID)
-			}
-			scores = append(scores, h.Score)
-		}
-		return ids, scores
-	}
-	ids := make([]int64, len(hits))
+	rowids := make([]int64, len(hits))
 	scores := make([]float32, len(hits))
 	for i, h := range hits {
-		ids[i] = h.ID
-		scores[i] = h.Score
+		rowids[i], scores[i] = h.ID, h.Score
+	}
+	ids, err := f.searcherIDs(ctx, rowids)
+	if err != nil {
+		return nil, nil
 	}
 	return ids, scores
+}
+
+// searcherIDs translates lex rowids to searcher IDs, in their order: a vec_slot for a
+// vector-addressed passage, the negative rowid for a slotless one (see PassageStore).
+// None is dropped: a slotless passage is still lexically retrievable.
+func (f *FTSScorer) searcherIDs(ctx context.Context, rowids []int64) ([]int64, error) {
+	if !f.slotIDs {
+		return rowids, nil
+	}
+	ps, err := f.store.GetMany(ctx, rowids)
+	if err != nil {
+		return nil, err
+	}
+	slotOf := make(map[int64]int64, len(ps))
+	for _, p := range ps {
+		if p.VecSlot != nil {
+			slotOf[p.ID] = *p.VecSlot
+		}
+	}
+	ids := make([]int64, len(rowids))
+	for i, id := range rowids {
+		if slot, ok := slotOf[id]; ok {
+			ids[i] = slot
+		} else {
+			ids[i] = -id
+		}
+	}
+	return ids, nil
 }
 
 // ScoreRowIDs scores the query against explicit lex rowids through the

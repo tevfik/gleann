@@ -83,7 +83,9 @@ var _ Lexical = (*Store)(nil)
 // the rarest one (RFC 003 section 4.2 step 3). A term that is in no passage
 // does not count as that term: "what is document 5" would otherwise search
 // for "what" alone and find nothing where every passage says "document".
-func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float64, minRows int64) ([][]string, error) {
+// The last exact groups, the numbers and dates of the query, stay however many
+// passages hold them: they say which passages are meant.
+func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, exact int, cut float64, minRows int64) ([][]string, error) {
 	if cut <= 0 || len(groups) == 0 {
 		return groups, nil
 	}
@@ -125,7 +127,7 @@ func (s *Store) filterDocFreq(ctx context.Context, groups [][]string, cut float6
 		if maxDoc > 0 && (rarest < 0 || maxDoc < minDF) {
 			minDF, rarest = maxDoc, i
 		}
-		keep[i] = float64(maxDoc) <= threshold
+		keep[i] = float64(maxDoc) <= threshold || i >= len(groups)-exact
 		found = found || (keep[i] && maxDoc > 0)
 	}
 	if !found && rarest >= 0 {
@@ -235,7 +237,7 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 
 	if q.Options.DocFreqCut > 0 {
 		var err error
-		groups, err = s.filterDocFreq(ctx, groups, q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
+		groups, err = s.filterDocFreq(ctx, groups, len(q.Numbers), q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
 		if err != nil {
 			return nil, fmt.Errorf("lexical search: %w", err)
 		}
@@ -314,7 +316,7 @@ func (s *Store) ScoreIDs(ctx context.Context, q LexQuery, ids []int64) (map[int6
 	groups := q.groups()
 	if q.Options.DocFreqCut > 0 {
 		var err error
-		groups, err = s.filterDocFreq(ctx, groups, q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
+		groups, err = s.filterDocFreq(ctx, groups, len(q.Numbers), q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
 		if err != nil {
 			return nil, fmt.Errorf("scoring passage ids: %w", err)
 		}
@@ -390,7 +392,7 @@ func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermS
 	}
 	groups := q.groups()
 	if q.Options.DocFreqCut > 0 {
-		groups, err = s.filterDocFreq(ctx, groups, q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
+		groups, err = s.filterDocFreq(ctx, groups, len(q.Numbers), q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
 		if err != nil {
 			return nil, fmt.Errorf("explaining terms: %w", err)
 		}

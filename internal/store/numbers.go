@@ -193,12 +193,27 @@ func textNumbers(text string, kind analysis.Kind) string {
 	return forms.String()
 }
 
-// NewQuery is the query that text makes for the lexical index. A number in it that
-// the index holds in its one form is searched as that and not by its parts:
-// 05317375445 finds "0531 737 54 45".
+// NewQuery is the query that text makes for the lexical index. A number or a day in
+// it that the index holds in its one form is searched as that and not by its parts:
+// 05317375445 finds "0531 737 54 45", and "14 Mayıs 2023" finds 2023-05-14.
 func (s *Store) NewQuery(ctx context.Context, an analysis.Analyzer, text string, opts LexQueryOptions) LexQuery {
 	q := LexQuery{Analyzer: an, Options: opts}
-	text = strings.ToValidUTF8(text, " ")    // the places in upper are those in text
+	text = strings.ToValidUTF8(text, " ") // the places in upper are those in text
+	seen := map[string]bool{}
+	for _, d := range textDays(text) {
+		forms := []string{codeDay + d.word, d.word} // as in code, then as in documents
+		if known, err := s.HasWord(ctx, forms); err != nil || !known {
+			continue
+		}
+		if !seen[d.word] {
+			seen[d.word] = true
+			q.Numbers = append(q.Numbers, forms)
+		}
+		if len(d.word) == len("2023_05") {
+			continue // the words too: a month and its year can be written apart
+		}
+		text = text[:d.start] + strings.Repeat(" ", d.end-d.start) + text[d.end:]
+	}
 	upper := strings.Map(func(r rune) rune { // the letters of a plate
 		if r >= 'a' && r <= 'z' {
 			return r - 'a' + 'A'
@@ -215,10 +230,11 @@ func (s *Store) NewQuery(ctx context.Context, an analysis.Analyzer, text string,
 		if known, err := s.HasWord(ctx, []string{number}); err != nil || !known {
 			continue
 		}
-		// Source code and data files hold a number as it was typed.
+		// Source code and data files hold a number as it was typed. Their form comes
+		// first (analysis.Readings).
 		forms := []string{number}
 		if typed := compactNumber(text[n.start:n.end]); typed != number && decimals == "" {
-			forms = append(forms, typed)
+			forms = []string{typed, number}
 		}
 		q.Numbers = append(q.Numbers, forms)
 		rest.WriteString(text[at:n.start] + " " + decimals)

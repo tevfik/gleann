@@ -89,7 +89,7 @@ func TestOldReadOnlyIndexStillAnswers(t *testing.T) {
 	if rs, err := s.SearchBM25(ctx, "amount", 1); err != nil || len(rs) != 1 {
 		t.Errorf("%v, %v", rs, err)
 	}
-	if an, err := s.passages.(*storePassages).st.Meta(ctx, "analyzer"); err != nil || strings.HasSuffix(an, "+names") {
+	if an, err := s.passages.(*storePassages).st.Meta(ctx, "analyzer"); err != nil || strings.HasSuffix(an, "+names+days") {
 		t.Errorf("analyzer %q, %v", an, err)
 	}
 }

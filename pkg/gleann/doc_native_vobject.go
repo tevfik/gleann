@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,20 +25,25 @@ import (
 // fileStarts reports whether a file starts with one of the given texts. It tells
 // files from others with the same extension: genetic variants are .vcf too.
 func fileStarts(path string, starts ...string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	head := make([]byte, 256)
-	n, _ := io.ReadFull(f, head)
-	text := strings.TrimSpace(textenc.Decode(head[:n]))
+	text := fileHead(path)
 	for _, s := range starts {
 		if len(text) >= len(s) && strings.EqualFold(text[:len(s)], s) {
 			return true
 		}
 	}
 	return false
+}
+
+// fileHead is the start of a file as text, "" when it cannot be read.
+func fileHead(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	return strings.TrimSpace(textenc.Decode(head[:n]))
 }
 
 // vProperty is one line of such a file.
@@ -100,21 +107,30 @@ func vProperties(filePath string, f func(vProperty)) error {
 
 var quotedPrintable = regexp.MustCompile(`(?i)^[^:]*;(?:ENCODING=)?QUOTED-PRINTABLE[;:]`)
 
+// maxVParams is how many parameters of a line are read; more are no calendar.
+const maxVParams = 100
+
 func parseVProperty(line []byte) (vProperty, bool) {
 	// A parameter in quotes can hold the colon that ends the parameters.
-	end, quoted := -1, false
+	end, from, quoted := -1, 0, false
+	var head []string
 	for i, c := range line {
 		if c == '"' {
 			quoted = !quoted
-		} else if c == ':' && !quoted {
-			end = i
-			break
+		} else if (c == ':' || c == ';') && !quoted {
+			if len(head) <= maxVParams {
+				head = append(head, string(line[from:i]))
+			}
+			from = i + 1
+			if c == ':' {
+				end = i
+				break
+			}
 		}
 	}
 	if end < 1 {
 		return vProperty{}, false
 	}
-	head := strings.Split(string(line[:end]), ";")
 	name := head[0]
 	if i := strings.LastIndexByte(name, '.'); i >= 0 { // item1.TEL
 		name = name[i+1:]
@@ -160,23 +176,33 @@ func (n *NativeExtractor) extractCalendar(filePath string) (string, error) {
 		found  = map[string][]vProperty{}
 		inside string // the event or task being read
 	)
+	// end closes the innermost component of a kind, with those in it that a damaged
+	// file does not end.
+	end := func(kind string) {
+		for i := len(open) - 1; i >= 0; i-- {
+			if open[i] != kind {
+				continue
+			}
+			open = open[:i]
+			if inside != "" && !slices.Contains(open, inside) {
+				inside = ""
+				writeEvent(&b, found, zone)
+				clear(found)
+			}
+			return
+		}
+	}
 	err := vProperties(filePath, func(p vProperty) {
 		switch p.name {
 		case "BEGIN":
 			kind := strings.ToUpper(p.text())
-			open = append(open, kind)
-			if inside == "" && (kind == "VEVENT" || kind == "VTODO" || kind == "VJOURNAL") {
+			if kind == "VEVENT" || kind == "VTODO" || kind == "VJOURNAL" {
+				end(inside) // events are not in each other: the last one has no end
 				inside = kind
-				clear(found)
 			}
+			open = append(open, kind)
 		case "END":
-			if len(open) > 0 {
-				open = open[:len(open)-1]
-			}
-			if inside != "" && strings.EqualFold(p.text(), inside) {
-				inside = ""
-				writeEvent(&b, found, zone)
-			}
+			end(strings.ToUpper(p.text()))
 		case "X-WR-CALNAME":
 			if name := p.text(); name != "" {
 				b.WriteString(name + "\n\n")
@@ -190,6 +216,7 @@ func (n *NativeExtractor) extractCalendar(filePath string) (string, error) {
 			}
 		}
 	})
+	end(inside) // a file that was cut off
 	return b.String(), err
 }
 
@@ -232,7 +259,7 @@ func writeEvent(b *strings.Builder, found map[string][]vProperty, zone string) {
 	field("Date", start)
 	due, _ := date("DUE")
 	field("Due", due)
-	field("Repeats", strings.ToLower(eventRule.FindString(text("RRULE"))))
+	field("Repeats", eventRepeats(text("RRULE"), start))
 	field("Place", text("LOCATION"))
 	field("Organizer", eventPeople(found["ORGANIZER"]))
 	field("With", eventPeople(found["ATTENDEE"]))
@@ -247,9 +274,106 @@ func writeEvent(b *strings.Builder, found map[string][]vProperty, zone string) {
 	vSection(b, strings.Join(strings.Fields(text("SUMMARY")), " "), fields, about)
 }
 
+// eventRepeats is "weekly on Monday, Friday", "monthly on the 2nd Tuesday", "every 2
+// weeks" or "yearly until 2027-06-30" for the rule of an event that starts at start.
+func eventRepeats(rule, start string) string {
+	rule = strings.ToUpper(rule)
+	part := func(name string) string {
+		for p := range strings.SplitSeq(rule, ";") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(p), name+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	every := strings.ToLower(eventRule.FindString(rule))
+	if every == "" {
+		return ""
+	}
+	first, err := time.Parse(time.DateOnly, start[:min(len(start), len(time.DateOnly))])
+	interval := cmp.Or(part("INTERVAL"), "1")
+	days, ordinal := eventDays(part("BYDAY"), part("BYSETPOS"))
+	if every == "daily" && interval == "1" && len(days) > 0 && ordinal == "" {
+		every = "weekly" // every working day
+	}
+	months, monthDay := part("BYMONTH"), part("BYMONTHDAY")
+	// What is left out here is not to be counted on: the last day of the month, two
+	// days of a month.
+	other := err != nil && (len(days) > 1 || ordinal != "") ||
+		months != "" && (every != "yearly" || err != nil || atoi(months) != int(first.Month()) || strings.Contains(months, ",")) ||
+		monthDay != "" && (err != nil || monthDay != strconv.Itoa(first.Day())) ||
+		part("BYSETPOS") != "" && ordinal == "" || part("BYDAY") != "" && days == nil ||
+		part("BYWEEKNO") != "" || part("BYYEARDAY") != "" ||
+		len(days) > 0 && every != "weekly" && (ordinal == "" || every == "daily" || every == "yearly" && months == "")
+	if n, unit := atoi(interval), strings.Replace(strings.TrimSuffix(every, "ly"), "dai", "day", 1); n > 1 {
+		every = "every " + strconv.Itoa(n) + " " + unit + "s"
+	}
+	switch {
+	case other:
+		return every + ", on other days too"
+	case ordinal != "":
+		every += " on the " + ordinal + " " + days[0]
+	case len(days) > 1 || len(days) == 1 && (err != nil || days[0] != first.Weekday().String()):
+		every += " on " + strings.Join(days, ", ")
+	}
+	if m := eventUntil.FindStringSubmatch(rule); m != nil {
+		return every + " until " + m[1] + "-" + m[2] + "-" + m[3]
+	}
+	if m := eventCount.FindStringSubmatch(rule); m != nil && err == nil {
+		if r := entryRepeats.FindStringSubmatch("- Repeats: " + every); r != nil {
+			left, last := atoi(m[1]), first
+			for t := range repeats(first, r) {
+				if left--; left < 0 {
+					break
+				}
+				last = t
+			}
+			every += " until " + last.Format(time.DateOnly)
+		}
+	}
+	return every
+}
+
+// eventDays reads "MO,WE" as weekdays, and "2TU" or "TU" with the position 2 as the
+// second Tuesday of a month. days is nil for other lists.
+func eventDays(list, position string) (days []string, ordinal string) {
+	if list == "" {
+		return nil, ""
+	}
+	for one := range strings.SplitSeq(list, ",") {
+		if len(one) < 2 {
+			return nil, ""
+		}
+		place, short := cmp.Or(one[:len(one)-2], position), one[len(one)-2:]
+		at := slices.IndexFunc(weekdaysFromMonday, func(d string) bool { return strings.ToUpper(d[:2]) == short })
+		if at < 0 {
+			return nil, ""
+		}
+		days = append(days, weekdaysFromMonday[at])
+		if place != "" {
+			n := atoi(strings.TrimPrefix(place, "+"))
+			if n == -1 {
+				n = len(weekdayOrdinals)
+			}
+			if n < 1 || n > len(weekdayOrdinals) || strings.Contains(list, ",") {
+				return nil, ""
+			}
+			ordinal = weekdayOrdinals[n-1]
+		}
+	}
+	slices.SortFunc(days, func(a, b string) int {
+		return slices.Index(weekdaysFromMonday, a) - slices.Index(weekdaysFromMonday, b)
+	})
+	return days, ordinal
+}
+
+var weekdaysFromMonday = []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
+
 var (
-	eventRule = regexp.MustCompile(`(?i)(?:SECOND|MINUTE|HOUR|DAI|WEEK|MONTH|YEAR)LY`)
-	eventHTML = regexp.MustCompile(`(?i)<(?:br|p|div|a|ul|b|span)\b[^>]*>`)
+	eventRule  = regexp.MustCompile(`(?i)(?:SECOND|MINUTE|HOUR|DAI|WEEK|MONTH|YEAR)LY`)
+	eventCount = regexp.MustCompile(`(?i)COUNT=(\d{1,5})\b`)
+	eventUntil = regexp.MustCompile(`(?i)UNTIL=(\d{4})(\d\d)(\d\d)`)
+	eventHTML  = regexp.MustCompile(`(?i)<(?:br|p|div|a|ul|b|span)\b[^>]*>`)
 )
 
 // eventTime is a time as 2026-09-14 14:30, or a date for whole days. A time in UTC is

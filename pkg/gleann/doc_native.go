@@ -127,7 +127,8 @@ func (n *NativeExtractor) CanRead(path string) bool {
 	case ".vcf":
 		return fileStarts(path, "BEGIN:VCARD")
 	case ".mbox":
-		return fileStarts(path, "From ")
+		first, _, _ := strings.Cut(fileHead(path), "\n")
+		return mailStart.MatchString(first)
 	default:
 		return nativeExts[ext]
 	}

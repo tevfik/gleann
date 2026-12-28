@@ -187,7 +187,7 @@ func mergeTwoQueries(own, others []SearchResult, alpha float32) (merged []Search
 		if r.BM25Score != nil && (m.BM25Score == nil || *r.BM25Score > *m.BM25Score) {
 			m.BM25Score = r.BM25Score
 		}
-		m.Score, m.tableRow = max(m.Score, r.Score), max(m.tableRow, r.tableRow)
+		m.Score, m.tableRow, m.wholeName = max(m.Score, r.Score), max(m.tableRow, r.tableRow), m.wholeName || r.wholeName
 	}
 	if !slices.ContainsFunc(merged, func(r SearchResult) bool { return r.VectorDistance != nil }) {
 		alpha = 0 // a search by words only

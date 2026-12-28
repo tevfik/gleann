@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -213,6 +214,38 @@ func (s *Store) SourcesWithoutReader(ctx context.Context, exts []string) ([]stri
 			return nil, fmt.Errorf("listing documents read as text: %w", err)
 		}
 		out = append(out, source)
+	}
+	return out, rows.Err()
+}
+
+// DatedPassages returns the passages of the sources with one of the extensions that
+// have a line with field and a date ("- Date: 2026-09-14 10:00"), those with
+// repeated first and then the newest.
+func (s *Store) DatedPassages(ctx context.Context, exts []string, field, repeated string, oldest bool, limit, offset int) ([]int64, error) {
+	var where []string
+	args := []any{field}
+	for _, ext := range exts {
+		where, args = append(where, `source LIKE ?`), append(args, "%"+ext)
+	}
+	order := "DESC"
+	if oldest {
+		order = "ASC"
+	}
+	rows, err := s.reader.QueryContext(ctx, `SELECT id FROM (SELECT id, text, instr(text, ?) AS at FROM passages
+		WHERE `+strings.Join(where, " OR ")+`) WHERE at > 0
+		ORDER BY instr(text, ?) = 0, substr(text, at + `+strconv.Itoa(len(field))+`, 16) `+order+`, id LIMIT ? OFFSET ?`,
+		append(args, repeated, limit, offset)...)
+	if err != nil {
+		return nil, fmt.Errorf("listing passages by date: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("listing passages by date: %w", err)
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -348,19 +347,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	for _, opt := range opts {
 		opt(&searchOpts)
 	}
-	plain := make([]gleann.SearchResult, len(results))
-	for i := range results {
-		plain[i] = results[i].SearchResult
-	}
-	if scores, ok := gleann.CrossIndexScores(plain, len(allParts), searchOpts.HybridAlpha); ok {
-		for i := range results {
-			results[i].Score = scores[i]
-		}
-	}
-	sort.SliceStable(results, func(i, j int) bool {
-		return results[i].Score > results[j].Score
-	})
-	results = gleann.MergeMultiSearchCopies(results)
+	results = gleann.MergeMultiSearchCopies(gleann.RankMultiSearch(req.Query, results, len(allParts), searchOpts.HybridAlpha))
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10

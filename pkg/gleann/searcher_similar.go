@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tevfik/gleann/internal/store"
 )
 
 const (
@@ -25,7 +27,7 @@ const (
 // Only passages of different documents are compared, never code. Documents
 // made from one template (contracts, invoices) are alike too, so two passages
 // stay apart when a word of the query is in only one of them, or when each of
-// them has a number the other one lacks.
+// them has a number or a date the other one lacks.
 func mergeSimilar(query string, results []SearchResult) []SearchResult {
 	type entry struct {
 		at   int // place in out
@@ -173,7 +175,15 @@ func (p passageWords) differs(q passageWords, asks []string) bool {
 		}
 	}
 	number := func(w string) bool { return strings.ContainsFunc(w, unicode.IsDigit) }
-	return slices.ContainsFunc(onlyP, number) && slices.ContainsFunc(onlyQ, number)
+	if slices.ContainsFunc(onlyP, number) && slices.ContainsFunc(onlyQ, number) {
+		return true
+	}
+	// 05.05.2026 has no number that 05.11.2026 lacks, but it is another day.
+	daysP, daysQ := store.Days(p.text), store.Days(q.text)
+	lacks := func(a, b []store.Day) bool {
+		return slices.ContainsFunc(a, func(d store.Day) bool { return !slices.Contains(b, d) })
+	}
+	return lacks(daysP, daysQ) && lacks(daysQ, daysP)
 }
 
 // missingFrom returns the words of a that are not in b.

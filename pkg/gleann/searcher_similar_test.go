@@ -32,6 +32,8 @@ func TestMergeSimilar(t *testing.T) {
 			[]string{"a_v2.docx", "x.md"}, []string{"a.docx", "a.pdf"}},
 		{"the query names one of them", "Kaya'nın kirası", []SearchResult{doc("kaya.docx", kaya), doc("demir.docx", demir)}, []string{"kaya.docx", "demir.docx"}, nil},
 		{"another amount", "how much is the rent", []SearchResult{doc("a.docx", kaya), doc("a_v2.docx", raised)}, []string{"a.docx", "a_v2.docx"}, nil},
+		{"another day with the same numbers", "how much is the rent", []SearchResult{doc("a.docx", strings.Replace(kaya, "01.09.2026", "09.09.2026", 1)), doc("b.docx", kaya+" See 09.2020, article 01.")},
+			[]string{"a.docx", "b.docx"}, nil},
 		{"passages of one file", "contract", []SearchResult{doc("a.docx", kaya), doc("a.docx", edited)}, []string{"a.docx", "a.docx"}, nil},
 		{"code", "contract", []SearchResult{doc("a.go", kaya), doc("b.go", edited)}, []string{"a.go", "b.go"}, nil},
 		{"short entries", "leave", []SearchResult{doc("a.md", "annual leave is fourteen days"), doc("b.md", "annual leave is fourteen days long")}, []string{"a.md", "b.md"}, nil},

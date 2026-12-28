@@ -38,6 +38,7 @@ left out. Use it before re-running an idea that was already measured.
 | The part of a table with the most words of the query in one row comes first | rows of lists: MRR 0.42–0.81 → **0.93–1.00**; of 5,000 customers 0.11 → **1.00** | about 5 ms with tables among the results, 50 ms with a table of 500 parts |
 | One form of phone numbers, IBANs, amounts and plates in the word index | written in another way than in the document: MRR 0.03–0.53 → **1.00** | none; no new vectors |
 | "Latest" and "oldest" put the documents of a series in the order of the dates in their names | the latest of a series: MRR 0.04 → **1.00**, with a reranker **0.98** | a second, filtered search for such questions |
+| The last and the next message or event, by the dates in mail and calendars | right one first: 6% → **100%** of 422 questions | up to 2,000 entries compared: 0.1 s with 4,000 long messages of one person |
 | A query word the index does not hold becomes the one it is one typing error away from | queries with one typing error: headings MRR 0.61 → **0.85**, bills by month 0.78 → **0.99**, SQuAD 0.83 → 0.85; without errors 0.87, 1.00 and 0.87 | below 10 ms, only for such words |
 | The name of the file before each passage of a document | bills and papers in a made-up archive: MRR 0.13–0.15 → **0.84–1.00**; project documents by project name 0.73–0.90 → 0.77–0.96; questions about the text unchanged | an old index: once 0.9 s for 18,000 passages; the vectors need a rebuild |
 | Less vector weight (0.2) and score fusion when a few passages hold all words of a short query | two or three keywords of a passage: MRR 0.14–0.54 → **0.58–0.97**, R@5 up to 1.00; short queries as people type them +0.01–0.03; questions unchanged | below 0.5 ms |
@@ -124,6 +125,42 @@ month before the search. MRR without / with the reranker:
 | month in English (60) | `2023-05-14` | 0.981 / 0.983 | 0.981 / 0.983 |
 | `14.05.2023` (60) | month in Turkish | 0.838 / 0.874 | **0.970 / 0.992** |
 | `14.05.2023` (80) | `14.05.2023` | 0.938 / 0.938 | 0.942 / **0.969** |
+
+### Dates in the words of today
+
+"Geçen ayki fatura", "yarınki randevularım", "last Tuesday": no passage holds these
+words. The date they mean takes their place in the query: a year, "Kasım 2026", "29
+Aralık 2026", and for a week those of its days that the index holds. When no document
+of the index holds the date, in either language, the query stays as it is, so that "how
+is today formatted" still finds source code. "3 ay önce" after a word such as
+"bitiminden" (three months before the end) means no date of ours and stays too.
+
+Setup: bills of six kinds over 26 months, yearly documents, a calendar of 200 events
+and 60 articles, made up around the day of the test; multilingual-e5-small. MRR
+without / with a reranker, the vector weight of a keyword search being 0.2 after:
+
+| question | before | now |
+|---|---|---|
+| month, Turkish (42) | 0.290 / 0.328 | **0.880 / 1.000** |
+| year, Turkish (16) | 0.407 / 0.274 | **1.000 / 1.000** |
+| day, Turkish (23) | 0.021 / 0.041 | **1.000 / 1.000** |
+| week, both (10) | 0.131 / 0.324 | **1.000 / 0.925** |
+| month, English about Turkish bills (30) | 0.234 / 0.435 | **0.631 / 0.750** |
+| day, English (17) | 0.133 / 0.084 | **1.000 / 1.000** |
+
+For the days this needs one more step. The passages of a calendar are nearly the
+same, and all of December has "Aralık", "2026" and many a "29". So the word index
+holds each day and month of a passage as one word as well, `2026_12_29` for
+`29.12.2026`, `2026-12-29`, "29 Aralık 2026" and "December 29, 2026", and a day in a
+query is looked for as that word. A month in a query is looked for as its words and as
+that one word. Without it: day 0.653, week 0.750, day in English 0.776. Other sets,
+without a reranker: dates in digits by the name of the month 0.948 → 1.000, a day in
+other digits 0.970 → 1.000, rows of a spending list by day 0.957 → 1.000, mail by
+sender and month 0.579 → 0.602. The cut of frequent words leaves numbers and dates
+in. Questions, keywords and code stay as they were.
+
+The prompt for an answer names the date as well: "(geçen ay: Kasım 2026)". Its effect
+on answers is not measured.
 
 ### Electronic invoices
 
@@ -258,6 +295,118 @@ minutes, "the last of 2023", the oldest); MRR:
 The names were made up together with the rules, so real archives will do worse: a
 document without a date in its name takes no part, nor does one whose name differs
 in another word. Other questions take the same path as before.
+
+### Messages, events and contacts as rows
+
+Messages of a mailbox, events and contacts all have the same fields, like the rows
+of a table, and are now compared in the same way: by how much of the query one of
+them holds. This is done only when one holds at least 0.6 of it, so that a question in
+other words is left to the vectors. The label of a phone number is in English, so
+"Barış Aslan telefon numarası" stays below that; a contact whose whole name the
+query holds goes before the other contacts.
+
+| Questions (400 messages, 300 contacts), no reranker, MRR | before | after |
+|---|---|---|
+| mail by sender and month (250) | 0.602 | **1.000** |
+| phone number of a person, three wordings (600) | 0.85 | **1.000** |
+| what a person wrote, in other words, Turkish / English | 0.960 / 0.907 | 0.960 / 0.907 |
+| the same without the person | 0.815 / 0.823 | 0.815 / 0.823 |
+
+Two variants did harm. Contacts by their name before everything else pushed the
+mails of that person down (0.960 → 0.490), and a whole name as a reason to compare
+the messages too cost 0.960 → 0.885.
+
+### The last message, the next appointment
+
+"The last mail from Ali" and "my next dentist appointment" fit all messages of
+Ali and all visits to the dentist equally well: the search returned any of them.
+The readers of mail and calendars write the date in a line of its own, so it can
+decide. When a question asks for the last, the oldest or the next one and the
+results are messages or events (or the question names a mail):
+
+1. The words that say nothing about which one (`mail`, `when`, `yazdı`) are taken
+   out. Up to 2,000 passages with the other words are compared by how much of
+   them the title and the fields hold, then without `To` and `Cc`, then with
+   the text. The best ones are kept.
+2. When no entry holds the words ("dentist" in a Turkish calendar), the title that
+   most of the results have is used instead of them.
+3. Those left are put in the order of their dates, up to now or from now on. A
+   repeated event counts with its last or next time, a cancelled one not at all.
+
+Measured on a made-up archive (400 messages of 25 people, 200 events of 10 kinds
+among 139 bills and a set of articles), with today set to the day of the run; the
+right message or event in first place, the same with and without a reranker:
+
+| Questions | before | after |
+|---|---|---|
+| last, oldest and last mail about something, by person (141) | 0.11 | **1.00** |
+| last and next event of a kind (50) | 0.02 | **1.00** |
+| other wordings, some English (231) | 0.03 | **1.00** |
+
+The list of words in step 1 was completed after a first run of the other wordings
+(0.66 to 1.00 per group), so the last line says that they are covered now, not how
+well unseen ones are. Questions without "last" or "next" give the same results as
+before.
+
+Two later additions. When a passage of another kind holds more of the words than
+any event, the question is about that one ("minutes of the last meeting"). And
+words that the index does not know count too: a mail of Mehmet Kaya is not the
+last mail of Ali Kaya in an index without an Ali.
+
+### The date of one bill of many
+
+Two questions still failed when the date is in the text and not in the name of the
+file, as in most downloaded bills.
+
+*"elektrik faturası geçen ay ne kadar geldi"* is searched with "Kasım 2026", but
+the other words of the question weigh more. A result with a day or month that the
+query names now gets 0.3 of the distance between the first and the last score.
+The gain is the same from 0.2 to 0.8, and nothing else in the sets changed.
+
+*"en son elektrik faturası"* had nothing to go by. Documents of one form (at least
+0.6 of all their different words are in both) are now a series. Only those that hold
+what the question says about them take part: "Zeynep's last payslip" is not the
+December one of somebody else. Dates are compared with the same words before them;
+"Fatura tarihi" counts before "Sözleşme tarihi", and a date of birth never. When
+several dates could be meant and they do not agree on the first document, the
+results stay as they are.
+
+| Questions, 139 bills and receipts among other files | before | after |
+|---|---|---|
+| a bill of a month, Turkish (42) | 0.880 | **1.000** |
+| a bill of a month, English questions about Turkish bills (30) | 0.631 | 0.642 |
+| the last and the oldest bill of a kind (30) | 0.064 | **1.000** |
+| questions about 48 articles (298) | 0.926 | 0.926 |
+
+English questions about Turkish bills stay weak without a translation, because the
+calendar holds the same dates. `ask` translates them.
+
+### Dates in the answer
+
+Whether the right passage also gives the right answer was tried with a local 9B
+model and `gleann ask`. An answer counts as right when the first amount or date it
+states is the one in the source; one that says "there is no such bill" and then
+lists it does not. "Before" is the search with the entries above, but nothing about
+dates in the prompt.
+
+| Questions | before | after |
+|---|---|---|
+| a bill of last month, two months ago, this month (18) | 0 | **17** |
+| the same in English (12) | 2 | **10** |
+| the last bill of a kind (6) | 0 | **6** |
+| the next appointment of a kind (20) | 5 | **16** |
+| the last appointment of a kind (10) | 9 | 10 |
+| what someone wrote last, and when (40) | 39 | 40 |
+| a phone number (12) | 10 | 11 |
+| something that no document says (14) | 13 | 13 |
+
+The prompt says which date the words mean **and which passages hold it**, and for the
+last or next one that the first passage is it. The comparison has to be done for the
+model: with "last month: November 2026" alone it answered 10 to 12 of the 18, and often
+wrote that there was no bill of November and listed one of 24.11.2026 below. The first
+and last day of the month in digits made it worse (3 and 5 of 18), as the model took
+them for the period of the bill. The model does not answer the same way twice: a set
+differed by up to four answers from run to run, so smaller differences mean nothing.
 
 ### Worn word statistics
 

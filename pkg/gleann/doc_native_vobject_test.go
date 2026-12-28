@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func extractText(t *testing.T, name, content string) string {
@@ -82,6 +83,28 @@ END:VCALENDAR
 	}
 }
 
+// TestExtractDamagedCalendar: a wrong line costs an event at most, not the calendar.
+func TestExtractDamagedCalendar(t *testing.T) {
+	for name, content := range map[string]string{
+		"ends too many": "BEGIN:VEVENT\nSUMMARY:A\nEND:VALARM\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:B\nEND:VEVENT\nEND:VCALENDAR\n",
+		"no end":        "BEGIN:VEVENT\nSUMMARY:A\nBEGIN:VEVENT\nSUMMARY:B\nBEGIN:VALARM\nSUMMARY:C\nEND:VEVENT\nEND:VCALENDAR\n",
+		"end of all":    "BEGIN:VEVENT\nSUMMARY:A\nEND:VCALENDAR\nSUMMARY:C\nBEGIN:VEVENT\nSUMMARY:B\nEND:VEVENT\n",
+		"cut off":       "BEGIN:VEVENT\nSUMMARY:A\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:B\n",
+	} {
+		if text := extractText(t, "a.ics", "BEGIN:VCALENDAR\n"+content); text != "# a.ics\n\n## A\n\n\n## B\n\n\n" {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+	text := extractText(t, "a.ics", "BEGIN:VCALENDAR\nBEGIN:VEVENT\nATTENDEE;CN=\"Kaya; Ali\";ROLE=CHAIR:mailto:ali@example.com\nEND:VEVENT\n")
+	wantAll(t, text, "- With: Kaya; Ali\n")
+
+	start := time.Now()
+	extractText(t, "b.vcf", "BEGIN:VCARD\nTEL"+strings.Repeat(";TYPE=a", 200_000)+":1\nEND:VCARD\n")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("many parameters took %v", d)
+	}
+}
+
 func TestExtractContacts(t *testing.T) {
 	text := extractText(t, "people.vcf", strings.ReplaceAll(`BEGIN:VCARD
 VERSION:2.1
@@ -147,17 +170,34 @@ From here on, too.
 From Ankara we go on.
 `+long+`end of line
 `)
-	wantAll(t, text, "## Kombi bakımı\n\n- From: Ali <ali@example.com>\n- Date: 2026-09-14 10:00\n\nPerşembe geleceğim.\n",
+	wantAll(t, text, "## Kombi bakımı\n\n- From: Ali <ali@example.com>\n- Date: 2026-09-14 10:00 +0300\n\nPerşembe geleceğim.\n",
 		"## Second\n", "\nFrom the start it was clear.\nFrom here on, too.\n\nFrom Ankara we go on.\n", "satır end of line")
 	if strings.Contains(text, "Not to be found") || strings.Count(text, "## ") != 2 {
 		t.Errorf("deleted or split messages:\n%.600s", text)
 	}
 }
 
+// TestExtractMailboxWithoutEmptyLines: some programs put none between messages.
+func TestExtractMailboxWithoutEmptyLines(t *testing.T) {
+	text := extractText(t, "a.mbox", `From - Mon Sep 14 10:00:00 2026
+Subject: First
+
+One.
+From Ankara we left on 10:00 of May 2026
+and came back.
+From - Tue Sep 15 10:00:00 2026
+Subject: Second
+
+Two.
+`)
+	wantAll(t, text, "## First\n", "One.\nFrom Ankara we left on 10:00 of May 2026\nand came back.\n", "## Second\n\nTwo.\n")
+}
+
 // TestCanReadByContent: other files have the same extensions.
 func TestCanReadByContent(t *testing.T) {
 	for name, content := range map[string]string{
 		"genes.vcf": "##fileformat=VCFv4.2\n#CHROM\tPOS\n", "a.ics": "notes\n", "b.mbox": "", "c.mbox": "Fromage\n",
+		"d.mbox": "From the desk of Ali\n\nNotes\n",
 	} {
 		path := filepath.Join(t.TempDir(), name)
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

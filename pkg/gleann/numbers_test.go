@@ -78,4 +78,13 @@ func TestNumberInDataFile(t *testing.T) {
 			t.Errorf("%q finds the passages %v, want two", q, ids)
 		}
 	}
+	top := map[int64]bool{}
+	for _, q := range []string{"phone 05317375445", "telefonu 05317375445"} { // in the words of each
+		if ids, _ := s.scorer.(*FTSScorer).TopK(q, 1); len(ids) == 1 {
+			top[ids[0]] = true
+		}
+	}
+	if len(top) != 2 {
+		t.Errorf("found first: %v", top)
+	}
 }

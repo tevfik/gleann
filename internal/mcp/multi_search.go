@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -92,7 +91,6 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 	}
 
 	var results []gleann.MultiSearchResult
-	var flat []gleann.SearchResult
 	// An index that cannot be searched is named in the answer: leaving it out
 	// silently reads as "nothing about this in there".
 	var failed []string
@@ -116,21 +114,10 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			continue
 		}
 		for _, r := range res {
-			flat = append(flat, r)
 			results = append(results, gleann.MultiSearchResult{Index: name, SearchResult: r})
 		}
 	}
-	if len(names) > 1 && len(flat) > 0 {
-		if scores, ok := gleann.CrossIndexScores(flat, len(names), s.currentConfig().SearchConfig.HybridAlpha); ok {
-			for i := range results {
-				results[i].Score = scores[i]
-			}
-		}
-	}
-	sort.SliceStable(results, func(i, j int) bool {
-		return results[i].Score > results[j].Score
-	})
-	results = gleann.MergeMultiSearchCopies(results)
+	results = gleann.MergeMultiSearchCopies(gleann.RankMultiSearch(query, results, len(names), s.currentConfig().SearchConfig.HybridAlpha))
 	if len(results) > topK {
 		results = results[:topK]
 	}

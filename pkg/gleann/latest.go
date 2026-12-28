@@ -23,7 +23,12 @@ var queryParts = regexp.MustCompile(`\pL+|\d+`)
 
 // notInSeries follows "last" or "son" when these mean a time or the end of
 // something: "last year", "son ödeme tarihi" (due date).
-var notInSeries = regexp.MustCompile(`^(?:year|month|week|quarter|day|night|date|name|page|chapter|section|yıl|sene|ay|hafta|çeyrek|gün|ödeme|kullan|başvuru|tarih|sayfa|bölüm|madde)`)
+var notInSeries = regexp.MustCompile(`^(?:year|month|week|quarter|day|night|date|name|page|chapter|section|yıl|sene|ay|hafta|çeyrek|gün|(?:for|until|till|longer|than|long)$|ödeme|kullan|başvuru|tarih|sayfa|bölüm|madde)`)
+
+var (
+	verbBeforeLast = regexp.MustCompile(`^(?:does|do|did|will|would|can|could|should|long|to)$`)
+	ownerOfSon     = regexp.MustCompile(`^(?:my|your|his|her|our|their|the|a|s)$`)
+)
 
 // asksForLatest reads the order that a question wants ("the latest invoice", "en son
 // fatura", "the oldest contract"), and what it says about the documents: a year, a
@@ -58,6 +63,10 @@ func asksForLatest(query string) (o seriesOrder, ok bool) {
 		case two == "en eski":
 			ok, o.oldest = true, true
 			i++
+		case w == "last" && word(i+1) == "" && slices.ContainsFunc(words, verbBeforeLast.MatchString):
+			continue // how long does it last?
+		case w == "son" && (word(i+1) == "s" || i > 0 && ownerOfSon.MatchString(words[i-1])):
+			continue // my son's appointment
 		case w == "last", w == "son":
 			next := i + 1
 			if _, err := strconv.Atoi(word(next)); err == nil {
@@ -164,6 +173,9 @@ const maxPerDocument = 3
 // of the documents do. The places of the series in the results go to its newest
 // documents, taken from the whole index. Results without a series stay as they are.
 func (s *LeannSearcher) latestFirst(ctx context.Context, query string, results []SearchResult, opts SearchConfig) []SearchResult {
+	if entries, ok := s.entriesFirst(ctx, query, results, opts); ok {
+		return entries
+	}
 	order, ok := asksForLatest(query)
 	f, stored := s.scorer.(*FTSScorer)
 	if !ok || !stored || len(opts.MetadataFilters) > 0 && opts.FilterLogic == "or" {
@@ -171,7 +183,7 @@ func (s *LeannSearcher) latestFirst(ctx context.Context, query string, results [
 	}
 	series := mainSeries(results)
 	if series == "" {
-		return results
+		return s.latestForm(ctx, query, order, results, opts)
 	}
 	var docs []seriesDocument
 	if _, err := f.store.FilesWithPassages(ctx, func(path string) bool {
@@ -212,12 +224,22 @@ func (s *LeannSearcher) latestFirst(ctx context.Context, query string, results [
 // series, when query asks for the latest. It is for results of several indexes that
 // were ranked together: each index has done so with its own.
 func LatestFirst(query string, results []SearchResult) []SearchResult {
+	results = slices.Clone(results)
+	for i := range results {
+		results[i].asked = false // in its own index
+	}
+	if entries, ok := entriesFirstOf(query, results); ok {
+		return entries
+	}
 	order, ok := asksForLatest(query)
 	if !ok {
 		return results
 	}
 	if series := mainSeries(results); series != "" {
 		return placeSeries(order, series, results, nil, maxPerDocument)
+	}
+	if form := mainForm(results); form != nil {
+		return placeForms(query, order, form, results, nil, SearchConfig{})
 	}
 	return results
 }

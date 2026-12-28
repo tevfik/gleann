@@ -92,3 +92,48 @@ func TestCSVIsReadWithoutTheDocumentPlugin(t *testing.T) {
 		t.Error("another plugin for csv is not used")
 	}
 }
+
+// TestPlaceEntries: messages, events and contacts are compared like rows, contacts
+// also by their whole name.
+func TestPlaceEntries(t *testing.T) {
+	entry := func(id int64, file string, score, share float32, whole bool) SearchResult {
+		return SearchResult{ID: id, Score: score, tableRow: share, wholeName: whole, Metadata: map[string]any{"source": file}}
+	}
+	for name, c := range map[string]struct {
+		in   []SearchResult
+		want []int64
+	}{
+		"most words": {[]SearchResult{entry(1, "a.mbox", 0.9, 0.5, false), entry(2, "note.txt", 0.8, 0, false), entry(3, "a.mbox", 0.7, 1, false)}, []int64{3, 2, 1}},
+		"few words":  {[]SearchResult{entry(1, "a.mbox", 0.9, 0.2, false), entry(2, "a.ics", 0.8, 0.5, false)}, []int64{1, 2}},
+		// A contact goes before other contacts, not before the mail of the same person.
+		"whole name": {[]SearchResult{entry(1, "a.mbox", 0.9, 0.5, false), entry(2, "a.vcf", 0.8, 0.5, false), entry(3, "a.vcf", 0.7, 0.5, true)}, []int64{1, 3, 2}},
+	} {
+		placeTables(c.in)
+		var got []int64
+		for i, r := range c.in {
+			got = append(got, r.ID)
+			if i > 0 && r.Score > c.in[i-1].Score {
+				t.Errorf("%s: scores do not fall", name)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestContactNamedIn(t *testing.T) {
+	contact := SearchResult{Text: "# people.vcf > ## Barış Aslan\n\n- Phone: 1", Metadata: map[string]any{"source": "people.vcf"}}
+	for query, want := range map[string]bool{
+		"Barış Aslan telefon numarası": true, "baris aslanın telefonu": true, "phone number of Aslan, Barış": true,
+		"Barış Arslan telefonu": false, "Barış telefonu": false, "": false,
+	} {
+		if got := contactNamedIn(query)(contact); got != want {
+			t.Errorf("%q: %v", query, got)
+		}
+	}
+	mail := SearchResult{Text: contact.Text, Metadata: map[string]any{"source": "a.mbox"}}
+	if contactNamedIn("Barış Aslan")(mail) {
+		t.Error("a mail is no contact")
+	}
+}
