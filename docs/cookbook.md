@@ -405,3 +405,27 @@ curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://localhost:8081/api/bloc
 # Check storage stats
 curl -H "Authorization: Bearer $GLEANN_API_TOKEN" http://localhost:8081/api/blocks/stats
 ```
+
+## 18. Build on a Fast Computer, Search on a Small One
+
+Computing the vectors takes nearly all the time and memory of a build. An index is one
+directory, so a small computer can search one that was built elsewhere:
+
+```bash
+# On the fast computer
+gleann index build archive --docs ~/Documents
+rsync -a ~/.gleann/indexes/archive/ small:.gleann/indexes/archive/
+
+# On the small one: the same embedding model must be set up, for the questions
+gleann search archive "water bill March 2024" --no-rerank
+gleann ask archive "When does the insurance end?" --no-rerank --top-k 5
+```
+
+- The documents themselves are not needed there: `search`, `ask` and `gleann doc read` use the
+  text in the index.
+- Update on the fast computer (`gleann index sync archive`) and copy again. Stop gleann on the
+  small one while copying. A sync there stops with an error, because the documents are
+  missing, and changes nothing.
+- `--no-rerank` saves most of the time and memory of a search. In a test with 1,150 passages
+  on four efficiency cores a search took 78 ms and 143 MB, and found the same as on the
+  computer that built the index.
