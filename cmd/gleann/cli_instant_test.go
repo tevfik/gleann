@@ -22,12 +22,12 @@ func TestSyncHintsAtMissingVectors(t *testing.T) {
 	e.build("w", "--instant", "--mode", "code", "--graph")
 	r := e.run("index", "sync", "w")
 	wantExit(t, r, 0)
-	mustContain(t, "sync", r.Out, "no vectors", "gleann index rebuild w --mode code")
+	mustContain(t, "sync", r.Out, "no vectors", "gleann index rebuild w\n")
 	mustNotContain(t, "quiet sync", e.run("index", "sync", "w", "--quiet").combined(), "no vectors")
 	mustNotContain(t, "sync --instant", e.run("index", "sync", "w", "--instant").Out, "no vectors")
 
 	before := meta("w").NumPassages
-	wantExit(t, e.run("index", "rebuild", "w", "--mode", "code"), 0)
+	wantExit(t, e.run("index", "rebuild", "w"), 0)
 	if m := meta("w"); !m.VectorReady || m.LexicalOnly || !m.HasGraph || m.NumPassages != before {
 		t.Errorf("after the rebuild (%d passages before): %+v", before, m)
 	}

@@ -57,6 +57,22 @@ func parseIndexMode(args []string) (IndexMode, bool) {
 	return IndexMode(modeStr), noPlugins
 }
 
+// withRecordedMode adds the mode that the index name was built with to args that name
+// none. Without it a sync or rebuild of an index of documents took in the source code,
+// and one of a code index the Office files.
+func withRecordedMode(args []string, name string) []string {
+	if getFlag(args, "--mode") != "" || hasFlag(args, "--code-only") || hasFlag(args, "--code") || hasFlag(args, "--docs-only") {
+		return args
+	}
+	config := getConfig(args)
+	applySavedConfig(&config, args)
+	meta, err := gleann.GetIndexMeta(config.IndexDir, name)
+	if err != nil || meta.Mode != string(IndexModeCode) && meta.Mode != string(IndexModeDocs) {
+		return args
+	}
+	return append(args[:len(args):len(args)], "--mode", meta.Mode)
+}
+
 // stdOptions returns pipeline options that print to the process's current
 // stdout/stderr (looked up at call time so tests can redirect them).
 func stdOptions(config gleann.Config, mode IndexMode, noPlugins, includeSubmodules bool) indexing.Options {
@@ -483,9 +499,9 @@ func cmdRebuild(args []string) {
 Build an index again from scratch and replace the existing one (re-embeds every
 passage). When the build fails, the existing index stays.
 Supports all flags from 'index build'. Without --docs the source directory
-recorded in the index is used. Tags, description, MCP exposure, the embedding
-model, the backend and the code graph of the old index are kept unless a
-flag sets them. Also rebuilds an index in the old store format.
+recorded in the index is used. Tags, description, MCP exposure, the mode, the
+embedding model, the backend and the code graph of the old index are kept
+unless a flag sets them. Also rebuilds an index in the old store format.
 
 Options:
   --docs <dir>            Source directory (default: the one the index records)
@@ -520,7 +536,7 @@ Options:
 		exitFunc(1)
 		return
 	}
-	args = rebuildArgs(args, config.IndexDir, name)
+	args = rebuildArgs(withRecordedMode(args, name), config.IndexDir, name)
 	docsDir := getFlag(args, "--docs")
 	if docsDir == "" {
 		if _, err := gleann.GetIndexMeta(config.IndexDir, name); errors.Is(err, gleann.ErrIndexNotFound) {
@@ -652,7 +668,7 @@ Options:
   --docs <dir>            Source directory to watch (default: the one the index was built from)
   --graph                 Also update AST call graph
   --storage <store|recompute>  Keep vectors in the index (default, fast search) or recompute them per search (small index, slow search; HNSW only)
-  --mode <code|docs|all>  Index mode: code, docs, all (default: all)
+  --mode <code|docs|all>  Index mode: code, docs, all (default: that of the index)
   --code-only, --docs-only  Shorthands for --mode code (alias: --code) and --mode docs
   --interval <seconds>    Wait this long after a change before indexing (default: 5)
   --include-submodules    Include Git submodule directories (default: excluded)
@@ -680,6 +696,7 @@ Options:
 		interval = time.Duration(secs) * time.Second
 	}
 
+	args = withRecordedMode(args, name)
 	mode, noPlugins := parseIndexMode(args)
 	args = withModeModel(args, mode)
 	config := getConfig(args)
@@ -1001,7 +1018,7 @@ Options:
                           relative to the source directory)
   --graph                 Also update the code graph
   --instant               Lexical BM25 index only, no embeddings (alias: --lexical-only)
-  --mode <code|docs|all>  Index mode (default: all); --code-only (--code) and
+  --mode <code|docs|all>  Index mode (default: that of the index); --code-only (--code) and
                           --docs-only are shorthands
   --include-submodules    Include Git submodule directories (default: excluded)
   --no-plugins            Disable external document extraction plugins
@@ -1024,6 +1041,7 @@ Options:
 		return
 	}
 
+	args = withRecordedMode(args, name)
 	mode, noPlugins := parseIndexMode(args)
 	args = withModeModel(args, mode)
 
@@ -1093,17 +1111,7 @@ func noVectorsHint(meta *gleann.IndexMeta) string {
 	if !meta.LexicalOnly || meta.NumPassages == 0 || meta.EmbeddingModel != "" || meta.SourceDir == "" {
 		return ""
 	}
-	return fmt.Sprintf("ℹ️  Index %q has no vectors and is searched by its words only. To add them: %s", meta.Name, vectorsCommand(meta.Name, meta.Mode))
-}
-
-// vectorsCommand is the command that builds an index again with vectors. The mode is
-// named because a rebuild does not keep it.
-func vectorsCommand(name, mode string) string {
-	cmd := "gleann index rebuild " + name
-	if mode != "" && mode != string(indexing.ModeAll) {
-		cmd += " --mode " + mode
-	}
-	return cmd
+	return fmt.Sprintf("ℹ️  Index %q has no vectors and is searched by its words only. To add them: gleann index rebuild %s", meta.Name, meta.Name)
 }
 
 // ── Thin wrappers kept for the rest of package main and its tests ─────
