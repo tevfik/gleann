@@ -63,6 +63,13 @@ func (f *FTSScorer) inLanguage(ctx context.Context, l textLanguage) int64 {
 	return with
 }
 
+// wordsOnly reports whether an index that lacks most words of a query does hold
+// text in its language, so that the language is not what keeps the words apart.
+func (f *FTSScorer) wordsOnly(query string) bool {
+	at := queryLanguage(query)
+	return at >= 0 && f.inLanguage(context.Background(), textLanguages[at]) > 0
+}
+
 // otherLanguage returns the query in the other language of an index that holds
 // Turkish and English text, source code included, when the caller has a
 // translator. Such an index knows the words of the query, so translateForeign

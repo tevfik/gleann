@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **No false alarm about the language.** An English question that an English index has nothing about got the note that the text is "probably in another language", which sent agents off to translate it. When the index holds text in the language of the question, the note now says that it may have nothing on the subject or use other words for it. When the language is not clear, it names both reasons.
+
 ## [v1.30.0] — 2026-12-28
 
 ### Added

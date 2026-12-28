@@ -173,6 +173,22 @@ func TestSearchTwoLanguages(t *testing.T) {
 		}
 	}
 
+	// An index that lacks the words is not in another language when it holds
+	// text in that of the query.
+	for query, want := range map[string]string{
+		"where are the giraffes and what do zebras eat": "though it holds text in the same language",
+		"zürafalar nerede ve zebralar ne yer":           "its text is in another language, or",
+		"giraffe zebra elephant food":                   "its text is in another language, or",
+	} {
+		var st SearchStatus
+		if _, err := twoLanguageIndex(t, englishDocs).Search(ctx, query, WithSearchStatus(&st), WithHybridAlpha(0.5)); err != nil {
+			t.Fatal(err)
+		}
+		if n := st.LanguageNotice(); !strings.Contains(n, want) {
+			t.Errorf("%q: notice %q, want %q", query, n, want)
+		}
+	}
+
 	for name, c := range map[string]struct {
 		docs  map[string]string
 		query string

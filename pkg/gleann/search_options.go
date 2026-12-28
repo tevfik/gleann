@@ -144,7 +144,8 @@ func WithStrictRerank(strict bool) SearchOption {
 type SearchStatus struct {
 	mu         sync.Mutex
 	reasons    []string
-	foreign    bool
+	foreign    bool   // the index does not know most words of the query
+	otherWords bool   // but holds text in its language
 	translated string // searched instead of the query
 	also       string // searched besides the query
 	mostly     string // language of most of the index, not that of the query
@@ -249,7 +250,7 @@ func (st *SearchStatus) Reset() {
 		return
 	}
 	st.mu.Lock()
-	st.reasons, st.foreign, st.translated, st.also, st.mostly, st.corrected, st.dated = nil, false, "", "", "", nil, nil
+	st.reasons, st.foreign, st.otherWords, st.translated, st.also, st.mostly, st.corrected, st.dated = nil, false, false, "", "", "", nil, nil
 	st.mu.Unlock()
 }
 
@@ -262,13 +263,11 @@ func (st *SearchStatus) LexicalWarning() string {
 	return "results are lexical (BM25) only, the query embedder failed: " + st.Reason()
 }
 
-// markForeign records that the index does not know the language of the query.
-func (st *SearchStatus) markForeign() {
-	if st == nil {
-		return
-	}
+// markForeign records that the index does not know most words of the query.
+// sameLanguage: it does hold text in the language of the query.
+func (st *SearchStatus) markForeign(sameLanguage bool) {
 	st.mu.Lock()
-	st.foreign = true
+	st.foreign, st.otherWords = true, sameLanguage
 	st.mu.Unlock()
 }
 
@@ -299,9 +298,9 @@ func (st *SearchStatus) markMostly(language string) {
 	st.mu.Unlock()
 }
 
-// LanguageNotice tells the caller that the query is most likely not in the
-// language of the index: the translation that was searched, or that one would
-// help. It is "" when the query is.
+// LanguageNotice tells the caller that the index hardly knows the words of the
+// query, and whether the language can be the reason: the translation that was
+// searched, or that one would help. It is "" when the index knows them.
 func (st *SearchStatus) LanguageNotice() string {
 	if st == nil {
 		return ""
@@ -314,13 +313,16 @@ func (st *SearchStatus) LanguageNotice() string {
 	if st.translated != "" {
 		return fmt.Sprintf("the query is not in the language of this index; searched its translation %q", st.translated)
 	}
-	if !st.foreign && st.mostly != "" {
+	if st.mostly != "" {
 		return fmt.Sprintf("this index holds text in two languages, more of it in %s than in the language of the query; the same query in %[1]s finds that text, and expand searches for both with the language model", st.mostly)
 	}
 	if !st.foreign {
 		return ""
 	}
-	return "most words of the query do not occur in this index, so its text is probably in another language; the same query in the language of the text (for source code usually English) finds more, and expand translates it with the language model"
+	if st.otherWords {
+		return "most words of the query do not occur in this index, though it holds text in the same language: it may have nothing on this, or use other words for it"
+	}
+	return "most words of the query do not occur in this index: its text is in another language, or it has nothing on this; if it is the language, the same query in that of the text (for source code usually English) finds more, and expand translates it with the language model"
 }
 
 // The embedder circuit breaker lives in a loaded searcher, so it does not apply

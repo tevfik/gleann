@@ -284,7 +284,9 @@ func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha 
 	case rare(w.Number) && w.Together == 0:
 		return rareTermAlpha, FusionConvex, false
 	case rq == query && foreignQuery(w):
-		opts.Status.markForeign()
+		if opts.Status != nil {
+			opts.Status.markForeign(f.wordsOnly(query))
+		}
 		return max(alpha, foreignAlpha), FusionConvex, false
 	case w.Together > 0 && w.Together <= store.MaxTogether && w.Together*togetherShare <= w.Rows:
 		return min(alpha, togetherAlpha), FusionConvex, true
