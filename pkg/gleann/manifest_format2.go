@@ -117,6 +117,47 @@ func LoadFallbackSources(ctx context.Context, indexDir, name string) map[string]
 	return loadSourceRecord(ctx, indexDir, name, metaFallbackSources)
 }
 
+// RecordTitleOnlySources starts that record for an index of an older version, which
+// has none: it holds the documents whose only passage is the heading made from the
+// name of the file, such as a scan read without the document plugin. With a record
+// it does nothing.
+func RecordTitleOnlySources(ctx context.Context, indexDir, name string, include func(source string) bool) error {
+	st, err := openFormat2Store(filepath.Join(indexDir, name, name))
+	if err != nil {
+		return fmt.Errorf("looking for documents without text: %w", err)
+	}
+	defer st.Close()
+	if v, err := st.Meta(ctx, metaFallbackSources); err != nil || v != "" {
+		return err
+	}
+	sources, err := st.TitleOnlySources(ctx)
+	if err != nil {
+		return err
+	}
+	record := map[string]SkippedSource{}
+	for _, src := range sources {
+		if include(src) {
+			record[src] = SkippedSource{}
+		}
+	}
+	v, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("recording documents without text: %w", err)
+	}
+	return st.SetMeta(ctx, metaFallbackSources, string(v))
+}
+
+// SourcesReadAsText returns the mailboxes, calendars and contacts of an index that a
+// version without a reader for them cut as plain text.
+func SourcesReadAsText(ctx context.Context, indexDir, name string) ([]string, error) {
+	st, err := openFormat2Store(filepath.Join(indexDir, name, name))
+	if err != nil {
+		return nil, fmt.Errorf("looking for documents read as text: %w", err)
+	}
+	defer st.Close()
+	return st.SourcesWithoutReader(ctx, []string{".mbox", ".ics", ".vcf"})
+}
+
 // SaveFallbackSources replaces the record LoadFallbackSources returns.
 func SaveFallbackSources(ctx context.Context, indexDir, name string, sources map[string]SkippedSource) error {
 	return saveSourceRecord(ctx, indexDir, name, metaFallbackSources, sources)

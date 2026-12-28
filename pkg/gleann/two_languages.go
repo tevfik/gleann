@@ -152,6 +152,7 @@ func (s *LeannSearcher) searchBoth(ctx context.Context, query, translated string
 		if results, err = rerankTwoQueries(ctx, rr, [2]string{query, translated}, results, fromOther, opts); err != nil {
 			return nil, err
 		}
+		placeTables(results)
 	}
 	results = results[:min(topK, len(results))]
 	if opts.UseGraphContext && s.graphDB != nil {
@@ -186,7 +187,7 @@ func mergeTwoQueries(own, others []SearchResult, alpha float32) (merged []Search
 		if r.BM25Score != nil && (m.BM25Score == nil || *r.BM25Score > *m.BM25Score) {
 			m.BM25Score = r.BM25Score
 		}
-		m.Score = max(m.Score, r.Score)
+		m.Score, m.tableRow = max(m.Score, r.Score), max(m.tableRow, r.tableRow)
 	}
 	if !slices.ContainsFunc(merged, func(r SearchResult) bool { return r.VectorDistance != nil }) {
 		alpha = 0 // a search by words only

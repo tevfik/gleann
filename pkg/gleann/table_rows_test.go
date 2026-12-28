@@ -1,0 +1,94 @@
+package gleann
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestSearchFindsTheRowOfATable(t *testing.T) {
+	first := []string{"Ayşe", "Can", "Elif", "Kemal", "Selin", "Burak"}
+	last := []string{"Kaya", "Demir", "Polat", "Koç", "Arslan", "Çelik"}
+	var items []Item
+	part := func() string { return "# staff\n\n| Ad | Telefon |\n| --- | --- |\n" }
+	n := 0
+	where := map[string]int{}
+	for i, f := range first { // every part holds every name, but each person once
+		for j, l := range last {
+			where[f+" "+l] = (i + j) % 6
+		}
+	}
+	for p := range 6 {
+		rows := part()
+		for who, at := range where {
+			if at == p {
+				n++
+				rows += fmt.Sprintf("| %s | 0531 737 %02d %02d |\n", who, p, n)
+			}
+		}
+		items = append(items, Item{Text: rows, Metadata: map[string]any{"source": "staff.csv", "part": p, "is_table": true}})
+	}
+	items = append(items, Item{Text: "Ayşe Kaya telefon etti.", Metadata: map[string]any{"source": "note.txt"}})
+	s := latestSearcher(t, items)
+	for who, at := range where {
+		rs, err := s.Search(context.Background(), who+" telefon", WithTopK(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(rs, isTable)
+		if i < 0 || !strings.Contains(rs[i].Text, "| "+who+" |") {
+			t.Errorf("%s: %v, want part %d first", who, rs, at)
+		}
+	}
+	// The parts that a filter leaves out do not come back.
+	rs, err := s.Search(context.Background(), "Ayşe Kaya", WithTopK(3), WithMetadataFilter(MetadataFilter{Field: "part", Operator: OpGreaterThan, Value: 0}))
+	if err != nil || len(rs) == 0 || strings.Contains(rs[0].Text, "| Ayşe Kaya |") {
+		t.Errorf("with a filter: %v, %v", rs, err)
+	}
+	// By words only too.
+	rs, err = s.Search(context.Background(), "Can Demir", WithTopK(3), WithHybridAlpha(0))
+	if err != nil || len(rs) == 0 || !strings.Contains(rs[0].Text, "Can Demir") {
+		t.Errorf("by words: %v, %v", resultFiles(rs), err)
+	}
+}
+
+func TestPlaceTables(t *testing.T) {
+	table := func(id int64, score, row float32) SearchResult {
+		return SearchResult{ID: id, Score: score, tableRow: row, Metadata: map[string]any{"is_table": true}}
+	}
+	rs := []SearchResult{table(1, 0.9, 0.2), {ID: 2, Score: 0.8}, table(3, 0.7, 0.2), table(4, 0.1, 1)}
+	placeTables(rs)
+	var ids []int64
+	var scores []float32
+	for _, r := range rs {
+		ids, scores = append(ids, r.ID), append(scores, r.Score)
+	}
+	if !reflect.DeepEqual(ids, []int64{4, 2, 1, 3}) || !reflect.DeepEqual(scores, []float32{0.9, 0.8, 0.7, 0.1}) {
+		t.Errorf("order %v, scores %v", ids, scores)
+	}
+	placeTables(nil)
+	one := []SearchResult{{ID: 1}, table(2, 1, 1)}
+	placeTables(one)
+	if one[0].ID != 1 {
+		t.Error("a single table moved")
+	}
+}
+
+func TestCSVIsReadWithoutTheDocumentPlugin(t *testing.T) {
+	m := &PluginManager{Registry: &PluginRegistry{Plugins: []Plugin{
+		{Name: "gleann-plugin-docs", Capabilities: []string{CapDocumentExtraction}, Extensions: []string{".csv", ".pdf"}},
+	}}}
+	if p := m.FindDocumentExtractor(".CSV"); p != nil {
+		t.Errorf("csv goes to %s", p.Name)
+	}
+	if p := m.FindDocumentExtractor(".pdf"); p == nil {
+		t.Error("pdf has no plugin")
+	}
+	m.Registry.Plugins[0].Name = "my-tables"
+	if p := m.FindDocumentExtractor(".csv"); p == nil {
+		t.Error("another plugin for csv is not used")
+	}
+}

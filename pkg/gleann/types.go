@@ -104,6 +104,8 @@ type SearchResult struct {
 	demoted bool
 	// keywords: found by a query whose words all occur in few passages (queryFusion).
 	keywords bool
+	// tableRow is how much of the query one row of this table holds (rankTables).
+	tableRow float32
 }
 
 // Item represents a text item to be indexed.

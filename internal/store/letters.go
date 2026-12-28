@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -102,26 +103,80 @@ func (s *Store) usualSpelling(ctx context.Context, plain string, beginning bool)
 		return "", fmt.Errorf("reading spellings of %q: %w", plain, err)
 	}
 	defer rows.Close()
-	best, most, all := "", int64(0), int64(0)
+	type spelling struct {
+		word string
+		doc  int64
+	}
+	var found []spelling
+	all := int64(0)
 	for rows.Next() {
-		var w string
-		var doc int64
-		if err := rows.Scan(&w, &doc); err != nil {
+		var w spelling
+		if err := rows.Scan(&w.word, &w.doc); err != nil {
 			return "", fmt.Errorf("reading spellings of %q: %w", plain, err)
 		}
-		if w == plain {
-			all = doc // the other spellings are in it
-		} else if doc > most {
-			best, most = w, doc
+		if w.word == plain {
+			all = w.doc // the other spellings are in it
+		} else {
+			found = append(found, w)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", fmt.Errorf("reading spellings of %q: %w", plain, err)
 	}
-	if all > 0 && 2*most <= all {
+	slices.SortFunc(found, func(a, b spelling) int { return cmp.Or(cmp.Compare(b.doc, a.doc), strings.Compare(a.word, b.word)) })
+	for _, w := range found {
+		if all > 0 && 2*w.doc <= all {
+			break
+		}
+		if ok, err := s.writtenWithDotlessI(ctx, w.word, beginning); err != nil {
+			return "", err
+		} else if ok {
+			return w.word, nil
+		}
+	}
+	if all > 0 {
 		return plain, nil
 	}
-	return best, nil
+	return "", nil
+}
+
+// maxCapitalsRead is how many passages are looked at for a word in small letters.
+const maxCapitalsRead = 50
+
+// writtenWithDotlessI reports whether a spelling is one that somebody wrote. The
+// index reads the I of IBAN, WIFI and "FATURA TARIHI" as ı, as it is in KAPI. When
+// ı is the only Turkish letter of the word, a passage must hold it in small letters.
+func (s *Store) writtenWithDotlessI(ctx context.Context, word string, beginning bool) (bool, error) {
+	if !strings.ContainsRune(word, 'ı') || strings.ContainsAny(word, "çğöşü") {
+		return true, nil
+	}
+	match := `"` + word + `"`
+	if beginning {
+		match += "*"
+	}
+	rows, err := s.reader.QueryContext(ctx, `SELECT p.text FROM lex JOIN passages p ON p.id = lex.rowid WHERE lex MATCH ? LIMIT ?`, match, maxCapitalsRead)
+	if err != nil {
+		return false, fmt.Errorf("reading passages with %q: %w", word, err)
+	}
+	defer rows.Close()
+	_, size := utf8.DecodeRuneInString(word)
+	atStart := "" // with a capital at the start of a sentence: Isı
+	if strings.ContainsRune(word[size:], 'ı') {
+		atStart = strings.ToUpperSpecial(unicode.TurkishCase, word[:size]) + word[size:]
+	}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return false, fmt.Errorf("reading passages with %q: %w", word, err)
+		}
+		if strings.Contains(text, word) || atStart != "" && strings.Contains(text, atStart) {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("reading passages with %q: %w", word, err)
+	}
+	return false, nil
 }
 
 // questionWord writes the words that questions hold and documents often do not;
@@ -205,8 +260,12 @@ func turkishTwin(r rune) rune {
 	return r
 }
 
-// likeCase writes a word with its capitals where typed has them.
+// likeCase writes a word with its capitals where typed has them. A word without a
+// Turkish letter stays as it was typed: API is not APİ.
 func likeCase(typed, written string) string {
+	if written == strings.ToLower(typed) {
+		return typed
+	}
 	out := []rune(written)
 	for i, r := range typed { // ASCII: bytes are letters
 		if unicode.IsUpper(r) && i < len(out) {

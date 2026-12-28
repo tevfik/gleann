@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/internal/store"
 )
 
 // RerankerProvider specifies which reranking service to use.
@@ -249,14 +251,15 @@ func (r *CrossEncoderReranker) RerankWithReport(ctx context.Context, query strin
 	return out, rep, nil
 }
 
-// docText is the text of a candidate as the reranker scores it: cut to
-// MaxDocChars characters when that is set, after the name of the document. The results keep their full text.
-func (r *CrossEncoderReranker) docText(res SearchResult) string {
+// docText is the text of a candidate as the reranker scores it for query: cut to n
+// characters when n is not 0, after the name of the document and with the dates
+// that the query asks for in words. The results keep their full text.
+func docText(query string, res SearchResult, n int) string {
 	text := res.Text
-	if n := r.config.MaxDocChars; n > 0 {
+	if n > 0 {
 		text = truncateRunes(text, n)
 	}
-	return embedText(true, itemSource(res.Metadata), text)
+	return embedText(true, itemSource(res.Metadata), store.SpellDates(query, text))
 }
 
 // truncateRunes returns at most n runes of s.
@@ -290,11 +293,7 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 	}
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = res.Text
-		if cut > 0 {
-			docs[i] = truncateRunes(res.Text, cut)
-		}
-		docs[i] = embedText(true, itemSource(res.Metadata), docs[i])
+		docs[i] = docText(query, res, cut)
 	}
 	scores, err := eifRank(ctx, r.config.Model, query, docs)
 	if err != nil {
@@ -416,7 +415,7 @@ func (r *CrossEncoderReranker) postJinaRerank(ctx context.Context, query string,
 func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res)
+		docs[i] = docText(query, res, r.config.MaxDocChars)
 	}
 	scored, err := r.postJinaRerank(ctx, query, docs, topN)
 	if err != nil {
@@ -468,7 +467,7 @@ type cohereResult struct {
 func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res)
+		docs[i] = docText(query, res, r.config.MaxDocChars)
 	}
 
 	reqBody := cohereRerankRequest{
@@ -549,7 +548,7 @@ type voyageResult struct {
 func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res)
+		docs[i] = docText(query, res, r.config.MaxDocChars)
 	}
 
 	reqBody := voyageRerankRequest{

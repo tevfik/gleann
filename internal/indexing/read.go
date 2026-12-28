@@ -528,13 +528,9 @@ func readFileBatch(
 								continue
 							}
 							// Fall through to native extractor
-						} else {
+						} else if items := pluginItems(mdChunker, plugin, pResult, sourceRel(dir, fe.Path)); len(items) > 0 || !nativeExtractor.CanRead(fe.Path) {
 							pluginSucceeded = true
-
 							relPath := sourceRel(dir, fe.Path)
-
-							preparePluginResult(pResult, relPath)
-							items := chunkPluginResult(mdChunker, plugin, pResult, relPath)
 
 							// Save plugin result for graph indexing (if --graph is active).
 							addPluginDoc(&PluginDoc{Result: pResult, SourcePath: relPath})
@@ -1060,15 +1056,20 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) && !(mmProcessor != nil && mmProcessor.CanProcess(filePath)) {
 			if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
 				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart, WaitBusy: !ro.PluginErrorsFatal})
+				var items []gleann.Item
 				if perr == nil {
-					preparePluginResult(pResult, relPath)
-					allItems = append(allItems, chunkPluginResult(mdChunker, plugin, pResult, relPath)...)
+					items = pluginItems(mdChunker, plugin, pResult, relPath)
+				}
+				// A document that the plugin found no text in keeps its name.
+				noText := perr == nil && len(items) == 0 && nativeExtractor.CanRead(filePath)
+				if perr == nil && !noText {
+					allItems = append(allItems, items...)
 					pluginDocs = append(pluginDocs, &PluginDoc{Result: pResult, SourcePath: relPath})
 					addRecord(filePath, info, nil)
 					continue
 				}
 				retried := ro.PluginRetry[filePath] && nativeExtractor.CanRead(filePath)
-				if retried {
+				if noText || retried {
 					// Read natively, like the last time.
 				} else if pluginRejectsFile(perr) && strict && ro.SkipDamaged {
 					// Like a build: what the plugin refuses may still be
@@ -1080,7 +1081,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					readErrs = append(readErrs, fmt.Errorf("extracting %s: %w", filePath, perr))
 					continue
 				}
-				if !strict || ro.SkipDamaged || retried {
+				if !noText && (!strict || ro.SkipDamaged || retried) {
 					if readableWithoutPlugin(nativeExtractor, filePath) {
 						nativeFallbacks++
 						if ro.Stats != nil && pluginWasAway(perr) {

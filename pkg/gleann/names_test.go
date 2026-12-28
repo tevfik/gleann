@@ -98,11 +98,14 @@ func TestOldReadOnlyIndexStillAnswers(t *testing.T) {
 func TestRerankerReadsNames(t *testing.T) {
 	r := &CrossEncoderReranker{config: RerankerConfig{MaxDocChars: 6}}
 	res := SearchResult{Text: "amount due", Metadata: map[string]any{"source": "Bills/water.txt"}}
-	if got := r.docText(res); got != "Bills water\namount" {
+	if got := docText("q", res, r.config.MaxDocChars); got != "Bills water\namount" {
 		t.Errorf("document %q", got)
 	}
+	if got := docText("may 2023", SearchResult{Text: "due 14.05.2023"}, 0); got != "due 14.05.2023 (14 may 2023)" {
+		t.Errorf("with a month in the query %q", got)
+	}
 	res.Metadata["source"] = "main.go"
-	if got := r.docText(res); got != "amount" {
+	if got := docText("q", res, r.config.MaxDocChars); got != "amount" {
 		t.Errorf("source code %q", got)
 	}
 }

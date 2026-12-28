@@ -29,7 +29,8 @@ var ublDocuments = map[string][2]string{
 	"DespatchAdvice": {"Dispatch advice", "İrsaliye"},
 }
 
-// isUBL reports whether an XML file is such a document, by its first bytes.
+// isUBL reports whether an XML file is such a document or an envelope with one, by
+// its first tags. Schemas and settings name the documents too, but hold none.
 func isUBL(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -38,12 +39,20 @@ func isUBL(path string) bool {
 	defer f.Close()
 	head := make([]byte, 8192)
 	n, _ := io.ReadFull(f, head)
-	for name := range ublDocuments {
-		if bytes.Contains(head[:n], []byte(ublNamespace+name+"-2")) {
+	if !bytes.Contains(head[:n], []byte(ublNamespace)) {
+		return false
+	}
+	dec := xml.NewDecoder(bytes.NewReader(head[:n]))
+	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil } // tags are ASCII
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if start, ok := tok.(xml.StartElement); ok && ublDocuments[start.Name.Local][0] != "" && start.Name.Space == ublNamespace+start.Name.Local+"-2" {
 			return true
 		}
 	}
-	return false
 }
 
 type ublAmount struct {

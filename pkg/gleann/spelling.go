@@ -27,6 +27,7 @@ func (s *LeannSearcher) correctSpelling(ctx context.Context, query string, opts 
 	var out strings.Builder
 	var changes []string
 	words, unknown := 0, 0
+	foreign := 1 + len(strings.FieldsFunc(query, func(r rune) bool { return !inWord(r) }))/3
 	for rest := query; rest != ""; {
 		n := strings.IndexFunc(rest, inWord)
 		if n < 0 {
@@ -52,6 +53,11 @@ func (s *LeannSearcher) correctSpelling(ctx context.Context, query string, opts 
 						changes = append(changes, fmt.Sprintf("%q for %q", near, word))
 						word = near
 					}
+				}
+				// Looking for a word like it takes long. A question with many
+				// unknown words is in another language.
+				if len(changes) < unknown && unknown >= foreign {
+					return query
 				}
 			}
 			if err != nil {

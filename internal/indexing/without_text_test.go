@@ -4,9 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/store"
 )
 
 // scan is a Word file with only a picture on its page.
@@ -90,5 +93,55 @@ func TestReportWithoutText(t *testing.T) {
 	reportWithoutText(p, "/d", []string{"/d/f", "/d/e", "/d/d", "/d/c", "/d/b", "/d/a"}, true)
 	if want := "⚠️  6 document(s) without text in the index: a, b, c, d, e, ... (they hold no text, or no reader knows their type)\n"; out.String() != want {
 		t.Errorf("got %q, want %q", out.String(), want)
+	}
+}
+
+// TestScanKeepsItsName: an index of an older version did not record which scans it
+// read without the plugin, and a plugin that finds no text does not take the name
+// of a scan out of the index.
+func TestScanKeepsItsName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	env, docs := newEnv(t), t.TempDir()
+	writeFile(t, filepath.Join(docs, "notes.txt"), "Plain text.")
+	writeFile(t, filepath.Join(docs, "scan.docx"), scan(t))
+	writeFile(t, filepath.Join(docs, "Water bill 2024.docx"), scan(t))
+	ctx := context.Background()
+	var out bytes.Buffer
+	o := BuildOptions{Options: env.options(&out), Name: "d", DocsDir: docs}
+	o.NoPlugins = false
+	if _, err := Build(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(env.cfg.IndexDir, "d", "d.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(st.SetMeta(ctx, "fallback_sources", ""), st.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	docsPlugin(t, func(name, _ string) any {
+		if name == "scan.docx" {
+			return map[string]any{"markdown": "# x\n\nText from the scan."}
+		}
+		return map[string]any{"markdown": ""}
+	}, ".docx")
+	for range 2 {
+		out.Reset()
+		so := env.options(&out)
+		so.NoPlugins = false
+		if _, err := Sync(ctx, SyncOptions{Options: so, Name: "d"}); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"scan.docx": "Text from the scan.", "Water bill 2024.docx": "# Water bill 2024.docx"} {
+			if ps := passages(t, env, name); len(ps) != 1 || !strings.Contains(ps[0].Text, want) {
+				t.Errorf("%s: %+v\n%s", name, ps, out.String())
+			}
+		}
+	}
+	if !strings.Contains(out.String(), "up to date") {
+		t.Errorf("a second sync reads them again:\n%s", out.String())
 	}
 }

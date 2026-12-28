@@ -31,6 +31,7 @@ func (n *NativeExtractor) extractUDF(filePath string) (string, error) {
 	var block strings.Builder // the text of the whole document
 	var text []uint16         // the same in the units that places are counted in
 	inBlock, inElements := false, false
+	written := 0                                 // units of the text in paragraphs and tables
 	word := func(name string) xml.StartElement { // tables are called as in Word
 		return xml.StartElement{Name: xml.Name{Local: map[string]string{"table": "tbl", "row": "tr", "cell": "tc"}[name]}}
 	}
@@ -48,6 +49,9 @@ func (n *NativeExtractor) extractUDF(filePath string) (string, error) {
 		default:
 			from := min(max(officeInt(e, "startOffset"), 0), len(text))
 			to := min(from+max(officeInt(e, "length"), 0), len(text))
+			if written += to - from; written > 4*len(text) {
+				return false // each place is meant once: a small file must not fill the memory
+			}
 			o.write(strings.ReplaceAll(string(utf16.Decode(text[from:to])), "\uFFFC", " ")) // the place of a picture
 		}
 		return true
@@ -68,6 +72,9 @@ func (n *NativeExtractor) extractUDF(filePath string) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	if written > 4*len(text) {
+		return "", errors.New("damaged udf: its text is used many times")
 	}
 	if o.b.Len() == 0 { // without paragraphs: the text as it is
 		for line := range strings.Lines(strings.ReplaceAll(block.String(), "\uFFFC", " ")) {

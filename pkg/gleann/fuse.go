@@ -28,6 +28,7 @@ func FuseAcrossIndexes(results []SearchResult, indexes int, alpha float32) []Sea
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool { return results[i].Score > results[j].Score })
+	placeTables(results)
 	return results
 }
 

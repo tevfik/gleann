@@ -40,7 +40,9 @@ type LexQueryOptions struct {
 // decides what a term is (section 4); FTS5 only splits the pre-tokenised
 // expression on spaces. Options configures AND-first and document frequency cut.
 type LexQuery struct {
-	Text     string
+	Text string
+	// Numbers are looked for as they are, each in one of its forms (Store.NewQuery).
+	Numbers  [][]string
 	Analyzer analysis.Analyzer
 	Options  LexQueryOptions
 }
@@ -213,7 +215,7 @@ func (s *Store) Search(ctx context.Context, q LexQuery, k int) ([]ScoredID, erro
 	if k <= 0 {
 		return nil, nil
 	}
-	groups := q.Analyzer.QueryTokens(q.Text)
+	groups := q.groups()
 	var cleanGroups [][]string
 	for _, g := range groups {
 		var forms []string
@@ -309,7 +311,7 @@ func (s *Store) ScoreIDs(ctx context.Context, q LexQuery, ids []int64) (map[int6
 	if len(ids) == 0 {
 		return out, nil
 	}
-	groups := q.Analyzer.QueryTokens(q.Text)
+	groups := q.groups()
 	if q.Options.DocFreqCut > 0 {
 		var err error
 		groups, err = s.filterDocFreq(ctx, groups, q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
@@ -386,7 +388,7 @@ func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermS
 	if len(ps) == 0 {
 		return nil, nil
 	}
-	groups := q.Analyzer.QueryTokens(q.Text)
+	groups := q.groups()
 	if q.Options.DocFreqCut > 0 {
 		groups, err = s.filterDocFreq(ctx, groups, q.Options.DocFreqCut, q.Options.DocFreqCutMinRows)
 		if err != nil {
@@ -394,7 +396,7 @@ func (s *Store) ExplainTerms(ctx context.Context, q LexQuery, id int64) ([]TermS
 		}
 	}
 	counts := make(map[string]int)
-	for _, tok := range q.Analyzer.Tokens(ps[0].Text, analysis.Kind(ps[0].Kind)) {
+	for _, tok := range strings.Fields(LexTokens(q.Analyzer, ps[0].Source, ps[0].Text, analysis.Kind(ps[0].Kind))) {
 		counts[tok]++
 	}
 	var out []TermScore
@@ -437,6 +439,9 @@ type QueryWords struct {
 	Words  int   // words of the query, stop words not counted
 	Found  int   // words of the query that a passage holds
 	Rarest int64 // passages that hold the rarest found word (0: none is found)
+	// Number is how many passages hold the rarest found number that is not just
+	// a year or a count (longNumber, LexQuery.Numbers); 0 without one.
+	Number int64
 	// Together is how many passages hold all words of a query of two or more,
 	// counted up to MaxTogether+1.
 	Together int64
@@ -452,8 +457,8 @@ func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) 
 		return QueryWords{}, err
 	}
 	w := QueryWords{Rows: rows}
-	groups := q.Analyzer.QueryTokens(q.Text)
-	for _, group := range groups {
+	groups := q.groups()
+	for i, group := range groups {
 		var most int64
 		for _, form := range group {
 			if form == "" {
@@ -470,6 +475,9 @@ func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) 
 			w.Found++
 			if w.Rarest == 0 || most < w.Rarest {
 				w.Rarest = most
+			}
+			if number := i >= len(groups)-len(q.Numbers) || longNumber(group[0]); number && (w.Number == 0 || most < w.Number) {
+				w.Number = most
 			}
 		}
 	}

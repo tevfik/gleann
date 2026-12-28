@@ -192,6 +192,13 @@ func boundParents(parent map[string]string, order []string) {
 	}
 }
 
+// pluginItems are the passages of a plugin's answer about relPath, which it prepares
+// for the graph too.
+func pluginItems(mc *chunking.MarkdownChunker, plugin *gleann.Plugin, res *gleann.PluginResult, relPath string) []gleann.Item {
+	preparePluginResult(res, relPath)
+	return chunkPluginResult(mc, plugin, res, relPath)
+}
+
 // chunkPluginResult turns a plugin's answer about relPath into passages. The
 // answer must have gone through preparePluginResult.
 func chunkPluginResult(mc *chunking.MarkdownChunker, plugin *gleann.Plugin, res *gleann.PluginResult, relPath string) []gleann.Item {

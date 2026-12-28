@@ -3,6 +3,7 @@ package indexing
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,9 @@ const fallbackRetryAfter = time.Hour
 func dueFallbacks(ctx context.Context, indexDir, name, dir string, pm *gleann.PluginManager) []string {
 	if pm == nil {
 		return nil
+	}
+	if err := gleann.RecordTitleOnlySources(ctx, indexDir, name, isPaperDocument); err != nil {
+		log.Printf("documents without text not looked up: %v", err)
 	}
 	known := gleann.LoadFallbackSources(ctx, indexDir, name)
 	if len(known) == 0 {
@@ -53,6 +57,23 @@ func dueFallbacks(ctx context.Context, indexDir, name, dir string, pm *gleann.Pl
 	}
 	slices.Sort(due)
 	return due
+}
+
+// readAsText returns the files that an older version indexed as plain text and that
+// there is a reader for now. They do not change, so a sync would leave them so.
+func readAsText(ctx context.Context, indexDir, name, dir string) (files []string) {
+	sources, err := gleann.SourcesReadAsText(ctx, indexDir, name)
+	if err != nil {
+		log.Printf("documents read as text not looked up: %v", err)
+		return nil
+	}
+	native := gleann.NewNativeExtractor()
+	for _, src := range sources {
+		if path := filepath.Join(dir, filepath.FromSlash(src)); native.CanRead(path) {
+			files = append(files, path)
+		}
+	}
+	return files
 }
 
 // updateFallbacks records the outcome of a build (all: every file was read) or

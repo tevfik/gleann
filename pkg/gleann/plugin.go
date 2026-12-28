@@ -511,7 +511,13 @@ func (m *PluginManager) FindDocumentExtractor(ext string) *Plugin {
 	if ext == "" || deprecatedMediaExts[strings.ToLower(ext)] {
 		return nil
 	}
-	return m.FindByCapability(CapDocumentExtraction, ext)
+	p := m.FindByCapability(CapDocumentExtraction, ext)
+	if p != nil && strings.EqualFold(ext, ".csv") && p.Name == "gleann-plugin-docs" {
+		// It hands the lines back as text. The built-in reader makes a table of
+		// them, whose passages begin with the names of the columns.
+		return nil
+	}
+	return p
 }
 
 // EnsurePluginRunning pings the plugin's /health and starts it via exec.Cmd if down.

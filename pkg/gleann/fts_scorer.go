@@ -45,7 +45,7 @@ func (f *FTSScorer) AddDocuments(passages []Passage) {}
 func (f *FTSScorer) Score(query string, passages []Passage) []float32 {
 	out := make([]float32, len(passages))
 	ctx := context.Background()
-	q := store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts}
+	q := f.lexQuery(query)
 
 	rowids := make([]int64, len(passages))
 	if f.slotIDs {
@@ -105,7 +105,7 @@ func (f *FTSScorer) Score(query string, passages []Passage) []float32 {
 // persisted index. A store error degrades to no results.
 func (f *FTSScorer) TopK(query string, k int) ([]int64, []float32) {
 	ctx := context.Background()
-	hits, err := f.store.Search(ctx, store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts}, k)
+	hits, err := f.store.Search(ctx, f.lexQuery(query), k)
 	if err != nil {
 		return nil, nil
 	}
@@ -160,7 +160,7 @@ func (f *FTSScorer) ScoreRowIDs(query string, rowids []int64) map[int64]float32 
 	if len(rowids) == 0 {
 		return map[int64]float32{}
 	}
-	q := store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts}
+	q := f.lexQuery(query)
 	scores, err := f.store.ScoreIDs(context.Background(), q, rowids)
 	if err != nil {
 		return map[int64]float32{}
@@ -185,7 +185,7 @@ func (f *FTSScorer) ExplainTerms(query string, id int64) []TermExplanation {
 			rowid = ps[0].ID
 		}
 	}
-	terms, err := f.store.ExplainTerms(ctx, store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts}, rowid)
+	terms, err := f.store.ExplainTerms(ctx, f.lexQuery(query), rowid)
 	if err != nil {
 		return nil
 	}
@@ -196,9 +196,14 @@ func (f *FTSScorer) ExplainTerms(query string, id int64) []TermExplanation {
 	return out
 }
 
+// lexQuery is the query for the word index.
+func (f *FTSScorer) lexQuery(query string) store.LexQuery {
+	return f.store.NewQuery(context.Background(), f.analyzer, query, f.opts)
+}
+
 // queryWords says how well the words of the query are known to the index.
 func (f *FTSScorer) queryWords(query string) (store.QueryWords, error) {
-	return f.store.QueryWords(context.Background(), store.LexQuery{Text: query, Analyzer: f.analyzer, Options: f.opts})
+	return f.store.QueryWords(context.Background(), f.lexQuery(query))
 }
 
 // Close releases the database handle. For a format-2 index the handle is

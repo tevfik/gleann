@@ -95,6 +95,9 @@ func (s *LeannSearcher) searchLexicalFiltered(ctx context.Context, query, rq str
 		}
 	}
 	results = filterLexicalResults(results, searchOpts)
+	results = s.rankTables(ctx, rq, results, func(more []SearchResult) []SearchResult {
+		return filterLexicalResults(engine.FilterResults(more), searchOpts)
+	})
 	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
 		var rerr error
 		results, rerr = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)
@@ -219,6 +222,7 @@ func (s *LeannSearcher) lexicalOnly(ctx context.Context, query, rq string, searc
 	if searchOpts.OnePerFile {
 		results = onePerFile(results)
 	}
+	results = s.rankTables(ctx, rq, results, func(more []SearchResult) []SearchResult { return filterLexicalResults(more, searchOpts) })
 	if activeReranker != nil && searchOpts.UseReranker && len(results) > 0 {
 		var rerr error
 		results, rerr = rerankStage(ctx, activeReranker, query, results, topK, searchOpts)

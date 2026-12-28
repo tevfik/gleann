@@ -53,14 +53,33 @@ func (n *NativeExtractor) extractOutlook(filePath string) (string, error) {
 	return r.b.String(), nil
 }
 
+// maxStorages is more than a message has recipients and attachments. The library
+// keeps the whole path of each, so storages in one another need memory by the square.
+const maxStorages = 4096
+
+// countStorages counts what looks like the entry of a storage in the directory of a
+// compound file: 128 bytes with the length of a name, the kind and the color.
+func countStorages(data []byte) (n int) {
+	for ; len(data) >= 128; data = data[128:] {
+		if length := data[64]; data[65] == 0 && length >= 4 && length <= 64 && length%2 == 0 && data[66] == 1 && data[67] <= 1 {
+			n++
+		}
+	}
+	return n
+}
+
 // outlook writes one message of Outlook.
 func (r *mailReader) outlook(data []byte, depth int) error {
+	if countStorages(data) > maxStorages {
+		return errors.New("reading Outlook message: it has too many parts")
+	}
 	doc, err := mscfb.New(bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("reading Outlook message: %w", err)
 	}
 	root := &outlookStorage{streams: map[string][]byte{}, inner: map[string]*outlookStorage{}}
-	for f, err := doc.Next(); err == nil; f, err = doc.Next() {
+	left := int64(len(data)) // streams that share their place in the file must not fill the memory
+	for f, err := doc.Next(); err == nil && left > 0; f, err = doc.Next() {
 		if f.FileInfo().IsDir() || f.Size > int64(len(data)) {
 			continue
 		}
@@ -68,7 +87,8 @@ func (r *mailReader) outlook(data []byte, depth int) error {
 		for _, name := range f.Path {
 			at = at.storage(name)
 		}
-		b, _ := io.ReadAll(f) // of a damaged stream, what is there
+		b, _ := io.ReadAll(io.LimitReader(f, left)) // of a damaged stream, what is there
+		left -= int64(len(b))
 		at.streams[f.Name] = b
 	}
 	if len(root.streams) == 0 {

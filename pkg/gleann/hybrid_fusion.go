@@ -256,7 +256,8 @@ func fuseHybridScores(
 // effectiveHybridAlpha and the configured mode; a lower weight when the query has
 // a word that is rare in the index; a lower one on scores instead of ranks when
 // there are passages with all of its words; and a high weight on scores when the
-// index does not know the language of the query (foreignQuery). rq is the query
+// index does not know the language of the query (foreignQuery). A long number that a
+// few passages hold is the same in every language and decides by its score. rq is the query
 // with its expansion, if any: that has words of the index.
 //
 // Passages with all words are what someone who types a few keywords looks for. By
@@ -274,15 +275,20 @@ func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha 
 		return alpha, mode, false
 	}
 	w, err := f.queryWords(query)
+	rare := func(n int64) bool {
+		return alpha > rareTermAlpha && n > 0 && n <= rareTermPassages && n*rareTermShare <= w.Rows
+	}
 	switch {
 	case err != nil:
 		return alpha, mode, false
+	case rare(w.Number) && w.Together == 0:
+		return rareTermAlpha, FusionConvex, false
 	case rq == query && foreignQuery(w):
 		opts.Status.markForeign()
 		return max(alpha, foreignAlpha), FusionConvex, false
 	case w.Together > 0 && w.Together <= store.MaxTogether && w.Together*togetherShare <= w.Rows:
 		return min(alpha, togetherAlpha), FusionConvex, true
-	case alpha > rareTermAlpha && w.Rarest > 0 && w.Rarest <= rareTermPassages && w.Rarest*rareTermShare <= w.Rows:
+	case rare(w.Rarest):
 		return rareTermAlpha, mode, false
 	}
 	return alpha, mode, false

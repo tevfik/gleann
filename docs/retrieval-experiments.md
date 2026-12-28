@@ -34,6 +34,10 @@ left out. Use it before re-running an idea that was already measured.
 | Feature | Result | Cost |
 |---|---|---|
 | Less vector weight for identifiers (0.45) and rare words (0.4), a place for the best lexical hit | a word that one passage holds: R@10 0.13 → **0.99**; with other words around it 0.31–0.46 → 1.00, MRR 0.25–0.39 → 0.75–0.85; symbols MRR 0.93 → 0.97; NL questions R@10 0.65 → 0.69, MRR 0.434 → 0.438 | none |
+| The name of the month for dates in digits, in the word index | receipts by month: MRR 0.70 → **0.93** (Turkish), 0.80 → **0.98** (English) | none; no new vectors |
+| The part of a table with the most words of the query in one row comes first | rows of lists: MRR 0.42–0.81 → **0.93–1.00**; of 5,000 customers 0.11 → **1.00** | about 5 ms with tables among the results, 50 ms with a table of 500 parts |
+| One form of phone numbers, IBANs, amounts and plates in the word index | written in another way than in the document: MRR 0.03–0.53 → **1.00** | none; no new vectors |
+| "Latest" and "oldest" put the documents of a series in the order of the dates in their names | the latest of a series: MRR 0.04 → **1.00**, with a reranker **0.98** | a second, filtered search for such questions |
 | A query word the index does not hold becomes the one it is one typing error away from | queries with one typing error: headings MRR 0.61 → **0.85**, bills by month 0.78 → **0.99**, SQuAD 0.83 → 0.85; without errors 0.87, 1.00 and 0.87 | below 10 ms, only for such words |
 | The name of the file before each passage of a document | bills and papers in a made-up archive: MRR 0.13–0.15 → **0.84–1.00**; project documents by project name 0.73–0.90 → 0.77–0.96; questions about the text unchanged | an old index: once 0.9 s for 18,000 passages; the vectors need a rebuild |
 | Less vector weight (0.2) and score fusion when a few passages hold all words of a short query | two or three keywords of a passage: MRR 0.14–0.54 → **0.58–0.97**, R@5 up to 1.00; short queries as people type them +0.01–0.03; questions unchanged | below 0.5 ms |
@@ -109,6 +113,18 @@ nothing, MRR / R@5 without a reranker:
 The archive, the project documents and SQuAD are not worse for it (within 0.01;
 questions about the archive 0.837 → 0.853).
 
+The reranker (mMARCO) undid this: it does not take `05` for May. The dates of a
+passage that lie in a month the query names are now written out for it,
+`14.05.2023 (14 mayıs 2023)`, and a date in digits in the query gets the name of its
+month before the search. MRR without / with the reranker:
+
+| query | document | before | now |
+|---|---|---|---|
+| month in Turkish (120; reranked 80) | `14.05.2023` | 0.931 / 0.651 | 0.931 / **0.988** |
+| month in English (60) | `2023-05-14` | 0.981 / 0.983 | 0.981 / 0.983 |
+| `14.05.2023` (60) | month in Turkish | 0.838 / 0.874 | **0.970 / 0.992** |
+| `14.05.2023` (80) | `14.05.2023` | 0.938 / 0.938 | 0.942 / **0.969** |
+
 ### Electronic invoices
 
 An e-Fatura is an XML file of some 50 KB on one line. It was skipped as a minified
@@ -121,11 +137,10 @@ articles, MRR without / with a reranker:
 | supplier and month (80) | 0 | **1.000 / 1.000** |
 | item (30) | 0 | **1.000 / 0.978** |
 | invoice number (80) | 0 | **1.000 / 1.000** |
-| "how much was the invoice of X in March 2023?" (80) | 0 | **0.860 / 0.877** |
+| "how much was the invoice of X in March 2023?" (80) | 0 | **0.860 / 1.000** |
 
 The dates are written with the name of the month too, `2023-03-09 (9 Mart 2023)`.
-With digits only the last row was 0.744 / 0.464: the reranker does not take `-03-`
-for March.
+With digits only the last row was 0.744 / 0.464 (see "Dates in digits").
 
 ### Mailboxes, calendars and contacts
 

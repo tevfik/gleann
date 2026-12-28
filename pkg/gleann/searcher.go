@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/graphstore"
+	"github.com/tevfik/gleann/internal/store"
+	"github.com/tevfik/gleann/internal/textlang"
 	"github.com/tevfik/gleann/pkg/retry"
 )
 
@@ -428,17 +430,28 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		topK = 10
 	}
 	query = s.withTurkishLetters(ctx, query)
+	if f, ok := s.scorer.(*FTSScorer); ok {
+		query = store.SpellQueryDates(query, f.analyzer.Language == textlang.Turkish)
+	}
 	if other, ok := s.otherLanguage(ctx, query, searchOpts); ok {
 		rr := searchOpts.CustomReranker
 		if rr == nil {
 			rr = s.reranker
 		}
-		return s.searchBoth(ctx, query, other, searchOpts, topK, rr)
+		results, err := s.searchBoth(ctx, query, other, searchOpts, topK, rr)
+		if err != nil {
+			return nil, err
+		}
+		return s.latestFirst(ctx, query, results, searchOpts), nil
 	}
 	if t, _ := s.translatorFor(query, searchOpts); t == nil {
 		s.noteOtherLanguage(ctx, query, searchOpts)
 	}
-	return s.searchOne(ctx, query, searchOpts)
+	results, err := s.searchOne(ctx, query, searchOpts)
+	if err != nil {
+		return nil, err
+	}
+	return s.latestFirst(ctx, query, results, searchOpts), nil
 }
 
 // searchOne is one search with one query.
@@ -741,6 +754,12 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		size = rerankPool(activeReranker, topK, searchOpts)
 	}
 	results = seatLexical(results, size)
+	results = s.rankTables(ctx, rq, results, func(more []SearchResult) []SearchResult {
+		if filterEngine != nil {
+			more = filterEngine.FilterResults(more)
+		}
+		return filterLexicalResults(more, searchOpts)
+	})
 	if keywords {
 		markKeywords(results)
 	}

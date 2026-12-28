@@ -541,7 +541,9 @@ query: identifiers, rare words and a few keywords that some passages hold togeth
 count more for the lexical leg, and a query in another language than the index more
 for the vector leg; `warnings` then says so. A word that the index does not hold but
 that is one typing error away from one of its words is searched as that word, which
-`warnings` names too. A value outside `[0, 1]` is `400`. The same
+`warnings` names too. A question for the latest or the oldest document of a series
+("the latest invoice", `en son fatura`) gets the documents of that series in the
+order of the date or version in their names. A value outside `[0, 1]` is `400`. The same
 holds for `POST /api/search`.
 
 `rerank: true` reranks the candidates with the configured reranker. Two

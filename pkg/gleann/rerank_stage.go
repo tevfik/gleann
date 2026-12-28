@@ -91,6 +91,7 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 	if n := rerankPool(rr, topK, opts); len(pool) > n {
 		pool = pool[:n]
 	}
+	query = withoutOrder(query, pool)
 	var (
 		reranked []SearchResult
 		rep      RerankReport
@@ -124,6 +125,7 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 		rerankWarnings.line(msg + ": " + rep.Detail)
 		opts.warnRerank(msg)
 	}
+	placeTables(reranked)
 	return cut(reranked), nil
 }
 

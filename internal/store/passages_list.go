@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"path"
+	"strings"
 )
 
 // Page bounds of the read-only listing queries (ListPassages, ListSections).
@@ -188,4 +190,52 @@ func (s *Store) ListSections(ctx context.Context, limit, offset int) ([]Section,
 		return nil, fmt.Errorf("listing sections: %w", err)
 	}
 	return out, nil
+}
+
+// SourcesWithoutReader returns the sources with one of the extensions (".ics") whose
+// passages were cut from the file as it is: no reader is named in their metadata.
+func (s *Store) SourcesWithoutReader(ctx context.Context, exts []string) ([]string, error) {
+	var where []string
+	var args []any
+	for _, ext := range exts {
+		where, args = append(where, `source LIKE ?`), append(args, "%"+ext)
+	}
+	rows, err := s.reader.QueryContext(ctx, `SELECT DISTINCT source FROM passages
+		WHERE (`+strings.Join(where, " OR ")+`) AND json_extract(meta, '$.extractor') IS NULL ORDER BY source`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing documents read as text: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var source string
+		if err := rows.Scan(&source); err != nil {
+			return nil, fmt.Errorf("listing documents read as text: %w", err)
+		}
+		out = append(out, source)
+	}
+	return out, rows.Err()
+}
+
+// TitleOnlySources returns the sources whose only passage is "# " and the name of
+// the file.
+func (s *Store) TitleOnlySources(ctx context.Context) ([]string, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT source, text FROM passages p
+		WHERE length(text) <= length(source) + 2 AND text LIKE '# %'
+		AND NOT EXISTS (SELECT 1 FROM passages q WHERE q.source = p.source AND q.id <> p.id)`)
+	if err != nil {
+		return nil, fmt.Errorf("listing documents without text: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var source, text string
+		if err := rows.Scan(&source, &text); err != nil {
+			return nil, fmt.Errorf("listing documents without text: %w", err)
+		}
+		if text == "# "+path.Base(source) {
+			out = append(out, source)
+		}
+	}
+	return out, rows.Err()
 }

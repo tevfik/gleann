@@ -364,8 +364,8 @@ Vade 30 gün.
 	}{
 		"old.xml":    {old, "## Fatura Ş1", true},
 		"cut.xml":    {old[:len(old)-20], "", true},
-		"broken.xml": {`<a b="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><`, "", true},
-		"schema.xml": {`<a b="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>`, "", true},
+		"broken.xml": {`<a b="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><`, "", false},
+		"schema.xml": {`<a b="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>`, "", false},
 		"config.xml": {`<settings><a>1</a></settings>`, "", false},
 	} {
 		path := filepath.Join(dir, name)

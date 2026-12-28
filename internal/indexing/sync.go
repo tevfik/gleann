@@ -295,8 +295,11 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 			Multimodal:        mmProcessor,
 			OnExternalSymlink: func(path string) { externalLinks = append(externalLinks, path) },
 		})
-		var retryFiles []string
+		var retryFiles, asText []string
 		if walkErr == nil {
+			if !storeMissing {
+				asText = readAsText(ctx, cfg.IndexDir, name, absDocsDir)
+			}
 			retryFiles = dueFallbacks(ctx, cfg.IndexDir, name, absDocsDir, pluginManager)
 		}
 		closePlugins()
@@ -320,7 +323,7 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 		if existingManifest != nil {
 			diff, _, dErr := gleann.QuickDiffDirectory(existingManifest, absDocsDir, eligiblePaths)
 			if dErr == nil {
-				if diff.IsEmpty() && !storeMissing && len(retryFiles) == 0 {
+				if diff.IsEmpty() && !storeMissing && len(retryFiles) == 0 && len(asText) == 0 {
 					if buildGraph {
 						// A format-2 graph can hold dirty files even when no
 						// passage changed; converge them before "up to date".
@@ -354,6 +357,11 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 				}
 				if n := len(pluginRetry); n > 0 {
 					p.Printf("ℹ️  Reading %d file(s) again that were read without the document plugin\n", n)
+				}
+				for _, f := range asText {
+					if slices.Contains(eligiblePaths, f) && !slices.Contains(changedFiles, f) {
+						changedFiles = append(changedFiles, f)
+					}
 				}
 				for _, d := range diff.Deleted {
 					deletedFiles = append(deletedFiles, filepath.Join(absDocsDir, d))
