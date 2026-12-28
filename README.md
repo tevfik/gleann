@@ -208,6 +208,7 @@ gleann index build my-code --docs ./src --graph   # Index source code with call 
 gleann index build my-docs --docs ./docs          # Index technical documentation
 gleann index list                                 # List all indexes, status, and tags
 gleann index sync my-code                         # Incrementally update changed chunks & graph edges
+gleann index ingest notes --jsonl notes.jsonl     # Index records (tickets, commits, notes) instead of files
 gleann index compact my-code                      # Merge delta vectors & reclaim dead slots (0 re-embedding)
 gleann index migrate my-docs                      # Convert an index built by gleann v1.9 or earlier (see docs/releases/v1.20.0.md)
 gleann index watch my-code --docs ./src --graph   # Auto-sync index on file changes

@@ -234,6 +234,11 @@ model before the first tool call. They describe the intended routing:
 | A command failed and was fixed | `memory_failure_add` | — |
 | The workspace changed | `gleann_sync` | stale search results |
 
+Indexes with a description are listed there by name, tags and description, so that an agent
+knows which one holds the notes or the decisions. Set one with
+`gleann index set <name> --desc "Decisions and rejected approaches"`. Indexes the client may not
+see are left out.
+
 ## Available Tools
 
 ### RAG & Search Tools

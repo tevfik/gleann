@@ -429,3 +429,26 @@ gleann ask archive "When does the insurance end?" --no-rerank --top-k 5
 - `--no-rerank` saves most of the time and memory of a search. In a test with 1,150 passages
   on four efficiency cores a search took 78 ms and 143 MB, and found the same as on the
   computer that built the index.
+
+## 19. Index Records Instead of Files
+
+Commit messages, tickets, notes or the export of another program need no directory of files.
+Write one JSON object per line and hand them over:
+
+```bash
+cat > history.jsonl <<'JSONL'
+{"source":"ticket/41","text":"Dropped the cache: it was slower than the database.","metadata":{"author":"dev"}}
+{"source":"ticket/42","text":"All dates are stored in UTC."}
+JSONL
+gleann index ingest history --jsonl history.jsonl --desc "Decisions and rejected approaches"
+gleann search history "why was the cache dropped"
+
+# Later: replace one record and remove another, here from standard input
+printf '%s\n' '{"source":"ticket/42","text":"All dates are stored in local time."}' \
+  '{"source":"ticket/41","delete":true}' | gleann index ingest history --jsonl -
+```
+
+- `source` (or `id`) names a record. A record with a known name replaces the earlier one.
+- The description is shown to agents that use the MCP server.
+- `index sync`, `watch` and `rebuild` need a directory and do not work on such an index: run
+  `index ingest` again. `--skip-invalid` leaves out broken lines instead of stopping at them.
