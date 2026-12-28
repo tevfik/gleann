@@ -98,7 +98,13 @@ func ReadFileWithMode(filePath string, opts ReadModeOptions) (string, error) {
 // an e-mail or an RTF file as its text, and any file without embedded pictures and fonts.
 func ReadableText(filePath string) (string, error) {
 	switch strings.ToLower(filepath.Ext(filePath)) {
-	case ".ipynb", ".eml", ".mht", ".mhtml", ".rtf":
+	case ".xml", ".ics", ".vcf", ".mbox":
+		if n := NewNativeExtractor(); n.CanRead(filePath) {
+			if text, err := n.Extract(filePath); err == nil {
+				return text, nil
+			}
+		}
+	case ".ipynb", ".eml", ".mht", ".mhtml", ".msg", ".rtf":
 		if text, err := NewNativeExtractor().Extract(filePath); err == nil {
 			return text, nil
 		} // else show what is in the damaged file

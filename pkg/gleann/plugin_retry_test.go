@@ -3,6 +3,7 @@ package gleann
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -315,5 +316,79 @@ func TestDoRestartRetryNoRetryOnClientCancel(t *testing.T) {
 	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("convert calls = %d, want 1", n)
+	}
+}
+
+// busyPlugin converts at most slots files at a time and answers 429 to others.
+func busyPlugin(t *testing.T, slots int) (p *Plugin, refused *atomic.Int32) {
+	t.Helper()
+	refused = new(atomic.Int32)
+	running := make(chan struct{}, slots)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/convert" {
+			_, _ = io.WriteString(w, `{"status":"ok"}`)
+			return
+		}
+		select {
+		case running <- struct{}{}:
+			defer func() { <-running }()
+		default:
+			refused.Add(1)
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, `{"error":"too many conversions"}`, http.StatusTooManyRequests)
+			return
+		}
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		b, _ := io.ReadAll(f)
+		time.Sleep(5 * time.Millisecond)
+		_, _ = fmt.Fprintf(w, `{"markdown":%q,"nodes":[]}`, b)
+	}))
+	t.Cleanup(srv.Close)
+	return &Plugin{Name: "busy", URL: srv.URL}, refused
+}
+
+func TestProcessStructuredWaitsForBusyPlugin(t *testing.T) {
+	p, refused := busyPlugin(t, 2)
+	m, file := &PluginManager{Registry: &PluginRegistry{}}, retryTestFile(t)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			r, err := m.ProcessStructuredOpts(p, file, ProcessOptions{WaitBusy: true})
+			if err != nil || r.Markdown != "%PDF-retry" {
+				t.Errorf("result %+v, %v", r, err)
+			}
+		})
+	}
+	wg.Wait()
+	if refused.Load() == 0 {
+		t.Error("the plugin refused nothing: the test shows nothing")
+	}
+}
+
+func TestProcessStructuredBusyPlugin(t *testing.T) {
+	p, refused := busyPlugin(t, 0) // never free
+	m, file := &PluginManager{Registry: &PluginRegistry{}}, retryTestFile(t)
+	// An upload is told at once.
+	var se *PluginStatusError
+	if _, err := m.ProcessStructured(p, file); !errors.As(err, &se) || se.StatusCode != http.StatusTooManyRequests || se.RetryAfter != "1" {
+		t.Errorf("err = %v, want the 429", err)
+	}
+	if refused.Load() != 1 {
+		t.Errorf("asked %d times, want once", refused.Load())
+	}
+	// A cancelled read stops waiting, and nobody waits longer than the plugin's timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := m.ProcessStructuredOpts(p, file, ProcessOptions{Context: ctx, WaitBusy: true}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want the deadline", err)
+	}
+	p.Timeout = 1
+	se = nil
+	if _, err := m.ProcessStructuredOpts(p, file, ProcessOptions{WaitBusy: true}); !errors.As(err, &se) || se.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("err = %v, want the 429 in the end", err)
 	}
 }

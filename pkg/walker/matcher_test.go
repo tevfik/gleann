@@ -161,13 +161,15 @@ func TestMatcherSkipsIndexDirectories(t *testing.T) {
 	}
 }
 
-// TestDefaultIgnoredFiles: dependency locks and key files are left out unless
-// an ignore file takes them back in.
+// TestDefaultIgnoredFiles: dependency locks, key files and what programs leave
+// next to a document are left out unless an ignore file takes them back in.
 func TestDefaultIgnoredFiles(t *testing.T) {
 	root := t.TempDir()
 	m := NewMatcher(root, false, nil)
 	for name, want := range map[string]bool{
 		"package-lock.json": true, "web/package-lock.json": true, "go.sum": true, "Cargo.lock": true, "tls/server.pem": true, "id_ed25519": true,
+		"~$report.docx": true, "offers/~$stock.xlsx": true, "~WRL0001.tmp": true, "notes.txt~": true, "desktop.ini": true,
+		"~report.docx": false, "report~1.docx": false, "my.ini": false, "$prices.xlsx": false,
 		"package.json": false, "go.mod": false, "id_ed25519.pub": false, "keys.go": false, "lock.json": false,
 	} {
 		if got := m.ShouldIgnore(name, false); got != want {

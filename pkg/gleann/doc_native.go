@@ -89,9 +89,9 @@ func NewNativeExtractor() *NativeExtractor {
 // nativeExts are file types that the Go-native extractor handles.
 var nativeExts = map[string]bool{
 	".csv":  true,
-	".docx": true,
-	".xlsx": true,
-	".pptx": true,
+	".docx": true, ".docm": true, ".dotx": true, ".dotm": true,
+	".xlsx": true, ".xlsm": true, ".xltx": true, ".xltm": true,
+	".pptx": true, ".pptm": true, ".ppsx": true, ".ppsm": true, ".potx": true, ".potm": true,
 	".pdf":  true,
 	".md":   true,
 	".txt":  true,
@@ -101,11 +101,36 @@ var nativeExts = map[string]bool{
 	".epub": true,
 	".rtf":  true,
 	".eml":  true, ".mht": true, ".mhtml": true,
+	".udf": true,
 }
 
 // CanHandle returns true if this extension can be extracted natively.
 func (n *NativeExtractor) CanHandle(ext string) bool {
 	return nativeExts[strings.ToLower(ext)]
+}
+
+// readByContent are file types that hold a document only sometimes: CanRead looks at
+// the file.
+var readByContent = map[string]bool{".msg": true, ".xml": true, ".ics": true, ".vcf": true, ".mbox": true}
+
+// CanRead is CanHandle for a file on disk. It also knows formats that only their
+// content tells from other files with the same extension: the mail of Outlook
+// (.msg), electronic invoices (.xml), calendars, contacts and mailboxes.
+func (n *NativeExtractor) CanRead(path string) bool {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".msg":
+		return isCompoundFile(path)
+	case ".xml":
+		return isUBL(path)
+	case ".ics":
+		return fileStarts(path, "BEGIN:VCALENDAR")
+	case ".vcf":
+		return fileStarts(path, "BEGIN:VCARD")
+	case ".mbox":
+		return fileStarts(path, "From ")
+	default:
+		return nativeExts[ext]
+	}
 }
 
 // Extract converts a file to markdown using pure-Go parsers.
@@ -124,11 +149,11 @@ func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
 	switch ext {
 	case ".csv":
 		return n.extractCSV(filePath)
-	case ".docx":
+	case ".docx", ".docm", ".dotx", ".dotm":
 		return n.extractDOCX(filePath)
-	case ".xlsx":
+	case ".xlsx", ".xlsm", ".xltx", ".xltm":
 		return n.extractXLSX(filePath)
-	case ".pptx":
+	case ".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm":
 		return n.extractPPTX(filePath)
 	case ".pdf":
 		return n.extractPDF(filePath)
@@ -146,6 +171,18 @@ func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
 		return n.extractRTF(filePath)
 	case ".eml", ".mht", ".mhtml":
 		return n.extractMail(filePath)
+	case ".mbox":
+		return n.extractMailbox(filePath)
+	case ".ics":
+		return n.extractCalendar(filePath)
+	case ".vcf":
+		return n.extractContacts(filePath)
+	case ".xml":
+		return n.extractUBL(filePath)
+	case ".udf":
+		return n.extractUDF(filePath)
+	case ".msg":
+		return n.extractOutlook(filePath)
 	default:
 		return "", fmt.Errorf("unsupported extension: %s", ext)
 	}

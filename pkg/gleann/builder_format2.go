@@ -90,9 +90,9 @@ func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir s
 	idxs := make([][]int, 0, len(order))
 	for _, src := range order {
 		delta := store.SourceDelta{Source: src, File: readFileRow(src, sourceDir, states)}
-		kind := passageKind(src)
 		for _, i := range groups[src] {
 			it := items[i]
+			kind := itemKind(src, it.Metadata)
 			_, metaJSON := splitItemMeta(it.Metadata)
 			sectionID, sectionNodeID := store.DeriveSectionFields(src, it.Metadata)
 			np := store.NewPassage{

@@ -100,7 +100,7 @@ echo ".git/" >> .gleannignore
 gleann index rebuild my-code --docs ./src
 ```
 
-Hidden files, `node_modules`, `vendor`, build directories, minified files, dependency locks (`package-lock.json`, `go.sum`, ...) and key files (`*.pem`, `*.key`, `id_rsa`, ...) are left out without an entry. A line that starts with `!`, such as `!go.sum`, takes a lock or key file back in.
+Hidden files, `node_modules`, `vendor`, build directories, minified files, dependency locks (`package-lock.json`, `go.sum`, ...), key files (`*.pem`, `*.key`, `id_rsa`, ...) and temporary files (`~$report.docx` of an open Office document, `notes.txt~`, `desktop.ini`) are left out without an entry. A line that starts with `!`, such as `!go.sum`, takes such a file back in.
 
 ## Search Quality Issues
 

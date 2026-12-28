@@ -56,6 +56,261 @@ the two-word queries went from MRR 0.30 to 0.85 (35 tasks). Lowering the weight
 for all queries to 0.5 does the same for rare words, but gave less than 0.7 on
 questions with nomic-embed-text (docs/benchmarks.md).
 
+### File names
+
+The text of a bill rarely says that it is one; its file is called
+`Bills/2023-05 electricity.txt`. Only the passages of source code and of files read
+by the built-in Office and CSV readers began with a name; for text and Markdown the
+search did not know it, and for no document the folder. The name is now put before
+every passage of a document for the word search, the vectors and the reranker: the
+path in the index, without the ending, with the name of the month when
+it has a year and month in digits. The stored text stays as it is. Vectors get
+only names with words (not `f_001`), and source code stays without: its chunks
+name their file already.
+
+Setup: multilingual-e5-small, MRR / R@5 by file, for SQuAD by the passage with the
+answer. The archive is made up: 139 short texts named as people name files (bills
+of 24 months, papers of 12 employees), and only a few of them say what they are.
+The project documents are 260 READMEs and guides of Go modules. "Word search only"
+is an index built before, whose lexical rows were written again.
+
+| collection | query | before | word search only | with vectors | reranked before | reranked now |
+|---|---|---|---|---|---|---|
+| archive | kind of bill and month (72) | 0.148 / 0.25 | 0.650 / 0.97 | **1.000 / 1.00** | 0.129 | 0.958 |
+| archive | person and kind of paper (60) | 0.146 / 0.28 | 0.958 / 1.00 | **1.000 / 1.00** | 0.135 | 1.000 |
+| archive | question in a sentence (84) | 0.134 / 0.25 | 0.232 / 0.31 | **0.837 / 1.00** | 0.093 | 0.847 |
+| project documents | project and its own heading (200) | 0.897 / 0.96 | 0.934 / 0.99 | **0.959 / 0.99** | 0.947 | 0.988 |
+| project documents | project and a common heading (250) | 0.728 / 0.87 | 0.766 / 0.91 | **0.773 / 0.92** | 0.798 | 0.880 |
+| project documents | heading only (200) | 0.878 / 0.95 | 0.867 / 0.95 | 0.862 / 0.95 | 0.853 | 0.829 |
+| SQuAD, a file per article | questions (500) | 0.872 / 0.95 | 0.871 / 0.95 | 0.874 / 0.95 | 0.893 | |
+
+The reranked columns are from 50 queries before and 40 of them now. A reranker that
+does not see the name undoes the gain: with names in the index but not for the
+reranker, the questions stayed at 0.134. Collections whose names say nothing
+(`s0042.txt`) keep their results within 0.02.
+
+### Dates in digits
+
+Receipts and transfers write `14.05.2023`, people look for "May 2023". The word
+index now also holds the name of the month, in English and Turkish, of every date
+that a document writes in digits; the day comes first when it can. 240 made-up
+receipts, transfers and reports with a date, a shop and a file name that says
+nothing, MRR / R@5 without a reranker:
+
+| query | document | before | now |
+|---|---|---|---|
+| month in Turkish (120) | `14.05.2023`, `14/05/2023` | 0.704 / 0.94 | **0.931 / 0.99** |
+| month in English (60) | `2023-05-14` | 0.804 / 0.97 | **0.981 / 1.00** |
+| `14.05.2023` (60) | month in Turkish | 0.840 / 0.97 | 0.838 / 0.97 |
+
+The archive, the project documents and SQuAD are not worse for it (within 0.01;
+questions about the archive 0.837 → 0.853).
+
+### Electronic invoices
+
+An e-Fatura is an XML file of some 50 KB on one line. It was skipped as a minified
+file. The built-in reader writes the fields a person reads and leaves the signature
+and the embedded style sheet out. 80 made-up invoices of 10 suppliers among 60
+articles, MRR without / with a reranker:
+
+| query | before | now |
+|---|---|---|
+| supplier and month (80) | 0 | **1.000 / 1.000** |
+| item (30) | 0 | **1.000 / 0.978** |
+| invoice number (80) | 0 | **1.000 / 1.000** |
+| "how much was the invoice of X in March 2023?" (80) | 0 | **0.860 / 0.877** |
+
+The dates are written with the name of the month too, `2023-03-09 (9 Mart 2023)`.
+With digits only the last row was 0.744 / 0.464: the reranker does not take `-03-`
+for March.
+
+### Mailboxes, calendars and contacts
+
+These files were cut like plain text, in the encoding they are stored in: base64,
+quoted-printable, `20260914T113000Z`. The built-in reader writes a section for each
+message, event and person. A made-up mailbox of 400 messages, 300 contacts of an old
+phone (vCard 2.1), 300 events and 60 articles; the right message, person or event
+counts. MRR without / with a reranker (reranked: 60 queries of each kind):
+
+| query | before | now |
+|---|---|---|
+| "phone number of X" (300) | 0 | **0.838 / 0.992** |
+| kind of event and month (300) | 0.311 | **0.937 / 1.000** |
+| sender and month (250) | 0 | **0.579 / 0.992** |
+| "what did X write about ...?" (180) | 0 | **1.000 / 1.000** |
+
+The date of a message is written in digits, `2026-09-14 10:00`. As it stands in the
+header (`Mon, 14 Sep 2026`) "Eylül 2026" does not find it: 0.383 in the third row.
+
+### Rows of tables
+
+A table is cut into passages of some twenty rows. In a staff list all of them hold
+an Ayşe and a Kaya, and their vectors are nearly the same. For the tables among the
+results the weight (by rarity) of the query words that one row holds is added up;
+the names of the columns, the text above the table and the name of the file count
+for every row. The tables then trade places among themselves, the best row first;
+passages of text keep theirs. When two or more parts of one table are among the
+results, up to 500 other parts with words of the query are looked at too. The same
+is done after reranking. Made-up lists among 20 articles; a hit must hold the row
+itself; MRR, with a reranker in the second pair:
+
+| rows of | before | now | before, reranked | now, reranked |
+|---|---|---|---|---|
+| a spending list, by date and shop (117) | 0.811 | **0.962** | 0.831 | **0.966** |
+| a stock list, by part (108) | 0.422 | **1.000** | 0.594 | **1.000** |
+| a staff list, by name (80) | 0.530 | **1.000** | 0.860 | **1.000** |
+| a table in a Word file, by machine (80) | 0.666 | **0.933** | 0.975 | **1.000** |
+| a list of 5,000 customers, by name and city (166) | 0.113 | **1.000** | 0.252 | **1.000** |
+
+"Before" is with the document plugin, which returned CSV files as plain text; with
+the built-in reader the first three were 0.731, 0.504 and 0.548. Other documents,
+those with tables in Markdown files among them, give the same results as before.
+
+Tried and left out: pairs of neighbouring query words as further terms of the word
+search. Names in the staff list 0.548 → 0.635, but spending by date 0.731 → 0.594
+and receipts by month 0.931 → 0.857.
+
+### Numbers in other forms
+
+People paste `05317375445` or an IBAN without spaces; the document prints them in
+groups. The words of the two have nothing in common. The word index now also holds
+one form of each: the last nine digits of a phone number, an IBAN without spaces
+(its check digits must be right), the whole part of an amount without separators, a
+Turkish plate without spaces. A number of the query that the index holds in this
+form is searched as that alone. 160 made-up receipts in Turkish and English that
+differ in little but such numbers, 40–80 queries each, MRR without a reranker:
+
+| query | before | now |
+|---|---|---|
+| IBAN without spaces | 0.025 | **1.000** |
+| phone without spaces | 0.060 | **1.000** |
+| phone with +90 | 0.338 | **1.000** |
+| phone as written | 0.655 | **1.000** |
+| amount without separators, "29893 TL" | 0.030 | **1.000** |
+| amount as written, Turkish / English | 0.865 / 0.469 | **1.000 / 1.000** |
+| plate without spaces | 0.533 | **1.000** |
+| "the card that ends in 3490" (the number as written) | 0.145 | **0.747**, reranked 0.899 |
+| invoice and identity numbers as written | 1.000 | 1.000 |
+
+The last but one is another rule: most words of such a question may be unknown to the
+index, which then took it for one in another language and trusted the vectors. A
+number of four digits or more (no year) that few passages hold now decides by its
+score. SQuAD, the archive, project documents and series of documents give the same
+results as before.
+
+### The first line as a title
+
+With the document plugin a document without headings had its first line, cut at 100
+bytes, before each passage ("# The 1973 oil crisis began in October 1973 when the
+members of the"). It is now left out when it is the beginning of a sentence: longer
+than the heading or than ten words, with a full stop or comma at its end, or going
+on in lower case in the next line, as in the text of a PDF. MRR, 500 questions each
+about the articles of SQuAD and of its Turkish version:
+
+| documents | before | now |
+|---|---|---|
+| English, text files read by the plugin | 0.847 | **0.878** (0.879 without the plugin) |
+| Turkish, text files | 0.928 | **0.944** |
+| English, PDF and Word | 0.774 | **0.849** |
+| Turkish, PDF and Word | 0.887 | **0.901** |
+
+A part of the gain with PDF files comes from another fix: a third of them were read
+by the built-in reader because the plugin was busy.
+
+### The latest of a series
+
+No passage says that it is the newest, so "the latest water bill" found any of
+them. The names do say it. When a question asks for the latest (or oldest)
+document, the series that most of the first results belong to is looked up: the
+documents whose names are the same without date, version and numbers. The places of
+the series in the results go to its newest documents. The reranker gets the
+question without "latest", which it matched with any passage that had a date in it.
+
+Twelve made-up series of 12–28 months in four ways of naming, among articles (60
+questions), and a harder set (21 questions: versions `v1`–`v12`, four flats with
+the same bills, car services with numbers in the name, yearly documents, long
+minutes, "the last of 2023", the oldest); MRR:
+
+| questions | before | now | now, reranked |
+|---|---|---|---|
+| latest of a series (60) | 0.037 | **1.000** | 0.975 |
+| harder set (21) | 0.269 | **0.976** | **1.000** |
+| other questions with "last", or for a given month (5) | 0.900 | 0.900 | 0.900 |
+
+The names were made up together with the rules, so real archives will do worse: a
+document without a date in its name takes no part, nor does one whose name differs
+in another word. Other questions take the same path as before.
+
+### Worn word statistics
+
+FTS5 does not take deleted rows of a contentless table out of its counters, so
+every file saved again made the index look larger. After 1,000 saves in an index of
+100 passages, a word that is in all of them scored 2.3 instead of 0, next to 6.6 for
+a word that is in one. The rows are now written again from the stored text, without
+embedding, when a quarter more was counted than is there.
+
+### Typing errors
+
+A word with a wrong letter finds nothing in the word search and pulls the vector
+away. The index knows its own words: one of five letters or more that it does not
+hold is replaced by the word it becomes with one letter more, less or different, or
+with two swapped, starting with the same letter; of several, the one in most
+passages. That holds for the word search, the vector and the reranker, and the
+answer says so. Queries with more unknown words than one in three stay as they are
+unless all of them have such a neighbour: they are in another language. So do
+identifiers and words with digits.
+
+Setup: as for the file names above. One word of each query got one error at random
+(a letter missing, doubled, replaced by its neighbour on the keyboard or swapped).
+
+| query | without error | with error before | with error now |
+|---|---|---|---|
+| SQuAD questions (200) | 0.865 → 0.873 | 0.828 | 0.852 |
+| heading (200) | 0.865 | 0.614 | **0.851** |
+| project and its own heading (200) | 0.959 | 0.909 | 0.954 |
+| project and a common heading (200) | 0.787 | 0.699 | 0.784 |
+| kind of bill and month (72) | 1.000 | 0.777 | **0.993** |
+| person and kind of paper (60) | 1.000 | 0.971 | 1.000 |
+| question about the archive (84) | 0.837 | 0.821 | 0.821 |
+
+The SQuAD questions without an added error gain because some have one of their own.
+3,524 other queries in five indexes, among them Turkish ones about code, stay within
+0.01. In an index of 80,000 words the look-up takes 3 to 7 ms.
+
+### A few keywords
+
+Someone who types two or three words of a passage looks for the passage that
+holds them all. Rank fusion put passages first that were second in both lists,
+and a passage the vector search did not find could not get past them. When a query
+of two or more words (stop words not counted) has passages with all of its words,
+but no more than a quarter of the index and no more than 1,000, the vector weight
+is now at most 0.4 and the fusion is by score (`convex`). A question in whole
+sentences hardly ever has all its words in one passage: the same results came back
+for all our sets of questions.
+
+Setup: multilingual-e5-small, no reranker, MRR / R@5 by file. "Rare" words occur in
+2–25 passages, "medium" ones in 10–300; they are drawn at random from one passage,
+200 queries for each row and index. The short queries are what a language model
+wrote when asked for the keywords or the phrase someone would type to find a
+passage. English is SQuAD (2,106 passages), Turkish XQuAD and Wikipedia (1,383),
+code this repository without its tests (16,958).
+
+| query | English | Turkish | code |
+|---|---|---|---|
+| two rare words | 0.463 / 0.63 → **0.782 / 0.98** | 0.325 → **0.926** | 0.488 → **0.850** |
+| three medium words | 0.383 / 0.52 → **0.825 / 0.98** | 0.233 → **0.876** | 0.540 → **0.821** |
+| two medium words | 0.150 → **0.459** | 0.141 → **0.558** | 0.428 → **0.653** |
+| keywords by a language model | 0.942 → 0.957 | 0.964 → 0.983 | 0.844 → 0.856 |
+| phrase by a language model | 0.960 → 0.977 | 0.967 → 0.990 | 0.788 → 0.821 |
+
+A reranker judges what a passage is about and undid part of this. For such a query
+its order is therefore blended with that of the search, which counts twice (on
+code both count the same, as for every query). With mMARCO, 40 queries per row:
+rare words 0.643 → 0.803, 0.486 → 0.847 and 0.599 → 0.883; the queries by the
+language model stay within one query of what they were. A search over several
+indexes merges by score as well: over all three at once, two rare words went from
+0.387 to 0.717 in English, 0.443 to 0.968 in Turkish and 0.703 to 0.912 in code.
+
 ### Questions in another language
 
 A Turkish question has few words in common with English text, and those are names

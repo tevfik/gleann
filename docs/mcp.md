@@ -353,7 +353,7 @@ A passage continues the previous one when its chunk number follows it and it is 
 without one), so a heading is written once per section and a recording without headings reads as one run.
 `--- Page N ---` markers appear only for documents whose passages record a page (PDFs read by a vision model);
 plugin-converted PDFs record the page count, not the page of each passage, and have no markers.
-UTF-16 text with a byte-order mark is text and is read from disk (not decoded); `.rtf`, `.eml` and `.mht` are converted types.
+UTF-16 text with a byte-order mark is text and is read from disk (not decoded); `.rtf`, `.eml`, `.msg`, `.mbox`, `.ics`, `.vcf` and `.mht` are converted types.
 
 What the index knows about a document depends on when it was indexed. Plugin-converted documents indexed by
 this version record the plugin name, its version and the page count the plugin reported; an index built

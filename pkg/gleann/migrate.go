@@ -218,7 +218,7 @@ func MigrateIndex(indexDir, name string, opts MigrateOptions) (*MigrateResult, e
 	// corpus language guess.
 	analyzer := analysis.New(guessLanguage(len(passages), func(i int) (string, string) {
 		src, _ := passages[i].Metadata["source"].(string)
-		return src, passages[i].Text
+		return itemKind(src, passages[i].Metadata), passages[i].Text
 	}))
 
 	// Group by source, ordering each source's passages by chunk_index so
@@ -265,7 +265,7 @@ func MigrateIndex(indexDir, name string, opts MigrateOptions) (*MigrateResult, e
 		for _, p := range groups[src] {
 			slot := slotOf[p.ID]
 			id := slot + 1 // internal rowid, dense and positive
-			kind := passageKind(src)
+			kind := itemKind(src, p.Metadata)
 			_, metaJSON := splitItemMeta(p.Metadata)
 			sectionID, sectionNodeID := store.DeriveSectionFields(src, p.Metadata)
 			np := store.NewPassage{
@@ -618,7 +618,7 @@ func samplePassages(passages []Passage, an analysis.Analyzer, k int) []Passage {
 	var usable []Passage
 	for _, p := range passages {
 		src, _ := p.Metadata["source"].(string)
-		if len(an.Tokens(p.Text, analysis.Kind(passageKind(src)))) > 0 {
+		if len(an.Tokens(p.Text, analysis.Kind(itemKind(src, p.Metadata)))) > 0 {
 			usable = append(usable, p)
 		}
 	}

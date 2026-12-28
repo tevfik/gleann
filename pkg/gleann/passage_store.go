@@ -594,7 +594,7 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 			it := items[i]
 			_, metaJSON := splitItemMeta(it.Metadata)
 			sectionID, sectionNodeID := store.DeriveSectionFields(src, it.Metadata)
-			kind := passageKind(src)
+			kind := itemKind(src, it.Metadata)
 			s := slot
 			slot++
 			ids[i] = s

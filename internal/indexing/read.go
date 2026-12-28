@@ -78,7 +78,8 @@ type ReadStats struct {
 	// example only the title of a scanned PDF.
 	NativeFallbacks int
 	// Fallbacks lists the sources (relative paths) read that way because the
-	// plugin was not available, so another try can give more text.
+	// plugin was not available, so another try can give more text. A scan read
+	// while no document plugin was installed is one of them.
 	Fallbacks []string
 	// Skipped lists the files left out because their content cannot be
 	// converted (in a read of named files: only with ReadOptions.SkipDamaged).
@@ -90,6 +91,9 @@ type ReadStats struct {
 	// and found nothing to index in. A file whose reader was unavailable is
 	// in none of these lists.
 	NoText []SkippedFile
+	// OnlyTitle lists the documents, such as scans, of which nothing but the
+	// name of the file is in the index.
+	OnlyTitle []string
 	// States holds, per source (relative path), the size and time of each file
 	// right before it was read (see gleann.LeannBuilder.SetSourceStates).
 	States map[string]gleann.SourceState
@@ -338,7 +342,7 @@ func readDocumentsBatched(
 	nativeExtractor := gleann.NewNativeExtractor()
 
 	// Phase 1: collect eligible file paths (serial walk is fast — just syscalls).
-	var externalLinks []string
+	var externalLinks, unread []string
 	files, walkErr := CollectEligibleFiles(ctx, dir, CollectOptions{
 		Mode:              ro.Mode,
 		IncludeSubmodules: ro.IncludeSubmodules,
@@ -346,14 +350,20 @@ func readDocumentsBatched(
 		NativeExtractor:   nativeExtractor,
 		Multimodal:        ro.Multimodal,
 		OnExternalSymlink: func(path string) { externalLinks = append(externalLinks, path) },
+		OnUnreadable:      func(path string) { unread = append(unread, path) },
 	})
 	if walkErr != nil {
 		return walkErr
 	}
 	p.warnExternalLinks(externalLinks)
 
+	converts := pluginManager != nil && pluginManager.FindDocumentExtractor(".pdf") != nil
 	if len(files) == 0 {
+		reportWithoutText(p, dir, unread, converts)
 		return nil
+	}
+	if ro.Stats == nil {
+		ro.Stats = &ReadStats{}
 	}
 
 	batches := partitionFileBatches(files, maxBatchFiles, maxBatchBytes)
@@ -375,6 +385,12 @@ func readDocumentsBatched(
 	}
 
 	reportFallbacks(p, int(nativeFallbacks.Load()), ro.Stats)
+	for _, f := range ro.Stats.NoText {
+		if isPaperDocument(f.Path) {
+			unread = append(unread, f.Path)
+		}
+	}
+	reportWithoutText(p, dir, append(unread, ro.Stats.OnlyTitle...), converts)
 	return nil
 }
 
@@ -409,6 +425,7 @@ func readFileBatch(
 		damaged     error // its content cannot be converted
 		unavailable bool  // something that could have read it failed: try again
 		fallback    bool  // read without its plugin, which was not available
+		onlyTitle   bool  // the file name is all its reader found
 	}
 
 	jobCh := make(chan indexedFile, len(files))
@@ -482,7 +499,7 @@ func readFileBatch(
 				// an audio plugin must not keep images from the document plugin.
 				if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) && !(mmProcessor != nil && mmProcessor.CanProcess(fe.Path)) {
 					if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
-						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
+						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart, WaitBusy: !ro.PluginErrorsFatal})
 						if perr != nil {
 							if strict && ro.PluginErrorsFatal {
 								// A strict read fails on a plugin failure; the
@@ -565,7 +582,7 @@ func readFileBatch(
 
 				// Try native extractor for binary document formats (PDF, DOCX, etc.).
 				// (Only if plugin didn't succeed)
-				if !pluginSucceeded && nativeExtractor.CanHandle(ext) {
+				if !pluginSucceeded && nativeExtractor.CanRead(fe.Path) {
 					md, nerr := nativeExtractor.Extract(fe.Path)
 					if nerr != nil {
 						p.Warnf("Warning: native extraction failed for %s: %v\n", filepath.Base(fe.Path), nerr)
@@ -586,6 +603,11 @@ func readFileBatch(
 						nt.empty = ext == ".md" || ext == ".txt"
 						out[job.idx] = result{}
 						continue
+					}
+					if onlyTitle(md, fe.Path) {
+						nt.onlyTitle = true
+						// A document plugin installed later may read it.
+						nt.fallback = nt.fallback || pluginManager == nil || pluginManager.FindDocumentExtractor(ext) == nil
 					}
 
 					relPath := sourceRel(dir, fe.Path)
@@ -796,6 +818,9 @@ func readFileBatch(
 		}
 		if ro.Stats != nil && notes[i].fallback && len(r.items) > 0 {
 			ro.Stats.Fallbacks = append(ro.Stats.Fallbacks, sourceRel(dir, files[i].Path))
+		}
+		if ro.Stats != nil && notes[i].onlyTitle {
+			ro.Stats.OnlyTitle = append(ro.Stats.OnlyTitle, files[i].Path)
 		}
 		if nt := notes[i]; ro.Stats != nil && len(r.items) == 0 && r.err == nil && !nt.unavailable {
 			switch path := files[i].Path; {
@@ -1034,7 +1059,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		// Plugin extraction, for the same files as in a build.
 		if pluginManager != nil && !(ext == ".pdf" && visionPDFEnabled(mmProcessor)) && !(mmProcessor != nil && mmProcessor.CanProcess(filePath)) {
 			if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
-				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart})
+				pResult, perr := pluginManager.ProcessStructuredOpts(plugin, filePath, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart, WaitBusy: !ro.PluginErrorsFatal})
 				if perr == nil {
 					preparePluginResult(pResult, relPath)
 					allItems = append(allItems, chunkPluginResult(mdChunker, plugin, pResult, relPath)...)
@@ -1042,13 +1067,13 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					addRecord(filePath, info, nil)
 					continue
 				}
-				retried := ro.PluginRetry[filePath] && nativeExtractor.CanHandle(ext)
+				retried := ro.PluginRetry[filePath] && nativeExtractor.CanRead(filePath)
 				if retried {
 					// Read natively, like the last time.
 				} else if pluginRejectsFile(perr) && strict && ro.SkipDamaged {
 					// Like a build: what the plugin refuses may still be
 					// readable natively.
-					if !nativeExtractor.CanHandle(ext) && skipDamaged(filePath, perr) {
+					if !nativeExtractor.CanRead(filePath) && skipDamaged(filePath, perr) {
 						continue
 					}
 				} else if strict {
@@ -1093,7 +1118,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		}
 
 		// Native extraction (PDF, DOCX, etc.).
-		if nativeExtractor.CanHandle(ext) {
+		if nativeExtractor.CanRead(filePath) {
 			md, nerr := nativeExtractor.Extract(filePath)
 			if nativeRejectsFile(nerr) && skipDamaged(filePath, nerr) {
 				continue
@@ -1101,6 +1126,12 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 			if nerr == nil {
 				md = strings.TrimSpace(md)
 				if md != "" {
+					if ro.Stats != nil && onlyTitle(md, filePath) {
+						ro.Stats.OnlyTitle = append(ro.Stats.OnlyTitle, filePath)
+						if pluginManager == nil || pluginManager.FindDocumentExtractor(ext) == nil {
+							ro.Stats.Fallbacks = append(ro.Stats.Fallbacks, relPath)
+						}
+					}
 					promoted := promoteSemanticHeadings(md)
 					marks := nativePageMarks(relPath, md, promoted)
 					mdChunker.SetPageMarks(marks)
@@ -1252,6 +1283,9 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 		return nil, nil, nil, errors.Join(readErrs...)
 	}
 	reportFallbacks(p, nativeFallbacks, ro.Stats)
+	if ro.Stats != nil {
+		reportWithoutText(p, dir, ro.Stats.OnlyTitle, pluginManager != nil && pluginManager.FindDocumentExtractor(".pdf") != nil)
+	}
 	return allItems, pluginDocs, records, nil
 }
 

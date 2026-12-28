@@ -330,7 +330,7 @@ For a comprehensive comparison of all 4 extraction backends (go-native, markitdo
 | **markitdown-cli** | 0 | 396ms | 0.0 | 2\*\* | Python markitdown |
 | **plugin-marker** | 1b | 1026ms | 9.0 | 4 | Python marker-pdf + surya OCR |
 
-\* The formats in the benchmark. The built-in readers know PDF with a text layer, DOCX, PPTX, XLSX, ODT, ODS, ODP, RTF, EPUB, HTML, CSV, Jupyter notebooks, saved e-mail (`.eml`) and web archives (`.mht`). Scans, images and the old `.doc`, `.xls` and `.ppt` need the docs plugin.
+\* The formats in the benchmark. The built-in readers know PDF with a text layer, DOCX, PPTX, XLSX (also with macros and as templates, such as `.xlsm`), UDF documents of UYAP, electronic invoices (UBL `.xml`), ODT, ODS, ODP, RTF, EPUB, HTML, CSV, Jupyter notebooks, saved e-mail (`.eml` and the `.msg` of Outlook), mailboxes (`.mbox`), calendars (`.ics`), contacts (`.vcf`) and web archives (`.mht`). Scans, images and the old `.doc`, `.xls` and `.ppt` need the docs plugin.
 
 \*\* markitdown-cli requires optional deps for DOCX/XLSX/PPTX (`pip install markitdown[all]`)
 

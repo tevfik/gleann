@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // MarkdownSection represents a heading-delimited section from structured JSON.
@@ -127,6 +129,9 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		// Build heading path: ["Introduction", "Background", "Implementation"]
 		path := mc.buildSectionPath(section.ID, sectionMap)
 		contextHeader := buildContextHeader(path)
+		if mc.openingAsHeading(section) {
+			contextHeader = ""
+		}
 
 		// Split section content into sub-chunks using table-aware splitter.
 		textPieces := mc.under(contextHeader).chunkSectionContent(section.Content)
@@ -298,6 +303,30 @@ func (mc *MarkdownChunker) scanPages(s string) (first, last, textPage int, start
 		return 0, 0, 0, false
 	}
 	return scanPageMarkers(s)
+}
+
+// maxTitleWords is the longest first line that is taken for a title.
+const maxTitleWords = 10
+
+// openingAsHeading reports whether the heading of a section is only the beginning
+// of its text: the document plugin gives a document without headings its first line,
+// cut at 100 bytes. Before every passage it made all of them look alike. A short
+// first line that ends there is a title ("Rental agreement").
+func (mc *MarkdownChunker) openingAsHeading(s MarkdownSection) bool {
+	heading := strings.TrimSpace(strings.TrimRight(s.Heading, "\uFFFD")) // half a letter
+	line, rest := "", s.Content
+	for line == "" && rest != "" { // the first one that is no page mark
+		if line, rest, _ = strings.Cut(rest, "\n"); !mc.hasText(line) {
+			line = ""
+		}
+	}
+	line = strings.TrimSpace(line)
+	if s.Level != 0 || heading == "" || !strings.HasPrefix(line, heading) {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(strings.TrimLeft(rest, " ")) // of the same sentence, in the text of a PDF
+	return len(line) > len(heading) || unicode.IsLower(next) || strings.ContainsRune(".,;", rune(line[len(line)-1])) ||
+		len(strings.Fields(line)) > maxTitleWords
 }
 
 // buildContextHeader formats a section path as a breadcrumb header.

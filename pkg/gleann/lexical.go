@@ -67,6 +67,16 @@ func passageKind(source string) string {
 	}
 }
 
+// itemKind is passageKind for a passage with its metadata: text that a reader
+// took out of a document is prose whatever the name of the file says, as that of
+// an invoice in an .xml file.
+func itemKind(source string, meta map[string]any) string {
+	if meta["extractor"] == "native" {
+		return "prose"
+	}
+	return passageKind(source)
+}
+
 // turkishShare is the part of the prose passages, one in turkishShare, that
 // must contain Turkish letters for an index to get the Turkish rules. It is
 // small because the rules cost the other languages of an index nothing, while
@@ -93,18 +103,18 @@ func proseLanguage(prose, tr int) string {
 // index is Turkish ("tr") and its prose gets the Turkish rules (dotted and
 // dotless I, ASCII-folded variants); otherwise the default rules apply (RFC 003
 // section 6.4 step 2). n passages are read through at, which returns a
-// passage's source path and text. Every full build decides it again; updates,
+// passage's kind and text. Every full build decides it again; updates,
 // among them the later batches of a streamed build, only ever turn the Turkish
 // rules on (updateAnalyzer).
-func guessLanguage(n int, at func(i int) (source, text string)) string {
+func guessLanguage(n int, at func(i int) (kind, text string)) string {
 	return proseLanguage(countProse(n, at))
 }
 
 // countProse counts the prose passages and those of them with Turkish letters.
-func countProse(n int, at func(i int) (source, text string)) (prose, tr int) {
+func countProse(n int, at func(i int) (kind, text string)) (prose, tr int) {
 	for i := 0; i < n; i++ {
-		src, text := at(i)
-		if passageKind(src) != "prose" {
+		kind, text := at(i)
+		if kind != "prose" {
 			continue
 		}
 		prose++
@@ -126,7 +136,7 @@ func updateAnalyzer(ctx context.Context, st *store.Store, items []Item) (analysi
 		return analysis.New(lang), nil
 	}
 	prose, tr := countProse(len(items), func(i int) (string, string) {
-		return itemSource(items[i].Metadata), items[i].Text
+		return itemKind(itemSource(items[i].Metadata), items[i].Metadata), items[i].Text
 	})
 	// The share of the whole can only get there through items that have it.
 	if proseLanguage(prose, tr) == "" {
@@ -148,7 +158,7 @@ func updateAnalyzer(ctx context.Context, st *store.Store, items []Item) (analysi
 // itemsLanguage is guessLanguage over the items of a build.
 func itemsLanguage(items []Item) string {
 	return guessLanguage(len(items), func(i int) (string, string) {
-		return itemSource(items[i].Metadata), items[i].Text
+		return itemKind(itemSource(items[i].Metadata), items[i].Metadata), items[i].Text
 	})
 }
 

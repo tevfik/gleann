@@ -33,14 +33,18 @@ var defaultIgnoredDirs = map[string]bool{
 
 // defaultIgnoredFiles are left out unless an ignore file takes them back in
 // ("!yarn.lock"): lists of exact dependency versions and checksums, which tools
-// write and nobody searches but which can be most of an index, and key files,
-// whose text must not reach an embedding server.
+// write and nobody searches but which can be most of an index, key files, whose
+// text must not reach an embedding server, and what programs leave next to a
+// document: the owner file of an open Office document ("~$report.docx"), the
+// temporary copy Word saves to, the backup of an editor ("notes.txt~"), and the
+// folder settings of Windows.
 var defaultIgnoredFiles = []string{
 	"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "deno.lock",
 	"go.sum", "go.work.sum", "Cargo.lock", "Gemfile.lock", "composer.lock", "poetry.lock", "uv.lock",
 	"pdm.lock", "Pipfile.lock", "packages.lock.json", "Podfile.lock", "pubspec.lock", "mix.lock",
 	"flake.lock", "gradle.lockfile",
 	"*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa", "id_ecdsa", "id_ed25519", "id_dsa",
+	"~$*", "~WRL*.tmp", "~WRD*.tmp", "*~", "desktop.ini", "Desktop.ini", "Thumbs.db",
 }
 
 // scopedPattern represents an ignore pattern tied to the directory where its file was found.

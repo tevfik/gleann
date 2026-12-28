@@ -40,7 +40,7 @@ const (
 // category: the files gleann converts to text instead of reading as text.
 var docCategoryExts = map[string][]string{
 	DocCategoryPDF:    {".pdf"},
-	DocCategoryOffice: {".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".odt", ".odp", ".ods", ".rtf", ".epub", ".eml", ".mht", ".mhtml"},
+	DocCategoryOffice: {".docx", ".docm", ".dotx", ".dotm", ".doc", ".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm", ".ppt", ".xlsx", ".xlsm", ".xltx", ".xltm", ".xls", ".odt", ".odp", ".ods", ".rtf", ".epub", ".eml", ".mht", ".mhtml", ".msg", ".udf", ".mbox", ".ics", ".vcf"},
 	DocCategoryAudio:  {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma"},
 	DocCategoryVideo:  {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"},
 	DocCategoryImage:  {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"},

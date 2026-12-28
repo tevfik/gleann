@@ -20,7 +20,7 @@ func TestGuessLanguage(t *testing.T) {
 		{"no prose", []string{"main.go"}, []string{"package main"}, ""},
 	}
 	for _, c := range cases {
-		got := guessLanguage(len(c.src), func(i int) (string, string) { return c.src[i], c.text[i] })
+		got := guessLanguage(len(c.src), func(i int) (string, string) { return passageKind(c.src[i]), c.text[i] })
 		if got != c.want {
 			t.Errorf("%s: guessLanguage = %q, want %q", c.name, got, c.want)
 		}

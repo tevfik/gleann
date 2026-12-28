@@ -3,6 +3,7 @@ package indexing
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -135,4 +136,37 @@ func TestBuildNamesAHugeFile(t *testing.T) {
 	if s := out.String(); !strings.Contains(s, "run.txt alone gives") || strings.Contains(s, "a.md alone") {
 		t.Errorf("output: %s", s)
 	}
+}
+
+// A message saved by Outlook is a document; a text file that is named .msg too,
+// as those of ROS are, is read as text.
+func TestOutlookMailAndTextNamedMsg(t *testing.T) {
+	docs := t.TempDir()
+	mail, err := os.ReadFile("testdata/offer.msg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(docs, "offer.msg"), string(mail))
+	writeFile(t, filepath.Join(docs, "Pose.msg"), "# position\nfloat64 x\n")
+	ro := ReadOptions{ChunkSize: 500, NoPlugins: true, Mode: ModeAll}
+	check := func(how string, items []gleann.Item, err error) {
+		t.Helper()
+		if err != nil || len(items) != 2 {
+			t.Fatalf("%s: %d items, %v", how, len(items), err)
+		}
+		for _, it := range items {
+			want, extractor := "Teklifimiz 12.500 liradır.", any("native")
+			if it.Metadata["source"] == "Pose.msg" {
+				want, extractor = "float64 x", nil
+			}
+			if !strings.Contains(it.Text, want) || it.Metadata["extractor"] != extractor {
+				t.Errorf("%s: %v %q", how, it.Metadata, it.Text)
+			}
+		}
+	}
+	p := &printer{}
+	items, _, err := readDocuments(context.Background(), docs, ro, p)
+	check("build", items, err)
+	items, _, _, err = readDocumentsForFiles(context.Background(), docs, []string{filepath.Join(docs, "offer.msg"), filepath.Join(docs, "Pose.msg")}, ro, p)
+	check("sync", items, err)
 }

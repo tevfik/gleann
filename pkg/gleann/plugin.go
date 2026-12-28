@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -778,6 +780,11 @@ type ProcessOptions struct {
 	// retry; a bulk read leaves it off so that a plugin that is down does not
 	// double the wait for every file.
 	RetryStart bool
+	// WaitBusy makes the call wait for a plugin that has too much to do (429) and
+	// send the file again, for at most the plugin's timeout. For a bulk read: it
+	// sends more files at once than a plugin takes on a computer with many cores,
+	// and would read the refused ones with less than the plugin gets out of them.
+	WaitBusy bool
 }
 
 // ProcessStructuredOpts is ProcessStructured with options.
@@ -910,7 +917,11 @@ func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts Pro
 	m.AuthorizeRequest(req, plugin)
 
 	client := &http.Client{Timeout: time.Duration(m.requestTimeout(plugin)) * time.Second, CheckRedirect: noRedirect}
-	resp, err := m.doRestartRetry(client, req, plugin)
+	send := m.doRestartRetry
+	if opts.WaitBusy {
+		send = m.sendWhenFree
+	}
+	resp, err := send(client, req, plugin)
 	if err != nil {
 		if errors.Is(err, ErrPluginUnavailable) {
 			return nil, fmt.Errorf("plugin request failed: %w", err)
@@ -1035,6 +1046,44 @@ func (m *PluginManager) doRestartRetry(client *http.Client, req *http.Request, p
 	// Re-authorize in case restarting the plugin rotated GLEANN_PLUGIN_TOKEN.
 	m.AuthorizeRequest(retry, p)
 	return client.Do(retry)
+}
+
+// firstBusyWait is how long sendWhenFree waits the first time.
+const firstBusyWait = 100 * time.Millisecond
+
+// sendWhenFree is doRestartRetry that sends the request again while the plugin
+// answers that it is busy. The waits grow up to what the plugin asks for in
+// Retry-After, which is at least a second: many files take much less. After
+// client.Timeout of waiting the refusal is returned.
+func (m *PluginManager) sendWhenFree(client *http.Client, req *http.Request, p *Plugin) (*http.Response, error) {
+	ctx, wait, waited := req.Context(), firstBusyWait, time.Duration(0)
+	for {
+		resp, err := m.doRestartRetry(client, req, p)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests || waited >= client.Timeout || req.GetBody == nil {
+			return resp, err
+		}
+		asked, aerr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After")))
+		if aerr != nil {
+			asked = 1
+		}
+		pause := min(wait, time.Duration(min(max(asked, 1), 60))*time.Second)
+		pause += rand.N(pause / 4) // the refused files do not all come back at once
+		body, err := req.GetBody()
+		if err != nil {
+			return resp, nil
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxPluginErrorBody))
+		resp.Body.Close()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pause):
+		}
+		waited += pause
+		wait *= 2
+		req = req.Clone(ctx)
+		req.Body = body
+	}
 }
 
 // pluginRecoverWait is how long a request whose plugin went away first waits for

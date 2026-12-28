@@ -50,7 +50,7 @@ func nativeRejectsFile(err error) bool {
 // The bytes of an RTF file are text too, but markup that would only fill the
 // index with noise.
 func readableWithoutPlugin(native *gleann.NativeExtractor, path string) bool {
-	if native.CanHandle(strings.ToLower(filepath.Ext(path))) {
+	if native.CanRead(path) {
 		return true
 	}
 	f, err := os.Open(path)

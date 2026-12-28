@@ -31,6 +31,10 @@ type CollectOptions struct {
 	// OnExternalSymlink is called for every file skipped because it is a
 	// symlink to a target outside dir (see walker.FollowExternalSymlinks).
 	OnExternalSymlink func(path string)
+
+	// OnUnreadable is called for every document that no reader here knows, such
+	// as a .doc file without the document plugin.
+	OnUnreadable func(path string)
 }
 
 // CollectEligibleFiles walks dir and returns files eligible for indexing,
@@ -64,6 +68,9 @@ func CollectEligibleFiles(ctx context.Context, dir string, co CollectOptions) ([
 		}
 
 		if !fileEligible(path, info, co) {
+			if co.OnUnreadable != nil && info.Size() > 0 && unreadableDocument(path, co) {
+				co.OnUnreadable(path)
+			}
 			return nil
 		}
 		files = append(files, FileEntry{Path: path, Info: info})
@@ -83,7 +90,7 @@ func fileEligible(path string, info os.FileInfo, co CollectOptions) bool {
 
 	// Skip binary extensions unless a plugin, native extractor, or multimodal can handle them
 	canHandle := (pluginManager != nil && pluginManager.FindDocumentExtractor(ext) != nil) ||
-		(nativeExtractor != nil && nativeExtractor.CanHandle(ext)) ||
+		(nativeExtractor != nil && nativeExtractor.CanRead(path)) ||
 		(mmProcessor != nil && mmProcessor.CanProcess(path))
 	if binaryExts[ext] && !canHandle {
 		return false
