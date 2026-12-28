@@ -42,15 +42,30 @@ type FileRecord struct {
 // NewTracker holds it until Close; one from NewOnDemandTracker only while an
 // operation (or a Hold) runs, so that a build that embeds for half an hour or a
 // watcher that runs for days does not keep every other gleann process out.
+//
+// Who waits for the lock only looks every 50 ms whether it is free, so many
+// operations in a row would leave it no chance. An on-demand tracker therefore
+// uses the database for a turn and then leaves it closed for a moment.
 type Tracker struct {
 	path string
 
+	writes sync.Mutex // one write at a time, as in bbolt: a turn can end between two
+
 	mu     sync.Mutex
-	db     *bbolt.DB // nil while nobody uses it
-	refs   int       // running operations, plus one for a NewTracker
-	pinned bool      // NewTracker: Close drops its reference
+	idle   *sync.Cond // on mu: the database was closed
+	db     *bbolt.DB  // nil while nobody uses it
+	refs   int        // running operations and holds, plus one for a NewTracker
+	holds  int        // a turn does not end during a Hold
+	turn   time.Time  // when the turn began
+	left   time.Time  // when the database was closed last
+	pinned bool       // NewTracker: Close drops its reference
 	closed bool
 }
+
+const (
+	turnLength = 500 * time.Millisecond
+	turnPause  = 100 * time.Millisecond // two looks of who waits
+)
 
 // DefaultDBPath returns the standard vault database location, honouring
 // GLEANN_CONFIG_DIR.
@@ -73,7 +88,9 @@ func NewTracker(dbPath string) (*Tracker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tracker{path: dbPath, db: db, refs: 1, pinned: true}, nil
+	t := &Tracker{path: dbPath, db: db, refs: 1, pinned: true}
+	t.idle = sync.NewCond(&t.mu)
+	return t, nil
 }
 
 // NewOnDemandTracker returns a tracker that opens the database for each
@@ -87,7 +104,9 @@ func NewOnDemandTracker(dbPath string) (*Tracker, error) {
 	if err := db.Close(); err != nil {
 		return nil, err
 	}
-	return &Tracker{path: dbPath}, nil
+	t := &Tracker{path: dbPath}
+	t.idle = sync.NewCond(&t.mu)
+	return t, nil
 }
 
 // openDB opens the database and creates its buckets. A file that is not a
@@ -136,15 +155,34 @@ func openDB(dbPath string) (*bbolt.DB, error) {
 func (t *Tracker) acquire() (*bbolt.DB, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.acquireLocked(false)
+}
+
+// acquireLocked is acquire for a caller that has t.mu. After a turn the
+// database is closed as soon as the running operations and holds end; what
+// comes later waits for that, except operations during a hold: it may be theirs
+// and would never end.
+func (t *Tracker) acquireLocked(hold bool) (*bbolt.DB, error) {
+	for t.db != nil && !t.pinned && (hold || t.holds == 0) && time.Since(t.turn) >= turnLength {
+		t.idle.Wait()
+	}
 	if t.closed {
 		return nil, bolterrors.ErrDatabaseNotOpen
 	}
 	if t.db == nil {
+		rested := time.Since(t.left) >= turnPause
+		if !rested && time.Since(t.turn) >= turnLength {
+			time.Sleep(turnPause)
+			rested = true
+		}
 		db, err := openDB(t.path)
 		if err != nil {
 			return nil, err
 		}
 		t.db = db
+		if rested {
+			t.turn = time.Now()
+		}
 	}
 	t.refs++
 	return t.db, nil
@@ -153,23 +191,42 @@ func (t *Tracker) acquire() (*bbolt.DB, error) {
 func (t *Tracker) release() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.releaseLocked()
+}
+
+func (t *Tracker) releaseLocked() error {
 	t.refs--
 	if t.refs > 0 || t.db == nil {
 		return nil
 	}
 	db := t.db
 	t.db = nil
-	return db.Close()
+	err := db.Close()
+	t.left = time.Now()
+	t.idle.Broadcast()
+	return err
 }
 
 // Hold keeps the database open until the returned func is called: for a run of
-// many small operations, which would otherwise open it once each.
+// many small operations, which would otherwise open it once each. Other
+// processes wait meanwhile, and not for long: read no files during a hold. A
+// hold must not begin inside another one.
 func (t *Tracker) Hold() (func(), error) {
-	if _, err := t.acquire(); err != nil {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, err := t.acquireLocked(true); err != nil {
 		return func() {}, err
 	}
+	t.holds++
 	var once sync.Once
-	return func() { once.Do(func() { _ = t.release() }) }, nil
+	return func() {
+		once.Do(func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			t.holds--
+			_ = t.releaseLocked()
+		})
+	}, nil
 }
 
 func (t *Tracker) view(fn func(*bbolt.Tx) error) error {
@@ -182,6 +239,8 @@ func (t *Tracker) view(fn func(*bbolt.Tx) error) error {
 }
 
 func (t *Tracker) update(fn func(*bbolt.Tx) error) error {
+	t.writes.Lock()
+	defer t.writes.Unlock()
 	db, err := t.acquire()
 	if err != nil {
 		return err
@@ -508,9 +567,15 @@ func (t *Tracker) DetectChangedFiles(ctx context.Context, dir string, currentFil
 		}
 	}
 
+	records := make([]*FileRecord, len(currentFiles))
+	for i, f := range currentFiles {
+		records[i], _ = t.GetRecordByPath(ctx, f)
+	}
+	release() // hashing below can take minutes
+
 	var touchedRecords []FileRecord
-	for _, f := range currentFiles {
-		rec, _ := t.GetRecordByPath(ctx, f)
+	for i, f := range currentFiles {
+		rec := records[i]
 		if rec == nil {
 			changed = append(changed, f)
 			continue

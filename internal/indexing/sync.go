@@ -629,11 +629,6 @@ func Sync(ctx context.Context, opts SyncOptions) (_ *SyncResult, syncErr error) 
 // This prevents existing large indexes from being treated as completely
 // unindexed when tracker state is missing or out of sync.
 func bootstrapTrackerFromIndex(ctx context.Context, tracker *vault.Tracker, docsDir, basePath string, eligiblePaths []string, indexTime time.Time, p *printer) {
-	hold, err := tracker.Hold()
-	if err != nil {
-		return
-	}
-	defer hold()
 	sources := make(map[string]bool)
 
 	// Step 1: Collect sources from the passage store (bbolt for format 1, the
@@ -651,6 +646,11 @@ func bootstrapTrackerFromIndex(ctx context.Context, tracker *vault.Tracker, docs
 	}
 
 	// Step 2: Identify missing files that were already present when the index was built.
+	release, err := tracker.Hold()
+	if err != nil {
+		return
+	}
+	defer release()
 	var missingPaths []string
 	for src := range sources {
 		fullPath := src
@@ -673,6 +673,8 @@ func bootstrapTrackerFromIndex(ctx context.Context, tracker *vault.Tracker, docs
 			}
 		}
 	}
+
+	release() // hashing below can take minutes
 
 	if len(missingPaths) == 0 {
 		return
