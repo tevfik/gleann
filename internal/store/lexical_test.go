@@ -128,8 +128,8 @@ func TestLexicalRebuildAfterLanguageChange(t *testing.T) {
 	if lang, err := s.Meta(ctx, "language"); err != nil || lang != "" {
 		t.Fatalf("meta language = %q, %v; want empty", lang, err)
 	}
-	if an, err := s.Meta(ctx, "analyzer"); err != nil || an != analysis.ID {
-		t.Fatalf("base meta analyzer = %q, %v; want %q", an, err, analysis.ID)
+	if an, err := s.Meta(ctx, "analyzer"); err != nil || an != LexIdentity(base) {
+		t.Fatalf("base meta analyzer = %q, %v; want %q", an, err, LexIdentity(base))
 	}
 
 	// Switch to Turkish: prose folding adds the ASCII variant, so the ASCII
@@ -142,8 +142,8 @@ func TestLexicalRebuildAfterLanguageChange(t *testing.T) {
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("tr Search(isiklari) = %v, %v; want one match", hits, err)
 	}
-	if an, err := s.Meta(ctx, "analyzer"); err != nil || an != analysis.IDTurkish {
-		t.Fatalf("meta analyzer = %q, %v; want %q", an, err, analysis.IDTurkish)
+	if an, err := s.Meta(ctx, "analyzer"); err != nil || an != LexIdentity(tr) {
+		t.Fatalf("meta analyzer = %q, %v; want %q", an, err, LexIdentity(tr))
 	}
 	if lang, err := s.Meta(ctx, "language"); err != nil || lang != "tr" {
 		t.Fatalf("meta language = %q, %v; want tr", lang, err)
@@ -158,7 +158,7 @@ func TestLexicalTurkishApostropheSuffix(t *testing.T) {
 	ctx := context.Background()
 	tr := analysis.New("tr")
 	law, other := int64(1), int64(2)
-	if _, err := s.ApplySource(ctx, SourceDelta{Source: "kanun.txt", Passages: []NewPassage{
+	if _, err := s.ApplySource(ctx, SourceDelta{Source: "metin.txt", Passages: []NewPassage{
 		{ID: &law, Text: "İş Kanunu'nun hükümleri", Kind: "prose"},
 		{ID: &other, Text: "na ve ya kısaltmaları", Kind: "prose"},
 	}}); err != nil {
@@ -588,6 +588,7 @@ func TestLexicalTurkishEndings(t *testing.T) {
 		"okulda":      {Rows: 6, Words: 1},                      // the index holds no word that starts with okuld
 		"okul":        {Rows: 6, Words: 1, Found: 1, Rarest: 2}, // its forms counted together
 		"okul okulda": {Rows: 6, Words: 2, Found: 1, Rarest: 2},
+		"okul okul":   {Rows: 6, Words: 2, Found: 2, Rarest: 2, Together: 2},
 	} {
 		if w, err := s.QueryWords(ctx, LexQuery{Text: query, Analyzer: tr}); err != nil || w != want {
 			t.Errorf("QueryWords(%q) = %+v, %v; want %+v", query, w, err, want)

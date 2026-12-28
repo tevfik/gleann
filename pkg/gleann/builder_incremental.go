@@ -283,7 +283,7 @@ func (b *LeannBuilder) embedNewItems(ctx context.Context, name string, meta *Ind
 	}
 	texts := make([]string, len(items))
 	for i, it := range items {
-		texts[i] = it.Text
+		texts[i] = embedText(meta.NamesEmbedded, itemSource(it.Metadata), it.Text)
 	}
 	if reporter, ok := b.embedder.(interface{ SetProgressCallback(func(int, int)) }); ok {
 		reporter.SetProgressCallback(func(done, total int) {

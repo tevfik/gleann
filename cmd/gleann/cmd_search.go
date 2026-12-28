@@ -377,7 +377,7 @@ func cmdSearch(args []string) {
 			return
 		}
 	}
-	if n := searchStatus.LanguageNotice(); n != "" {
+	for _, n := range searchStatus.Notices() {
 		fmt.Fprintf(os.Stderr, "note: %s\n", n)
 	}
 

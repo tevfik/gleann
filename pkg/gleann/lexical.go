@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,6 +154,27 @@ func updateAnalyzer(ctx context.Context, st *store.Store, items []Item) (analysi
 		}
 	}
 	return an, nil
+}
+
+// refreshLexical writes the lexical rows of an index again when many of them were
+// replaced (store.Worn). The update before it is complete, so a failure is only
+// reported.
+func refreshLexical(ctx context.Context, name, basePath string) {
+	st, err := openFormat2Store(basePath)
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	worn, err := st.Worn(ctx)
+	if err == nil && worn {
+		var lang string
+		if lang, err = st.Meta(ctx, "language"); err == nil {
+			err = st.Rebuild(ctx, analysis.New(lang))
+		}
+	}
+	if err != nil {
+		log.Printf("⚠  The word statistics of index %q could not be renewed: %v", name, err)
+	}
 }
 
 // itemsLanguage is guessLanguage over the items of a build.

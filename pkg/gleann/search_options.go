@@ -148,6 +148,41 @@ type SearchStatus struct {
 	translated string // searched instead of the query
 	also       string // searched besides the query
 	mostly     string // language of most of the index, not that of the query
+	corrected  []string
+}
+
+// markCorrected records the words that were searched instead of mistyped ones.
+func (st *SearchStatus) markCorrected(changes []string) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	for _, c := range changes {
+		if !slices.Contains(st.corrected, c) {
+			st.corrected = append(st.corrected, c)
+		}
+	}
+	st.mu.Unlock()
+}
+
+// Notices returns what a caller should know about how the query was searched:
+// the LanguageNotice and the SpellingNotice, without empty ones.
+func (st *SearchStatus) Notices() []string {
+	return slices.DeleteFunc([]string{st.LanguageNotice(), st.SpellingNotice()}, func(n string) bool { return n == "" })
+}
+
+// SpellingNotice tells the caller which words of the query do not occur in the
+// index and what was searched instead; "" when there were none.
+func (st *SearchStatus) SpellingNotice() string {
+	if st == nil {
+		return ""
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.corrected) == 0 {
+		return ""
+	}
+	return "a word of the query does not occur in this index; searched " + strings.Join(st.corrected, " and ")
 }
 
 // markLexical records that a search fell back to lexical retrieval.
@@ -185,7 +220,7 @@ func (st *SearchStatus) Reset() {
 		return
 	}
 	st.mu.Lock()
-	st.reasons, st.foreign, st.translated, st.also, st.mostly = nil, false, "", "", ""
+	st.reasons, st.foreign, st.translated, st.also, st.mostly, st.corrected = nil, false, "", "", "", nil
 	st.mu.Unlock()
 }
 

@@ -34,6 +34,9 @@ left out. Use it before re-running an idea that was already measured.
 | Feature | Result | Cost |
 |---|---|---|
 | Less vector weight for identifiers (0.45) and rare words (0.4), a place for the best lexical hit | a word that one passage holds: R@10 0.13 → **0.99**; with other words around it 0.31–0.46 → 1.00, MRR 0.25–0.39 → 0.75–0.85; symbols MRR 0.93 → 0.97; NL questions R@10 0.65 → 0.69, MRR 0.434 → 0.438 | none |
+| A query word the index does not hold becomes the one it is one typing error away from | queries with one typing error: headings MRR 0.61 → **0.85**, bills by month 0.78 → **0.99**, SQuAD 0.83 → 0.85; without errors 0.87, 1.00 and 0.87 | below 10 ms, only for such words |
+| The name of the file before each passage of a document | bills and papers in a made-up archive: MRR 0.13–0.15 → **0.84–1.00**; project documents by project name 0.73–0.90 → 0.77–0.96; questions about the text unchanged | an old index: once 0.9 s for 18,000 passages; the vectors need a rebuild |
+| Less vector weight (0.2) and score fusion when a few passages hold all words of a short query | two or three keywords of a passage: MRR 0.14–0.54 → **0.58–0.97**, R@5 up to 1.00; short queries as people type them +0.01–0.03; questions unchanged | below 0.5 ms |
 | More vector weight and score fusion when the index does not know the language of the query | Turkish → English documents MRR 0.479 → **0.624**, English → Turkish 0.558 → **0.766**; same language unchanged | none |
 | `--expand` (HyDE, qwen3.5:9b) | NL questions MRR 0.485 → **0.629** (+0.144, p<0.001), R@1 0.34 → 0.49, R@10 0.71 → 0.81; symbol lookups +0.10 (n.s.); doc-comment paraphrases −0.05 (p=0.02) | one LLM call (~1.5–3 s on GPU) |
 | `--expand` + `--rerank` | NL +0.123 (p<0.001); no set loses; overall MRR +0.048 | LLM call + ~0.4 s |
@@ -277,6 +280,32 @@ The SQuAD questions without an added error gain because some have one of their o
 3,524 other queries in five indexes, among them Turkish ones about code, stay within
 0.01. In an index of 80,000 words the look-up takes 3 to 7 ms.
 
+### Turkish typed without Turkish letters
+
+Many people type `saglik sigortasi` for `sağlık sigortası`. The word index holds every
+Turkish word without its letters too, so the words are found, but to the embedding
+model and the reranker they are other words. In an index with the Turkish word rules a
+query without any Turkish letter now gets them back before the search: every word is
+written the way most passages write it; one that the index does not hold is written
+like the longest known beginning of it, with the ending that vowel harmony asks for
+(`kacirdi` after "kaçırmak": "kaçırdı"). Of the 4,144 words of 500 questions 58 % are
+right as typed without the letters and 97 % after this. It costs less than a
+millisecond. MRR with the letters (all questions of a set) and without them (those
+that have any):
+
+| questions | with | without, before | without, now |
+|---|---|---|---|
+| about Turkish articles (487) | 0.944 | 0.891 | **0.940** |
+| kind of document and month (72) | 1.000 | 0.965 | **1.000** |
+| person and kind of document (57) | 1.000 | 0.889 | **1.000** |
+| about documents of the archive (84) | 0.853 | 0.865 | 0.853 |
+| articles, reranked (80) | 0.939 | 0.910 | **0.945** |
+| person and kind, reranked (57) | 1.000 | 0.913 | **1.000** |
+| about documents, reranked (80) | 0.883 | 0.806 | **0.883** |
+
+A query with a common English word is left alone. Of 1,150 English questions and
+headings asked of a Turkish index, 12 had a word changed ("Module" to "Modüle").
+
 ### A few keywords
 
 Someone who types two or three words of a passage looks for the passage that
@@ -284,7 +313,7 @@ holds them all. Rank fusion put passages first that were second in both lists,
 and a passage the vector search did not find could not get past them. When a query
 of two or more words (stop words not counted) has passages with all of its words,
 but no more than a quarter of the index and no more than 1,000, the vector weight
-is now at most 0.4 and the fusion is by score (`convex`). A question in whole
+is now at most 0.2 (0.4 at first, as in the table) and the fusion is by score (`convex`). A question in whole
 sentences hardly ever has all its words in one passage: the same results came back
 for all our sets of questions.
 
@@ -310,6 +339,26 @@ rare words 0.643 → 0.803, 0.486 → 0.847 and 0.599 → 0.883; the queries by 
 language model stay within one query of what they were. A search over several
 indexes merges by score as well: over all three at once, two rare words went from
 0.387 to 0.717 in English, 0.443 to 0.968 in Turkish and 0.703 to 0.912 in code.
+
+With 0.4 the passage that holds all words could still stay behind one that lacks
+the month: "Kasım 2026 elektrik faturası" gave the bill of July, whose vector is
+nearer. MRR by the weight, without a reranker, for the sets above and for searches
+by date:
+
+| query | 0.4 | 0.3 | **0.2** | 0.1 |
+|---|---|---|---|---|
+| two rare words, English / Turkish / code | 0.814 / 0.933 / 0.863 | 0.868 / 0.959 / 0.894 | **0.936 / 0.970 / 0.925** | 0.951 / 0.983 / 0.943 |
+| two medium words | 0.507 / 0.555 / 0.686 | 0.561 / 0.568 / 0.721 | **0.601 / 0.579 / 0.762** | 0.632 / 0.595 / 0.792 |
+| keywords by a language model | 0.957 / 0.981 / 0.855 | 0.957 / 0.977 / 0.857 | 0.955 / 0.977 / 0.859 | 0.955 / 0.978 / 0.871 |
+| phrase by a language model | 0.977 / 0.990 / 0.822 | 0.977 / 0.990 / 0.813 | 0.977 / 0.995 / 0.816 | 0.972 / 0.995 / 0.814 |
+| kind of bill and month (42) | 0.696 | 0.814 | **0.880** | 0.880 |
+| event and month in a calendar (300) | 0.937 | 0.976 | **1.000** | 1.000 |
+| date in digits (80) | 0.942 | 0.956 | **0.969** | 0.981 |
+| row of a spending list | 0.962 | 0.962 | 0.957 | 0.953 |
+
+Questions in whole sentences stay as they were. With a reranker (30 to 40 queries of
+each kind) the keywords gain 0.01 to 0.12, but for three medium words in Turkish,
+which lose 0.02, and the phrases on code lose one query.
 
 ### Questions in another language
 
@@ -589,6 +638,8 @@ a 2-core machine it raises search time from ~60 ms to ~1.1 s per query.
 
 | Idea | Result | Why not |
 |---|---|---|
+| Shorter document passages (120 words, 20 overlapping, instead of about 440 tokens) with multilingual-e5-small | a fact in the first 2,000 characters of the results: SQuAD 0.85 → 0.92, XQuAD-tr 0.93 → 0.97; MRR within 0.01. Evidence spread over a paper (227 questions, 80 papers of QASPER): the same in equal text, but in the first ten results 0.40 → 0.33, with the title in the question 0.63 → 0.43 | ten results hold half the text; good for single facts, bad for the rest. `--chunk-size 120 --chunk-overlap 20` sets it for one index |
+| Folder names in the word search of source code | 1,032 queries in two indexes: within 0.01 | no gain; the passages name their file already |
 | Convex / BB25 score fusion | within noise of RRF at every pool size and α | no gain |
 | Semantic-graph neighbour expansion | R@10 −5..−8 points | hurts |
 | Topic clusters (kNN graph + multi-level Louvain) | NMI 0.68 vs 0.64 for k-means with the same k; 2–6× faster | useful for browsing, not for retrieval; deferred |

@@ -131,7 +131,7 @@ func TestSearchConvexAndAdaptiveAlpha_EndToEnd(t *testing.T) {
 	items := []Item{
 		{Text: "acme corporation fy2023 consolidated revenue 45 billion cash", Metadata: map[string]any{"source": "acme_2023.pdf", "kind": "docs", "year": 2023}},
 		{Text: "beta corporation fy2021 operating expenses summary notes ok.", Metadata: map[string]any{"source": "beta_2021.pdf", "kind": "docs", "year": 2021}},
-		{Text: "general accounting policy overview for annual filing records", Metadata: map[string]any{"source": "policy.pdf", "kind": "docs", "year": 2022}},
+		{Text: "general accounting policy overview for annual filing records", Metadata: map[string]any{"source": "policy_01.pdf", "kind": "docs", "year": 2022}},
 	}
 	if err := b.Build(context.Background(), "fusionmix", items); err != nil {
 		t.Fatal(err)

@@ -427,6 +427,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	if topK <= 0 {
 		topK = 10
 	}
+	query = s.withTurkishLetters(ctx, query)
 	if other, ok := s.otherLanguage(ctx, query, searchOpts); ok {
 		rr := searchOpts.CustomReranker
 		if rr == nil {
@@ -488,8 +489,9 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 	if t, ok := s.translateForeign(ctx, query, searchOpts); ok {
 		searchOpts.Status.markTranslated(t)
 		query, rq = t, t
-	} else {
-		rq = s.retrievalQuery(ctx, query, searchOpts)
+	} else if rq = s.retrievalQuery(ctx, query, searchOpts); rq == query {
+		rq = s.correctSpelling(ctx, query, searchOpts)
+		query = rq
 	}
 
 	// Metadata filters (WP-2.5): the widen-until-k loop below runs first for
@@ -598,7 +600,7 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 	// loop widens as before.
 	_, idScorer := s.backend.(VectorIDScorer)
 	canScoreExact := idScorer && queryEmb != nil && searchOpts.HybridAlpha > 0
-	exactTried, scoredExactly := false, false
+	exactTried, scoredExactly, keywords := false, false, false
 	// Vector score normalizer, fixed at the first round that returned vector
 	// candidates (pool == retrieveK). Widening the pool must not change a
 	// passage's score, so every later round (and the pre-selection fallback)
@@ -644,7 +646,8 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		}
 
 		// Hybrid search with BM25 (RRF by default, optional convex combination)
-		alpha, fusion := s.queryFusion(query, rq, searchOpts)
+		alpha, fusion, byKeywords := s.queryFusion(query, rq, searchOpts)
+		keywords = byKeywords
 
 		// If BM25 scorer is configured and alpha < 1.0, perform full-corpus lexical retrieval
 		var bm25IDs []int64
@@ -738,6 +741,9 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		size = rerankPool(activeReranker, topK, searchOpts)
 	}
 	results = seatLexical(results, size)
+	if keywords {
+		markKeywords(results)
+	}
 
 	// Truncate to topK if not reranking (reranker handles topK internally).
 	if reranking {
@@ -807,7 +813,7 @@ func (s *LeannSearcher) vectorSearch(ctx context.Context, queryEmb []float32, fe
 			at := make([]int, 0, len(targetIDs))
 			for i, id := range targetIDs {
 				if passage, pErr := s.passages.Get(id); pErr == nil {
-					texts = append(texts, passage.Text)
+					texts = append(texts, embedText(s.meta.NamesEmbedded, itemSource(passage.Metadata), passage.Text))
 					at = append(at, i)
 				}
 			}

@@ -211,11 +211,10 @@ func TestFormat2_UpdateWhileSearcherOpen(t *testing.T) {
 	}
 }
 
-// v1.20.1 changed the Turkish analyzer (the case suffix after an apostrophe
-// is dropped). A Turkish index stamped with the v1.20.0 identity rebuilds its
-// lexical table once from the stored texts on Load; an index in another
-// language keeps its stamp and its table.
-func TestFormat2_AnalyzerUpgradeRebuildsOnlyTurkish(t *testing.T) {
+// An index of an older version rebuilds its lexical table once from the stored
+// texts on Load: v1.20.1 changed the Turkish analyzer, and later the names of
+// documents came into the table. An index of this version keeps it.
+func TestFormat2_AnalyzerUpgradeRebuilds(t *testing.T) {
 	ctx := context.Background()
 	// stamp builds an index, sets its language and analyzer stamp, and wipes
 	// the lex rows, so a rebuild is visible as search hits coming back.
@@ -259,10 +258,13 @@ func TestFormat2_AnalyzerUpgradeRebuildsOnlyTurkish(t *testing.T) {
 		return len(rs), an
 	}
 
-	if hits, an := load(t, stamp(t, "tr", "gleann-tok/1")); hits == 0 || an != "gleann-tok/2" {
-		t.Errorf("Turkish index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/2", hits, an)
+	if hits, an := load(t, stamp(t, "tr", "gleann-tok/1")); hits == 0 || an != "gleann-tok/2+names" {
+		t.Errorf("Turkish index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/2+names", hits, an)
 	}
-	if hits, an := load(t, stamp(t, "", "gleann-tok/1")); hits != 0 || an != "gleann-tok/1" {
-		t.Errorf("base index stamped gleann-tok/1: %d hits, stamp %q; want no rebuild", hits, an)
+	if hits, an := load(t, stamp(t, "", "gleann-tok/1")); hits == 0 || an != "gleann-tok/1+names" {
+		t.Errorf("index stamped gleann-tok/1: %d hits, stamp %q; want a rebuild to gleann-tok/1+names", hits, an)
+	}
+	if hits, an := load(t, stamp(t, "", "gleann-tok/1+names")); hits != 0 || an != "gleann-tok/1+names" {
+		t.Errorf("current index: %d hits, stamp %q; want no rebuild", hits, an)
 	}
 }

@@ -250,12 +250,13 @@ func (r *CrossEncoderReranker) RerankWithReport(ctx context.Context, query strin
 }
 
 // docText is the text of a candidate as the reranker scores it: cut to
-// MaxDocChars characters when that is set. The results keep their full text.
-func (r *CrossEncoderReranker) docText(text string) string {
+// MaxDocChars characters when that is set, after the name of the document. The results keep their full text.
+func (r *CrossEncoderReranker) docText(res SearchResult) string {
+	text := res.Text
 	if n := r.config.MaxDocChars; n > 0 {
-		return truncateRunes(text, n)
+		text = truncateRunes(text, n)
 	}
-	return text
+	return embedText(true, itemSource(res.Metadata), text)
 }
 
 // truncateRunes returns at most n runes of s.
@@ -293,6 +294,7 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 		if cut > 0 {
 			docs[i] = truncateRunes(res.Text, cut)
 		}
+		docs[i] = embedText(true, itemSource(res.Metadata), docs[i])
 	}
 	scores, err := eifRank(ctx, r.config.Model, query, docs)
 	if err != nil {
@@ -308,7 +310,7 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 	sort.SliceStable(byScore, func(a, b int) bool { return scores[byScore[a]] > scores[byScore[b]] })
 	order := byScore
 	if code {
-		order = blendFirstStage(byScore)
+		order = blendFirstStage(byScore, 1)
 	}
 	reranked := make([]SearchResult, len(results))
 	for place, i := range order {
@@ -323,15 +325,16 @@ func (r *CrossEncoderReranker) rerankEIF(ctx context.Context, query string, resu
 }
 
 // blendFirstStage orders source code by the reranker and the first stage
-// together: reciprocal rank fusion with equal weights. byScore holds places in
-// the first-stage order, the best reranker score first. The built-in rerankers
-// learned from questions and prose; on code their order alone is not always
-// better than the first stage, both together are (docs/retrieval-experiments.md).
-func blendFirstStage(byScore []int) []int {
+// together: reciprocal rank fusion, the first stage with firstWeight against 1 for
+// the reranker. byScore holds places in the first-stage order, the best reranker
+// score first. The built-in rerankers learned from questions and prose; on code
+// their order alone is not always better than the first stage, both together are
+// (docs/retrieval-experiments.md).
+func blendFirstStage(byScore []int, firstWeight float64) []int {
 	const k = 10
 	fused := make([]float64, len(byScore))
 	for place, i := range byScore {
-		fused[i] = 1/float64(k+place) + 1/float64(k+i)
+		fused[i] = 1/float64(k+place) + firstWeight/float64(k+i)
 	}
 	order := slices.Clone(byScore)
 	sort.SliceStable(order, func(a, b int) bool { return fused[order[a]] > fused[order[b]] })
@@ -413,7 +416,7 @@ func (r *CrossEncoderReranker) postJinaRerank(ctx context.Context, query string,
 func (r *CrossEncoderReranker) rerankJina(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res.Text)
+		docs[i] = r.docText(res)
 	}
 	scored, err := r.postJinaRerank(ctx, query, docs, topN)
 	if err != nil {
@@ -465,7 +468,7 @@ type cohereResult struct {
 func (r *CrossEncoderReranker) rerankCohere(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res.Text)
+		docs[i] = r.docText(res)
 	}
 
 	reqBody := cohereRerankRequest{
@@ -546,7 +549,7 @@ type voyageResult struct {
 func (r *CrossEncoderReranker) rerankVoyage(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	docs := make([]string, len(results))
 	for i, res := range results {
-		docs[i] = r.docText(res.Text)
+		docs[i] = r.docText(res)
 	}
 
 	reqBody := voyageRerankRequest{

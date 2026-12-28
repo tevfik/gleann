@@ -236,7 +236,7 @@ func rerankTwoQueries(ctx context.Context, rr Reranker, queries [2]string, resul
 		byScore[i], scores[i] = place[r.ID], r.Score
 		first[place[r.ID]] = r
 	}
-	for i, p := range blendFirstStage(byScore) {
+	for i, p := range blendFirstStage(byScore, 1) {
 		all[i] = first[p]
 		all[i].Score = scores[i] // falls along the list
 	}

@@ -33,8 +33,7 @@ func (s *Store) ReplaceAll(ctx context.Context, fill func(add func(SourcedPassag
 	}
 	defer tx.Rollback()
 
-	// contentless_delete=1 lets a plain DELETE clear the FTS5 table.
-	for _, q := range []string{`DELETE FROM lex`, `DELETE FROM passages`, `DELETE FROM files`} {
+	for _, q := range []string{clearLex, `DELETE FROM passages`, `DELETE FROM files`} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("replacing all passages: %s: %w", q, err)
 		}

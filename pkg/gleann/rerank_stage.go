@@ -70,8 +70,10 @@ func rerankPool(rr Reranker, topK int, opts SearchConfig) int {
 // rerankStage applies the reranker to the first-stage results according to
 // opts (pool size, identifier gate) and returns the top-k in reranker order.
 // On a reranker error the first-stage order is kept unless opts.StrictRerank
-// is true, in which case the error is returned. (Only the built-in reranker on
-// source code blends its order with the first stage, see blendFirstStage.)
+// is true, in which case the error is returned. The order is blended with the
+// first stage (blendFirstStage) by the built-in reranker on source code, and here
+// when the query is one for keywords: a reranker judges what a passage is about
+// and pushed down the ones that hold all the words typed.
 func rerankStage(ctx context.Context, rr Reranker, query string, results []SearchResult, topK int, opts SearchConfig) ([]SearchResult, error) {
 	cut := func(rs []SearchResult) []SearchResult {
 		if len(rs) > topK {
@@ -113,6 +115,9 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 		for i := range reranked {
 			reranked[i].Reranked = true
 		}
+		if pool[0].keywords && !mostlyCode(pool) {
+			reranked = blendKeywords(pool, reranked)
+		}
 	} else {
 		// The reranker marked the candidates it scored; the rest follow in first-stage order.
 		msg := fmt.Sprintf("the reranker could not score %d of %d candidates (%s); they follow the scored ones in first-stage order", rep.Skipped, rep.Total, rep.Cause)
@@ -120,6 +125,33 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 		opts.warnRerank(msg)
 	}
 	return cut(reranked), nil
+}
+
+// keywordFirstWeight is the weight of the first stage against the reranker for a
+// query for keywords.
+const keywordFirstWeight = 2
+
+// blendKeywords orders the reranked pool by both stages together.
+func blendKeywords(pool, reranked []SearchResult) []SearchResult {
+	place := make(map[int64]int, len(pool))
+	for i, r := range pool {
+		place[r.ID] = i
+	}
+	if len(place) != len(reranked) {
+		return reranked // passages of several indexes, or a reranker that dropped some
+	}
+	byScore := make([]int, len(reranked))
+	first := make([]SearchResult, len(reranked))
+	for i, r := range reranked {
+		byScore[i] = place[r.ID]
+		first[place[r.ID]] = r
+	}
+	out := make([]SearchResult, len(reranked))
+	for i, p := range blendFirstStage(byScore, keywordFirstWeight) {
+		out[i] = first[p]
+		out[i].Score = reranked[i].Score // falls along the list
+	}
+	return out
 }
 
 // warnRerank passes a per-search reranker warning to the caller's callback.

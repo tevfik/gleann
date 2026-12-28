@@ -182,7 +182,7 @@ func TestE2E_IncrementalWatch_RebuildPipeline(t *testing.T) {
 		t.Fatalf("searcher.Load: %v", err)
 	}
 
-	results, err := searcher.Search(ctx, newAlphaItems[0].Text, gleann.WithTopK(1))
+	results, err := searcher.Search(ctx, "alpha\n"+newAlphaItems[0].Text, gleann.WithTopK(1)) // as it was embedded, with its name
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestE2E_IncrementalWatch_RebuildPipeline(t *testing.T) {
 	}
 
 	// Beta should still be searchable
-	betaResults, err := searcher.Search(ctx, items[1].Text, gleann.WithTopK(1))
+	betaResults, err := searcher.Search(ctx, "beta\n"+items[1].Text, gleann.WithTopK(1))
 	if err != nil {
 		t.Fatalf("search beta: %v", err)
 	}

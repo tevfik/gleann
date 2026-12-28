@@ -275,7 +275,7 @@ func MigrateIndex(indexDir, name string, opts MigrateOptions) (*MigrateResult, e
 				Meta:          metaJSON,
 				SectionID:     sectionID,
 				SectionNodeID: sectionNodeID,
-				Tokens:        analyzer.TokenString(p.Text, analysis.Kind(kind)),
+				Tokens:        store.LexTokens(analyzer, src, p.Text, analysis.Kind(kind)),
 			}
 			if hasVectors {
 				np.VecSlot = &slot
@@ -298,7 +298,7 @@ func MigrateIndex(indexDir, name string, opts MigrateOptions) (*MigrateResult, e
 			}
 		}
 	}
-	for _, kv := range [][2]string{{"analyzer", analyzer.Identity()}, {"language", analyzer.Language}} {
+	for _, kv := range [][2]string{{"analyzer", store.LexIdentity(analyzer)}, {"language", analyzer.Language}} {
 		if err := st.SetMeta(ctx, kv[0], kv[1]); err != nil {
 			return fail(fmt.Errorf("setting store meta %q: %w", kv[0], err))
 		}

@@ -26,6 +26,12 @@ const (
 	rareTermShare            = 100
 	rareTermAlpha    float32 = 0.4
 
+	// When some passages hold all words of a query, but no more than one in
+	// togetherShare, the words describe them: the vector weight drops to
+	// togetherAlpha and the fusion is by score (queryFusion).
+	togetherShare         = 4
+	togetherAlpha float32 = 0.2
+
 	// foreignMinWords is the shortest query that can count as written in another
 	// language than the index (foreignQuery): fewer words say too little.
 	// foreignAlpha is the least vector weight of such a query.
@@ -248,29 +254,38 @@ func fuseHybridScores(
 
 // queryFusion is the vector weight and the fusion mode of a query on this index:
 // effectiveHybridAlpha and the configured mode; a lower weight when the query has
-// a word that is rare in the index; and a high weight on scores instead of ranks
-// when the index does not know the language of the query (foreignQuery). rq is the
-// query with its expansion, if any: that has words of the index.
-func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha float32, mode string) {
+// a word that is rare in the index; a lower one on scores instead of ranks when
+// there are passages with all of its words; and a high weight on scores when the
+// index does not know the language of the query (foreignQuery). rq is the query
+// with its expansion, if any: that has words of the index.
+//
+// Passages with all words are what someone who types a few keywords looks for. By
+// ranks they could not get past passages that are second in both lists; by scores
+// the best of them stay on top, and the vectors still order the others. A question
+// in whole sentences has hardly ever all of its words in one passage. keywords
+// tells that this was the case, for the reranker and for merging indexes.
+func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha float32, mode string, keywords bool) {
 	alpha, mode = effectiveHybridAlpha(query, opts.HybridAlpha, opts.AdaptiveAlpha), opts.Fusion
 	if alpha <= 0 || alpha >= 1 || IsIdentifierQuery(query) {
-		return alpha, mode
+		return alpha, mode, false
 	}
 	f, ok := s.scorer.(*FTSScorer)
 	if !ok {
-		return alpha, mode
+		return alpha, mode, false
 	}
 	w, err := f.queryWords(query)
 	switch {
 	case err != nil:
-		return alpha, mode
+		return alpha, mode, false
 	case rq == query && foreignQuery(w):
 		opts.Status.markForeign()
-		return max(alpha, foreignAlpha), FusionConvex
+		return max(alpha, foreignAlpha), FusionConvex, false
+	case w.Together > 0 && w.Together <= store.MaxTogether && w.Together*togetherShare <= w.Rows:
+		return min(alpha, togetherAlpha), FusionConvex, true
 	case alpha > rareTermAlpha && w.Rarest > 0 && w.Rarest <= rareTermPassages && w.Rarest*rareTermShare <= w.Rows:
-		return rareTermAlpha, mode
+		return rareTermAlpha, mode, false
 	}
-	return alpha, mode
+	return alpha, mode, false
 }
 
 // foreignQuery reports whether a query is most likely written in a language
@@ -281,6 +296,14 @@ func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha 
 // rare words they even got more weight. Scores keep the names useful.
 func foreignQuery(w store.QueryWords) bool {
 	return w.Words >= foreignMinWords && 3*w.Found < 2*w.Words
+}
+
+// markKeywords marks the results of a search that queryFusion found to be one for
+// keywords.
+func markKeywords(results []SearchResult) {
+	for i := range results {
+		results[i].keywords = true
+	}
 }
 
 // seatLexical makes sure that the best lexical hit is among the first size

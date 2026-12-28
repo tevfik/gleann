@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/tevfik/gleann/internal/analysis"
+	"github.com/tevfik/gleann/internal/store"
 )
 
 // EmbeddingPrefixes returns the text put before passages and before queries when they are embedded: the configured
@@ -63,6 +66,15 @@ func withPrefix(prefix string, texts []string) []string {
 		out[i] = prefix + t
 	}
 	return out
+}
+
+// embedText is the text of a passage that is embedded, without the model's prefix: with the name of the document before
+// it when the index has names (IndexMeta.NamesEmbedded).
+func embedText(names bool, source, text string) string {
+	if !names {
+		return text
+	}
+	return store.WithName(source, analysis.Kind(passageKind(source)), text)
 }
 
 // EmbeddingPrefixes returns the passage and query prefixes the loaded index

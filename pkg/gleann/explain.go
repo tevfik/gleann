@@ -129,7 +129,7 @@ func (s *LeannSearcher) ExplainResult(ctx context.Context, query string, result 
 	}
 
 	// Embed like the index does: query and passage prefixes (E5 models).
-	pp := s.meta.PassagePrefix
+	pp := s.meta.PassagePrefix + embedText(s.meta.NamesEmbedded, itemSource(result.Metadata), "")
 	texts := make([]string, 0, len(segs)+2)
 	texts = append(texts, s.meta.QueryPrefix+query, pp+result.Text)
 	if len(segs) > 1 {

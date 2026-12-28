@@ -299,9 +299,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if lw := status.LexicalWarning(); lw != "" {
 		warnings = append(warnings, lw)
 	}
-	if n := status.LanguageNotice(); n != "" {
-		warnings = append(warnings, n)
-	}
+	warnings = append(warnings, status.Notices()...)
 	warnings = append(warnings, notes.all()...)
 	writeJSON(w, http.StatusOK, searchResponse{
 		Results:  results,

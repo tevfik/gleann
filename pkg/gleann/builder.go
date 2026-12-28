@@ -244,7 +244,7 @@ func (b *LeannBuilder) computeVectors(ctx context.Context, items []Item) ([][]fl
 	}
 	texts := make([]string, len(items))
 	for i, item := range items {
-		texts[i] = passagePrefix + item.Text
+		texts[i] = passagePrefix + embedText(true, itemSource(item.Metadata), item.Text)
 	}
 
 	// Wire progress reporting from embedder if supported
@@ -342,7 +342,7 @@ func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []It
 	return UpdateIndexMeta(b.config.IndexDir, name, func(m *IndexMeta) {
 		m.EmbeddingModel = b.embedder.ModelName()
 		m.Dimensions = expectedDim
-		m.PassagePrefix, m.QueryPrefix = passagePrefix, queryPrefix
+		m.PassagePrefix, m.QueryPrefix, m.NamesEmbedded = passagePrefix, queryPrefix, true
 		m.EmbeddingEngine, m.EmbeddingEngineRev = EmbedderEngine(b.embedder), EmbedderEngineRev(b.embedder)
 		m.VectorReady = true
 		m.LexicalOnly = false
@@ -447,7 +447,11 @@ func (b *LeannBuilder) updateIndex(ctx context.Context, name string, newItems []
 	basePath := filepath.Join(b.config.IndexDir, name, name)
 	switch DetectStoreFormat(basePath) {
 	case StoreV2:
-		return b.updateIndexFormat2(ctx, name, basePath, newItems, removeSources, st, false)
+		if err := b.updateIndexFormat2(ctx, name, basePath, newItems, removeSources, st, false); err != nil {
+			return err
+		}
+		refreshLexical(ctx, name, basePath)
+		return nil
 	case StoreOld:
 		// Only `gleann index migrate` converts an old store; an update can at
 		// best start over from the sources.

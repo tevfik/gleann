@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"math"
 	"slices"
 	"sort"
 )
@@ -49,6 +50,9 @@ func CrossIndexScores(results []SearchResult, indexes int, alpha float32) ([]flo
 	if alpha > 0 && !haveDistance {
 		return nil, false
 	}
+	if alpha > 0 && alpha < 1 && slices.ContainsFunc(results, func(r SearchResult) bool { return r.keywords }) {
+		return crossKeywordScores(results, min(alpha, togetherAlpha)), true
+	}
 	const kRRF = 60.0
 	fused := make([]float32, len(results))
 	order := make([]int, len(results))
@@ -81,4 +85,32 @@ func CrossIndexScores(results []SearchResult, indexes int, alpha float32) ([]flo
 		fused[i] /= best
 	}
 	return fused, true
+}
+
+// crossKeywordScores is CrossIndexScores for a query for keywords: by the raw
+// values instead of ranks, as in the search of one index (queryFusion).
+func crossKeywordScores(results []SearchResult, alpha float32) []float32 {
+	lo, hi, top := float32(math.Inf(1)), float32(math.Inf(-1)), float32(0)
+	for _, r := range results {
+		if r.VectorDistance != nil {
+			lo, hi = min(lo, *r.VectorDistance), max(hi, *r.VectorDistance)
+		}
+		if r.BM25Score != nil {
+			top = max(top, *r.BM25Score)
+		}
+	}
+	scores := make([]float32, len(results))
+	for i, r := range results {
+		if r.VectorDistance != nil {
+			near := float32(1)
+			if hi > lo {
+				near = 0.05 + 0.95*(hi-*r.VectorDistance)/(hi-lo) // as fuseHybridScores
+			}
+			scores[i] = alpha * near
+		}
+		if r.BM25Score != nil && top > 0 {
+			scores[i] += (1 - alpha) * max(0, *r.BM25Score) / top
+		}
+	}
+	return scores
 }

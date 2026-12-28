@@ -101,7 +101,7 @@ func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir s
 				Meta:          metaJSON,
 				SectionID:     sectionID,
 				SectionNodeID: sectionNodeID,
-				Tokens:        an.TokenString(it.Text, analysis.Kind(kind)),
+				Tokens:        store.LexTokens(an, src, it.Text, analysis.Kind(kind)),
 			}
 			if slots != nil {
 				s := slots[i]
@@ -227,7 +227,7 @@ func (b *LeannBuilder) buildPassagesFormat2(ctx context.Context, basePath, name 
 		return nil, err
 	}
 	for _, kv := range [][2]string{
-		{"analyzer", analyzer.Identity()},
+		{"analyzer", store.LexIdentity(analyzer)},
 		{"language", analyzer.Language},
 	} {
 		if err := st.SetMeta(ctx, kv[0], kv[1]); err != nil {
@@ -287,7 +287,7 @@ func (b *LeannBuilder) replacePassagesInPlace(ctx context.Context, basePath, nam
 		return nil, err
 	}
 	for _, kv := range [][2]string{
-		{"analyzer", analyzer.Identity()},
+		{"analyzer", store.LexIdentity(analyzer)},
 		{"language", analyzer.Language},
 		{"vector_generation", strconv.Itoa(nextGen)},
 		{metaVectorMainGeneration, strconv.Itoa(nextGen)},
@@ -840,12 +840,15 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 	}
 
 	// Final slot order: unchanged passages (old-slot order) then newItems.
+	// An index that has vectors keeps the prefixes it was built with. One that has none (a lexical-only
+	// build, now getting its first vectors) is embedded as a normal build would be, and records them below.
+	passagePrefix, queryPrefix, names, firstVectors := b.vectorPrefixes(name)
 	texts := make([]string, 0, n)
 	for _, p := range unchanged {
-		texts = append(texts, p.Text)
+		texts = append(texts, embedText(names, p.Source, p.Text))
 	}
 	for _, it := range newItems {
-		texts = append(texts, it.Text)
+		texts = append(texts, embedText(names, itemSource(it.Metadata), it.Text))
 	}
 
 	// Everything that can fail on external input happens before a file changes.
@@ -856,9 +859,6 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 			}
 		})
 	}
-	// An index that has vectors keeps the prefixes it was built with. One that has none (a lexical-only
-	// build, now getting its first vectors) is embedded as a normal build would be, and records them below.
-	passagePrefix, queryPrefix, firstVectors := b.vectorPrefixes(name)
 	embedStart := time.Now()
 	embeddings, err := b.embedder.Compute(ctx, withPrefix(passagePrefix, texts))
 	st.Embedded, st.EmbedTime = len(texts), time.Since(embedStart)
@@ -948,7 +948,7 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		m.VectorReady = true
 		m.LexicalOnly = false
 		if firstVectors {
-			m.PassagePrefix, m.QueryPrefix = passagePrefix, queryPrefix
+			m.PassagePrefix, m.QueryPrefix, m.NamesEmbedded = passagePrefix, queryPrefix, names
 		}
 		// Every vector was just recomputed by this embedder (repair, compaction, the first vectors of a
 		// lexical-only index), so the recorded engine is this one.
@@ -966,19 +966,20 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 	})
 }
 
-// vectorPrefixes returns the passage and query prefixes for a full vector rebuild of index name. When the index
-// already has vectors these are the recorded ones; when it has none (lexical-only, or no vector-ready meta) they are
-// the ones a normal build computes (EmbeddingPrefixes), and firstVectors is true so the caller records them.
-func (b *LeannBuilder) vectorPrefixes(name string) (passage, query string, firstVectors bool) {
+// vectorPrefixes returns the passage and query prefixes for a full vector rebuild of index name, and whether the names
+// of documents are embedded. When the index already has vectors these are the recorded ones; when it has none
+// (lexical-only, or no vector-ready meta) they are those of a normal build (EmbeddingPrefixes), and firstVectors is
+// true so the caller records them.
+func (b *LeannBuilder) vectorPrefixes(name string) (passage, query string, names, firstVectors bool) {
 	meta, err := GetIndexMeta(b.config.IndexDir, name)
 	if err != nil {
-		return "", "", false
+		return "", "", false, false
 	}
 	if meta.LexicalOnly || !meta.VectorReady {
 		passage, query = EmbeddingPrefixes(b.config, b.embedder.ModelName())
-		return passage, query, true
+		return passage, query, true, true
 	}
-	return meta.PassagePrefix, meta.QueryPrefix, false
+	return meta.PassagePrefix, meta.QueryPrefix, meta.NamesEmbedded, false
 }
 
 // assignSlotlessSourcesTx gives the passages without a vector slot their dense
@@ -1025,7 +1026,7 @@ func assignSlotlessSourcesTx(ctx context.Context, tx *sql.Tx, st *store.Store, a
 				VecSlot:       &s,
 				SectionID:     sectionID,
 				SectionNodeID: sectionNodeID,
-				Tokens:        an.TokenString(p.Text, analysis.Kind(p.Kind)),
+				Tokens:        store.LexTokens(an, src, p.Text, analysis.Kind(p.Kind)),
 			})
 		}
 		if _, err := st.ApplySourceTx(ctx, tx, delta); err != nil {
@@ -1144,6 +1145,9 @@ func (b *LeannBuilder) UpdateLexicalWithStats(ctx context.Context, name string, 
 	start := time.Now()
 	st := UpdateStats{Mode: UpdateNoop}
 	err := b.updateLexical(ctx, name, newItems, removeSources, &st)
+	if err == nil {
+		refreshLexical(ctx, name, filepath.Join(b.config.IndexDir, name, name))
+	}
 	st.Elapsed = time.Since(start)
 	return st, err
 }

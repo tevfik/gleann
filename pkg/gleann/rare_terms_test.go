@@ -50,17 +50,32 @@ func TestSearchFindsRareWords(t *testing.T) {
 	if rs, err := s.Search(ctx, "quokka", WithTopK(10), WithHybridAlpha(1)); err != nil || rs[0].Metadata["source"] == "rare.md" {
 		t.Errorf("a pure vector search must stay one: %v", err)
 	}
-	if a, _ := s.queryFusion("where is the quokka item of the store", "where is the quokka item of the store", cfg.SearchConfig); a != rareTermAlpha {
+	if a, _, _ := s.queryFusion("where is the quokka item of the store", "where is the quokka item of the store", cfg.SearchConfig); a != rareTermAlpha {
 		t.Errorf("a query with a rare word has weight %v", a)
 	}
-	if a, _ := s.queryFusion("where is the common item of the store", "where is the common item of the store", cfg.SearchConfig); a != cfg.SearchConfig.HybridAlpha {
+	if a, _, _ := s.queryFusion("where is the common item of the store", "where is the common item of the store", cfg.SearchConfig); a != cfg.SearchConfig.HybridAlpha {
 		t.Errorf("a query without rare words has weight %v", a)
 	}
+	// All words in a few passages: these are looked for. In most passages: they say nothing.
+	if a, mode, kw := s.queryFusion("filler passage", "filler passage", cfg.SearchConfig); a != togetherAlpha || mode != FusionConvex || !kw {
+		t.Errorf("a query with all words in one passage has weight %v, %q", a, mode)
+	}
+	if rs, err := s.Search(ctx, "filler passage", WithTopK(3)); err != nil || rs[0].Metadata["source"] != "rare.md" {
+		t.Errorf("the passage with all words is not first: %v", err)
+	}
+	low := cfg.SearchConfig
+	low.HybridAlpha = 0.2
+	if a, _, _ := s.queryFusion("filler passage", "filler passage", low); a != 0.2 {
+		t.Errorf("a lower configured weight became %v", a)
+	}
+	if a, _, _ := s.queryFusion("common store", "common store", cfg.SearchConfig); a != cfg.SearchConfig.HybridAlpha {
+		t.Errorf("a query with its words in most passages has weight %v", a)
+	}
 	const foreign = "mağazadaki quokka ürünü hangi rafta duruyor"
-	if a, mode := s.queryFusion(foreign, foreign, cfg.SearchConfig); a != foreignAlpha || mode != FusionConvex {
+	if a, mode, _ := s.queryFusion(foreign, foreign, cfg.SearchConfig); a != foreignAlpha || mode != FusionConvex {
 		t.Errorf("a query in another language has weight %v, %q", a, mode)
 	}
-	if a, _ := s.queryFusion(foreign, foreign+" common item of the store", cfg.SearchConfig); a != rareTermAlpha {
+	if a, _, _ := s.queryFusion(foreign, foreign+" common item of the store", cfg.SearchConfig); a != rareTermAlpha {
 		t.Errorf("an expanded query has words of the index, but weight %v", a)
 	}
 	for q, want := range map[string]bool{foreign: true, "where is the common item of the store": false, "quokka": false} {
@@ -226,6 +241,35 @@ func TestSeatLexical(t *testing.T) {
 	} {
 		if got := fmt.Sprint(ids(seatLexical(tc.rs, tc.size))); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A reranker does not take the first place from the passage that holds all the
+// keywords, and neither does merging it with another index.
+func TestKeywordsAfterTheSearch(t *testing.T) {
+	f := func(v float32) *float32 { return &v }
+	list := func(keywords bool) []SearchResult {
+		rs := make([]SearchResult, 8)
+		for i := range rs {
+			rs[i] = SearchResult{ID: int64(i), keywords: keywords, Metadata: map[string]any{"source": fmt.Sprintf("f%d.md", i)},
+				VectorDistance: f(0.9 - 0.1*float32(i)), BM25Score: f(9 / float32(i*i+1))}
+		}
+		return rs
+	}
+	for _, keywords := range []bool{false, true} {
+		rs, err := rerankStage(context.Background(), &reverseReranker{}, "two words", list(keywords), 8, SearchConfig{})
+		if err != nil || len(rs) != 8 {
+			t.Fatal(rs, err)
+		}
+		if (rs[0].ID == 0) != keywords || !rs[0].Reranked {
+			t.Errorf("keywords %v: reranked list starts with %d", keywords, rs[0].ID)
+		}
+		if !slices.IsSortedFunc(rs, func(a, b SearchResult) int { return int(b.Score - a.Score) }) {
+			t.Errorf("keywords %v: scores rise along the list", keywords)
+		}
+		if got := FuseAcrossIndexes(list(keywords), 2, 0.7); (got[0].ID == 0) != keywords {
+			t.Errorf("keywords %v: merged list starts with %d", keywords, got[0].ID)
 		}
 	}
 }

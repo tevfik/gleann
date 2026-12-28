@@ -63,7 +63,7 @@ func TestLexicalOperationsReportDamagedSchema(t *testing.T) {
 			"clearing lex"},
 		{"rebuild with a lex table of the wrong shape", func(t *testing.T, s *Store) {
 			execW(t, s, `DROP TABLE lex`)
-			execW(t, s, `CREATE TABLE lex (other TEXT)`)
+			execW(t, s, `CREATE TABLE lex (other TEXT, lex TEXT)`)
 		},
 			func(s *Store) error { return s.Rebuild(ctx, an) },
 			"preparing insert"},
@@ -72,8 +72,8 @@ func TestLexicalOperationsReportDamagedSchema(t *testing.T) {
 			"reading passages"},
 		{"rebuild when a lex row cannot be written", func(t *testing.T, s *Store) {
 			execW(t, s, `DROP TABLE lex`)
-			execW(t, s, `CREATE TABLE lex (tokens TEXT)`)
-			execW(t, s, `CREATE TRIGGER fault BEFORE INSERT ON lex BEGIN SELECT RAISE(ABORT, 'injected fault'); END`)
+			execW(t, s, `CREATE TABLE lex (tokens TEXT, lex TEXT)`)
+			execW(t, s, `CREATE TRIGGER fault BEFORE INSERT ON lex WHEN new.tokens IS NOT NULL BEGIN SELECT RAISE(ABORT, 'injected fault'); END`)
 		},
 			func(s *Store) error { return s.Rebuild(ctx, an) },
 			"inserting lex row"},
@@ -137,12 +137,12 @@ func TestReplaceAllReportsDamagedSchema(t *testing.T) {
 		{"passages cannot be prepared", func(t *testing.T, s *Store) { execW(t, s, `ALTER TABLE passages DROP COLUMN meta`) }, "preparing insert"},
 		{"lex has the wrong shape", func(t *testing.T, s *Store) {
 			execW(t, s, `DROP TABLE lex`)
-			execW(t, s, `CREATE TABLE lex (other TEXT)`)
+			execW(t, s, `CREATE TABLE lex (other TEXT, lex TEXT)`)
 		}, "preparing lex insert"},
 		{"a lex row cannot be written", func(t *testing.T, s *Store) {
 			execW(t, s, `DROP TABLE lex`)
-			execW(t, s, `CREATE TABLE lex (tokens TEXT)`)
-			execW(t, s, `CREATE TRIGGER fault BEFORE INSERT ON lex BEGIN SELECT RAISE(ABORT, 'injected fault'); END`)
+			execW(t, s, `CREATE TABLE lex (tokens TEXT, lex TEXT)`)
+			execW(t, s, `CREATE TRIGGER fault BEFORE INSERT ON lex WHEN new.tokens IS NOT NULL BEGIN SELECT RAISE(ABORT, 'injected fault'); END`)
 		}, "inserting lex row"},
 	}
 	for _, tc := range cases {

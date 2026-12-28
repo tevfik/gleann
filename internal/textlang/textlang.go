@@ -28,6 +28,10 @@ var englishWords = wordSet("the", "what", "which", "where", "when", "why", "how"
 	// "According to the document, ..."): with the neutral rule some small models answered them in another language.
 	"according", "summarize", "summarise", "many", "much", "its", "our", "above", "below", "list", "show", "shows")
 
+// IsEnglishWord reports whether a lower-case word is a common English one that is
+// not a word of Turkish or another language gleann meets often.
+func IsEnglishWord(word string) bool { return englishWords[word] }
+
 // foreignWords are common words of other languages with ç, ö or ü: German, French, Portuguese, Swedish, Hungarian.
 // None is a Turkish word ("der", "en" and "az" are).
 var foreignWords = wordSet("die", "das", "und", "ist", "nicht", "wie", "für", "über", "können", "müssen", "welche", "warum",

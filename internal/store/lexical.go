@@ -437,7 +437,13 @@ type QueryWords struct {
 	Words  int   // words of the query, stop words not counted
 	Found  int   // words of the query that a passage holds
 	Rarest int64 // passages that hold the rarest found word (0: none is found)
+	// Together is how many passages hold all words of a query of two or more,
+	// counted up to MaxTogether+1.
+	Together int64
 }
+
+// MaxTogether is how far QueryWords counts the passages with all words.
+const MaxTogether = 1000
 
 // QueryWords looks up the words of a query in the vocabulary of the index.
 func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) {
@@ -446,7 +452,8 @@ func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) 
 		return QueryWords{}, err
 	}
 	w := QueryWords{Rows: rows}
-	for _, group := range q.Analyzer.QueryTokens(q.Text) {
+	groups := q.Analyzer.QueryTokens(q.Text)
+	for _, group := range groups {
 		var most int64
 		for _, form := range group {
 			if form == "" {
@@ -464,6 +471,13 @@ func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) 
 			if w.Rarest == 0 || most < w.Rarest {
 				w.Rarest = most
 			}
+		}
+	}
+	if w.Words > 1 && w.Found == w.Words {
+		err := s.reader.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM lex WHERE lex MATCH ? LIMIT ?)`,
+			analysis.MatchExprAND(groups), MaxTogether+1).Scan(&w.Together)
+		if err != nil {
+			return QueryWords{}, fmt.Errorf("counting passages with all words: %w", err)
 		}
 	}
 	return w, nil
@@ -521,20 +535,66 @@ func (s *Store) scoreGroup(ctx context.Context, forms []string, id int64) (float
 	return scores[id], nil
 }
 
+// clearLex empties the lexical index. A plain DELETE leaves the rows in its
+// counters (see Worn).
+const clearLex = `INSERT INTO lex(lex) VALUES('delete-all')`
+
+// Worn reports whether so many lex rows were deleted since the last Rebuild
+// that the scores suffer. FTS5 does not take the rows deleted from a contentless
+// table out of its counters: with every file saved again the index looks larger,
+// and words that nearly every passage has gain weight against rare ones.
+func (s *Store) Worn(ctx context.Context) (bool, error) {
+	var block []byte
+	var rows int64
+	if err := s.reader.QueryRowContext(ctx, `SELECT block, (SELECT count(*) FROM lex) FROM lex_data WHERE id = 1`).Scan(&block, &rows); err != nil {
+		return false, fmt.Errorf("reading the counters of the lexical index: %w", err)
+	}
+	// The block starts with the number of rows as an SQLite varint: seven bits
+	// a byte, the first ones first. It never needs the ninth byte.
+	var counted int64
+	for _, b := range block {
+		counted = counted<<7 | int64(b&0x7f)
+		if b < 0x80 {
+			break
+		}
+	}
+	return counted > rows+rows/4, nil
+}
+
 // Rebuild deletes every lex row and re-inserts tokens computed from
-// passages.text and passages.kind, then records the analyzer identity and
+// passages.source, text and kind, then records the analyzer identity and
 // language in meta, all in one transaction: an interrupted rebuild leaves the
 // previous lexical index intact, and readers see either the old or the new
 // one. It needs no embedding and no source files (RFC 003 section 4.1 item
 // 1): a stored analyzer or language mismatch is repaired from the stored text.
 func (s *Store) Rebuild(ctx context.Context, an analysis.Analyzer) error {
+	return s.rebuild(ctx, an, false)
+}
+
+// Upgrade is Rebuild for an index of another LexIdentity. Of several processes
+// that open such an index at once, only the first writes it again.
+func (s *Store) Upgrade(ctx context.Context, an analysis.Analyzer) error {
+	return s.rebuild(ctx, an, true)
+}
+
+func (s *Store) rebuild(ctx context.Context, an analysis.Analyzer, unlessCurrent bool) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("rebuilding lexical index: beginning transaction: %w", err)
 	}
 	defer tx.Rollback()
-	// contentless_delete=1 makes a plain DELETE work on the contentless table.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM lex`); err != nil {
+	if unlessCurrent {
+		var have string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'analyzer'`).Scan(&have)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("rebuilding lexical index: reading its version: %w", err)
+		}
+		if have == LexIdentity(an) {
+			s.lexRows.Store(0)
+			return nil
+		}
+	}
+	if _, err := tx.ExecContext(ctx, clearLex); err != nil {
 		return fmt.Errorf("rebuilding lexical index: clearing lex: %w", err)
 	}
 	ins, err := tx.PrepareContext(ctx, `INSERT INTO lex(rowid, tokens) VALUES (?, ?)`)
@@ -545,18 +605,18 @@ func (s *Store) Rebuild(ctx context.Context, an analysis.Analyzer) error {
 	// The passages are read through the same transaction, so the scan sees
 	// exactly the rows being indexed; SQLite allows the insert into another
 	// table while the scan is open.
-	rows, err := tx.QueryContext(ctx, `SELECT id, kind, text FROM passages ORDER BY id`)
+	rows, err := tx.QueryContext(ctx, `SELECT id, source, kind, text FROM passages ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("rebuilding lexical index: reading passages: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var kind, text string
-		if err := rows.Scan(&id, &kind, &text); err != nil {
+		var source, kind, text string
+		if err := rows.Scan(&id, &source, &kind, &text); err != nil {
 			return fmt.Errorf("rebuilding lexical index: scanning passage: %w", err)
 		}
-		tokens := an.TokenString(text, analysis.Kind(kind))
+		tokens := LexTokens(an, source, text, analysis.Kind(kind))
 		if tokens == "" {
 			continue
 		}
@@ -567,7 +627,7 @@ func (s *Store) Rebuild(ctx context.Context, an analysis.Analyzer) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("rebuilding lexical index: reading passages: %w", err)
 	}
-	for k, v := range map[string]string{"analyzer": an.Identity(), "language": an.Language} {
+	for k, v := range map[string]string{"analyzer": LexIdentity(an), "language": an.Language} {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
 			return fmt.Errorf("rebuilding lexical index: writing meta %q: %w", k, err)

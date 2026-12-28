@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -299,8 +300,13 @@ func (s *LeannSearcher) openFormat2Scorer(ctx context.Context) (*FTSScorer, erro
 	if lang, err := sp.st.Meta(ctx, "language"); err == nil {
 		sp.analyzer = analysis.New(lang)
 	}
-	if an, err := sp.st.Meta(ctx, "analyzer"); err != nil || an != sp.analyzer.Identity() {
-		if err := sp.st.Rebuild(ctx, sp.analyzer); err != nil {
+	if an, err := sp.st.Meta(ctx, "analyzer"); err != nil || an != store.LexIdentity(sp.analyzer) {
+		if n, err := sp.st.Count(ctx); err == nil && n > 20_000 {
+			log.Printf("the word index of %q is brought up to date once, which takes some seconds", s.meta.Name)
+		}
+		// Rows that only lack the names of the documents (an index of v1.29 or
+		// older) still answer, so an index that cannot be written stays usable.
+		if err := sp.st.Upgrade(ctx, sp.analyzer); err != nil && an != sp.analyzer.Identity() {
 			return nil, fmt.Errorf("rebuilding the lexical table of %q: %w", s.meta.Name, err)
 		}
 	}
@@ -605,7 +611,7 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 				VecSlot:       &s,
 				SectionID:     sectionID,
 				SectionNodeID: sectionNodeID,
-				Tokens:        sp.analyzer.TokenString(it.Text, analysis.Kind(kind)),
+				Tokens:        store.LexTokens(sp.analyzer, src, it.Text, analysis.Kind(kind)),
 			})
 		}
 		if _, err := sp.st.ApplySource(ctx, delta); err != nil {

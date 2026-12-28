@@ -102,6 +102,8 @@ type SearchResult struct {
 	pid string
 	// demoted: a test or vendored passage, ranked lower on purpose.
 	demoted bool
+	// keywords: found by a query whose words all occur in few passages (queryFusion).
+	keywords bool
 }
 
 // Item represents a text item to be indexed.
@@ -143,6 +145,9 @@ type IndexMeta struct {
 	// the index use these. Empty for indexes built before prefixes were recorded.
 	PassagePrefix string `json:"passage_prefix,omitempty"`
 	QueryPrefix   string `json:"query_prefix,omitempty"`
+	// NamesEmbedded: the vectors of documents were computed with the name of the file before the text
+	// (store.PassageName). Updates of an index built without them go on without.
+	NamesEmbedded bool `json:"names_embedded,omitempty"`
 
 	// EmbeddingEngine is the embedding provider that computed the vectors ("eif", "llamacpp", "openai", "ollama",
 	// ...). Two engines running the same model do not always produce the same vector space, so an incremental

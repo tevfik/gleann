@@ -291,9 +291,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		if lw := status.LexicalWarning(); lw != "" {
 			warnings = append(warnings, lw)
 		}
-		if n := status.LanguageNotice(); n != "" {
-			warnings = append(warnings, n)
-		}
+		warnings = append(warnings, status.Notices()...)
 		results = res
 	}
 

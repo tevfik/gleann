@@ -537,8 +537,11 @@ curl -X POST http://localhost:8080/api/indexes/my-code/search \
 `hybrid_alpha` weighs the vector leg against the lexical (BM25) leg: `1` is
 vectors only, `0` is lexical only (the query is not embedded), and an absent
 field keeps the configured weight. Between the two, the weight also follows the
-query: identifiers and rare words count more for the lexical leg, and a query in
-another language than the index more for the vector leg; `warnings` then says so. A value outside `[0, 1]` is `400`. The same
+query: identifiers, rare words and a few keywords that some passages hold together
+count more for the lexical leg, and a query in another language than the index more
+for the vector leg; `warnings` then says so. A word that the index does not hold but
+that is one typing error away from one of its words is searched as that word, which
+`warnings` names too. A value outside `[0, 1]` is `400`. The same
 holds for `POST /api/search`.
 
 `rerank: true` reranks the candidates with the configured reranker. Two
