@@ -40,6 +40,7 @@ All notable changes to this project will be documented in this file.
 - **DiskANN indexes are built about ten times faster**: 38 s instead of 385 s for 180,000 vectors, with the same recall.
 
 ### Fixed
+- **A search for five results finds what a search for ten finds first.** Without a reranker it looked at ten candidates only, so "last month's bill" could miss the right one with `--top-k 5`. It now looks at 20 at least: in a test the right passage is among the first five for 97% of the questions instead of 95%, and for all questions about the bill of a month instead of 88%.
 - **A search over several indexes ranks like a search in one.** `search --all`, the multi-index searches of the REST API and MCP, and the OpenAI proxy left out the last step for tables and for "the latest", so the newest document or the right row lost its first place.
 - **Bills of one form are not taken for versions of one bill.** 05.05.2026 has no number that 05.11.2026 lacks, so two bills that differed only in such a date were merged into one result.
 - **Short words of a question stay as they are.** "nedir" and "kimdi" were "corrected" to words of the index such as "nadir".

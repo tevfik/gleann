@@ -455,6 +455,11 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	return s.latestFirst(ctx, query, results, searchOpts), nil
 }
 
+// minCandidates is the fewest candidates of the first stage: those of a search for ten
+// results. The steps after it (dates, rows, words that stand together) can only move up
+// what is there, and five results were not the first five of ten.
+const minCandidates = 20
+
 // searchOne is one search with one query.
 func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts SearchConfig) ([]SearchResult, error) {
 	topK := searchOpts.TopK
@@ -469,7 +474,7 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		activeReranker = s.reranker
 	}
 
-	retrieveK := topK * 2
+	retrieveK := max(topK*2, minCandidates)
 	if activeReranker != nil && searchOpts.UseReranker {
 		retrieveK = topK * 4
 		if retrieveK < 50 {
