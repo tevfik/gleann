@@ -215,8 +215,8 @@ goes to the configured OpenAI-compatible server unchanged (every field, e.g. `ch
 comes back byte for byte with its status code, so clients keep whatever their LLM server streams (reasoning,
 timing metrics, errors). The only change is the retrieved context, which is appended to the first system message
 (or added as one), and the model name, which becomes `llm_model` when it named indexes. A question in
-another language than the index is translated for the search by one short request of its own before it
-(`translate_questions`). The passages follow an intro
+another language than the index, or to an index with Turkish and English text, is translated for the search by
+one short request of its own before it (`translate_questions`). The passages follow an intro
 sentence that is configurable (`proxy_context_intro` / `GLEANN_PROXY_CONTEXT_INTRO`). Unset, it follows the language
 of the question: a Turkish question gets a Turkish text (sentence, the rule "Kullanıcının sorusunun dilinde (Türkçe)
 yanıt ver." and a `Bağlam:` label), an English one the English sentence and the rule "Answer in English, the language

@@ -269,6 +269,11 @@ func cmdAsk(args []string) {
 
 	positional, attachFiles := extractPositionalArgs(args)
 
+	if missing := missingIndexArg(positional, config); missing != "" {
+		fmt.Fprintf(os.Stderr, "error: index %q not found; 'gleann index list' shows the indexes\n", missing)
+		exitFunc(1)
+		return
+	}
 	name, question := resolveIndexAndQuestion(positional, config)
 
 	// Stdin/pipe support: if stdin is piped, read it and prepend to question.
@@ -1029,6 +1034,16 @@ func isIndexArg(candidate string, config gleann.Config) bool {
 		}
 	}
 	return false
+}
+
+// missingIndexArg returns the first argument of "ask <word> <quoted question>"
+// when it names no index: a mistyped index name. It was taken for a word of the
+// question, and the answer came from another index or from none.
+func missingIndexArg(positional []string, config gleann.Config) string {
+	if len(positional) != 2 || strings.ContainsAny(positional[0], " \t\n") || !strings.ContainsAny(strings.TrimSpace(positional[1]), " \t\n") || isIndexArg(positional[0], config) {
+		return ""
+	}
+	return positional[0]
 }
 
 func resolveIndexAndQuestion(positional []string, config gleann.Config) (string, string) {

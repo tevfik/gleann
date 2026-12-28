@@ -8,6 +8,7 @@ import (
 
 	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/textcut"
+	"github.com/tevfik/gleann/internal/textlang"
 )
 
 // ReActTool represents a tool the agent can use.
@@ -70,9 +71,9 @@ Action Input: [input for the tool]
 
 When you have the final answer, respond with:
 Thought: I now have the answer.
-Final Answer: [your answer]
+Final Answer: [your answer, in %s unless told otherwise]
 
-Do NOT add any other text.`, strings.Join(toolDescs, "\n"))
+Do NOT add any other text.`, strings.Join(toolDescs, "\n"), textlang.AnswerLanguage(question))
 
 	a.chat.config.SystemPrompt = systemPrompt
 

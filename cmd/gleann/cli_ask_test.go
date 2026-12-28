@@ -197,6 +197,16 @@ func TestCLIAskIndexResolution(t *testing.T) {
 	r = e.run("ask", "only,missing", "deploy?", "--no-cache")
 	wantExit(t, r, 1)
 	mustContain(t, "missing index", r.Err, "error loading indexes")
+
+	// So does a mistyped name before a quoted question; an unquoted question
+	// needs no index.
+	r = e.run("ask", "olny", "where is the deploy script?", "--no-cache")
+	wantExit(t, r, 1)
+	mustContain(t, "mistyped index", r.Err, `index "olny" not found`)
+	r = e.run("ask", "only", "where", "is", "the", "deploy", "script?", "--no-cache")
+	wantExit(t, r, 0)
+	r = e.run("ask", "deploy", "script?")
+	mustContain(t, "unquoted question", r.Err, "Available indexes")
 }
 
 func TestCLIAskErrors(t *testing.T) {

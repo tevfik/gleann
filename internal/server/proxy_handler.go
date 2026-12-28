@@ -21,6 +21,7 @@ import (
 	"github.com/tevfik/gleann/internal/clientpin"
 	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/retrieval"
+	"github.com/tevfik/gleann/internal/textlang"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -521,7 +522,8 @@ func (s *Server) buildProxyMessages(
 	}
 	systemMsg := oaiMessage{
 		Role: "system",
-		Content: "You are a helpful assistant. Use the following context to answer the user's question.\n\n" +
+		Content: "You are a helpful assistant. Use the following context to answer the user's question. " +
+			"Answer in " + textlang.AnswerLanguage(retrievalQuery(lastUserContent(messages))) + ", unless told otherwise.\n\n" +
 			"Context:\n" + contextBlock,
 	}
 

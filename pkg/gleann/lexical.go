@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/analysis"
 	"github.com/tevfik/gleann/internal/store"
 
 	"golang.org/x/text/unicode/norm"
@@ -65,29 +67,82 @@ func passageKind(source string) string {
 	}
 }
 
+// turkishShare is the part of the prose passages, one in turkishShare, that
+// must contain Turkish letters for an index to get the Turkish rules. It is
+// small because the rules cost the other languages of an index nothing, while
+// Turkish documents need them however few they are.
+const turkishShare = 20
+
+// hasTurkishLetters reports whether text contains letters that only Turkish
+// uses (ı, İ, ş, ğ).
+func hasTurkishLetters(text string) bool {
+	return strings.ContainsAny(norm.NFC.String(text), "ıİşğŞĞ")
+}
+
+// proseLanguage is the analyzer language of an index with prose prose passages,
+// tr of them with Turkish letters.
+func proseLanguage(prose, tr int) string {
+	if tr > 0 && tr*turkishShare >= prose {
+		return "tr"
+	}
+	return ""
+}
+
 // guessLanguage infers the analyzer language of an index from its corpus: when
-// at least a fifth of the prose passages contain letters that only Turkish
-// uses (ı, İ, ş, ğ), the index is Turkish ("tr") and its prose gets the
-// Turkish rules (dotted and dotless I, ASCII-folded variants); otherwise the
-// default rules apply (RFC 003 section 6.4 step 2). n passages are read
-// through at, which returns a passage's source path and text. Every full
-// build decides it again; incremental updates keep the stored language.
+// enough of the prose passages contain Turkish letters (turkishShare), the
+// index is Turkish ("tr") and its prose gets the Turkish rules (dotted and
+// dotless I, ASCII-folded variants); otherwise the default rules apply (RFC 003
+// section 6.4 step 2). n passages are read through at, which returns a
+// passage's source path and text. Every full build decides it again; updates,
+// among them the later batches of a streamed build, only ever turn the Turkish
+// rules on (updateAnalyzer).
 func guessLanguage(n int, at func(i int) (source, text string)) string {
-	prose, tr := 0, 0
+	return proseLanguage(countProse(n, at))
+}
+
+// countProse counts the prose passages and those of them with Turkish letters.
+func countProse(n int, at func(i int) (source, text string)) (prose, tr int) {
 	for i := 0; i < n; i++ {
 		src, text := at(i)
 		if passageKind(src) != "prose" {
 			continue
 		}
 		prose++
-		if strings.ContainsAny(norm.NFC.String(text), "ıİşğŞĞ") {
+		if hasTurkishLetters(text) {
 			tr++
 		}
 	}
-	if prose > 0 && tr*5 >= prose {
-		return "tr"
+	return prose, tr
+}
+
+// updateAnalyzer returns the analyzer for an update that adds items to the
+// index in st. An index keeps the language of its first build, but that may
+// have seen no Turkish: a streamed build decides with its first batch, and
+// Turkish documents can come into a folder later. When the new items make the
+// index Turkish, its lexical rows are rewritten from the stored text first.
+func updateAnalyzer(ctx context.Context, st *store.Store, items []Item) (analysis.Analyzer, error) {
+	lang, err := st.Meta(ctx, "language")
+	if err != nil || lang != "" {
+		return analysis.New(lang), nil
 	}
-	return ""
+	prose, tr := countProse(len(items), func(i int) (string, string) {
+		return itemSource(items[i].Metadata), items[i].Text
+	})
+	// The share of the whole can only get there through items that have it.
+	if proseLanguage(prose, tr) == "" {
+		return analysis.New(""), nil
+	}
+	oldProse, oldTr, err := st.CountKind(ctx, "prose", hasTurkishLetters)
+	if err != nil {
+		return analysis.Analyzer{}, err
+	}
+	an := analysis.New(proseLanguage(prose+oldProse, tr+oldTr))
+	if an.Language != "" {
+		if err := st.Rebuild(ctx, an); err != nil {
+			return analysis.Analyzer{}, err
+		}
+	}
+	return an, nil
 }
 
 // itemsLanguage is guessLanguage over the items of a build.

@@ -492,7 +492,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Bind:      func(c *OnboardResult) any { return &c.ExpandModel }},
 		{Key: "translate_questions", Label: "Translate questions for the search", Type: settings.Bool, Group: groupReranker,
 			Help: "In chats, ask and the OpenAI proxy, a question in another language than the index is translated by the chat model, " +
-				"and the search uses the translation; the answer stays in the language of the question. Costs one short LLM call per such question.",
+				"and the search uses the translation; an index with Turkish and English text is searched for both. The answer stays in the language of the question. Costs one short LLM call per such question.",
 			Bind: func(c *OnboardResult) any {
 				val := true
 				if c.TranslateQuestions != nil { // unset means on

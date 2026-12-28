@@ -469,6 +469,19 @@ func (s *Store) QueryWords(ctx context.Context, q LexQuery) (QueryWords, error) 
 	return w, nil
 }
 
+// CountAny counts the passages in the lexical index, and those of them that hold
+// one of the words, which are as the analyzer writes them.
+func (s *Store) CountAny(ctx context.Context, words []string) (rows, with int64, err error) {
+	if rows, err = s.lexRowCount(ctx); err != nil {
+		return 0, 0, err
+	}
+	expr := `"` + strings.Join(words, `" OR "`) + `"`
+	if err := s.reader.QueryRowContext(ctx, `SELECT count(*) FROM lex WHERE lex MATCH ?`, expr).Scan(&with); err != nil {
+		return 0, 0, fmt.Errorf("counting passages with a word: %w", err)
+	}
+	return rows, with, nil
+}
+
 // docFreq is how many passages hold a form. For a prefix it is the sum over
 // the words that start with it, so a passage with two of them counts twice.
 func (s *Store) docFreq(ctx context.Context, form string) (doc int64, err error) {
@@ -565,6 +578,30 @@ func (s *Store) Rebuild(ctx context.Context, an analysis.Analyzer) error {
 	}
 	s.lexRows.Store(0)
 	return nil
+}
+
+// CountKind counts the passages of a kind, and those of them whose text match
+// accepts.
+func (s *Store) CountKind(ctx context.Context, kind string, match func(text string) bool) (total, matching int, err error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT text FROM passages WHERE kind = ?`, kind)
+	if err != nil {
+		return 0, 0, fmt.Errorf("counting %s passages: %w", kind, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return 0, 0, fmt.Errorf("counting %s passages: %w", kind, err)
+		}
+		total++
+		if match(text) {
+			matching++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, fmt.Errorf("counting %s passages: %w", kind, err)
+	}
+	return total, matching, nil
 }
 
 // Stats reports the number of rows in the lexical index.

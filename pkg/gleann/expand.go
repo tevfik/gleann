@@ -222,6 +222,36 @@ func (s *LeannSearcher) expanderFor(query string, opts SearchConfig) QueryExpand
 	return s.expander
 }
 
+// translatorFor returns the translator of a search and the lexical index that
+// knows the words, or nil when the query is not to be translated.
+func (s *LeannSearcher) translatorFor(query string, opts SearchConfig) (QueryTranslator, *FTSScorer) {
+	t, ok := s.expanderFor(query, opts).(QueryTranslator)
+	if !ok {
+		t = opts.Translator
+	}
+	f, fts := s.scorer.(*FTSScorer)
+	if t == nil || !fts || len(query) > translateMaxQuery || IsIdentifierQuery(query) {
+		return nil, nil
+	}
+	return t, f
+}
+
+// translateQuery returns the query in language, or "" when that did not work.
+func translateQuery(ctx context.Context, t QueryTranslator, query, language string) string {
+	ctx, cancel := context.WithTimeout(ctx, translateTimeout)
+	defer cancel()
+	out, err := t.Translate(ctx, query, language)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "query translation warning: %v (searching the query as it is)\n", err)
+		return ""
+	}
+	out = strings.Trim(strings.Join(strings.Fields(out), " "), `"`)
+	if len(out) > 4*len(query)+100 { // an explanation, not a translation
+		return ""
+	}
+	return out
+}
+
 // translateForeign returns the query in the language of the index when expansion
 // is on or a translator is set, and the index does not know the language of the query (foreignQuery). A
 // translation finds much more than a code sketch made from the foreign question,
@@ -229,12 +259,8 @@ func (s *LeannSearcher) expanderFor(query string, opts SearchConfig) QueryExpand
 // false, and the query stays, when there is nothing to translate or the index
 // knows the translation no better.
 func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts SearchConfig) (translated string, ok bool) {
-	t, ok := s.expanderFor(query, opts).(QueryTranslator)
-	if !ok {
-		t = opts.Translator
-	}
-	f, fts := s.scorer.(*FTSScorer)
-	if t == nil || !fts || len(query) > translateMaxQuery || IsIdentifierQuery(query) {
+	t, f := s.translatorFor(query, opts)
+	if t == nil {
 		return query, false
 	}
 	was, err := f.queryWords(query)
@@ -248,15 +274,8 @@ func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts
 	if textlang.Detect(query) == code { // a small index just does not have the words
 		return query, false
 	}
-	tctx, cancel := context.WithTimeout(ctx, translateTimeout)
-	defer cancel()
-	out, err := t.Translate(tctx, query, language)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "query translation warning: %v (searching the query as it is)\n", err)
-		return query, false
-	}
-	out = strings.Trim(strings.Join(strings.Fields(out), " "), `"`)
-	if out == "" || len(out) > 4*len(query)+100 { // an explanation, not a translation
+	out := translateQuery(ctx, t, query, language)
+	if out == "" {
 		return query, false
 	}
 	is, err := f.queryWords(out)

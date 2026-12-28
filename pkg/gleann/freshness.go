@@ -31,7 +31,9 @@ var ErrIndexChanged = errors.New("index changed while searching; reload the inde
 //     file is replaced (a merge, a compaction, a full build, an emptied
 //     index). Slots may then have been renumbered, so the searcher must load
 //     the new file; a result computed against the old one is discarded. This
-//     is the part Search re-checks after resolving passages.
+//     is the part Search re-checks after resolving passages. The language of
+//     the word rules belongs to it: an update can change it, and the searcher
+//     then holds the rules of the old one.
 //   - graph is the graph row counters and the document-graph presence. The
 //     graph handle reads the live tables, so it never serves stale rows; what
 //     can go stale is the decision made at Load whether the index has a graph
@@ -50,7 +52,7 @@ var graphFreshnessKeys = []string{
 }
 
 var freshnessKeys = append([]string{
-	"vector_generation", "pending_vector_generation", "pending_vector_file", metaVectorMainGeneration,
+	"vector_generation", "pending_vector_generation", "pending_vector_file", metaVectorMainGeneration, "language",
 }, graphFreshnessKeys...)
 
 // freshness reads the current state: one meta read plus one indexed probe.
@@ -70,7 +72,7 @@ func (sp *storePassages) freshness(ctx context.Context) (indexFreshness, error) 
 	fmt.Fprintf(&g, "docs=%t", docs)
 	return indexFreshness{
 		vector: fmt.Sprintf("gen=%s;pending=%s@%s", m["vector_generation"], m["pending_vector_generation"], m["pending_vector_file"]),
-		main:   m[metaVectorMainGeneration],
+		main:   m[metaVectorMainGeneration] + ";language=" + m["language"],
 		graph:  g.String(),
 	}, nil
 }

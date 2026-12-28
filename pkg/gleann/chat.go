@@ -20,6 +20,7 @@ import (
 	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/netutil"
 	"github.com/tevfik/gleann/internal/openaichat"
+	"github.com/tevfik/gleann/internal/textlang"
 	"github.com/tevfik/gleann/pkg/retry"
 )
 
@@ -507,7 +508,7 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 	context_text := strings.Join(contextParts, "\n\n")
 
 	// Step 3: Build prompt.
-	userPrompt := fmt.Sprintf("Context:\n%s\n\nQuestion: %s\n\nAnswer based on the context above:", context_text, question)
+	userPrompt := askPrompt(context_text, question)
 
 	// Step 4: Generate answer.
 	messages := []ChatMessage{
@@ -552,6 +553,14 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 	return answer, results, nil
 }
 
+// askPrompt is the message that carries the context and the question. It names
+// the language of the answer: with a context in another language, which a
+// translated search brings, models tend to answer in that of the context.
+func askPrompt(contextText, question string) string {
+	return fmt.Sprintf("Context:\n%s\n\nQuestion: %s\n\nAnswer based on the context above, in %s unless told otherwise:",
+		contextText, question, textlang.AnswerLanguage(question))
+}
+
 // StreamCallback is called for each token received from the LLM.
 // Implementations must not block — the streaming goroutine waits for each call to return.
 type StreamCallback func(token string)
@@ -580,7 +589,7 @@ func (c *LeannChat) AskStream(ctx context.Context, question string, callback Str
 	contextText := strings.Join(contextParts, "\n\n")
 
 	// Step 3: Build prompt.
-	userPrompt := fmt.Sprintf("Context:\n%s\n\nQuestion: %s\n\nAnswer based on the context above:", contextText, question)
+	userPrompt := askPrompt(contextText, question)
 
 	// Step 4: Build messages.
 	messages := []ChatMessage{

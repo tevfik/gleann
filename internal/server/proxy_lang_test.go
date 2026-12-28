@@ -51,7 +51,7 @@ func TestDetectQuestionLanguage(t *testing.T) {
 		{"bracket line", "[file: şirket.txt]\nwhat is the budget and why", langEnglish},
 		// Everything else stays generic.
 		{"empty", "", langOther},
-		{"german two umlauts is taken for turkish", "Wie funktioniert das für größere Dateien", langTurkish},
+		{"german two umlauts", "Wie funktioniert das für größere Dateien", langOther},
 		{"german no umlauts", "Wie funktioniert das System", langOther},
 		{"spanish", "Como funciona el sistema de pagos", langOther},
 		{"french accent", "Comment installer la mise à jour", langOther},

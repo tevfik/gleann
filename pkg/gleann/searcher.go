@@ -427,6 +427,25 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	if topK <= 0 {
 		topK = 10
 	}
+	if other, ok := s.otherLanguage(ctx, query, searchOpts); ok {
+		rr := searchOpts.CustomReranker
+		if rr == nil {
+			rr = s.reranker
+		}
+		return s.searchBoth(ctx, query, other, searchOpts, topK, rr)
+	}
+	if t, _ := s.translatorFor(query, searchOpts); t == nil {
+		s.noteOtherLanguage(ctx, query, searchOpts)
+	}
+	return s.searchOne(ctx, query, searchOpts)
+}
+
+// searchOne is one search with one query.
+func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts SearchConfig) ([]SearchResult, error) {
+	topK := searchOpts.TopK
+	if topK <= 0 {
+		topK = 10
+	}
 
 	// When reranking is enabled, fetch more candidates from stage-1
 	// so the reranker has a richer pool to work with.

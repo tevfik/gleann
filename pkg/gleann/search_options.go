@@ -145,7 +145,9 @@ type SearchStatus struct {
 	mu         sync.Mutex
 	reasons    []string
 	foreign    bool
-	translated string
+	translated string // searched instead of the query
+	also       string // searched besides the query
+	mostly     string // language of most of the index, not that of the query
 }
 
 // markLexical records that a search fell back to lexical retrieval.
@@ -183,7 +185,7 @@ func (st *SearchStatus) Reset() {
 		return
 	}
 	st.mu.Lock()
-	st.reasons, st.foreign, st.translated = nil, false, ""
+	st.reasons, st.foreign, st.translated, st.also, st.mostly = nil, false, "", "", ""
 	st.mu.Unlock()
 }
 
@@ -216,6 +218,23 @@ func (st *SearchStatus) markTranslated(query string) {
 	st.mu.Unlock()
 }
 
+// markAlsoTranslated records the translation that was searched besides the query.
+func (st *SearchStatus) markAlsoTranslated(query string) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.also = query
+	st.mu.Unlock()
+}
+
+// markMostly records that most of the index is in another language than the query.
+func (st *SearchStatus) markMostly(language string) {
+	st.mu.Lock()
+	st.mostly = language
+	st.mu.Unlock()
+}
+
 // LanguageNotice tells the caller that the query is most likely not in the
 // language of the index: the translation that was searched, or that one would
 // help. It is "" when the query is.
@@ -225,8 +244,14 @@ func (st *SearchStatus) LanguageNotice() string {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.also != "" {
+		return fmt.Sprintf("this index holds text in two languages; searched the query and its translation %q", st.also)
+	}
 	if st.translated != "" {
 		return fmt.Sprintf("the query is not in the language of this index; searched its translation %q", st.translated)
+	}
+	if !st.foreign && st.mostly != "" {
+		return fmt.Sprintf("this index holds text in two languages, more of it in %s than in the language of the query; the same query in %[1]s finds that text, and expand searches for both with the language model", st.mostly)
 	}
 	if !st.foreign {
 		return ""

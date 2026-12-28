@@ -758,9 +758,9 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 		}
 	}
 
-	analyzer := analysis.New("")
-	if lang, err := storeDB.Meta(ctx, "language"); err == nil {
-		analyzer = analysis.New(lang)
+	analyzer, err := updateAnalyzer(ctx, storeDB, newItems)
+	if err != nil {
+		return err
 	}
 
 	// The incremental branch (RFC 005): embed only the changed chunks and
@@ -1171,8 +1171,11 @@ func (b *LeannBuilder) updateLexical(ctx context.Context, name string, newItems 
 	if newItems, err = withSourceless(ctx, storeDB, newItems, removeSources); err != nil {
 		return err
 	}
-	language, _ := storeDB.Meta(ctx, "language")
-	deltas, _ := sourceDeltas(analysis.New(language), newItems, nil, b.sourceDir, b.sourceStates)
+	analyzer, err := updateAnalyzer(ctx, storeDB, newItems)
+	if err != nil {
+		return err
+	}
+	deltas, _ := sourceDeltas(analyzer, newItems, nil, b.sourceDir, b.sourceStates)
 	nextGen := currentVectorGeneration(ctx, storeDB) + 1
 
 	tx, err := storeDB.BeginWrite(ctx)

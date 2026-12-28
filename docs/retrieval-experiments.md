@@ -89,8 +89,9 @@ into Turkish by hand; all of them are shown, and they were seen while choosing.
   English text and code, for 75% of the English ones on Turkish text, and wrongly
   for 8 of 3,269 questions in the language of the text.
 - **Limits:** an index that holds both languages knows the words of both, so the
-  rule does not apply there. On code the way to good results is an English query;
-  an agent can translate it, and the description of `gleann_search` asks for that.
+  rule does not apply there (see "Both languages in one index" below). On code the
+  way to good results is an English query; an agent can translate it, and the
+  description of `gleann_search` asks for that.
 
 **Translation.** With `--expand`, and always in `ask`, the chats and the OpenAI
 proxy, such a query is translated by the language model
@@ -114,6 +115,40 @@ questions, those the rule above was chosen on):
 | Turkish → source code | 0.119 / 0.158 | **0.433** [+0.232, +0.395] / **0.458** [+0.218, +0.381] |
 | Turkish → English documents | 0.630 / 0.762 | **0.741** [+0.064, +0.157] / **0.833** [+0.041, +0.104] |
 | English → Turkish documents | 0.751 / 0.849 | 0.779 [−0.005, +0.063] / 0.835 [−0.038, +0.012] |
+
+**Both languages in one index.** Turkish documents next to source code are the
+usual case, and there a question found only the text in its own language. Such an
+index is now searched for the question and for its translation. The two lists are
+merged like those of two indexes, by the raw vector distances and BM25 scores, and
+one pool of the usual size is reranked, every passage with the query that found it.
+Indexes: `documents` holds one half of the XQuAD paragraphs in Turkish and the
+other half in English, among 2,900 passages of other articles; `code` holds the
+code of this repository (92% of 18,341 passages) and the Turkish documents above.
+End to end with translations by bonsai-2-9b, MRR without / with the mMARCO reranker:
+
+| index | question → text | question only | question and translation |
+|---|---|---|---|
+| documents | Turkish → English (140) | 0.180 / 0.314 | **0.701** / **0.767** |
+| documents | English → Turkish (158) | 0.141 / 0.439 | **0.708** / **0.787** |
+| documents | Turkish → Turkish (158) | 0.936 / 0.919 | 0.899 / 0.937 |
+| documents | English → English (140) | 0.895 / 0.920 | 0.871 / 0.912 |
+| code | Turkish → code (116) | 0.062 / 0.092 | **0.437** / **0.454** |
+| code | English → code (116) | 0.561 / 0.576 | 0.553 / 0.568 |
+| code | Turkish → Turkish (298) | 0.936 / 0.937 | 0.931 / 0.952 |
+
+- **Same language:** without a reranker some places at the top are lost (−0.005 to
+  −0.037), the share of answers among the first five files stays within 0.025. With
+  the reranker there is no loss to be seen.
+- **Tried and dropped:** ranks instead of raw values, taking turns, choosing one of
+  the two lists (all worse for one of the two directions), a lower weight for the
+  translation (what same-language questions win, the others lose several times over),
+  and reranking 20 passages of each list (twice the time, no better).
+- **Which index:** nine common Turkish and eleven common English words tell. A Turkish
+  index held the English ones in 0.2% of its passages, an English one the Turkish
+  ones in 0.1%; with text in the language it is 77% to 99%, and 19% for source code.
+  3% is the limit.
+- **Turkish word rules** on such an index cost English questions nothing and help
+  Turkish ones (word search alone, `code` index: 0.857 → 0.918).
 
 ### Turkish word forms
 

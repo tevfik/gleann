@@ -1021,3 +1021,15 @@ func TestTrimmedHistory_MergeSummaries(t *testing.T) {
 		t.Log("session summary:", chat2.SessionSummary())
 	}
 }
+
+func TestAskPromptNamesTheLanguageOfTheAnswer(t *testing.T) {
+	for question, want := range map[string]string{
+		"Kira sözleşmesi ne zaman bitiyor?":    "in Turkish, the language of the question",
+		"When does the lease of the flat end?": "in English, the language of the question",
+		"Wann endet der Mietvertrag?":          "above, in the language of the question",
+	} {
+		if p := askPrompt("[1] text", question); !strings.Contains(p, want) || !strings.Contains(p, "Question: "+question) || !strings.HasPrefix(p, "Context:\n[1] text") {
+			t.Errorf("%q: prompt %q, want %q in it", question, p, want)
+		}
+	}
+}
