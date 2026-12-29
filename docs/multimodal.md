@@ -98,13 +98,12 @@ The pipeline:
 
 ## PDF Vision Pipeline
 
-Hybrid PDF processing: marker plugin for text → page rendering → VLM for tables/charts.
+Pages are rendered as images and described by the vision model, which also reports tables and charts.
 
 ```go
 cfg := multimodal.DefaultPDFConfig()
 cfg.DPI = 150       // Render resolution
 cfg.MaxPages = 0    // 0 = all pages
-cfg.UseMarker = true // Try a marker-compatible plugin first (GLEANN_MARKER_PLUGIN_URL, default :8766)
 
 proc := multimodal.NewProcessor("http://localhost:11434", "gemma4")
 analysis, err := proc.AnalyzePDF("report.pdf", cfg)

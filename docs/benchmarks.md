@@ -32,6 +32,7 @@ Questions written the way a developer or an agent asks them, without the identif
 - Best MRR: Hybrid (1 chunk/file) (0.538).
 - GraphRAG and Hybrid (α=0.5) have the same recall and MRR: the graph expansion did not change the rank of a gold file in these tasks.
 - 121 tasks: one task weighs 0.8 points, so a difference of one or two tasks is not significant.
+- The task file follows the code: when a file is renamed or removed, the answers that name it are changed. To repeat this table, use the task file of commit `11f4538`.
 
 ### 19 keyword tasks (`bench/tasks/gleann.json`)
 

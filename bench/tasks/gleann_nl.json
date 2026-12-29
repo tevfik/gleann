@@ -113,10 +113,10 @@
   },
   {
     "id": "nl-015",
-    "description": "circuit breaker and backoff tuning for outbound calls",
-    "query": "circuit breaker and backoff tuning for outbound calls",
+    "description": "exponential backoff and number of attempts for outbound calls",
+    "query": "exponential backoff and number of attempts for outbound calls",
     "gold_files": [
-      "pkg/retry/resilience.go"
+      "pkg/retry/retry.go"
     ]
   },
   {
@@ -156,7 +156,8 @@
     "description": "detect that the vector model changed and old vectors are no longer valid",
     "query": "detect that the vector model changed and old vectors are no longer valid",
     "gold_files": [
-      "internal/embedding/model_invalidation.go"
+      "pkg/gleann/searcher.go",
+      "pkg/gleann/builder_incremental.go"
     ]
   },
   {
@@ -276,7 +277,8 @@
     "description": "pick the default nearest-neighbour engine depending on how the binary was compiled",
     "query": "pick the default nearest-neighbour engine depending on how the binary was compiled",
     "gold_files": [
-      "pkg/gleann/backend_default_hnsw.go"
+      "pkg/gleann/backend_default_auto.go",
+      "pkg/gleann/backend_default_faiss.go"
     ]
   },
   {
@@ -348,7 +350,7 @@
     "description": "split a long-running job into states such as pending, running and finished",
     "query": "split a long-running job into states such as pending, running and finished",
     "gold_files": [
-      "internal/background/task_fsm.go"
+      "internal/background/manager.go"
     ]
   },
   {
@@ -428,7 +430,7 @@
     "description": "remove vectors whose source files were deleted from disk",
     "query": "remove vectors whose source files were deleted from disk",
     "gold_files": [
-      "pkg/gleann/reconcile.go"
+      "internal/indexing/sync.go"
     ]
   },
   {
@@ -521,10 +523,10 @@
   },
   {
     "id": "nl-066",
-    "description": "publish lifecycle notifications so plugins can react to indexing activity",
-    "query": "publish lifecycle notifications so plugins can react to indexing activity",
+    "description": "tell other programs over HTTP that an index was built or deleted",
+    "query": "tell other programs over HTTP that an index was built or deleted",
     "gold_files": [
-      "internal/eventbus/eventbus.go"
+      "internal/server/webhook_handler.go"
     ]
   },
   {
@@ -662,7 +664,7 @@
     "description": "store passage text and metadata in a local database with lookup by id",
     "query": "store passage text and metadata in a local database with lookup by id",
     "gold_files": [
-      "pkg/gleann/passage.go"
+      "internal/store/passages.go"
     ]
   },
   {
@@ -675,10 +677,10 @@
   },
   {
     "id": "nl-085",
-    "description": "convert documents to markdown by calling an external converter program",
-    "query": "convert documents to markdown by calling an external converter program",
+    "description": "hand a document to a separate converter process and take its markdown back",
+    "query": "hand a document to a separate converter process and take its markdown back",
     "gold_files": [
-      "pkg/gleann/markitdown.go"
+      "pkg/gleann/plugin.go"
     ]
   },
   {
@@ -826,7 +828,7 @@
     "description": "download a model file from the internet with progress",
     "query": "download a model file from the internet with progress",
     "gold_files": [
-      "internal/backend/llamacpp/downloader.go"
+      "internal/modelcatalog/catalog.go"
     ]
   },
   {
@@ -834,7 +836,7 @@
     "description": "avoid re-embedding chunks that stayed the same when a file is edited",
     "query": "avoid re-embedding chunks that stayed the same when a file is edited",
     "gold_files": [
-      "internal/embedding/chunk_memo.go"
+      "pkg/gleann/builder_incremental.go"
     ]
   },
   {
@@ -851,7 +853,7 @@
     "query": "build an approximate nearest neighbour index with a hierarchical navigable small world graph",
     "gold_files": [
       "pkg/backends/hnsw.go",
-      "pkg/gleann/backend_default_hnsw.go"
+      "modules/hnsw/hnsw.go"
     ]
   },
   {
@@ -891,7 +893,7 @@
     "description": "parse source code into an abstract syntax tree for many languages",
     "query": "parse source code into an abstract syntax tree for many languages",
     "gold_files": [
-      "pkg/analysis/parser.go"
+      "modules/chunking/treesitter.go"
     ]
   },
   {
