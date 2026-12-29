@@ -312,6 +312,15 @@ func cmdConfigSet(args []string) {
 				fmt.Printf("✅ Updated %s = %s\n", key, regDisplay)
 				return
 			}
+			if name := strings.ReplaceAll(key, "-", "_"); tui.IsEngineKey(name) {
+				if err := tui.SetEngineValue(name, parseConfigSetValue(val)); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					exitFunc(1)
+					return
+				}
+				fmt.Printf("✅ Updated %s = %s\n", key, val)
+				return
+			}
 		}
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		exitFunc(1)

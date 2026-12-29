@@ -106,6 +106,9 @@ func configValue(key string) (any, error) {
 		}
 		return reg.Value(c, name), nil
 	}
+	if tui.IsEngineKey(name) {
+		return tui.EngineValue(name)
+	}
 	if keys := tui.ConfigKeys(); slices.Contains(keys, name) {
 		return nil, nil
 	} else if near := editdist.Closest(name, keys, 2); near != "" {

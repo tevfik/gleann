@@ -2,9 +2,14 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"reflect"
+	"slices"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/cfgfile"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -56,7 +61,7 @@ func (b *byteSize) UnmarshalJSON(data []byte) error {
 	if json.Unmarshal(data, &s) == nil {
 		n, err := gleann.ParseByteSize(s)
 		if err != nil {
-			return fmt.Errorf("searcher_cache_budget: %w", err)
+			return err
 		}
 		*b = byteSize(n)
 		return nil
@@ -202,4 +207,100 @@ func (r *OnboardResult) ApplyEngineTo(cfg *gleann.Config, flagSet func(flag stri
 	setInt(&f.NList, e.FAISS.NList, "faiss_config.nlist", 0, 0)
 	setInt(&f.NProbe, e.FAISS.NProbe, "faiss_config.nprobe", 0, 0)
 	return skipped
+}
+
+// IsEngineKey reports whether name ("use_mmap", "hnsw_config.ef_search") is one of the engineSettings.
+func IsEngineKey(name string) bool {
+	t := reflect.TypeFor[engineSettings]()
+	parts := strings.Split(name, ".")
+	for i, part := range parts {
+		if t.Kind() != reflect.Struct {
+			return false
+		}
+		next := reflect.Type(nil)
+		for f := range t.Fields() {
+			if f.Tag.Get("json") == part {
+				next = f.Type
+			}
+		}
+		if next == nil {
+			return false
+		}
+		if t = next; i == len(parts)-1 {
+			return true
+		}
+	}
+	return false
+}
+
+// EngineValue returns an engine setting: the one in config.json, else the default, nil when it has none.
+func EngineValue(name string) (any, error) {
+	var saved map[string]any
+	data, err := os.ReadFile(configPath())
+	if err == nil {
+		err = json.Unmarshal(data, &saved)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	raw, err := json.Marshal(gleann.DefaultConfig())
+	if err != nil {
+		return nil, err
+	}
+	var defaults map[string]any
+	if err := json.Unmarshal(raw, &defaults); err != nil {
+		return nil, err
+	}
+	for _, values := range []map[string]any{saved, defaults} {
+		var v any = values
+		for _, part := range strings.Split(name, ".") {
+			object, _ := v.(map[string]any)
+			v = object[part]
+		}
+		if v != nil {
+			return v, nil
+		}
+	}
+	return nil, nil
+}
+
+// SetEngineValue writes one engine setting to config.json. A value the program would skip is refused.
+func SetEngineValue(name string, value any) error {
+	parts := strings.Split(name, ".")
+	patch := value
+	for _, part := range slices.Backward(parts) {
+		patch = map[string]any{part: patch}
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	var r OnboardResult
+	if err := json.Unmarshal(raw, &r.engine); err != nil {
+		var typ *json.UnmarshalTypeError
+		if errors.As(err, &typ) {
+			err = fmt.Errorf("a %s does not fit here", typ.Value)
+		}
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	cfg := gleann.DefaultConfig()
+	if skipped := r.ApplyEngineTo(&cfg, nil); len(skipped) > 0 {
+		return errors.New(strings.TrimSuffix(skipped[0], ", using the default"))
+	}
+	return cfgfile.Update(configPath(), func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
+		if len(parts) == 1 {
+			return map[string]any{name: value}, nil, nil
+		}
+		object := map[string]any{}
+		if old, ok := cur[parts[0]]; ok {
+			if err := json.Unmarshal(old, &object); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", parts[0], err)
+			}
+		}
+		if object == nil {
+			object = map[string]any{}
+		}
+		object[parts[1]] = value
+		return map[string]any{parts[0]: object}, nil, nil
+	})
 }

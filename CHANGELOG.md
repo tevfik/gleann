@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - **`auto` is the vector backend of new indexes.** It builds no graph up to 200,000 vectors, which is more than a repository or a document folder has: the vectors of such an index are written in a fraction of a second, and a search finds practically all true neighbours. Beyond that it is HNSW as before. Existing indexes keep their backend, and so does a `backend` in the config file. gleann v1.29.6 and older cannot open an `auto` index; set `"backend": "hnsw"` if one has to.
 
 ### Fixed
+- **`gleann config set` and `get` know every engine setting.** `use_mmap`, `searcher_cache_budget`, `batch_size`, `concurrency` and the keys of `hnsw_config`, `diskann_config` and `faiss_config` are in the documentation, but the command called them unknown. `gleann config set hnsw_config.ef_search 256` now works and refuses a value the program would ignore.
 - **No false alarm about the language.** An English question that an English index has nothing about got the note that the text is "probably in another language", which sent agents off to translate it. When the index holds text in the language of the question, the note now says that it may have nothing on the subject or use other words for it. When the language is not clear, it names both reasons.
 
 ### Removed
