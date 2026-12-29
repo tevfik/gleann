@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.30.1] — 2026-12-29
+
 ### Changed
 - **`auto` is the vector backend of new indexes.** It builds no graph up to 200,000 vectors, which is more than a repository or a document folder has: the vectors of such an index are written in a fraction of a second, and a search finds practically all true neighbours. Beyond that it is HNSW as before. Existing indexes keep their backend, and so does a `backend` in the config file. gleann v1.29.6 and older cannot open an `auto` index; set `"backend": "hnsw"` if one has to.
 
