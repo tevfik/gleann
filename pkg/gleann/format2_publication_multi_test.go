@@ -49,14 +49,14 @@ func TestFormat2_TwoFilePublicationCrashPoints(t *testing.T) {
 			}
 			st.Close()
 
-			// Recovery runs on the next open.
+			// Recovery runs before the next write.
 			st2, err := openFormat2Store(base)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer st2.Close()
-			if err := recoverVectorPublication(ctx, st2, base); err != nil {
-				t.Fatalf("recoverVectorPublication: %v", err)
+			if err := recoverForWrite(ctx, st2, base); err != nil {
+				t.Fatalf("recoverForWrite: %v", err)
 			}
 
 			gotMain, _ := os.ReadFile(base + ".index")

@@ -3,6 +3,7 @@ package gleann
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -135,4 +136,39 @@ func TestPublish_ReaderRolledForwardFirst(t *testing.T) {
 		t.Errorf("vector_generation = %q, want 2", got)
 	}
 	f2SelfRetrieval(t, dir, embedder, f2UpdateTexts())
+}
+
+// A reader that opens the index while an update is still writing sees staging
+// files without a pending publication. They belong to the running update, not
+// to a crash: deleting them would commit the update without its vector file.
+func TestPublish_ReaderKeepsTheStagingFilesOfARunningUpdate(t *testing.T) {
+	for _, merge := range []bool{true, false} {
+		t.Run(fmt.Sprintf("merge=%v", merge), func(t *testing.T) {
+			dir := t.TempDir()
+			b, embedder := newFormat2Builder(t, dir, 8)
+			if merge {
+				b.limits = incrementalLimits{} // the update replaces the main file
+			}
+			ctx := context.Background()
+			if err := b.Build(ctx, "idx", f2Items()); err != nil {
+				t.Fatal(err)
+			}
+			b.crashHook = func(point string) error {
+				if point != crashBeforeCommit {
+					return nil
+				}
+				s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, embedder)
+				if err := s.Load(ctx, "idx"); err != nil {
+					return err
+				}
+				return s.Close()
+			}
+			if err := b.UpdateIndex(ctx, "idx", f2UpdateItems(), nil); err != nil {
+				t.Fatalf("UpdateIndex with a concurrent reader: %v", err)
+			}
+			b.crashHook = nil
+			f2SelfRetrieval(t, dir, embedder, f2UpdateTexts())
+			f2Healthy(t, dir)
+		})
+	}
 }

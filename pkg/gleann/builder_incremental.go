@@ -813,7 +813,7 @@ func (b *LeannBuilder) compactVectors(ctx context.Context, name string, st *Upda
 	}
 	defer storeDB.Close()
 
-	if err := recoverVectorPublication(ctx, storeDB, basePath); err != nil {
+	if err := recoverForWrite(ctx, storeDB, basePath); err != nil {
 		return requiresRebuild(fmt.Errorf("recovering interrupted vector publication: %w", err))
 	}
 

@@ -142,6 +142,9 @@ func TestIncrementalPublicationCrashPoints(t *testing.T) {
 			}
 			f2SelfRetrieval(t, dir, rec.testEmbedder, want)
 			f2Healthy(t, dir)
+			if point == crashBeforeCommit {
+				return // to a reader the staging files could be those of a running update
+			}
 			for _, suffix := range []string{".index.tmp", ".delta.tmp"} {
 				if _, err := os.Stat(base + suffix); !os.IsNotExist(err) {
 					t.Errorf("%s survived recovery: %v", suffix, err)

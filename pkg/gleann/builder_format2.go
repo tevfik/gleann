@@ -260,7 +260,7 @@ func (b *LeannBuilder) replacePassagesInPlace(ctx context.Context, basePath, nam
 		return nil, fmt.Errorf("opening format-2 store (is another gleann process using index %q?): %w", name, err)
 	}
 	defer st.Close()
-	if err := recoverVectorPublication(ctx, st, basePath); err != nil {
+	if err := recoverForWrite(ctx, st, basePath); err != nil {
 		return nil, fmt.Errorf("recovering interrupted vector publication: %w", err)
 	}
 
@@ -446,7 +446,9 @@ func currentVectorMainGeneration(ctx context.Context, st *store.Store) int {
 // format-2 index at basePath, in the crash-safe order of RFC 003 section 3.4
 // (generalised to several files by RFC 005 section 4):
 //
-//  1. stage each file under its final name plus ".tmp";
+//  1. begin the write transaction and stage each file under its final name
+//     plus ".tmp": a reader that completes the previous publication holds the
+//     same write lock, so it never meets the files of this one;
 //  2. run dbChanges — EVERY database change of this update — together with
 //     the pending_vector_file (a list) / pending_vector_generation meta keys
 //     in ONE transaction, and commit. Before the commit the database still
@@ -459,7 +461,7 @@ func currentVectorMainGeneration(ctx context.Context, st *store.Store) int {
 // A crash between 2 and 4 leaves the pending keys, which
 // recoverVectorPublication rolls forward on the next open (it renames every
 // staged file still present). A crash before the commit leaves only stale
-// staging files, which recovery deletes. The caller writes meta.json
+// staging files, which the next writer deletes. The caller writes meta.json
 // (including VectorGeneration) after this returns.
 //
 // A publication that stages the main file also records vector_main_generation
@@ -471,6 +473,11 @@ func (b *LeannBuilder) publishVectorFormat2(ctx context.Context, st *store.Store
 	// The main file is renamed first: a mixed pair (new main, old delta) is
 	// still correct for HNSW (stable slots) and is resolved by recovery.
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Suffix == suffixMain && files[j].Suffix != suffixMain })
+	tx, err := st.BeginWrite(ctx)
+	if err != nil {
+		return requiresRebuild(fmt.Errorf("beginning vector publication: %w", err))
+	}
+	defer tx.Rollback()
 	names := make([]string, len(files))
 	hasMain := false
 	for i, f := range files {
@@ -481,12 +488,6 @@ func (b *LeannBuilder) publishVectorFormat2(ctx context.Context, st *store.Store
 		names[i] = filepath.Base(tmp)
 		hasMain = hasMain || f.Suffix == suffixMain
 	}
-
-	tx, err := st.BeginWrite(ctx)
-	if err != nil {
-		return requiresRebuild(fmt.Errorf("beginning vector publication: %w", err))
-	}
-	defer tx.Rollback()
 	if err := dbChanges(tx); err != nil {
 		return err
 	}
@@ -553,14 +554,18 @@ func (b *LeannBuilder) publishVectorFormat2(ctx context.Context, st *store.Store
 
 // finishVectorPublication is step 4 of the publication: record the new
 // generation and delete the pending keys in one transaction, so the database
-// never shows a finished generation alongside pending keys. Recovery calls
-// the same function to complete an interrupted publication.
+// never shows a finished generation alongside pending keys.
 func finishVectorPublication(ctx context.Context, st *store.Store, gen int) error {
 	tx, err := st.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning vector generation write: %w", err)
 	}
 	defer tx.Rollback()
+	return commitVectorGeneration(ctx, st, tx, gen)
+}
+
+// commitVectorGeneration writes the finished generation in tx and commits it.
+func commitVectorGeneration(ctx context.Context, st *store.Store, tx *sql.Tx, gen int) error {
 	if err := st.SetMetaTx(ctx, tx, "vector_generation", strconv.Itoa(gen)); err != nil {
 		return fmt.Errorf("setting vector generation: %w", err)
 	}
@@ -577,7 +582,8 @@ func finishVectorPublication(ctx context.Context, st *store.Store, gen int) erro
 }
 
 // removeStaleVectorStaging deletes the staging files of a publication that
-// never committed (.index.tmp, .delta.tmp).
+// never committed (.index.tmp, .delta.tmp). The files of a running update
+// look the same: see recoverForWrite for when this is safe.
 func removeStaleVectorStaging(basePath string) error {
 	for _, suffix := range []string{suffixMain, suffixDelta} {
 		tmp := basePath + suffix + ".tmp"
@@ -590,6 +596,25 @@ func removeStaleVectorStaging(basePath string) error {
 	return nil
 }
 
+// recoverForWrite is recoverVectorPublication for a writer: it also deletes the
+// staging files of an update that crashed before its commit.
+func recoverForWrite(ctx context.Context, st *store.Store, basePath string) error {
+	if err := recoverVectorPublication(ctx, st, basePath); err != nil {
+		return err
+	}
+	// Under the write lock no publication is between its staging and its
+	// commit, and without a pending key none is between commit and rename.
+	tx, err := st.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning vector staging clean-up: %w", err)
+	}
+	defer tx.Rollback()
+	if pending, err := metaTx(ctx, tx, "pending_vector_file"); err != nil || pending != "" {
+		return err
+	}
+	return removeStaleVectorStaging(basePath)
+}
+
 // recoverVectorPublication resolves an interrupted vector publication (RFC
 // 003 section 3.4, RFC 005 section 4). It runs when a format-2 index is opened
 // for search or write, before any reader trusts the slots:
@@ -598,8 +623,9 @@ func removeStaleVectorStaging(basePath string) error {
 //     still present is renamed to its name without ".tmp" — the crash landed
 //     after the database commit — and the generation is finished; a staged
 //     file already gone was renamed before the crash;
-//   - no pending key but stale staging files: the crash landed before the
-//     commit, so the database still matches the old vector files — delete them;
+//   - no pending key but staging files: an update is running, or crashed before
+//     its commit. The database still matches the old vector files either way,
+//     so the files are left alone (recoverForWrite deletes them);
 //   - no pending key but meta.json behind the database's vector_generation:
 //     the crash landed after the finish step but before the builder wrote
 //     meta.json — sync meta.json, else a fresh build would stay marked
@@ -616,9 +642,6 @@ func recoverVectorPublication(ctx context.Context, st *store.Store, basePath str
 		return fmt.Errorf("reading pending vector file: %w", err)
 	}
 	if pendingFile == "" {
-		if err := removeStaleVectorStaging(basePath); err != nil {
-			return err
-		}
 		if gen := currentVectorGeneration(ctx, st); gen > 0 {
 			name := filepath.Base(basePath)
 			indexDir := filepath.Dir(filepath.Dir(basePath))
@@ -628,7 +651,21 @@ func recoverVectorPublication(ctx context.Context, st *store.Store, basePath str
 		}
 		return nil
 	}
-	pendingGen, err := st.Meta(ctx, "pending_vector_generation")
+	// The publisher may still be running and finish at any moment. Under the
+	// write lock it cannot: what the transaction reads stays true until the
+	// commit, and the staged files are those of this publication.
+	tx, err := st.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning vector publication recovery: %w", err)
+	}
+	defer tx.Rollback()
+	if pendingFile, err = metaTx(ctx, tx, "pending_vector_file"); err != nil {
+		return fmt.Errorf("reading pending vector file: %w", err)
+	}
+	if pendingFile == "" {
+		return nil // finished meanwhile
+	}
+	pendingGen, err := metaTx(ctx, tx, "pending_vector_generation")
 	if err != nil {
 		return fmt.Errorf("reading pending vector generation: %w", err)
 	}
@@ -654,10 +691,20 @@ func recoverVectorPublication(ctx context.Context, st *store.Store, basePath str
 			return fmt.Errorf("checking staged vector file: %w", err)
 		}
 	}
-	if err := finishVectorPublication(ctx, st, gen); err != nil {
+	if err := commitVectorGeneration(ctx, st, tx, gen); err != nil {
 		return err
 	}
 	return syncPublishedMeta(ctx, st, basePath, gen)
+}
+
+// metaTx reads a meta value inside a transaction ("" when the key is absent).
+func metaTx(ctx context.Context, tx *sql.Tx, key string) (string, error) {
+	var v string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
 }
 
 // syncPublishedMeta writes the meta.json fields a publication's builder would
@@ -748,7 +795,7 @@ func (b *LeannBuilder) updateIndexFormat2(ctx context.Context, name, basePath st
 	defer storeDB.Close()
 	// Resolve an interrupted publication of a previous run before reading the
 	// passages, so this update starts from a published, consistent state.
-	if err := recoverVectorPublication(ctx, storeDB, basePath); err != nil {
+	if err := recoverForWrite(ctx, storeDB, basePath); err != nil {
 		return requiresRebuild(fmt.Errorf("recovering interrupted vector publication: %w", err))
 	}
 
@@ -1169,7 +1216,7 @@ func (b *LeannBuilder) updateLexical(ctx context.Context, name string, newItems 
 		return requiresRebuild(err)
 	}
 	defer storeDB.Close()
-	if err := recoverVectorPublication(ctx, storeDB, basePath); err != nil {
+	if err := recoverForWrite(ctx, storeDB, basePath); err != nil {
 		return requiresRebuild(fmt.Errorf("recovering interrupted vector publication: %w", err))
 	}
 	if newItems, err = withSourceless(ctx, storeDB, newItems, removeSources); err != nil {

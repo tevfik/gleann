@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Every step of finishing a vector publication reports its own failure: the
@@ -231,7 +232,7 @@ func TestRecoverVectorPublicationFailures(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(base+".index.tmp", "x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		err := recoverVectorPublication(context.Background(), fxOpen(t, base), base)
+		err := recoverForWrite(context.Background(), fxOpen(t, base), base)
 		if err == nil || !strings.Contains(err.Error(), "removing stale vector staging file") {
 			t.Fatalf("err = %v", err)
 		}
@@ -285,6 +286,28 @@ func TestRecoverVectorPublicationFailures(t *testing.T) {
 		err := recoverVectorPublication(context.Background(), fxOpen(t, base), base)
 		if err == nil || !strings.Contains(err.Error(), "checking staged vector file") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("the publisher finishes meanwhile", func(t *testing.T) {
+		_, base, _ := fxBuilt(t)
+		setPending(t, base, "idx.index.tmp", "1")
+		ctx := context.Background()
+		publisher, reader := fxOpen(t, base), fxOpen(t, base)
+		tx, err := publisher.BeginWrite(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- recoverVectorPublication(ctx, reader, base) }()
+		time.Sleep(50 * time.Millisecond) // the reader has seen the pending file and waits for the lock
+		if err := commitVectorGeneration(ctx, publisher, tx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("a finished publication is no damage: %v", err)
+		}
+		if got := f2Meta(t, base, "vector_generation"); got != "1" {
+			t.Errorf("vector_generation = %q, want 1", got)
 		}
 	})
 	t.Run("finish fails", func(t *testing.T) {

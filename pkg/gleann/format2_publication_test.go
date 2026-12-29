@@ -184,7 +184,8 @@ func TestFormat2_PublicationCrashAfterRename(t *testing.T) {
 
 // A crash before the commit: the transaction rolled back, so the database
 // still matches the old vector file and only a stale staging file remains.
-// Recovery must delete it and leave the old generation intact.
+// A reader leaves it alone (an update may be running) and serves the old
+// generation; the next update replaces it.
 func TestFormat2_PublicationCrashBeforeCommit(t *testing.T) {
 	dir := t.TempDir()
 	b, embedder := newFormat2Builder(t, dir, 8)
@@ -214,13 +215,9 @@ func TestFormat2_PublicationCrashBeforeCommit(t *testing.T) {
 		t.Fatal("the old passages must survive a crash before the commit")
 	}
 
-	// Reopen: recovery deletes the stale staging file; the old vector file
-	// still serves the old passages correctly.
+	// Reopen: the old vector file still serves the old passages correctly.
 	f2SelfRetrieval(t, dir, embedder, oldTexts)
 	f2Healthy(t, dir)
-	if _, err := os.Stat(base + ".index.tmp"); !os.IsNotExist(err) {
-		t.Errorf("stale staging file survived recovery: %v", err)
-	}
 	if got := f2Meta(t, base, "vector_generation"); got != "1" {
 		t.Errorf("vector_generation = %q, want the unchanged 1", got)
 	}
@@ -234,6 +231,11 @@ func TestFormat2_PublicationCrashBeforeCommit(t *testing.T) {
 	f2Healthy(t, dir)
 	if got := f2Meta(t, base, "vector_generation"); got != "2" {
 		t.Errorf("vector_generation after the clean update = %q, want 2", got)
+	}
+	for _, suffix := range []string{".index.tmp", ".delta.tmp"} {
+		if _, err := os.Stat(base + suffix); !os.IsNotExist(err) {
+			t.Errorf("%s survived the next update: %v", suffix, err)
+		}
 	}
 }
 
@@ -261,8 +263,7 @@ func TestFormat2_BuildVectorsCrashRecovers(t *testing.T) {
 
 			if point == crashBeforeCommit {
 				// Rolled back: the passages are still slotless and there is
-				// no vector file; the lexical leg serves them (negative IDs)
-				// and recovery deletes the stale staging file.
+				// no vector file; the lexical leg serves them (negative IDs).
 				s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, embedder)
 				if err := s.Load(ctx, "idx"); err != nil {
 					t.Fatalf("Load of the staged index: %v", err)
@@ -278,9 +279,6 @@ func TestFormat2_BuildVectorsCrashRecovers(t *testing.T) {
 					t.Errorf("Get(%d) = %+v (%v), want the hit's own text", rs[0].ID, p, err)
 				}
 				s.Close()
-				if _, err := os.Stat(base + ".index.tmp"); !os.IsNotExist(err) {
-					t.Errorf("stale staging file survived recovery: %v", err)
-				}
 				// Retrying the vector build completes the publication.
 				b.crashHook = nil
 				if err := b.BuildVectors(ctx, "idx", items, ids); err != nil {

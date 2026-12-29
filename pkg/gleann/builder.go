@@ -317,7 +317,7 @@ func (b *LeannBuilder) BuildVectors(ctx context.Context, name string, items []It
 		return err
 	}
 	defer st.Close()
-	if err := recoverVectorPublication(ctx, st, basePath); err != nil {
+	if err := recoverForWrite(ctx, st, basePath); err != nil {
 		return fmt.Errorf("recovering interrupted vector publication: %w", err)
 	}
 	idToSlot := make(map[int64]int64, len(ids))
