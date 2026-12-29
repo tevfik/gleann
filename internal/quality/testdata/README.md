@@ -1,7 +1,7 @@
 # Retrieval-quality gate: test data
 
 `go test ./internal/quality` unpacks `corpus.tar.gz` to a temporary directory and indexes it with the real indexing pipeline
-(`internal/indexing.Build`, HNSW backend, default chunking), runs `tasks.json`
+(`internal/indexing.Build`, `auto` backend, default chunking), runs `tasks.json`
 against BM25, dense and hybrid search, and fails when file-level MRR or R@10
 falls more than `tolerance` below `baseline.json`.
 

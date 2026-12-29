@@ -1,7 +1,7 @@
 # RFC 020: `flat` and `auto` vector backends
 
-Status: built on a trial branch at the maintainer's request (2026-12-27); not released.
-The default backend stays `hnsw`.
+Status: released in v1.30.0.
+`auto` is the default for new indexes since the maintainer decided so (2026-12-29).
 
 ## 1. Problem & Motivation
 
@@ -64,7 +64,8 @@ went to the training of its product quantizer. With a sample for the training, a
 for the encoding and the kernels, 180,358 vectors take 38 s instead of 385 s, with the same
 recall.
 
-Only one embedding model was measured. Other models, and more than 180,000 vectors, are open.
+With `granite-embedding-30m-english` (6,080 vectors of this repository, 500 queries) recall@10
+and recall@50 are 1.0000. More than 180,000 vectors are open.
 
 ## 4. Build Tag & Platform Impact
 
@@ -73,7 +74,7 @@ Go loops.
 
 ## 5. Compatibility
 
-- Existing indexes and the default do not change.
+- Existing indexes keep their backend.
 - An older gleann cannot open an index with `"backend": "flat"` or `"auto"`: it reports an
   unknown backend.
 - Changing the backend of an existing index is a rebuild, as before.

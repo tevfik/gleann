@@ -93,7 +93,7 @@ func TestIngestJSONL_CreateUpsertDeleteAndFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initial IngestJSONL: %v", err)
 	}
-	if !res.Created || res.Backend != "hnsw" || res.Upserted != 2 || res.Deleted != 0 {
+	if !res.Created || res.Backend != gleann.DefaultConfig().Backend || res.Upserted != 2 || res.Deleted != 0 {
 		t.Fatalf("unexpected initial result: %+v", res)
 	}
 

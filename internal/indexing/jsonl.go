@@ -241,9 +241,8 @@ func IngestJSONL(ctx context.Context, opts JSONLIngestOptions) (JSONLIngestResul
 	if cfg.IndexDir == "" {
 		cfg.IndexDir = gleann.DefaultConfig().IndexDir
 	}
-	// HNSW is preferred for frequent small incremental record updates.
 	if cfg.Backend == "" {
-		cfg.Backend = "hnsw"
+		cfg.Backend = gleann.DefaultConfig().Backend
 	}
 
 	chunkSize := opts.ChunkSize

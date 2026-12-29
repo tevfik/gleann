@@ -53,7 +53,7 @@ func cmdIngest(args []string) {
 	config := getConfig(args)
 	applySavedConfig(&config, args)
 	if !hasFlag(args, "--backend") && config.Backend == "" {
-		config.Backend = "hnsw"
+		config.Backend = gleann.DefaultConfig().Backend
 	}
 
 	var tags []string

@@ -74,7 +74,7 @@ func TestRetrievalQuality(t *testing.T) {
 	ctx := context.Background()
 	cfg := gleann.DefaultConfig()
 	cfg.IndexDir = t.TempDir()
-	cfg.Backend = "hnsw"
+	cfg.Backend = "auto"
 	cfg.EmbeddingModel = hashEmbedder{}.ModelName()
 	cfg.EmbeddingProvider = "test"
 

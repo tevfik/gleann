@@ -203,10 +203,10 @@ func (m OnboardModel) selectedBackend() string {
 	if names := onboardBackends(); m.backendOptionIdx < len(names) {
 		return names[m.backendOptionIdx]
 	}
-	return "hnsw"
+	return gleann.DefaultConfig().Backend
 }
 
 // onboardBackends are the backends in the order of OnboardModel.backendOptions.
 func onboardBackends() []string {
-	return []string{"hnsw", "auto", "flat", "diskann", "faiss", "faiss-hybrid"}
+	return []string{"auto", "hnsw", "flat", "diskann", "faiss", "faiss-hybrid"}
 }

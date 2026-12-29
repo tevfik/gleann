@@ -474,8 +474,8 @@ func NewOnboardModel() OnboardModel {
 
 func buildBackendOptions() []string {
 	opts := []string{
-		"HNSW (default — in-memory, fast)",
-		"Auto (flat for small indexes, HNSW for large ones)",
+		"Auto (default — flat for small indexes, HNSW for large ones)",
+		"HNSW (graph in memory, fast at any size)",
 		"Flat (no graph: built at once, most exact)",
 		"DiskANN (disk-efficient, low RAM)",
 	}

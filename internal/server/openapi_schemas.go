@@ -232,7 +232,7 @@ func openAPISchemasIndex() map[string]any {
 				},
 				"backend": map[string]any{
 					"type":        "string",
-					"enum":        []string{"hnsw", "auto", "flat", "diskann", "faiss", "faiss-hybrid"},
+					"enum":        []string{"auto", "hnsw", "flat", "diskann", "faiss", "faiss-hybrid"},
 					"description": "Vector search backend (default: the configured one)",
 				},
 				"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags stored with the index. Under GLEANN_TAGS a new index needs an allowed tag"},

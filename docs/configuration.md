@@ -108,7 +108,7 @@ Location: `~/.gleann/config.json`
 | `embedding_max_chars` | unset | Character cut applied to each text before it is embedded. Unset or `-1`: the token-limit estimate of the model (about 448 tokens for a model that reads 512, about 800 bytes for an unknown model name), except for the built-in `eif` engine, which tokenizes itself and gets the whole text. `0`: no cut, the whole text goes to the server, which must truncate by tokens itself. A positive number: cap at that many bytes. A change alters the vectors of long passages: rebuild existing indexes (the embedding cache keys on the cut, so stale vectors are not reused) |
 | `anthropic_api_key` | — | Anthropic API key (if using the `anthropic` LLM provider). Never sent to Ollama |
 | `index_dir` | `~/.gleann/indexes` | Root directory for all index data. Each named index `<name>` is a directory `<name>/` holding one SQLite database `<name>.db` (passages, FTS5 lexical index, manifest, code and document graph), the vector files and the metadata, plus the index lock file `<name>.lock` next to it; a memory namespace's vector index is the index `<name>_memory_vectors`. Memory entities live in `memory.sqlite` in the gleann home, not here |
-| `backend` | `hnsw` (`faiss` in a build with FAISS) | Vector search backend: `hnsw`, `auto`, `flat`, `diskann`, `faiss`, `faiss-hybrid` (see [Vector Backends](#vector-backends)) |
+| `backend` | `auto` (`faiss` in a build with FAISS) | Vector search backend of new indexes: `auto`, `hnsw`, `flat`, `diskann`, `faiss`, `faiss-hybrid` (see [Vector Backends](#vector-backends)) |
 | `use_mmap` | unset | `true`: memory-map the vector index for every backend; `false`: load it into RAM. Unset: the per-backend keys decide; both default to memory-mapped. The old keys `hnsw_config.use_mmap` and `diskann_config.use_mmap` are still read when `use_mmap` is unset. On Windows the "mapped" mode reads the file into memory and closes it (Windows cannot rename a new generation over a mapped or open file, which every incremental update and merge does while `serve` keeps the old searcher), so an open index costs its file size in RAM there. CLI flag: `--no-mmap`, env: `GLEANN_MMAP` |
 | `searcher_cache_budget` | `0` (unlimited) | Memory budget for cached index searchers in `gleann serve` and the MCP server (e.g. `500MB`, `1GB`, `100MiB`, or bytes as an integer). Evicts least-recently-used searchers when total estimated resident size exceeds the budget. Env: `GLEANN_SEARCHER_CACHE_BUDGET` |
 | `batch_size` / `concurrency` | `0` (provider default) | Texts per embedding request and requests in flight; `embedding_batch_size` and `embedding_concurrency` win over them. CLI: `--batch-size` / `--concurrency` |
@@ -426,7 +426,7 @@ On 187 questions over 60 research papers with `multilingual-e5-small`, hybrid se
 
 ```bash
 --index-dir <dir>       # Index storage directory
---backend <backend>     # Vector backend: hnsw (default), auto, flat, diskann, faiss, faiss-hybrid
+--backend <backend>     # Vector backend: auto (default), hnsw, flat, diskann, faiss, faiss-hybrid
 --chunk-size <n>        # Chunk size (default: 512): about words for documents, characters for code;
                         # without it, see "Chunk size and the embedding model"
 --chunk-overlap <n>     # Overlap between chunks, in the same unit (default: 50)
@@ -485,8 +485,8 @@ Gleann supports these vector search backends, selectable via config (`backend` f
 
 | Backend | Default | CGo Required | Description |
 |---------|---------|-------------|-------------|
-| `hnsw` | **Yes** (without FAISS) | No | Pure-Go HNSW. Fast in-memory search, good for datasets up to large corpora. |
-| `auto` | No | No | `flat` up to 200,000 vectors, `hnsw` beyond. Chosen again whenever the vector file is written, so an index changes over as it grows. |
+| `auto` | **Yes** (without FAISS) | No | `flat` up to 200,000 vectors, `hnsw` beyond. Chosen again whenever the vector file is written, so an index changes over as it grows. |
+| `hnsw` | No | No | Pure-Go HNSW. Fast in-memory search at any size. The default up to v1.30.0; indexes built with it keep it. |
 | `flat` | No | No | No graph: a search measures every vector on 4-bit codes and the best candidates exactly. Built in well under a second, finds practically all true neighbours, also with filters. Its search time grows with the index: 0.2 ms for 20,000 vectors, 2 ms for 180,000 on one core. |
 | `diskann` | No | No | Pure-Go Vamana graph with PQ prefiltering. Disk-resident search designed to use less RAM than HNSW for large datasets (the ~2.7x figure is unmeasured). |
 | `faiss` | In a build with FAISS | Yes | C FAISS via CGo. Adds the IVF_FLAT, IVF_PQ and IVF_SQ8 index types; its HNSW is about as fast as the pure-Go one. |
@@ -498,7 +498,7 @@ Gleann supports these vector search backends, selectable via config (`backend` f
 - **`flat` or `auto` for `recompute` storage**: a search re-embeds about 50 passages, with `hnsw` thousands.
 - **`hnsw`** for large indexes with many searches at the same time.
 
-`flat` and `auto` use the distance metric, `vector_dtype` and storage settings of `hnsw_config`. An index with one of them cannot be opened by gleann v1.29.6 and older.
+`flat` and `auto` use the distance metric, `vector_dtype` and storage settings of `hnsw_config`. An index with one of them cannot be opened by gleann v1.29.6 and older; set `"backend": "hnsw"` for indexes that an older gleann has to open.
 
 #### When to choose DiskANN
 

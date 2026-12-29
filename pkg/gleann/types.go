@@ -393,8 +393,8 @@ type Config struct {
 	// CLI is not restricted.
 	AllowedRoots []string `json:"allowed_roots,omitempty"`
 
-	// Backend is the vector backend: "hnsw", "auto" (flat for small indexes,
-	// HNSW for large ones), "flat", "diskann", or in a build with FAISS "faiss"
+	// Backend is the vector backend: "auto" (flat for small indexes, HNSW for
+	// large ones), "hnsw", "flat", "diskann", or in a build with FAISS "faiss"
 	// and "faiss-hybrid".
 	Backend string `json:"backend"`
 

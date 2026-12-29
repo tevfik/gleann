@@ -140,7 +140,7 @@ func TestOnboardMenuEscDiscardsTheStep(t *testing.T) {
 	m, _ = step(t, m, "down", "enter")
 	m = menuAt(t, m, phaseMCP)
 	m, _ = step(t, m, "down", "esc")
-	if r := menuSave(t, m); r.Backend != "auto" || r.MCPEnabled {
+	if r := menuSave(t, m); r.Backend != "flat" || r.MCPEnabled {
 		t.Errorf("a confirmed step must survive esc in the next one: backend=%q mcp=%v", r.Backend, r.MCPEnabled)
 	}
 }

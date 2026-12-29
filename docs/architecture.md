@@ -155,11 +155,12 @@ The `flat` backend keeps 4-bit codes of all vectors instead of a graph and recom
 
 ## Design Decisions
 
-### Pure Go HNSW (default, no FAISS/CGo)
+### Pure Go vector backends (default, no FAISS/CGo)
 
+- `auto`, the default, builds no graph up to 200,000 vectors (`flat`) and HNSW beyond (RFC 020)
 - Zero external C dependencies → easy cross-compilation
 - Single binary deployment (~70 MB on linux/amd64 with embedded UI)
-- 98.8%+ recall@10 on the committed recall benchmarks (99.9% at ef=128 on 10k synthetic vectors; 98.8% at 5K×128d)
+- HNSW: 98.8%+ recall@10 on the committed recall benchmarks (99.9% at ef=128 on 10k synthetic vectors; 98.8% at 5K×128d)
 
 ### Optional FAISS Backend (CGo)
 
