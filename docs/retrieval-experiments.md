@@ -37,8 +37,8 @@ left out. Use it before re-running an idea that was already measured.
 | The name of the month for dates in digits, in the word index | receipts by month: MRR 0.70 → **0.93** (Turkish), 0.80 → **0.98** (English) | none; no new vectors |
 | The part of a table with the most words of the query in one row comes first | rows of lists: MRR 0.42–0.81 → **0.93–1.00**; of 5,000 customers 0.11 → **1.00** | about 5 ms with tables among the results, 50 ms with a table of 500 parts |
 | One form of phone numbers, IBANs, amounts and plates in the word index | written in another way than in the document: MRR 0.03–0.53 → **1.00** | none; no new vectors |
-| "Latest" and "oldest" put the documents of a series in the order of the dates in their names | the latest of a series: MRR 0.04 → **1.00**, with a reranker **0.98** | a second, filtered search for such questions |
-| The last and the next message or event, by the dates in mail and calendars | right one first: 6% → **100%** of 422 questions | up to 2,000 entries compared: 0.1 s with 4,000 long messages of one person |
+| (removed after v1.30.2, see RFC 021) "Latest" and "oldest" put the documents of a series in the order of the dates in their names | the latest of a series: MRR 0.04 → **1.00**, with a reranker **0.98** | a second, filtered search for such questions |
+| (removed after v1.30.2, see RFC 021) The last and the next message or event, by the dates in mail and calendars | right one first: 6% → **100%** of 422 questions | up to 2,000 entries compared: 0.1 s with 4,000 long messages of one person |
 | A query word the index does not hold becomes the one it is one typing error away from | queries with one typing error: headings MRR 0.61 → **0.85**, bills by month 0.78 → **0.99**, SQuAD 0.83 → 0.85; without errors 0.87, 1.00 and 0.87 | below 10 ms, only for such words |
 | The name of the file before each passage of a document | bills and papers in a made-up archive: MRR 0.13–0.15 → **0.84–1.00**; project documents by project name 0.73–0.90 → 0.77–0.96; questions about the text unchanged | an old index: once 0.9 s for 18,000 passages; the vectors need a rebuild |
 | Less vector weight (0.2) and score fusion when a few passages hold all words of a short query | two or three keywords of a passage: MRR 0.14–0.54 → **0.58–0.97**, R@5 up to 1.00; short queries as people type them +0.01–0.03; questions unchanged | below 0.5 ms |
@@ -127,6 +127,12 @@ month before the search. MRR without / with the reranker:
 | `14.05.2023` (80) | `14.05.2023` | 0.938 / 0.938 | 0.942 / **0.969** |
 
 ### Dates in the words of today
+
+> **Replaced in part.** Turning "geçen ay" or "last Tuesday" of a query into a date
+> was removed after v1.30.2, together with the date in the answer prompt described at
+> the end; the model of `ask` now gets a calendar and sets the dates of the search
+> ([RFC 021](plans/021-document-dates.md)). The one-word form of a day and a month in
+> the word index is kept. The table shows the removed rules.
 
 "Geçen ayki fatura", "yarınki randevularım", "last Tuesday": no passage holds these
 words. The date they mean takes their place in the query: a year, "Kasım 2026", "29
@@ -274,6 +280,13 @@ by the built-in reader because the plugin was busy.
 
 ### The latest of a series
 
+> **Replaced.** The rules of this section were removed after v1.30.2: they read
+> words of the question ("latest", "en son", "sonraki") and held for the questions and
+> the two languages they were written for. Documents now carry a date in the index and
+> a search filters and orders by it; the caller's language model says what the question
+> means. See [RFC 021](plans/021-document-dates.md), which also has the numbers of the
+> change. The measurements below are those of the removed rules.
+
 No passage says that it is the newest, so "the latest water bill" found any of
 them. The names do say it. When a question asks for the latest (or oldest)
 document, the series that most of the first results belong to is looked up: the
@@ -318,6 +331,13 @@ the messages too cost 0.960 → 0.885.
 
 ### The last message, the next appointment
 
+> **Replaced.** The rules of this section were removed after v1.30.2: they read
+> words of the question ("latest", "en son", "sonraki") and held for the questions and
+> the two languages they were written for. Documents now carry a date in the index and
+> a search filters and orders by it; the caller's language model says what the question
+> means. See [RFC 021](plans/021-document-dates.md), which also has the numbers of the
+> change. The measurements below are those of the removed rules.
+
 "The last mail from Ali" and "my next dentist appointment" fit all messages of
 Ali and all visits to the dentist equally well: the search returned any of them.
 The readers of mail and calendars write the date in a line of its own, so it can
@@ -354,6 +374,9 @@ words that the index does not know count too: a mail of Mehmet Kaya is not the
 last mail of Ali Kaya in an index without an Ali.
 
 ### The date of one bill of many
+
+> **Replaced.** Both rules of this section were removed after v1.30.2, see
+> [RFC 021](plans/021-document-dates.md). An invoice now carries its date as a field.
 
 Two questions still failed when the date is in the text and not in the name of the
 file, as in most downloaded bills.

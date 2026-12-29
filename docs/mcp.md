@@ -509,6 +509,16 @@ Search an index with optional filters and graph context:
 Only `query` is required. Other parameters: `top_k` (default 5), `include_tests` (do not rank test code lower),
 `kind` (`code`, `docs` or `all`), `expand` (HyDE), `rerank`, `focus` (only the most relevant lines of each result), and `max_tokens` (cap on the returned text, at least 32).
 
+`date_from`, `date_to` and `order` (`newest` or `oldest`) search by the dates of the
+documents, as in the [REST API](api.md#search); `gleann_search_multi` takes them too.
+The search does not read words about time, so the agent translates them: for "my
+latest internet invoice" it sends `"query": "internet invoice", "order": "newest"`, for
+"the meetings of November" `"query": "meeting", "date_from": "2026-11", "date_to":
+"2026-11"`. With `order` the query may be empty, which lists the passages by date.
+Each result of a document shows its date and where the date is from. An index built
+by v1.30.2 or older answers with the command that gives it dates, `gleann index rebuild
+<name>`.
+
 `filters` (with `filter_logic`: `and`, the default, or `or`) are applied
 during retrieval: a selective filter still returns `top_k` results when that
 many passages match. The candidate pool widens until k pass (capped at 4096).

@@ -203,6 +203,26 @@ All properties for nodes are stored flat on the node object alongside `_type`.
 
 `error` may also be an object with a `message`. An answer with an `error` is a failure, also with status `200`.
 
+#### The date of a document
+
+A plugin that knows the date of a document, or of one part of it, writes it as a line of
+its own in the Markdown or in the `content` of a section:
+
+```markdown
+## Offer for the roof
+
+<!-- date: 2026-12-15T10:00 -->
+The offer is valid for thirty days.
+```
+
+The forms are `2026-12-15` and `2026-12-15T10:00`, in local time. The passages of that
+section and of the sections below it get the date as `date` in their metadata with
+`date_source: document`, and the line is taken out of their text; a search can then be
+limited and ordered by it (`date_from`, `date_to`, `order` in the [REST API](api.md#search)).
+A document without such a line gets the date in its file name or the time the file was
+last written. The same line works in a Markdown file of your own, and the built-in
+readers write it for mails, mailboxes, calendar events and electronic invoices.
+
 ### `GET /settings` and `PUT /settings` (optional)
 
 A plugin that wants to be configurable from the Web UI (**System → Plugins → Configure**)

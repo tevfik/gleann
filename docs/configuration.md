@@ -127,7 +127,7 @@ Location: `~/.gleann/config.json`
 | `rerank_url` | — | A `/v1/rerank` server (`llama-server --reranking`), for example `http://127.0.0.1:8791`. Setting it selects the `llamacpp` engine when `rerank_provider` is `auto`; an explicit `rerank_provider` stays. With `llamacpp` and no URL gleann uses `http://localhost:8787`. CLI: `--rerank-url`; REST: `reranker_config.base_url` (only this URL for a query-scope token; another one needs admin) |
 | `rerank_max_chars` | `2000` for the built-in engine; no cut for a server | Each candidate is cut to this many characters before the reranker reads it. `0` = the default for the engine, `-1` = never cut. The same value is accepted as `search_config.reranker_config.max_doc_chars` in `config.json` (the flat key wins). The `llamacpp` engine also cuts to what the server's context holds. CLI: `--rerank-chars`; REST: `reranker_config.max_doc_chars` |
 | `expand` / `expand_model` | `false` / chat model | HyDE query expansion (see Query expansion), off by default. `--expand` turns it on for one command, `--no-expand` off; save `expand: true` to enable it for every search |
-| `translate_questions` | `true` | In `ask`, chats, the OpenAI proxy, MCP `gleann_ask` and A2A, a question in another language than the index is translated by the model that answers, and the search uses the translation; an index with Turkish and English text is searched for both (see Query expansion). `--no-expand` or `"expand": false` turns it off for one question |
+| `translate_questions` | `true` | In `ask`, chats, the OpenAI proxy, MCP `gleann_ask` and A2A, a question in another language than the index is translated by the model that answers, and the search uses the translation; an index with Turkish and English text is searched for both (see Query expansion). The same model reads what a question says about time ("the latest invoice", "last month") and the search is limited or ordered by the dates of the documents; that is one more short request per question (see [REST API](api.md#ask-rag)). `false` turns both off; `--no-expand` or `"expand": false` does so for one question |
 | `top_k` | `10` | Passages retrieved per question (1–100). CLI: `--top-k` |
 | `storage_mode` | `store` | Vector storage of new indexes: `store` or `recompute` (see below) |
 | `proxy_cover` | `false` | Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps it in the context (`X-Gleann-Cover` per request). See [REST API](api.md) |
@@ -229,6 +229,14 @@ CLI flags override both defaults and config file values.
                         # a JSON array for in/nin; quote it to keep edge spaces ('title eq "a  b "').
                         # 'lang exists' keeps passages with the field, 'lang exists false' those without.
                         # A missing value, an empty --filter= or a bad operator exits 2.
+--from <date>           # Only documents dated from this time on: 2026, 2026-11, 2026-11-03 or 2026-11-03T09:30
+--to <date>             # Only documents dated up to this time; a year or a month includes all of it
+--newest, --oldest      # The documents that hold the words of the query, by their dates instead of the
+                        # best first; without a query, the passages of the index by date. The date of a
+                        # document is the one stated for it (a mail sent, an event, an invoice issued),
+                        # else the one in its file name, else when the file was last written. The words
+                        # "latest" or "last month" in a query are not read: use these flags.
+                        # An index built by v1.30.2 or older needs `gleann index rebuild <name>` first.
 --explain               # Show why each result matched: most important segments
                         # (occlusion, 8 segments ≈ 70 ms/result) and BM25 term weights
 --include-tests         # Include test files in search results

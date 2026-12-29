@@ -216,7 +216,8 @@ comes back byte for byte with its status code, so clients keep whatever their LL
 timing metrics, errors). The only change is the retrieved context, which is appended to the first system message
 (or added as one), and the model name, which becomes `llm_model` when it named indexes. A question in
 another language than the index, or to an index with Turkish and English text, is translated for the search by
-one short request of its own before it (`translate_questions`). The passages follow an intro
+one short request of its own before it, and one more reads what the question says about time (see [Ask](#ask-rag));
+`translate_questions: false` turns both off. The passages follow an intro
 sentence that is configurable (`proxy_context_intro` / `GLEANN_PROXY_CONTEXT_INTRO`). Unset, it follows the language
 of the question: a Turkish question gets a Turkish text (sentence, the rule "Kullanıcının sorusunun dilinde (Türkçe)
 yanıt ver." and a `Bağlam:` label), an English one the English sentence and the rule "Answer in English, the language
@@ -541,9 +542,7 @@ query: identifiers, rare words and a few keywords that some passages hold togeth
 count more for the lexical leg, and a query in another language than the index more
 for the vector leg; `warnings` then says so. A word that the index does not hold but
 that is one typing error away from one of its words is searched as that word, which
-`warnings` names too. A question for the latest or the oldest document of a series
-("the latest invoice", `en son fatura`) gets the documents of that series in the
-order of the date or version in their names. A value outside `[0, 1]` is `400`. The same
+`warnings` names too. A value outside `[0, 1]` is `400`. The same
 holds for `POST /api/search`.
 
 `rerank: true` reranks the candidates with the configured reranker. Two
@@ -596,7 +595,7 @@ the same warning above its results.
 conditions (`filter_logic`: `and`, the default, or `or`). Each condition is
 `{"field": ..., "operator": ..., "value": ...}`; operators are `eq`, `ne`,
 `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `contains`, `startswith`, `endswith`,
-`exists`; `in` and `nin` take a JSON array as `value` (`null` or a scalar answers `400`), `gt`/`gte`/`lt`/`lte` a finite number, and `exists` a boolean; a condition with another key (`op` is not `operator`), a missing field or a missing or unknown operator answers `400`. Fields understand the `type`/`kind` and `source`/`file` aliases and
+`exists`; `in` and `nin` take a JSON array as `value` (`null` or a scalar answers `400`), `gt`/`gte`/`lt`/`lte` a finite number or a text (two numbers are compared as numbers, anything else as text, byte by byte, which orders dates written as `2026-12-15`), and `exists` a boolean; a condition with another key (`op` is not `operator`), a missing field or a missing or unknown operator answers `400`. Fields understand the `type`/`kind` and `source`/`file` aliases and
 derive `ext` from the file path. Filters are applied during retrieval, not
 after it: a selective filter still returns `top_k` results when that many
 passages match — the candidate pool widens until k pass (sized from the
@@ -624,6 +623,40 @@ left out (up to ten). Documents made from one template stay apart when a word of
 the query is in only one of the two passages, or when each has a number the
 other lacks. Code and passages under 25 words are never compared this way.
 
+`date_from`, `date_to` and `order` search by the dates of the documents. Every
+passage of an index built by this version carries a `date` (`2026-12-15`, or
+`2026-12-15T10:00` when the time is known, on the clock of the machine that built the
+index) and a `date_source` that says where it is from:
+
+| `date_source` | The date is |
+|---|---|
+| `document` | stated for the document: when a mail was sent, when an event starts, when an invoice was issued, or a [date mark](plugins.md#the-date-of-a-document) in its Markdown |
+| `name` | in the path of the file, which names at least a year and a month (`2026-11 rent.pdf`, `Bills/2026/03/…`, `03.11.2026.pdf`); a month without a day counts as its first day |
+| `file` | when the file was last written |
+| `added` | when the passage was added, for text that is not from a file |
+
+`date_from` and `date_to` take a year, a month, a day or a minute (`2026`, `2026-11`,
+`2026-11-03`, `2026-11-03T09:30`); both ends are included, and a year or a month
+includes all of it, so `date_from: "2026-11"` with `date_to: "2026-11"` is November.
+They are metadata filters on `date` and behave like those. Another form answers `400`.
+
+`order` is `newest` or `oldest`. The documents that hold most of the words of the
+query (more than half of them, the same documents for every one that holds the largest
+share) come first by their dates, up to three passages of each, and the other results
+follow; when no document holds most of the words, the results of the search are put in
+the order of their dates. With `order` the `query` may be empty: the passages of the
+index are then listed by date. Results without a date come last.
+
+The search does not read words about time. `"query": "latest internet invoice"`
+searches for those three words; what the user means is `"query": "internet invoice",
+"order": "newest"`. An agent sets the fields itself; `ask`, the chats and the proxy let
+the language model set them (see [Ask](#ask-rag)).
+
+An index built by v1.30.2 or older has no dates. A search with one of the three fields
+answers `409` there with the fix, `gleann index rebuild <name>`; a search without them
+works as before. The same three fields are accepted by `POST /api/search`, where an
+index without dates is left out and named in `warnings` (`409` when none has dates).
+
 `one_per_file` (boolean, default `false`) returns at most one result per source
 file. Retrieval widens first, so the surviving hits stay relevant; it answers
 "which files mention X" without one large file crowding out the rest. The same
@@ -641,6 +674,16 @@ curl -X POST http://localhost:8080/api/indexes/my-code/ask \
     "top_k": 10
   }'
 ```
+
+Before the search, the model that answers reads the question once for what it says
+about time: "my latest internet invoice" becomes a search for "internet invoice" with
+`order: newest`, "the meetings of last month" one with `date_from` and `date_to`, and
+"the mails about the offer" one over mail files. The request is short (the question,
+up to two earlier ones of the conversation, and a calendar of today, this week, last
+month and so on), is cached, and is skipped when `translate_questions` is off or
+`expand` is `false`. A question that says nothing about time is searched as it is.
+The prompt of the answer names today's date, and each passage of a document is headed
+with its date. This step costs one more request to the LLM per question.
 
 **Ask request fields**:
 
