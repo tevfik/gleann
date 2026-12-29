@@ -142,35 +142,6 @@ type SearchStatus struct {
 	also       string // searched besides the query
 	mostly     string // language of most of the index, not that of the query
 	corrected  []string
-	dated      []string // dates searched for "last month"
-}
-
-// markDated records the dates that were searched for words like "last month".
-func (st *SearchStatus) markDated(changes []string) {
-	if st == nil {
-		return
-	}
-	st.mu.Lock()
-	for _, c := range changes {
-		if !slices.Contains(st.dated, c) {
-			st.dated = append(st.dated, c)
-		}
-	}
-	st.mu.Unlock()
-}
-
-// DateNotice tells the caller which dates were searched for words like "last month";
-// "" when the query has none.
-func (st *SearchStatus) DateNotice() string {
-	if st == nil {
-		return ""
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if len(st.dated) == 0 {
-		return ""
-	}
-	return "searched " + strings.Join(st.dated, " and ")
 }
 
 // markCorrected records the words that were searched instead of mistyped ones.
@@ -188,9 +159,9 @@ func (st *SearchStatus) markCorrected(changes []string) {
 }
 
 // Notices returns what a caller should know about how the query was searched:
-// the LanguageNotice, the SpellingNotice and the DateNotice, without empty ones.
+// the LanguageNotice and the SpellingNotice, without empty ones.
 func (st *SearchStatus) Notices() []string {
-	return slices.DeleteFunc([]string{st.LanguageNotice(), st.SpellingNotice(), st.DateNotice()}, func(n string) bool { return n == "" })
+	return slices.DeleteFunc([]string{st.LanguageNotice(), st.SpellingNotice()}, func(n string) bool { return n == "" })
 }
 
 // SpellingNotice tells the caller which words of the query do not occur in the
@@ -242,7 +213,7 @@ func (st *SearchStatus) Reset() {
 		return
 	}
 	st.mu.Lock()
-	st.reasons, st.foreign, st.otherWords, st.translated, st.also, st.mostly, st.corrected, st.dated = nil, false, false, "", "", "", nil, nil
+	st.reasons, st.foreign, st.otherWords, st.translated, st.also, st.mostly, st.corrected = nil, false, false, "", "", "", nil
 	st.mu.Unlock()
 }
 

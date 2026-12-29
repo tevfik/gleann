@@ -199,8 +199,9 @@ func TestAskStreamThroughFake(t *testing.T) {
 	if sb.String() != "The answer is forty-two." {
 		t.Errorf("ollama stream = %q", sb.String())
 	}
-	if fx.Fake.Count("/api/chat") != 1 {
-		t.Errorf("/api/chat count = %d, want 1", fx.Fake.Count("/api/chat"))
+	// Two requests: what the question says about dates (gleann.SearchPlan), and the answer.
+	if fx.Fake.Count("/api/chat") != 2 {
+		t.Errorf("/api/chat count = %d, want 2", fx.Fake.Count("/api/chat"))
 	}
 
 	openai := gleann.NewChat(s, gleann.ChatConfig{Provider: gleann.LLMOpenAI, Model: "test-chat", BaseURL: fx.Fake.URL, APIKey: "sk"})
@@ -211,8 +212,8 @@ func TestAskStreamThroughFake(t *testing.T) {
 	if sb.String() != "The answer is forty-two." {
 		t.Errorf("openai stream = %q", sb.String())
 	}
-	if fx.Fake.Count("/v1/chat/completions") != 1 {
-		t.Errorf("/v1/chat/completions count = %d, want 1", fx.Fake.Count("/v1/chat/completions"))
+	if fx.Fake.Count("/v1/chat/completions") != 2 {
+		t.Errorf("/v1/chat/completions count = %d, want 2", fx.Fake.Count("/v1/chat/completions"))
 	}
 	if auth := fx.Fake.LastHeader("/v1/chat/completions").Get("Authorization"); auth != "Bearer sk" {
 		t.Errorf("Authorization = %q, want Bearer sk", auth)

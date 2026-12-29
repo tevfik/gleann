@@ -42,7 +42,7 @@ type LeannSearcher struct {
 	reranker         Reranker
 	graphDB          GraphDB
 	embedderResolver EmbedderResolver
-	now              func() time.Time // nil: time.Now; tests set it
+	undated          sync.Once // the notice about an index with dates for a part of its files
 
 	langOnce sync.Once
 	language string // dominant source language, for query expansion
@@ -418,29 +418,31 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	if topK <= 0 {
 		topK = 10
 	}
-	query = s.withTurkishLetters(ctx, s.withDates(ctx, query, searchOpts))
+	if err := s.checkDated(ctx, searchOpts); err != nil {
+		return nil, err
+	}
+	query = s.withTurkishLetters(ctx, query)
 	if f, ok := s.scorer.(*FTSScorer); ok {
 		query = store.SpellQueryDates(query, f.analyzer.Language == textlang.Turkish)
 	}
+	var results []SearchResult
+	var err error
 	if other, ok := s.otherLanguage(ctx, query, searchOpts); ok {
 		rr := searchOpts.CustomReranker
 		if rr == nil {
 			rr = s.reranker
 		}
-		results, err := s.searchBoth(ctx, query, other, searchOpts, topK, rr)
-		if err != nil {
-			return nil, err
+		results, err = s.searchBoth(ctx, query, other, searchOpts, topK, rr)
+	} else if strings.TrimSpace(query) != "" || searchOpts.Order == "" {
+		if t, _ := s.translatorFor(query, searchOpts); t == nil {
+			s.noteOtherLanguage(ctx, query, searchOpts)
 		}
-		return s.latestFirst(ctx, query, results, searchOpts), nil
+		results, err = s.searchOne(ctx, query, searchOpts)
 	}
-	if t, _ := s.translatorFor(query, searchOpts); t == nil {
-		s.noteOtherLanguage(ctx, query, searchOpts)
+	if err != nil || searchOpts.Order == "" {
+		return results, err
 	}
-	results, err := s.searchOne(ctx, query, searchOpts)
-	if err != nil {
-		return nil, err
-	}
-	return s.latestFirst(ctx, query, results, searchOpts), nil
+	return s.inOrder(ctx, query, results, searchOpts)
 }
 
 // minCandidates is the fewest candidates of the first stage: those of a search for ten
@@ -480,7 +482,7 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 	if searchOpts.OnePerFile && retrieveK < topK*4 {
 		retrieveK = topK * 4
 	}
-	if len(searchOpts.MetadataFilters) > 0 {
+	if len(searchOpts.MetadataFilters) > 0 || searchOpts.DateFrom != "" || searchOpts.DateTo != "" {
 		if retrieveK < topK*4 {
 			retrieveK = topK * 4
 		}
@@ -505,13 +507,7 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 	// both store formats — it is cheap and answers the common case. Only when
 	// it stops at filterPoolCap with fewer than k results does a format-2
 	// index fall back to an exact SQL pre-selection (see searchPreselected).
-	var filterEngine *MetadataFilterEngine
-	if len(searchOpts.MetadataFilters) > 0 {
-		filterEngine = NewMetadataFilterEngine(searchOpts.MetadataFilters)
-		if searchOpts.FilterLogic != "" {
-			filterEngine.Logic = searchOpts.FilterLogic
-		}
-	}
+	filterEngine := searchFilters(searchOpts)
 
 	// Fallback to pure lexical search if vector backend is not available or lexical-only search is requested
 	if !s.vectorAvailable || s.backend == nil || searchOpts.HybridAlpha == 0.0 {
@@ -748,7 +744,6 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		size = rerankPool(activeReranker, topK, searchOpts)
 	}
 	results = seatLexical(results, size)
-	preferDated(rq, results)
 	results = s.rankTables(ctx, rq, results, func(more []SearchResult) []SearchResult {
 		if filterEngine != nil {
 			more = filterEngine.FilterResults(more)

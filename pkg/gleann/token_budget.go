@@ -257,6 +257,9 @@ func renderFullItem(idx int, r SearchResult) string {
 	if idxName, ok := r.Metadata[indexMetaKey].(string); ok {
 		sb.WriteString(fmt.Sprintf("Index: %s\n", idxName))
 	}
+	if date := r.DateNote(); date != "" {
+		sb.WriteString(date + "\n")
+	}
 	if also := r.CopiesNote(); also != "" {
 		sb.WriteString(also + "\n")
 	}
@@ -286,6 +289,9 @@ func renderLocatorItem(idx int, r SearchResult) string {
 	}
 	if idxName, ok := r.Metadata[indexMetaKey].(string); ok {
 		sb.WriteString(fmt.Sprintf("Index: %s\n", idxName))
+	}
+	if date := r.DateNote(); date != "" {
+		sb.WriteString(date + "\n")
 	}
 	return sb.String()
 }

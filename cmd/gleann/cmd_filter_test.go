@@ -287,3 +287,35 @@ func TestParseCLIFilterTrimsTrailingSpace(t *testing.T) {
 		t.Fatalf("quoted: %#v %v", f.Value, err)
 	}
 }
+
+func TestParseCLIDates(t *testing.T) {
+	config := func(args ...string) (c gleann.SearchConfig, err error) {
+		opts, err := parseCLIDates(args)
+		for _, o := range opts {
+			o(&c)
+		}
+		return c, err
+	}
+	if c, err := config("search", "bills", "internet invoice"); err != nil || c.Order != "" || c.DateFrom != "" || c.DateTo != "" {
+		t.Errorf("no dates: %+v, %v", c, err)
+	}
+	if c, err := config("search", "bills", "invoice", "--newest", "--from", "2026-11", "--to", "2026-11-15"); err != nil || c.Order != gleann.OrderNewest || c.DateFrom != "2026-11" || c.DateTo != "2026-11-15" {
+		t.Errorf("newest in November: %+v, %v", c, err)
+	}
+	if c, err := config("search", "--oldest"); err != nil || c.Order != gleann.OrderOldest {
+		t.Errorf("oldest: %+v, %v", c, err)
+	}
+	for _, bad := range [][]string{{"--newest", "--oldest"}, {"--from", "yesterday"}, {"--to", "15.11.2026"}, {"--from", "2026-12", "--to", "2026-11"}} {
+		_, err := config(bad...)
+		if err == nil || strings.Contains(err.Error(), "date_") {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	// With an order the query can be left out.
+	if name, query, problem := searchTarget([]string{"--all", "--newest"}); problem != "" || query != "" {
+		t.Errorf("no query with --newest: %q, %q, %q", name, query, problem)
+	}
+	if _, _, problem := searchTarget([]string{"--all"}); problem == "" {
+		t.Error("no query without an order is taken")
+	}
+}

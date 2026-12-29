@@ -173,3 +173,21 @@ func parseCLIFilters(args []string) ([]gleann.MetadataFilter, error) {
 	}
 	return out, nil
 }
+
+// parseCLIDates reads --from, --to, --newest and --oldest of a search.
+func parseCLIDates(args []string) ([]gleann.SearchOption, error) {
+	order := ""
+	switch newest, oldest := hasFlag(args, "--newest"), hasFlag(args, "--oldest"); {
+	case newest && oldest:
+		return nil, fmt.Errorf("--newest and --oldest exclude each other")
+	case newest:
+		order = gleann.OrderNewest
+	case oldest:
+		order = gleann.OrderOldest
+	}
+	opts, err := gleann.DateOptions(getFlag(args, "--from"), getFlag(args, "--to"), order)
+	if err != nil {
+		return nil, fmt.Errorf("%s", strings.NewReplacer("date_from", "--from", "date_to", "--to").Replace(err.Error()))
+	}
+	return opts, nil
+}

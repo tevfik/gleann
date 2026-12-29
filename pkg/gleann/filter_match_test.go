@@ -231,40 +231,6 @@ func TestEvaluateFilter_UnknownOperator(t *testing.T) {
 	}
 }
 
-// ── compareNumeric & toFloat64 ────────────────────────────────
-
-func TestCompareNumeric_(t *testing.T) {
-	if compareNumeric(10, 5) != 1 {
-		t.Fatal("10>5")
-	}
-	if compareNumeric(5, 10) != -1 {
-		t.Fatal("5<10")
-	}
-	if compareNumeric(5, 5) != 0 {
-		t.Fatal("5==5")
-	}
-}
-
-func TestToFloat64_(t *testing.T) {
-	tests := []struct {
-		in  any
-		out float64
-	}{
-		{int(42), 42},
-		{int64(100), 100},
-		{float64(3.14), 3.14},
-		{float32(2.5), 2.5},
-		{"7.5", 7.5},
-		{true, 0}, // unsupported type
-	}
-	for _, tt := range tests {
-		got := toFloat64(tt.in)
-		if got != tt.out {
-			t.Errorf("toFloat64(%v) = %v, want %v", tt.in, got, tt.out)
-		}
-	}
-}
-
 func TestCompareIn_UnsupportedType(t *testing.T) {
 	// compareIn with an unsupported list type
 	if compareIn("a", "not-a-slice") {

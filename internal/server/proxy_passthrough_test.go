@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/tevfik/gleann/internal/testenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,9 @@ type fakeLLM struct {
 
 func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
+	if testenv.AnswerPlan(w, r.URL.Path, b) {
+		return // the plan of the question, one request before the answer
+	}
 	f.mu.Lock()
 	f.paths = append(f.paths, r.URL.Path)
 	f.bodies = append(f.bodies, b)

@@ -72,6 +72,12 @@ type searchRequest struct {
 	GraphContext    bool                    `json:"graph_context,omitempty"`
 	IncludeTests    bool                    `json:"include_tests,omitempty"`
 	Kind            string                  `json:"kind,omitempty"`
+	// DateFrom, DateTo and Order search by the dates of the documents
+	// (gleann.SearchConfig): a year, a month, a day or a minute each, and newest
+	// or oldest. With an order the query may be empty.
+	DateFrom string `json:"date_from,omitempty"`
+	DateTo   string `json:"date_to,omitempty"`
+	Order    string `json:"order,omitempty"`
 	// OnePerFile keeps at most one result per source file, widening retrieval
 	// first so the surviving hits stay relevant (parity with the CLI's
 	// --one-per-file).
@@ -160,7 +166,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Query == "" {
+	dateOpts, err := gleann.DateOptions(req.DateFrom, req.DateTo, req.Order)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Query == "" && req.Order == "" {
 		writeError(w, http.StatusBadRequest, "query is required")
 		return
 	}
@@ -227,6 +238,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if req.OnePerFile {
 		opts = append(opts, gleann.WithOnePerFile(true))
 	}
+	opts = append(opts, dateOpts...)
 	if req.DocPrior {
 		opts = append(opts, gleann.WithDocPrior(true))
 	}
@@ -278,6 +290,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 		results, err = searcher.Search(r.Context(), req.Query, opts...)
+	}
+	if errors.Is(err, gleann.ErrNoDates) {
+		// Like an index in an old format: the request is fine, the index has to be
+		// rebuilt before it can answer it, and the error says how.
+		serverMetrics.RecordSearch(time.Since(start), true)
+		writeError(w, http.StatusConflict, err.Error())
+		return
 	}
 	if err != nil {
 		serverMetrics.RecordSearch(time.Since(start), true)

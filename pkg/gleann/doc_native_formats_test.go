@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"encoding/base64"
 	"fmt"
+	"github.com/tevfik/gleann/modules/chunking"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func checkNative(t *testing.T, name, content, want string) {
 		t.Fatal(err)
 	}
 	got, err := NewNativeExtractor().Extract(path)
-	got = strings.TrimSpace(strings.TrimPrefix(got, "# "+name+"\n"))
+	got = strings.TrimSpace(strings.TrimPrefix(chunking.WithoutDateMarks(got), "# "+name+"\n")) // TestReadersStateDates has the marks
 	if err != nil || got != want {
 		t.Errorf("%s: %v\ngot:\n%s\nwant:\n%s", name, err, got, want)
 	}

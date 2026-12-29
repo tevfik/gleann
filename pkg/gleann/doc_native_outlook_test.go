@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"github.com/tevfik/gleann/modules/chunking"
 	"os"
 	"path/filepath"
 	"slices"
@@ -257,6 +258,7 @@ func TestNativeOutlookMail(t *testing.T) {
 			}
 			n := NewNativeExtractor()
 			got, err := n.Extract(file)
+			got = chunking.WithoutDateMarks(got) // TestReadersStateDates has the marks
 			if want := "# m.MSG\n\n" + c.want; err != nil || strings.TrimSpace(got) != want {
 				t.Errorf("%v\n got %q\nwant %q", err, got, want)
 			}

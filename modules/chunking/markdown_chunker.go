@@ -216,6 +216,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		}
 	}
 
+	takeDateMarks(chunks)
 	return chunks
 }
 
@@ -250,6 +251,7 @@ func (mc *MarkdownChunker) ChunkMarkdown(markdown string, source string) []Markd
 				Metadata: meta,
 			})
 		}
+		takeDateMarks(chunks)
 		return chunks
 	}
 

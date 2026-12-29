@@ -131,7 +131,7 @@ func (s *LeannSearcher) moreParts(ctx context.Context, query string, results []S
 // row come first (rankTables), and likewise messages, events and contacts. Everything
 // else keeps its place, and so do the scores of the places.
 func placeTables(results []SearchResult) {
-	share := func(r SearchResult) float32 { return r.tableRow + float32(b2i(r.entry != nil)) }
+	share := func(r SearchResult) float32 { return r.tableRow }
 	placeRows(results, isTable, share)
 	if slices.ContainsFunc(results, func(r SearchResult) bool { return isEntry(r) && r.tableRow >= minEntryShare }) {
 		placeRows(results, isEntry, share)

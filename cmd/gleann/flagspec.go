@@ -94,6 +94,7 @@ var searchFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--explain": false, "--kind": true, "--strict-embedding": false,
 	"--top": true, "--base-url": true, "--api-key": true,
 	"--filter": true,
+	"--from":   true, "--to": true, "--newest": false, "--oldest": false,
 })
 
 // askFlags is every flag `gleann ask` understands.

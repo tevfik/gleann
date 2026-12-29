@@ -44,6 +44,16 @@ Options:
                           string ('version eq 1.10' compares "1.10"), a number for
                           gt/gte/lt/lte, a JSON array for in/nin. Quote it to keep
                           edge spaces: 'title eq "a  b "'. Operators are lower case.
+  --from <date>, --to <date>
+                          Only documents dated in that time, both ends included:
+                          a year, a month, a day or a minute (2026, 2026-11,
+                          2026-11-03, 2026-11-03T09:30). The date of a document
+                          is the one stated for it (a mail sent, an event, an
+                          invoice issued), else the one in its file name, else
+                          when the file was last written
+  --newest, --oldest      Return the documents that hold the words of the query
+                          by their dates instead of the best first; without a
+                          query, list the documents by date
   --explain               Show why each result matched: most important segments
                           and BM25 term weights (~70 ms per result)
   --json                  Output results as JSON
@@ -133,6 +143,8 @@ Examples:
   gleann search px4,core "ekf estimation" --rerank --no-expand
   gleann search --all "PID controller" --one-per-file --graph
   gleann search core "rate limiter" --filter 'lang eq go' --filter 'kind eq code'
+  gleann search bills "internet invoice" --newest
+  gleann search notes "meeting" --from 2026-11 --to 2026-11
 `, gleann.DefaultConfig().SearchConfig.TopK)
 }
 
@@ -162,7 +174,7 @@ func searchTarget(args []string) (name, query, problem string) {
 	} else if len(words) > 0 {
 		name, words = words[0], words[1:]
 	}
-	if query = strings.Join(words, " "); strings.TrimSpace(query) == "" {
+	if query = strings.Join(words, " "); strings.TrimSpace(query) == "" && !hasFlag(args, "--newest") && !hasFlag(args, "--oldest") {
 		return "", "", "no query given (usage: " + searchUsage + ")"
 	}
 	return name, query, ""
@@ -188,6 +200,12 @@ func cmdSearch(args []string) {
 
 	// Validate --filter before any backend init so a typo fails fast.
 	filters, err := parseCLIFilters(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: "+err.Error())
+		exitFunc(2)
+	}
+
+	dateOpts, err := parseCLIDates(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error: "+err.Error())
 		exitFunc(2)
@@ -287,6 +305,7 @@ func cmdSearch(args []string) {
 	if len(filters) > 0 {
 		searchOpts = append(searchOpts, gleann.WithMetadataFilter(filters...))
 	}
+	searchOpts = append(searchOpts, dateOpts...)
 
 	// Multi-index search: comma-separated names, --all, or auto-expanded dual index (<name>-code, <name>-docs).
 	names := strings.Split(name, ",")
@@ -462,6 +481,9 @@ func resultSource(r gleann.SearchResult) string {
 	}
 	if also := r.CopiesNote(); also != "" {
 		src += "\n    " + also
+	}
+	if date := r.DateNote(); date != "" {
+		src += "\n    " + date
 	}
 	return src
 }

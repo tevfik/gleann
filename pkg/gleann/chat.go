@@ -508,7 +508,7 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 	context_text := strings.Join(contextParts, "\n\n")
 
 	// Step 3: Build prompt.
-	userPrompt := askPrompt(context_text, question, results)
+	userPrompt := askPrompt(context_text, question)
 
 	// Step 4: Generate answer.
 	messages := []ChatMessage{
@@ -556,11 +556,15 @@ func (c *LeannChat) AskWithResults(ctx context.Context, question string, opts ..
 // askPrompt is the message that carries the context and the question. It names
 // the language of the answer: with a context in another language, which a
 // translated search brings, models tend to answer in that of the context.
-// It also says which dates "last month" and the like mean: the model does not know
-// what day it is.
-func askPrompt(contextText, question string, results []SearchResult) string {
-	return fmt.Sprintf("Context:\n%s\n\nQuestion: %s%s\n\nAnswer based on the context above, in %s unless told otherwise:",
-		contextText, question, dateNote(question, results, time.Now()), textlang.AnswerLanguage(question))
+// It also says what day it is, which the model does not know: the passages of
+// documents carry their dates (formatResult), and "last month" is counted from today.
+func askPrompt(contextText, question string) string {
+	return askPromptAt(contextText, question, time.Now())
+}
+
+func askPromptAt(contextText, question string, now time.Time) string {
+	return fmt.Sprintf("Context:\n%s\n\nToday is %s.\n\nQuestion: %s\n\nAnswer based on the context above, in %s unless told otherwise:",
+		contextText, now.Format("Monday, 2006-01-02"), question, textlang.AnswerLanguage(question))
 }
 
 // StreamCallback is called for each token received from the LLM.
@@ -591,7 +595,7 @@ func (c *LeannChat) AskStream(ctx context.Context, question string, callback Str
 	contextText := strings.Join(contextParts, "\n\n")
 
 	// Step 3: Build prompt.
-	userPrompt := askPrompt(contextText, question, results)
+	userPrompt := askPrompt(contextText, question)
 
 	// Step 4: Build messages.
 	messages := []ChatMessage{
@@ -1798,9 +1802,10 @@ func formatResultWithOptions(r SearchResult, idx int, compress bool) string {
 	source := ""
 	filename := ""
 	if s, ok := r.Metadata["source"]; ok {
-		source = fmt.Sprintf(" (source: %v)", s)
+		dated := r.Dated()
+		source = fmt.Sprintf(" (source: %v%s)", s, dated)
 		if name := resultIndex(r); name != "" {
-			source = fmt.Sprintf(" (index: %s, source: %v)", name, s)
+			source = fmt.Sprintf(" (index: %s, source: %v%s)", name, s, dated)
 		}
 		filename = fmt.Sprint(s)
 	}

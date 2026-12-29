@@ -1052,15 +1052,20 @@ func pluginDocToDelta(pd *PluginDoc) graphstore.DocDelta {
 			}
 		}
 	}
-	// Page marks are not part of the document's text: the passages carry the
-	// page numbers. cut is how much text they took so far, so that the offsets
-	// fit the text without them.
+	// Page marks and date marks are not part of the document's text: the passages
+	// carry the page numbers and the date. cut is how much text they took so far, so
+	// that the offsets fit the text without them.
 	cut := int64(0)
 	unmark := func(text string) (string, int64) {
-		if !pd.Result.PageMarks {
-			return text, 0
+		gone := int64(0)
+		if pd.Result.PageMarks {
+			text, gone = stripPageMarks(text)
 		}
-		return stripPageMarks(text)
+		if plain := strings.TrimSpace(chunking.WithoutDateMarks(text)); len(plain) != len(text) {
+			gone += int64(len(text) - len(plain))
+			text = plain
+		}
+		return text, gone
 	}
 	var docID, folderID string
 	hasExplicitChunks := false

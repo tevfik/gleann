@@ -144,6 +144,7 @@ func (b *LeannBuilder) BuildPassages(name string, items []Item) ([]int64, error)
 		LexicalOnly:    true,
 		VectorReady:    false,
 		SignaturesOnly: b.config.ChunkConfig.SignaturesOnly,
+		Dated:          true,
 	}
 	if b.embedder != nil {
 		meta.EmbeddingModel = b.embedder.ModelName()

@@ -80,32 +80,6 @@ func TestEvaluateFilterAllOperators(t *testing.T) {
 	}
 }
 
-func TestToFloat64(t *testing.T) {
-	tests := []struct {
-		name string
-		val  any
-		want float64
-	}{
-		{"int", 42, 42.0},
-		{"int64", int64(100), 100.0},
-		{"float64", 3.14, 3.14},
-		{"float32", float32(2.5), 2.5},
-		{"string numeric", "42.5", 42.5},
-		{"string non-numeric", "abc", 0},
-		{"bool", true, 0}, // unsupported type
-		{"nil", nil, 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := toFloat64(tt.val)
-			if got != tt.want {
-				t.Errorf("toFloat64(%v) = %f, want %f", tt.val, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestCompareIn(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -127,28 +101,6 @@ func TestCompareIn(t *testing.T) {
 			got := compareIn(tt.value, tt.list)
 			if got != tt.want {
 				t.Errorf("compareIn(%v, %v) = %v, want %v", tt.value, tt.list, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestCompareNumeric(t *testing.T) {
-	tests := []struct {
-		name string
-		a, b any
-		want int
-	}{
-		{"less", 1, 2, -1},
-		{"equal", 5, 5, 0},
-		{"greater", 10, 5, 1},
-		{"float", 1.5, 2.5, -1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := compareNumeric(tt.a, tt.b)
-			if got != tt.want {
-				t.Errorf("compareNumeric(%v, %v) = %d, want %d", tt.a, tt.b, got, tt.want)
 			}
 		})
 	}

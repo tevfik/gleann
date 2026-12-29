@@ -414,7 +414,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 		cover = nil
 	}
 	built := retrieval.Build(retrieval.BuildInput{
-		Query:    retrievalQuery,
+		Order:    gleann.OrderOf(opts),
 		PerIndex: perIndex,
 		Names:    resolved,
 		Single:   single,

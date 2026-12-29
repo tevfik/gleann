@@ -575,9 +575,16 @@ func TestPreselectFilterIDs_MatchesEngine(t *testing.T) {
 	}
 	t.Logf("%d filter combinations compiled and verified against the engine", compilable)
 
-	// Numeric operators stay on the loop fallback.
+	// Against a number the operators of order stay on the loop fallback; against
+	// text, such as a date, they are compiled.
 	if _, _, ok := compileFilterSQL([]MetadataFilter{{Field: "seq", Operator: OpGreaterThan, Value: 1}}, "and"); ok {
 		t.Error("numeric gt must not be compiled (loop fallback)")
+	}
+	if _, _, ok := compileFilterSQL([]MetadataFilter{{Field: "seq", Operator: OpGreaterThan, Value: "12"}}, "and"); ok {
+		t.Error("gt against a number written as text must not be compiled")
+	}
+	if _, _, ok := compileFilterSQL(dateFilters(SearchConfig{DateFrom: "2026-11", DateTo: "2026-11"}), "and"); !ok {
+		t.Error("the dates of a search are not compiled")
 	}
 }
 

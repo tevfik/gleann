@@ -190,20 +190,6 @@ func TestSearchDays(t *testing.T) {
 	if len(q.Numbers) != 1 || strings.TrimSpace(strings.Trim(q.Text, " ()randevu")) != "" {
 		t.Errorf("query %q %v", q.Text, q.Numbers)
 	}
-	for day, want := range map[int]bool{14: true, 15: false, 16: true} {
-		if ok, err := s.HoldsDay(ctx, 2023, 5, day); err != nil || ok != want {
-			t.Errorf("HoldsDay(%d) = %v, %v", day, ok, err)
-		}
-	}
-	for _, c := range []struct {
-		words       string
-		year, month int
-		want        bool
-	}{{"Mayıs 2023", 2023, 5, true}, {"Nisan 2023", 2023, 4, false}, {"2023", 2023, 0, true}, {"2024", 2024, 0, false}} {
-		if ok, err := s.HoldsMonth(ctx, s.NewQuery(ctx, an, c.words, LexQueryOptions{}), c.year, c.month); err != nil || ok != c.want {
-			t.Errorf("HoldsMonth(%s) = %v, %v", c.words, ok, err)
-		}
-	}
 }
 
 // TestFrequentNumberStays: many passages can hold a date, as those of a calendar.

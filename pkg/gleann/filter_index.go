@@ -293,7 +293,7 @@ type indexedPassage struct {
 // match; every other candidate, and every passage of the damaged range, is
 // verified by the filter engine against its metadata.
 func (s *LeannSearcher) preselectIndexed(ctx context.Context, sp *storePassages, engine *MetadataFilterEngine, limit int, create bool) (map[int64]int64, preselectOutcome) {
-	if len(engine.Filters) == 0 {
+	if len(engine.Filters) == 0 || len(engine.must) > 0 {
 		return nil, preselectUnavailable
 	}
 	compiled := make([]indexedFilter, len(engine.Filters))

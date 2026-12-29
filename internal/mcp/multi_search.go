@@ -30,6 +30,9 @@ func (s *Server) buildSearchMultiTool() mcp.Tool {
 		mcp.WithString("kind",
 			mcp.Description("Filter by content type: 'code' (source code), 'docs' (documentation and markdown), or 'all'. Default is 'all'."),
 		),
+		mcp.WithString("date_from", mcp.Description(dateFromProperty["description"].(string))),
+		mcp.WithString("date_to", mcp.Description(dateToProperty["description"].(string))),
+		mcp.WithString("order", mcp.Description(orderProperty["description"].(string)), mcp.Enum("newest", "oldest")),
 		mcp.WithBoolean("one_per_file",
 			mcp.Description("If true, return at most one result per source file (retrieval widens first so the survivors stay relevant). Default is false."),
 		),
@@ -77,6 +80,11 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 	if opf, ok := args["one_per_file"].(bool); ok && opf {
 		opts = append(opts, gleann.WithOnePerFile(true))
 	}
+	dateOpts, derr := dateArgs(args)
+	if derr != nil {
+		return mcp.NewToolResultError(derr.Error()), nil
+	}
+	opts = append(opts, dateOpts...)
 
 	if len(names) == 0 {
 		all, err := gleann.ListIndexes(s.currentConfig().IndexDir)
@@ -117,7 +125,7 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			results = append(results, gleann.MultiSearchResult{Index: name, SearchResult: r})
 		}
 	}
-	results = gleann.MergeMultiSearchCopies(gleann.RankMultiSearch(query, results, len(names), s.currentConfig().SearchConfig.HybridAlpha))
+	results = gleann.MergeMultiSearchCopies(gleann.RankMultiSearch(gleann.OrderOf(opts), results, len(names), s.currentConfig().SearchConfig.HybridAlpha))
 	if len(results) > topK {
 		results = results[:topK]
 	}

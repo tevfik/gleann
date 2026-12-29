@@ -17,6 +17,7 @@ import (
 	"github.com/richardlehane/mscfb"
 
 	"github.com/tevfik/gleann/internal/textenc"
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // ── Mail saved by Outlook (.msg) ───────────────────────────────
@@ -237,6 +238,9 @@ func (r *mailReader) outlookMessage(m *outlookStorage, depth int) {
 	}
 	values := []string{m.text(msgSubject, charset), person(m.text(msgSenderName, charset), sender), strings.Join(to, ", "), strings.Join(cc, ", "), windowsTime(sent)}
 	var head []string
+	if sent != 0 && depth == 0 {
+		head = append(head, chunking.DateMark(windowsClock(sent).Local(), true))
+	}
 	for i, name := range mailHeaders {
 		if v := strings.Join(strings.Fields(values[i]), " "); v != "" {
 			head = append(head, "- "+name+": "+v)
@@ -294,11 +298,19 @@ func person(name, address string) string {
 	return name + " <" + address + ">"
 }
 
-// windowsTime writes a time counted in 100 ns since 1601; "" for none.
-func windowsTime(t uint64) string {
+// windowsClock is a time counted in 100 ns since 1601, in UTC; the zero time for none.
+func windowsClock(t uint64) time.Time {
 	const to1970 = 116444736000000000
 	if t <= to1970 {
-		return ""
+		return time.Time{}
 	}
-	return time.Unix(0, 0).UTC().Add(time.Duration(t-to1970) * 100).Format("2006-01-02 15:04 UTC")
+	return time.Unix(0, 0).UTC().Add(time.Duration(t-to1970) * 100)
+}
+
+// windowsTime writes such a time; "" for none.
+func windowsTime(t uint64) string {
+	if t := windowsClock(t); !t.IsZero() {
+		return t.Format("2006-01-02 15:04 UTC")
+	}
+	return ""
 }

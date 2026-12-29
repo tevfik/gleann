@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tevfik/gleann/internal/openaichat"
 )
@@ -1028,7 +1029,8 @@ func TestAskPromptNamesTheLanguageOfTheAnswer(t *testing.T) {
 		"When does the lease of the flat end?": "in English, the language of the question",
 		"Wann endet der Mietvertrag?":          "above, in the language of the question",
 	} {
-		if p := askPrompt("[1] text", question, nil); !strings.Contains(p, want) || !strings.Contains(p, "Question: "+question) || !strings.HasPrefix(p, "Context:\n[1] text") {
+		p := askPromptAt("[1] text", question, time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		if !strings.Contains(p, want) || !strings.Contains(p, "Question: "+question) || !strings.HasPrefix(p, "Context:\n[1] text\n\nToday is Tuesday, 2026-12-29.\n") {
 			t.Errorf("%q: prompt %q, want %q in it", question, p, want)
 		}
 	}

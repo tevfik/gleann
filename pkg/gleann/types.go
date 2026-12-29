@@ -110,10 +110,9 @@ type SearchResult struct {
 	tableRow float32
 	// wholeName: this is a contact whose whole name the query holds (rankTables).
 	wholeName bool
-	// entry: this is the message or event that the query asks for (entriesFirst).
-	entry *entryOrder
-	// asked: this one was put first as the last or next one (latestForm, entriesFirst).
-	asked bool
+	// dated: this one was placed by the date of its document, which holds this part of
+	// the words of the query (inOrder).
+	dated *float64
 	// place is the place among the items that RankAcrossIndexes ranks.
 	place int
 }
@@ -160,6 +159,10 @@ type IndexMeta struct {
 	// NamesEmbedded: the vectors of documents were computed with the name of the file before the text
 	// (store.PassageName). Updates of an index built without them go on without.
 	NamesEmbedded bool `json:"names_embedded,omitempty"`
+
+	// Dated: every passage has the date of its document (MetaDate), so searches can be limited to a time and ordered
+	// by it. An index built before passages had dates has it only for the files that were indexed since.
+	Dated bool `json:"dated,omitempty"`
 
 	// EmbeddingEngine is the embedding provider that computed the vectors ("eif", "llamacpp", "openai", "ollama",
 	// ...). Two engines running the same model do not always produce the same vector space, so an incremental
@@ -717,6 +720,16 @@ type SearchConfig struct {
 
 	// FilterLogic is "and" or "or" for combining filters (default: "and").
 	FilterLogic string `json:"filter_logic,omitempty"`
+
+	// DateFrom and DateTo keep the passages of documents dated in that time, both
+	// ends included (MetaDate). Each is a year, a month, a day or a minute:
+	// "2026", "2026-11", "2026-11-03", "2026-11-03T09:30"; "" leaves the end open.
+	DateFrom string `json:"date_from,omitempty"`
+	DateTo   string `json:"date_to,omitempty"`
+
+	// Order is OrderNewest or OrderOldest to get the documents that hold the words
+	// of the query by their dates instead of the best first; "" is the best first.
+	Order string `json:"order,omitempty"`
 
 	// UseGraphContext enables graph-augmented search: each result is enriched
 	// with symbols from the same file and their caller/callee relationships.

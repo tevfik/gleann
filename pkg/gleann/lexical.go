@@ -78,11 +78,6 @@ func itemKind(source string, meta map[string]any) string {
 	return passageKind(source)
 }
 
-// isProse reports whether a result is text of a document and not source code.
-func isProse(r SearchResult) bool {
-	return itemKind(resultFile(r), r.Metadata) == "prose"
-}
-
 // turkishShare is the part of the prose passages, one in turkishShare, that
 // must contain Turkish letters for an index to get the Turkish rules. It is
 // small because the rules cost the other languages of an index nothing, while

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/tevfik/gleann/internal/testenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,7 +31,7 @@ func eScriptedLLM(t *testing.T, steps ...eLLMStep) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
 	n := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(testenv.NoPlans(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/chat" {
 			http.NotFound(w, r)
 			return
@@ -48,7 +49,7 @@ func eScriptedLLM(t *testing.T, steps ...eLLMStep) *httptest.Server {
 			"message": map[string]string{"role": "assistant", "content": step.Reply},
 			"done":    true,
 		})
-	}))
+	})))
 	t.Cleanup(srv.Close)
 	return srv
 }

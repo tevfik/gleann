@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,7 +30,7 @@ func (s *Server) buildSearchTool() mcp.Tool {
 				},
 				"query": map[string]interface{}{
 					"type":        "string",
-					"description": "The search query, question, or context to find related material for. Write it in the language of the indexed text, for source code usually English, whatever language the user writes in.",
+					"description": "The search query, question, or context to find related material for. Write it in the language of the indexed text, for source code usually English, whatever language the user writes in. Words about time ('latest', 'last month') are not understood: express them with order, date_from and date_to and leave them out of the query. May be \"\" with order, to list documents by date.",
 				},
 				"top_k": map[string]interface{}{
 					"type":        "integer",
@@ -53,6 +54,9 @@ func (s *Server) buildSearchTool() mcp.Tool {
 					"description": "Logic to combine filters ('and' or 'or'). Default is 'and'.",
 					"enum":        []string{"and", "or"},
 				},
+				"date_from": dateFromProperty,
+				"date_to":   dateToProperty,
+				"order":     orderProperty,
 				"graph_context": map[string]interface{}{
 					"type":        "boolean",
 					"description": "If true, enrich results with graph context (callers/callees from the AST-based code graph).",
@@ -90,6 +94,31 @@ func (s *Server) buildSearchTool() mcp.Tool {
 			Required: []string{"query"},
 		},
 	}
+}
+
+// The properties of a tool that searches by date.
+var (
+	dateFromProperty = map[string]interface{}{
+		"type":        "string",
+		"description": "Only documents dated from this time on: a year, a month, a day or a minute (2026, 2026-11, 2026-11-03, 2026-11-03T09:30). The date of a document is the one stated for it (when a mail was sent, an event starts, an invoice was issued), else the one in its file name, else when the file was last written; results show it. For 'last month', 'in 2023' or 'this week' work out the dates yourself.",
+	}
+	dateToProperty = map[string]interface{}{
+		"type":        "string",
+		"description": "Only documents dated up to this time, in the same forms; a year or a month includes all of it (date_from 2026-11 with date_to 2026-11 is November).",
+	}
+	orderProperty = map[string]interface{}{
+		"type":        "string",
+		"description": "'newest' or 'oldest': return the documents that hold the words of the query by their dates instead of the best match first. Use it for 'the latest internet invoice', 'the last mail from Ayla', 'the first contract', with only the topic in the query ('internet invoice').",
+		"enum":        []string{"newest", "oldest"},
+	}
+)
+
+// dateArgs reads date_from, date_to and order of a tool call.
+func dateArgs(args map[string]interface{}) ([]gleann.SearchOption, error) {
+	from, _ := args["date_from"].(string)
+	to, _ := args["date_to"].(string)
+	order, _ := args["order"].(string)
+	return gleann.DateOptions(from, to, order)
 }
 
 // parseFilters extracts metadata filters from MCP tool arguments and refuses
@@ -146,7 +175,11 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	indexName, _ := args["index"].(string)
 	query, _ := args["query"].(string)
 
-	if query == "" {
+	dateOpts, derr := dateArgs(args)
+	if derr != nil {
+		return mcp.NewToolResultError(derr.Error()), nil
+	}
+	if query == "" && gleann.OrderOf(dateOpts) == "" {
 		return mcp.NewToolResultError("query is required"), nil
 	}
 
@@ -163,7 +196,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		topK = int(limit)
 	}
 
-	searchOpts := []gleann.SearchOption{gleann.WithTopK(topK)}
+	searchOpts := append([]gleann.SearchOption{gleann.WithTopK(topK)}, dateOpts...)
 	filters, logic, ferr := parseFilters(args)
 	if ferr != nil {
 		return mcp.NewToolResultError("invalid filters: " + ferr.Error()), nil
@@ -171,9 +204,6 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 	if len(filters) > 0 {
 		searchOpts = append(searchOpts, gleann.WithMetadataFilter(filters...))
 		searchOpts = append(searchOpts, gleann.WithFilterLogic(logic))
-	}
-	if gc, ok := args["graph_context"].(bool); ok && gc {
-		searchOpts = append(searchOpts, gleann.WithGraphContext(true))
 	}
 	if gc, ok := args["graph_context"].(bool); ok && gc {
 		searchOpts = append(searchOpts, gleann.WithGraphContext(true))
@@ -247,6 +277,9 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 				warnings = append(warnings, name+": "+lw)
 			}
 			release()
+			if errors.Is(err, gleann.ErrNoDates) {
+				warnings = append(warnings, err.Error())
+			}
 			if err != nil {
 				continue
 			}
@@ -260,7 +293,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		}
 
 		// Ranked together, so that no index dominates by the scale of its scores.
-		results = gleann.LatestFirst(query, gleann.FuseAcrossIndexes(results, len(targetNames), s.currentConfig().SearchConfig.HybridAlpha))
+		results = gleann.OrderAcrossIndexes(gleann.OrderOf(searchOpts), gleann.FuseAcrossIndexes(results, len(targetNames), s.currentConfig().SearchConfig.HybridAlpha))
 		if len(results) > topK {
 			results = results[:topK]
 		}

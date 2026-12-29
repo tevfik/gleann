@@ -32,7 +32,7 @@ func TestSearchFindsTheRowOfATable(t *testing.T) {
 		items = append(items, Item{Text: rows, Metadata: map[string]any{"source": "staff.csv", "part": p, "is_table": true}})
 	}
 	items = append(items, Item{Text: "Ayşe Kaya telefon etti.", Metadata: map[string]any{"source": "note.txt"}})
-	s := latestSearcher(t, items)
+	s := builtSearcher(t, items)
 	for who, at := range where {
 		rs, err := s.Search(context.Background(), who+" telefon", WithTopK(3))
 		if err != nil {

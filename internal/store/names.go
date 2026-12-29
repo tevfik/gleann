@@ -2,13 +2,13 @@ package store
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/tevfik/gleann/internal/analysis"
@@ -34,6 +34,21 @@ func PassageName(source string, kind analysis.Kind) string {
 		name = name[len(name)-maxNameRunes:]
 	}
 	return string(name) + monthNames(string(name))
+}
+
+// NameDate is the day that the name of a document states, as "2023-05-14"; the first
+// of the month for a name that states a month only.
+func NameDate(source string) (string, bool) {
+	d, _ := ReadName(source)
+	if d.Year == 0 || d.Month == 0 {
+		return "", false
+	}
+	day := max(d.Day, 1)
+	t := time.Date(d.Year, time.Month(d.Month), day, 0, 0, 0, 0, time.UTC)
+	if t.Day() != day {
+		return "", false // the 31st of a month without one
+	}
+	return t.Format(time.DateOnly), true
 }
 
 // pathWords is a path without its extension, with spaces between its parts.
@@ -238,8 +253,8 @@ func hasYear(text string) bool {
 	return false
 }
 
-// codeDay is before a day in source code, so that HoldsDay tells it from one in a
-// document.
+// codeDay is before a day in source code, so that a search for a day finds documents
+// first.
 const codeDay = "code_"
 
 // textDays finds the days and months in a text, however they are written.
@@ -272,40 +287,6 @@ func textDays(text string) (days []textDay) {
 	}
 	slices.SortStableFunc(days, func(a, b textDay) int { return cmp.Compare(a.start, b.start) })
 	return days
-}
-
-// HoldsDay reports whether a document, not source code, holds a day.
-func (s *Store) HoldsDay(ctx context.Context, year, month, day int) (bool, error) {
-	return s.HasWord(ctx, []string{fmt.Sprintf("%d_%02d_%02d", year, month, day)})
-}
-
-// maxDatePassages is how many passages with the words of a month are read to see
-// whether they hold it.
-const maxDatePassages = 200
-
-// HoldsMonth reports whether a document, not source code, holds a month, or a year
-// when month is 0. q are its words.
-func (s *Store) HoldsMonth(ctx context.Context, q LexQuery, year, month int) (bool, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT p.source, p.text FROM lex JOIN passages p ON p.id = lex.rowid
-		WHERE lex MATCH ? AND p.kind = ? LIMIT ?`, analysis.MatchExprAND(q.groups()), analysis.KindProse, maxDatePassages)
-	if err != nil {
-		return false, fmt.Errorf("looking for %q in the documents: %w", q.Text, err)
-	}
-	defer rows.Close()
-	wanted := Day{Year: year, Month: month}
-	for rows.Next() {
-		var source, text string
-		if err := rows.Scan(&source, &text); err != nil {
-			return false, fmt.Errorf("looking for %q in the documents: %w", q.Text, err)
-		}
-		if d, ok := ReadName(source); month == 0 || ok && d.Month == month && d.Year == year {
-			return true, nil
-		}
-		if slices.ContainsFunc(Days(PassageName(source, analysis.KindProse)+"\n"+text), wanted.Holds) {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
 }
 
 // Day is a day, or a month when Day is 0.

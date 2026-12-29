@@ -655,6 +655,7 @@ func readFileBatch(
 					var items []gleann.Item
 					if len(mdChunks) == 0 {
 						// Split plain text with SentenceSplitter instead of creating giant single chunks
+						md = chunking.WithoutDateMarks(md)
 						textChunks := splitter.Chunk(md)
 						if len(textChunks) == 0 {
 							textChunks = []string{md}
@@ -777,11 +778,12 @@ func readFileBatch(
 						}
 
 						// Also produce graph-ready PluginResult for the document graph.
-						sections := chunking.ParseMarkdownHeadings(text)
+						plain := chunking.WithoutDateMarks(text)
+						sections := chunking.ParseMarkdownHeadings(plain)
 						if len(sections) > 0 {
-							wordCount := len(strings.Fields(text))
+							wordCount := len(strings.Fields(plain))
 							addPluginDoc(&PluginDoc{
-								Result:     MarkdownSectionsToPluginResult(sections, relPath, wordCount, text),
+								Result:     MarkdownSectionsToPluginResult(sections, relPath, wordCount, plain),
 								SourcePath: relPath,
 							})
 						}
@@ -1163,6 +1165,7 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 					md = promoted
 					mdChunks := mdChunker.ChunkMarkdown(md, relPath)
 					if len(mdChunks) == 0 {
+						md = chunking.WithoutDateMarks(md)
 						textChunks := splitter.Chunk(md)
 						if len(textChunks) == 0 {
 							textChunks = []string{md}
@@ -1267,11 +1270,12 @@ func readDocumentsForFilesMode(ctx context.Context, dir string, filePaths []stri
 				for _, ch := range mdChunks {
 					allItems = append(allItems, gleann.Item{Text: ch.Text, Metadata: ch.Metadata})
 				}
-				sections := chunking.ParseMarkdownHeadings(text)
+				plain := chunking.WithoutDateMarks(text)
+				sections := chunking.ParseMarkdownHeadings(plain)
 				if len(sections) > 0 {
-					wordCount := len(strings.Fields(text))
+					wordCount := len(strings.Fields(plain))
 					pluginDocs = append(pluginDocs, &PluginDoc{
-						Result:     MarkdownSectionsToPluginResult(sections, relPath, wordCount, text),
+						Result:     MarkdownSectionsToPluginResult(sections, relPath, wordCount, plain),
 						SourcePath: relPath,
 					})
 				}

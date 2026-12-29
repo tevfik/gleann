@@ -85,7 +85,7 @@ func (s *LeannSearcher) preselectFilterIDsLimit(ctx context.Context, engine *Met
 // WHERE clause is evaluated on every row of the passages table.
 func (s *LeannSearcher) preselectScan(ctx context.Context, sp *storePassages, engine *MetadataFilterEngine, limit int) (map[int64]int64, bool) {
 	where, args, ok := compileFilterSQL(engine.Filters, engine.Logic)
-	if !ok {
+	if !ok || len(engine.must) > 0 {
 		return nil, false
 	}
 	// A row whose meta SQLite reads differently from encoding/json (JSON5
@@ -169,8 +169,9 @@ func filterResolutionChain(field string) []filterCandidate {
 // A superset keeps the k-guarantee; a subset would silently lose matches.
 //
 // Compilable: the string-comparison operators (eq, ne, in, nin, contains,
-// startswith, endswith, exists) on fields with a mirrorable resolution chain.
-// Numeric operators (gt, gte, lt, lte) and unknown operators return ok=false.
+// startswith, endswith, exists) on fields with a mirrorable resolution chain,
+// and gt, gte, lt and lte against a value that is no number, such as a date.
+// Those against a number and unknown operators return ok=false.
 // Text comparisons are exact: the engine compares Go strings byte-wise and so
 // does SQLite (BINARY collation, BLOB casts for the substring operators).
 func compileFilterSQL(filters []MetadataFilter, logic string) (string, []any, bool) {
@@ -405,6 +406,16 @@ func compileStringPred(op FilterOperator, value any) (func(expr string, exprArgs
 		}
 		return func(e string, ea []any) (string, []any) {
 			return "substr(CAST(" + e + " AS BLOB), -length(CAST(? AS BLOB))) = CAST(? AS BLOB)", append(append([]any(nil), ea...), needle, needle)
+		}, true
+	case OpGreaterThan, OpGreaterEqual, OpLessThan, OpLessEqual:
+		// Against a value that is no number the engine compares text (compareOrdered),
+		// and so does SQLite. Numbers are left to the engine.
+		if _, number := asNumber(value); number {
+			return nil, false
+		}
+		sign := map[FilterOperator]string{OpGreaterThan: ">", OpGreaterEqual: ">=", OpLessThan: "<", OpLessEqual: "<="}[op]
+		return func(e string, ea []any) (string, []any) {
+			return "CAST(" + e + " AS TEXT) " + sign + " ?", append(append([]any(nil), ea...), needle)
 		}, true
 	default:
 		return nil, false

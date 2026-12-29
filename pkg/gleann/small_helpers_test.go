@@ -44,27 +44,6 @@ func TestTopScores(t *testing.T) {
 	}
 }
 
-func TestCommonTitle(t *testing.T) {
-	entry := func(file, title string) SearchResult {
-		return SearchResult{Text: file + " > # " + title + "\n- Date: 2026-03-01 10:00\n\nbody", Metadata: map[string]any{"source": file}}
-	}
-	a, b := entry("a.ics", "Standup"), entry("b.ics", "Review")
-	for _, tc := range []struct {
-		name    string
-		results []SearchResult
-		want    string
-	}{
-		{"most of them", []SearchResult{a, a, b}, "Standup"},
-		{"no majority", []SearchResult{a, b, entry("c.ics", "Lunch"), entry("d.ics", "Demo")}, ""},
-		{"other files do not count", []SearchResult{{Text: "x", Metadata: map[string]any{"source": "x.md"}}, b}, "Review"},
-		{"none", nil, ""},
-	} {
-		if got := commonTitle(tc.results, eventEntries); got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestCodePage(t *testing.T) {
 	for n, want := range map[uint64]string{
 		65001: "utf-8", 1254: "windows-1254", 28599: "iso-8859-9", 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5",

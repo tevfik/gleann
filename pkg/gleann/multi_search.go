@@ -15,10 +15,10 @@ type MultiSearchResult struct {
 	Index string `json:"index"`
 }
 
-// RankMultiSearch ranks the results of several indexes together, best first
-// (RankAcrossIndexes).
-func RankMultiSearch(query string, results []MultiSearchResult, indexes int, alpha float32) []MultiSearchResult {
-	return RankAcrossIndexes(query, results, func(r *MultiSearchResult) *SearchResult { return &r.SearchResult },
+// RankMultiSearch ranks the results of several indexes together, best first, or by
+// date for a search with an order (RankAcrossIndexes).
+func RankMultiSearch(order string, results []MultiSearchResult, indexes int, alpha float32) []MultiSearchResult {
+	return RankAcrossIndexes(order, results, func(r *MultiSearchResult) *SearchResult { return &r.SearchResult },
 		func(r MultiSearchResult) string { return r.Index }, indexes, alpha)
 }
 
@@ -142,7 +142,7 @@ func SearchMultiple(ctx context.Context, config Config, embedder EmbeddingComput
 	for _, opt := range opts {
 		opt(&searchOpts)
 	}
-	merged = RankMultiSearch(query, merged, len(allParts), searchOpts.HybridAlpha)
+	merged = RankMultiSearch(searchOpts.Order, merged, len(allParts), searchOpts.HybridAlpha)
 	if !searchOpts.SeparateCopies {
 		merged = MergeMultiSearchCopies(merged)
 	}

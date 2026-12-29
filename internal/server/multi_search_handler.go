@@ -34,6 +34,9 @@ type multiSearchRequest struct {
 	IncludeTests   bool                    `json:"include_tests,omitempty"`
 	Kind           string                  `json:"kind,omitempty"`
 	OnePerFile     bool                    `json:"one_per_file,omitempty"`
+	DateFrom       string                  `json:"date_from,omitempty"` // as in /api/indexes/{name}/search
+	DateTo         string                  `json:"date_to,omitempty"`
+	Order          string                  `json:"order,omitempty"`
 	DocPrior       bool                    `json:"doc_prior,omitempty"`
 	DocPriorWeight *float32                `json:"doc_prior_weight,omitempty"`
 	Fusion         string                  `json:"fusion,omitempty"`
@@ -61,7 +64,12 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Query == "" {
+	dateOpts, err := gleann.DateOptions(req.DateFrom, req.DateTo, req.Order)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Query == "" && req.Order == "" {
 		writeError(w, http.StatusBadRequest, "query is required")
 		return
 	}
@@ -280,6 +288,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	if req.OnePerFile {
 		opts = append(opts, gleann.WithOnePerFile(true))
 	}
+	opts = append(opts, dateOpts...)
 	if req.DocPrior {
 		opts = append(opts, gleann.WithDocPrior(true))
 	}
@@ -298,6 +307,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	type indexResults struct {
 		name    string
 		results []gleann.SearchResult
+		undated error // the index has no dates and the search is by date
 	}
 	// In the order of the names, not in the order the searches end: results
 	// with the same score keep their places from one search to the next.
@@ -322,6 +332,10 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 				defer release()
 				res, err = searcher.Search(gctx, req.Query, opts...)
 			}
+			if errors.Is(err, gleann.ErrNoDates) {
+				allParts[i] = indexResults{name: name, undated: err}
+				return nil
+			}
 			if err != nil {
 				return fmt.Errorf("search index %q: %w", name, err)
 			}
@@ -331,6 +345,19 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := g.Wait(); err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("multi-search failed: %v", err))
+		return
+	}
+
+	// An index without dates is left out of a search by date and named; when none
+	// of them has dates there is nothing to answer with.
+	var undated []string
+	for _, part := range allParts {
+		if part.undated != nil {
+			undated = append(undated, part.undated.Error())
+		}
+	}
+	if len(undated) > 0 && len(undated) == len(allParts) {
+		writeError(w, http.StatusConflict, strings.Join(undated, "; "))
 		return
 	}
 
@@ -347,7 +374,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 	for _, opt := range opts {
 		opt(&searchOpts)
 	}
-	results = gleann.MergeMultiSearchCopies(gleann.RankMultiSearch(req.Query, results, len(allParts), searchOpts.HybridAlpha))
+	results = gleann.MergeMultiSearchCopies(gleann.RankMultiSearch(searchOpts.Order, results, len(allParts), searchOpts.HybridAlpha))
 	topK := searchOpts.TopK
 	if topK <= 0 {
 		topK = 10
@@ -365,6 +392,6 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 		Results:  results,
 		Count:    len(results),
 		QueryMs:  time.Since(start).Milliseconds(),
-		Warnings: notes.all(),
+		Warnings: append(notes.all(), undated...),
 	})
 }

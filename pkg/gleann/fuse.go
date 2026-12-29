@@ -143,10 +143,11 @@ func crossKeywordScores(results []SearchResult, bm25 []*float32, alpha float32) 
 	return scores
 }
 
-// RankAcrossIndexes ranks the results of a query from several indexes together, best
-// first (FuseAcrossIndexes, LatestFirst). items hold a result each, which result
-// returns, and index is the name of the index it is from.
-func RankAcrossIndexes[T any](query string, items []T, result func(*T) *SearchResult, index func(T) string, indexes int, alpha float32) []T {
+// RankAcrossIndexes ranks the results of a search from several indexes together, best
+// first (FuseAcrossIndexes), or by date when the search has an order
+// (OrderAcrossIndexes). items hold a result each, which result returns, and index is
+// the name of the index it is from.
+func RankAcrossIndexes[T any](order string, items []T, result func(*T) *SearchResult, index func(T) string, indexes int, alpha float32) []T {
 	results := make([]SearchResult, len(items))
 	for i := range items {
 		r := *result(&items[i])
@@ -157,10 +158,10 @@ func RankAcrossIndexes[T any](query string, items []T, result func(*T) *SearchRe
 		results[i] = r
 	}
 	out := make([]T, 0, len(items))
-	for _, r := range LatestFirst(query, FuseAcrossIndexes(results, indexes, alpha)) {
+	for _, r := range OrderAcrossIndexes(order, FuseAcrossIndexes(results, indexes, alpha)) {
 		item := items[r.place]
 		to := result(&item)
-		to.Score, to.Reranked, to.asked = r.Score, r.Reranked, r.asked
+		to.Score, to.Reranked = r.Score, r.Reranked
 		out = append(out, item)
 	}
 	return out

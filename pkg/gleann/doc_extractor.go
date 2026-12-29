@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // MarkdownToPluginResult converts raw markdown text into a PluginResult
@@ -43,6 +45,8 @@ type ExtractedSection struct {
 }
 
 func MarkdownToPluginResult(markdown, sourcePath string) *PluginResult {
+	// A date mark is a field of the passages, not text of the document.
+	markdown = chunking.WithoutDateMarks(markdown)
 	sections := parseHeadingsWithSplits(markdown, LargeSectionThresholdChars)
 	docID := "doc:" + sourcePath
 

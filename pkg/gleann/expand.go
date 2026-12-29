@@ -247,7 +247,7 @@ func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts
 		return query, false
 	}
 	was, err := f.queryWords(query)
-	if err != nil || !f.foreign(query, was) {
+	if err != nil || !foreignQuery(was) {
 		return query, false
 	}
 	language, code := "English", textlang.English

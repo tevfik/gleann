@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/textenc"
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // ── Calendars (.ics) and contacts (.vcf) ───────────────────────
@@ -156,8 +157,12 @@ func parseVProperty(line []byte) (vProperty, bool) {
 }
 
 // vSection writes a section with its fields.
-func vSection(b *strings.Builder, title string, fields []string, text string) {
+// vSection writes an event or a contact. mark is the date mark of an event, or "".
+func vSection(b *strings.Builder, title, mark string, fields []string, text string) {
 	b.WriteString("## " + cmp.Or(title, "-") + "\n\n")
+	if mark != "" {
+		b.WriteString(mark + "\n")
+	}
 	for _, f := range fields {
 		b.WriteString("- " + f + "\n")
 	}
@@ -240,6 +245,15 @@ func writeEvent(b *strings.Builder, found map[string][]vProperty, zone string) {
 		return eventTime(found[name][0], zone)
 	}
 	start, day := date("DTSTART")
+	mark := "" // when the event starts, as a field of the index
+	if t, err := time.Parse("2006-01-02 15:04", start[:min(len(start), 16)]); err == nil {
+		if strings.HasSuffix(start, " UTC") {
+			t = t.Local() // like the dates of messages, on the clock of this machine
+		}
+		mark = chunking.DateMark(t, true)
+	} else if t, err := time.Parse(time.DateOnly, start); err == nil {
+		mark = chunking.DateMark(t, false)
+	}
 	end, _ := date("DTEND")
 	switch {
 	case day && end != "":
@@ -271,7 +285,7 @@ func writeEvent(b *strings.Builder, found map[string][]vProperty, zone string) {
 	if eventHTML.MatchString(about) {
 		about = htmlBody(about)
 	}
-	vSection(b, strings.Join(strings.Fields(text("SUMMARY")), " "), fields, about)
+	vSection(b, strings.Join(strings.Fields(text("SUMMARY")), " "), mark, fields, about)
 }
 
 // eventRepeats is "weekly on Monday, Friday", "monthly on the 2nd Tuesday", "every 2
@@ -469,7 +483,7 @@ func writeContact(b *strings.Builder, found map[string][]vProperty) {
 		note = found["NOTE"][0].text()
 	}
 	if name != "" || note != "" {
-		vSection(b, name, fields, note)
+		vSection(b, name, "", fields, note)
 	}
 }
 

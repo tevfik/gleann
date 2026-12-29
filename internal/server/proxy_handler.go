@@ -648,6 +648,7 @@ func (s *Server) retrieveProxyContextLimited(
 
 	single := len(resolvedNames) == 1
 	perIndex := make(map[string][]gleann.SearchResult)
+	planned := false
 	for _, name := range resolvedNames {
 		// Governance: a private index is refused when asked for alone and skipped in multi-index queries.
 		// Under GLEANN_TAGS an index that is missing, unreadable or other-tagged
@@ -668,6 +669,15 @@ func (s *Server) retrieveProxyContextLimited(
 			log.Printf("proxy: index %q skipped: %v", name, err)
 			skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(err, false)})
 			continue
+		}
+		// A question about a time is searched by the dates of the documents
+		// (gleann.SearchPlan). The model is asked once there is an index to search.
+		if !planned {
+			planned = true
+			if plan, ok := gleann.PlanSearch(ctx, query, earlier, searchOpts); ok {
+				query, earlier = plan.Query, nil
+				searchOpts = append(searchOpts[:len(searchOpts):len(searchOpts)], plan.Options()...)
+			}
 		}
 		results, err := gleann.SearchFollowUp(earlier, query, func(q string) ([]gleann.SearchResult, error) {
 			return searcher.Search(ctx, q, searchOpts...)
@@ -693,7 +703,7 @@ func (s *Server) retrieveProxyContextLimited(
 		cover = nil
 	}
 	built := retrieval.Build(retrieval.BuildInput{
-		Query:    query,
+		Order:    gleann.OrderOf(searchOpts),
 		PerIndex: perIndex,
 		Names:    resolvedNames,
 		Single:   single,

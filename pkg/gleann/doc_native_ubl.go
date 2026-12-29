@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann/internal/textenc"
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // ── Electronic invoices (UBL) ──────────────────────────────────
@@ -175,6 +176,10 @@ func (d *ublDocument) write(b *strings.Builder, names [2]string) {
 		}
 	}
 	b.WriteString("## " + ublJoin(" ", kind, d.ID) + "\n\n")
+	issued := strings.TrimSpace(d.IssueDate)
+	if t, err := time.Parse(time.DateOnly, issued[:min(len(issued), len(time.DateOnly))]); err == nil {
+		b.WriteString(chunking.DateMark(t, false) + "\n") // the date of the invoice, as a field of the index
+	}
 	months := label("January February March April May June July August September October November December",
 		"Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık")
 	field(label("Date", "Tarih"), ublDate(d.IssueDate, months))

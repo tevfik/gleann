@@ -281,28 +281,6 @@ func TestWithFilterLogicOption(t *testing.T) {
 	}
 }
 
-// ── compareNumeric edge cases ──────────────────
-
-func TestToFloat64Types(t *testing.T) {
-	tests := []struct {
-		in  any
-		out float64
-	}{
-		{42, 42.0},
-		{int64(100), 100.0},
-		{float64(3.14), 3.14},
-		{float32(2.5), 2.5},
-		{"1.5", 1.5},
-		{struct{}{}, 0},
-		{nil, 0},
-	}
-	for _, tt := range tests {
-		if got := toFloat64(tt.in); got != tt.out {
-			t.Errorf("toFloat64(%v) = %v, want %v", tt.in, got, tt.out)
-		}
-	}
-}
-
 func TestCompareEqualStrings(t *testing.T) {
 	if !compareEqual("abc", "abc") {
 		t.Fatal("should match")

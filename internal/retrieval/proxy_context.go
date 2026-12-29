@@ -55,7 +55,7 @@ type Hit struct {
 
 // BuildInput configures the shared context builder.
 type BuildInput struct {
-	Query    string // what was searched
+	Order    string // that of the search: gleann.OrderNewest, OrderOldest or "" for the best first
 	PerIndex map[string][]gleann.SearchResult
 	Names    []string
 	Single   bool
@@ -76,8 +76,9 @@ type BuildResult struct {
 // RankHits ranks the results of several indexes together: by their raw
 // relevance when they carry it (gleann.RankAcrossIndexes), else by score
 // (highest first; equal scores keep the order of names, then each index's own
-// order). query is what was searched. It returns every hit of every index, best first.
-func RankHits(query string, perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []Hit {
+// order). order is that of the search (gleann.SearchConfig.Order), "" for the best
+// first. It returns every hit of every index.
+func RankHits(order string, perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []Hit {
 	var hits []Hit
 	indexes := 0
 	for _, name := range names {
@@ -88,7 +89,7 @@ func RankHits(query string, perIndex map[string][]gleann.SearchResult, names []s
 			hits = append(hits, Hit{Index: name, Result: r})
 		}
 	}
-	return gleann.RankAcrossIndexes(query, hits, func(h *Hit) *gleann.SearchResult { return &h.Result },
+	return gleann.RankAcrossIndexes(order, hits, func(h *Hit) *gleann.SearchResult { return &h.Result },
 		func(h Hit) string { return h.Index }, indexes, alpha)
 }
 
@@ -186,7 +187,7 @@ func SelectHits(ranked []Hit, k, maxChars int, cover *CoverConfig, alpha float32
 // injects. REST and MCP both call this so the block and source order cannot
 // drift.
 func Build(in BuildInput) BuildResult {
-	ranked := RankHits(in.Query, in.PerIndex, in.Names, in.Alpha)
+	ranked := RankHits(in.Order, in.PerIndex, in.Names, in.Alpha)
 	selected := SelectHits(ranked, in.K, in.MaxChars, in.Cover, in.Alpha)
 	var parts []string
 	var sources []Source
@@ -199,9 +200,9 @@ func Build(in BuildInput) BuildResult {
 		var label string
 		switch {
 		case in.Single && source != "":
-			label = fmt.Sprintf(" (source: %s)", source)
+			label = fmt.Sprintf(" (source: %s%s)", source, h.Result.Dated())
 		case !in.Single && source != "":
-			label = fmt.Sprintf(" (index: %s, source: %s)", h.Index, source)
+			label = fmt.Sprintf(" (index: %s, source: %s%s)", h.Index, source, h.Result.Dated())
 		case !in.Single:
 			label = fmt.Sprintf(" (index: %s)", h.Index)
 		}

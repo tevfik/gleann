@@ -2,9 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"path"
-	"strconv"
 	"strings"
 )
 
@@ -218,23 +219,18 @@ func (s *Store) SourcesWithoutReader(ctx context.Context, exts []string) ([]stri
 	return out, rows.Err()
 }
 
-// DatedPassages returns the passages of the sources with one of the extensions that
-// have a line with field and a date ("- Date: 2026-09-14 10:00"), those with
-// repeated first and then the newest.
-func (s *Store) DatedPassages(ctx context.Context, exts []string, field, repeated string, oldest bool, limit, offset int) ([]int64, error) {
-	var where []string
-	args := []any{field}
-	for _, ext := range exts {
-		where, args = append(where, `source LIKE ?`), append(args, "%"+ext)
-	}
+// PassagesByDate returns the passages that have a date under key in their metadata,
+// the newest first, or the oldest. Dates of one form (2026-12-15, 2026-12-15T10:00)
+// are ordered like their text.
+func (s *Store) PassagesByDate(ctx context.Context, key string, oldest bool, limit, offset int) ([]int64, error) {
 	order := "DESC"
 	if oldest {
 		order = "ASC"
 	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT id FROM (SELECT id, text, instr(text, ?) AS at FROM passages
-		WHERE `+strings.Join(where, " OR ")+`) WHERE at > 0
-		ORDER BY instr(text, ?) = 0, substr(text, at + `+strconv.Itoa(len(field))+`, 16) `+order+`, id LIMIT ? OFFSET ?`,
-		append(args, repeated, limit, offset)...)
+	const date = `CASE WHEN json_valid(meta) THEN json_extract(meta, ?) END`
+	path := `$."` + key + `"`
+	rows, err := s.reader.QueryContext(ctx, `SELECT id FROM (SELECT id, `+date+` AS date FROM passages)
+		WHERE typeof(date) = 'text' ORDER BY date `+order+`, id LIMIT ? OFFSET ?`, path, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("listing passages by date: %w", err)
 	}
@@ -248,6 +244,16 @@ func (s *Store) DatedPassages(ctx context.Context, exts []string, field, repeate
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// HasMetaKey reports whether a passage has key in its metadata.
+func (s *Store) HasMetaKey(ctx context.Context, key string) (bool, error) {
+	var one int
+	err := s.reader.QueryRowContext(ctx, `SELECT 1 FROM passages WHERE json_valid(meta) AND json_type(meta, ?) IS NOT NULL LIMIT 1`, `$."`+key+`"`).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // TitleOnlySources returns the sources whose only passage is "# " and the name of

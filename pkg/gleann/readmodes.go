@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/tevfik/gleann/modules/chunking"
 	"math"
 	"os"
 	"os/exec"
@@ -101,12 +102,12 @@ func ReadableText(filePath string) (string, error) {
 	case ".xml", ".ics", ".vcf", ".mbox":
 		if n := NewNativeExtractor(); n.CanRead(filePath) {
 			if text, err := n.Extract(filePath); err == nil {
-				return text, nil
+				return chunking.WithoutDateMarks(text), nil
 			}
 		}
 	case ".ipynb", ".eml", ".mht", ".mhtml", ".msg", ".rtf":
 		if text, err := NewNativeExtractor().Extract(filePath); err == nil {
-			return text, nil
+			return chunking.WithoutDateMarks(text), nil
 		} // else show what is in the damaged file
 	}
 	data, err := os.ReadFile(filePath)

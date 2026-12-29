@@ -561,7 +561,7 @@ func (c *LeannChat) buildRAGMessages(question string, results []SearchResult) []
 		contextParts = append(contextParts, c.formatResult(r, i+1))
 	}
 	contextText := strings.Join(contextParts, "\n\n")
-	userPrompt := askPrompt(contextText, question, results)
+	userPrompt := askPrompt(contextText, question)
 
 	messages := []ChatMessage{
 		{Role: "system", Content: c.config.SystemPrompt},

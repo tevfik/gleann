@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"github.com/tevfik/gleann/modules/chunking"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func extractText(t *testing.T, name, content string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return text
+	return chunking.WithoutDateMarks(text) // TestReadersStateDates has the marks
 }
 
 func wantAll(t *testing.T, text string, want ...string) {

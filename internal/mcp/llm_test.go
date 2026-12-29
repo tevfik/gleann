@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"github.com/tevfik/gleann/internal/testenv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,7 +79,7 @@ func (l *testLLM) calls() ([]string, []string, []string) {
 func testLLMServer(t *testing.T, mutate func(*Config)) (*Server, *testLLM) {
 	t.Helper()
 	llm := &testLLM{reply: "the answer is 42"}
-	hs := httptest.NewServer(http.HandlerFunc(llm.handler))
+	hs := httptest.NewServer(testenv.NoPlans(http.HandlerFunc(llm.handler)))
 	t.Cleanup(hs.Close)
 
 	dir := t.TempDir()
@@ -163,7 +164,7 @@ func TestAsk_LLMFailureIsToolError(t *testing.T) {
 func TestAsk_OpenAIProviderUsesOpenAIBaseURLAndKey(t *testing.T) {
 	var openAI *httptest.Server
 	llm2 := &testLLM{reply: "from openai"}
-	openAI = httptest.NewServer(http.HandlerFunc(llm2.handler))
+	openAI = httptest.NewServer(testenv.NoPlans(http.HandlerFunc(llm2.handler)))
 	t.Cleanup(openAI.Close)
 	srv, ollama := testLLMServer(t, func(c *Config) {
 		c.LLMProvider = "openai"

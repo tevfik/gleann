@@ -3,9 +3,12 @@ package gleann
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tevfik/gleann/modules/chunking"
@@ -111,6 +114,25 @@ func (f *MetadataFilter) UnmarshalJSON(data []byte) error {
 type MetadataFilterEngine struct {
 	Filters []MetadataFilter
 	Logic   string // "and" or "or" (default: "and")
+	// must are conditions that hold whatever Logic is: the dates of a search whose
+	// own filters are combined with "or". With "and" they are among Filters.
+	must []MetadataFilter
+}
+
+// searchFilters is the engine for the filters and the dates of a search, or nil for a
+// search without either.
+func searchFilters(opts SearchConfig) *MetadataFilterEngine {
+	dates := dateFilters(opts)
+	if len(opts.MetadataFilters) == 0 && len(dates) == 0 {
+		return nil
+	}
+	e := &MetadataFilterEngine{Filters: opts.MetadataFilters, Logic: "and"}
+	if opts.FilterLogic == "or" && len(opts.MetadataFilters) > 0 {
+		e.Logic, e.must = "or", dates
+	} else {
+		e.Filters = append(slices.Clone(opts.MetadataFilters), dates...)
+	}
+	return e
 }
 
 // NewMetadataFilterEngine creates a new filter engine.
@@ -123,6 +145,11 @@ func NewMetadataFilterEngine(filters []MetadataFilter) *MetadataFilterEngine {
 
 // Match evaluates all filters against the given metadata.
 func (e *MetadataFilterEngine) Match(metadata map[string]any) bool {
+	for _, f := range e.must {
+		if !evaluateFilter(f, metadata) {
+			return false
+		}
+	}
 	if len(e.Filters) == 0 {
 		return true
 	}
@@ -146,7 +173,7 @@ func (e *MetadataFilterEngine) Match(metadata map[string]any) bool {
 
 // FilterResults filters search results based on metadata filters.
 func (e *MetadataFilterEngine) FilterResults(results []SearchResult) []SearchResult {
-	if len(e.Filters) == 0 {
+	if len(e.Filters) == 0 && len(e.must) == 0 {
 		return results
 	}
 	var filtered []SearchResult
@@ -280,13 +307,13 @@ func evaluateFilter(f MetadataFilter, metadata map[string]any) bool {
 	case OpNotEqual:
 		return !compareEqual(value, f.Value)
 	case OpGreaterThan:
-		return compareNumeric(value, f.Value) > 0
+		return compareOrdered(value, f.Value) > 0
 	case OpGreaterEqual:
-		return compareNumeric(value, f.Value) >= 0
+		return compareOrdered(value, f.Value) >= 0
 	case OpLessThan:
-		return compareNumeric(value, f.Value) < 0
+		return compareOrdered(value, f.Value) < 0
 	case OpLessEqual:
-		return compareNumeric(value, f.Value) <= 0
+		return compareOrdered(value, f.Value) <= 0
 	case OpIn:
 		return compareIn(value, f.Value)
 	case OpNotIn:
@@ -307,18 +334,35 @@ func compareEqual(a, b any) bool {
 	return fmt.Sprint(a) == fmt.Sprint(b)
 }
 
-// compareNumeric compares two values numerically.
+// compareOrdered compares two values for gt, gte, lt and lte: as numbers when both
+// are numbers, else as text, byte by byte. That orders dates written as 2026-12-15,
+// which the numbers alone did not: both sides of "2026-12-15 > 2026-01-31" read 2026.
 // Returns -1, 0, or 1 (like strcmp).
-func compareNumeric(a, b any) int {
-	fa := toFloat64(a)
-	fb := toFloat64(b)
-	if fa < fb {
-		return -1
+func compareOrdered(a, b any) int {
+	fa, aok := asNumber(a)
+	fb, bok := asNumber(b)
+	if aok && bok {
+		return cmp.Compare(fa, fb)
 	}
-	if fa > fb {
-		return 1
+	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
+}
+
+// asNumber is v as a number: a number, or text that is one as a whole.
+func asNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		return f, err == nil
 	}
-	return 0
+	return 0, false
 }
 
 // compareIn checks if value is in the list.
@@ -339,26 +383,6 @@ func compareIn(value, list any) bool {
 		}
 	}
 	return false
-}
-
-// toFloat64 converts a value to float64 for numeric comparison.
-func toFloat64(v any) float64 {
-	switch n := v.(type) {
-	case int:
-		return float64(n)
-	case int64:
-		return float64(n)
-	case float64:
-		return n
-	case float32:
-		return float64(n)
-	case string:
-		var f float64
-		fmt.Sscanf(n, "%f", &f)
-		return f
-	default:
-		return 0
-	}
 }
 
 // WithMetadataFilter adds metadata filtering to search.

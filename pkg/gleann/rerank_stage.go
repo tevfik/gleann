@@ -91,7 +91,6 @@ func rerankStage(ctx context.Context, rr Reranker, query string, results []Searc
 	if n := rerankPool(rr, topK, opts); len(pool) > n {
 		pool = pool[:n]
 	}
-	query = withoutOrder(query, pool)
 	var (
 		reranked []SearchResult
 		rep      RerankReport

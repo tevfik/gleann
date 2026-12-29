@@ -20,7 +20,7 @@ func TestSearchFindsNumbersInAnyForm(t *testing.T) {
 	for i := range 120 { // a number is rare only among many passages
 		items = append(items, src(fmt.Sprintf("Toplantı notu %d: ödeme ve araç konuşuldu, telefon yok.", i), fmt.Sprintf("n%d.txt", i)))
 	}
-	s := latestSearcher(t, items)
+	s := builtSearcher(t, items)
 	for q, want := range map[string]string{
 		"GB29NWBK60161331926819":      "a.txt",
 		"de89370400440532013000":      "b.txt",
@@ -68,7 +68,7 @@ func TestNumberInDataFile(t *testing.T) {
 	src := func(text, source string) Item {
 		return Item{Text: text, Metadata: map[string]any{"source": source}}
 	}
-	s := latestSearcher(t, []Item{
+	s := builtSearcher(t, []Item{
 		src(`{"name": "Ali", "phone": "05317375445"}`, "customers.json"),
 		src("Telefon 0531 737 54 45", "note.md"),
 		src("Toplantı notu", "other.md"),

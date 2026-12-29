@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann/internal/textenc"
+	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // ── Saved e-mail (.eml, .mbox) and web pages saved as one file (.mht) ─
@@ -166,6 +167,9 @@ func (r *mailReader) message(data []byte, depth int) bool {
 		if name == "Date" { // in digits a date is found by the month in either language
 			if t, err := mail.ParseDate(v); err == nil {
 				v = t.Format("2006-01-02 15:04 -0700")
+				if depth == 0 { // the date of the message, as a field of the index
+					head = append([]string{chunking.DateMark(t.Local(), true)}, head...)
+				}
 			}
 		}
 		if v != "" && (name != "Subject" || !r.titled) {

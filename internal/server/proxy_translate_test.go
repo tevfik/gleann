@@ -16,6 +16,7 @@ type translatingLLM struct {
 	en           string
 	translations []string // the models that were asked to translate
 	others       int
+	plans        int // requests for the plan of a question
 }
 
 func (f *translatingLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -29,10 +30,14 @@ func (f *translatingLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	answer := "ok"
-	if last := req.Messages[len(req.Messages)-1].Content; strings.HasPrefix(last, "Translate this") {
+	switch last := req.Messages[len(req.Messages)-1].Content; {
+	case strings.HasPrefix(last, "Translate this"):
 		answer = f.en
 		f.translations = append(f.translations, req.Model)
-	} else {
+	case strings.HasPrefix(last, "You prepare a search"):
+		answer = "{}" // the question names no time
+		f.plans++
+	default:
 		f.others++
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -75,8 +80,14 @@ func TestChatsTranslateQuestions(t *testing.T) {
 					t.Fatalf("status %d: %s", w.Code, w.Body)
 				}
 			}
-			if len(llm.translations) != c.want || llm.others != 2 {
-				t.Errorf("%d translations, %d answers", len(llm.translations), llm.others)
+			// The plan of a question (gleann.SearchPlan) is asked for once, like its
+			// translation, and not at all when translate_questions is off.
+			plans := 1
+			if c.off {
+				plans = 0
+			}
+			if len(llm.translations) != c.want || llm.others != 2 || llm.plans != plans {
+				t.Errorf("%d translations, %d plans, %d answers", len(llm.translations), llm.plans, llm.others)
 			}
 			for _, m := range llm.translations {
 				if m != "llm" {

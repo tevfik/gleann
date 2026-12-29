@@ -73,7 +73,7 @@ func (m indexesSearcher) Search(ctx context.Context, query string, opts ...glean
 	if searched == 0 {
 		return nil, fmt.Errorf("none of %d indexes could be searched: %w", len(m.names), errors.Join(errs...))
 	}
-	all = gleann.LatestFirst(query, gleann.FuseAcrossIndexes(all, searched, cfg.HybridAlpha))
+	all = gleann.OrderAcrossIndexes(cfg.Order, gleann.FuseAcrossIndexes(all, searched, cfg.HybridAlpha))
 	ranked := make([]gleann.MultiSearchResult, len(all))
 	for i, r := range all {
 		name, _ := r.Metadata["_index"].(string)

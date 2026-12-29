@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Documents have dates, and a search can use them.** Every passage carries a `date` and where it is from (`date_source`): stated by the document (when a mail was sent, when an event starts, when an invoice was issued), else the date in the file name, else the time the file was last written. `gleann search --from 2026-11 --to 2026-11` keeps the documents of a time, `--newest` and `--oldest` return the documents that hold the words of the query by their dates, and without a query they list a folder by date. REST and the MCP search tools take `date_from`, `date_to` and `order`; results show the date. **An index built by v1.30.2 or older has no dates: run `gleann index rebuild <name>` once.** A search by date says so; other searches work as before. See [RFC 021](docs/plans/021-document-dates.md).
+- **A reader can state the date of a document.** A line `<!-- date: 2026-12-15T10:00 -->` in the Markdown of a plugin, or of a file of your own, dates the section it is in and the sections below it, and is taken out of the text. The built-in readers write it for `.eml`, `.mbox`, `.msg`, `.ics` and UBL invoices.
+- **`ask`, the chats and the proxy let the model read what a question says about time.** Before the search the model that answers turns "my latest internet invoice" into a search for "internet invoice" with the newest first, and "the meetings of last month" into one limited to that month; it gets a calendar of today, this week and last month for that. The prompt of the answer names today's date and each passage of a document its date. This is **one more short request to the LLM per question** (about 500 tokens); `translate_questions: false` turns it off together with the translation. How often a model reads a question right is not measured yet.
+
+### Changed
+- **The search no longer reads "latest", "en son" or "last month" in a query.** v1.30.2 and older had lists of such words in Turkish and English and guessed from file names which documents form a series. That worked for the forms of a question the lists knew, and failed silently for every other one and for every other language. Now these words are searched like any other: say what you mean with `--newest`, `--from` and `--to`, or with `order`, `date_from` and `date_to`; an agent does that itself, and `ask` does it through its model. On a made-up archive with 16 such questions the first result is right for 3 of 19 questions typed as before (v1.30.2: 6), and for 12 to 17 with the parameters set, depending on whether the dates of the documents are known. Versions in file names (`offer_v3.docx`) no longer order documents, and a calendar event that repeats is dated by its first occurrence.
+- **`gt`, `gte`, `lt` and `lte` in a metadata filter compare text** when the two values are not both numbers, which orders dates written as `2026-12-15`. Before, a value that is not a number counted as 0. The CLI's `--filter` still takes a number for them.
+
+### Removed
+- The rules for questions about time: the word lists, the series guess, the dates computed from "yesterday" or "geçen ay" in a query, and the notes about them in responses.
+
 ## [v1.30.2] — 2026-12-29
 
 ### Changed

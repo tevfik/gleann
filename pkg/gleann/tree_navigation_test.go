@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tevfik/gleann/internal/testenv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -239,7 +240,7 @@ func TestTreeSearch_EndToEndWithMockLLM(t *testing.T) {
 	// Track OpenAI requests: call 1 = Stage 2 TOC selector, call 2 = Stage 3 synthesis.
 	callCount := 0
 	var stage2Prompt, stage3Prompt string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(testenv.NoPlans(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		var req struct {
 			Stream   bool          `json:"stream"`
@@ -273,7 +274,7 @@ func TestTreeSearch_EndToEndWithMockLLM(t *testing.T) {
 				},
 			}},
 		})
-	}))
+	})))
 	defer srv.Close()
 
 	// Stage 1 hybrid search only returned the Executive Summary chunk (no $420M figure!).
@@ -326,7 +327,7 @@ func TestTreeSearch_EndToEndWithMockLLM(t *testing.T) {
 
 func TestTreeSearch_GracefulFallbackOnMalformedLLM(t *testing.T) {
 	callCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(testenv.NoPlans(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		w.Header().Set("Content-Type", "application/json")
 		content := "not valid json at all"
@@ -338,7 +339,7 @@ func TestTreeSearch_GracefulFallbackOnMalformedLLM(t *testing.T) {
 				"message": map[string]any{"role": "assistant", "content": content},
 			}},
 		})
-	}))
+	})))
 	defer srv.Close()
 
 	searcher := &stubTreeSearcher{
@@ -378,7 +379,7 @@ func TestTreeSearch_GracefulFallbackOnMalformedLLM(t *testing.T) {
 
 func TestTreeSearch_Streaming(t *testing.T) {
 	callCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(testenv.NoPlans(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		if callCount == 1 {
 			w.Header().Set("Content-Type", "application/json")
@@ -396,7 +397,7 @@ func TestTreeSearch_Streaming(t *testing.T) {
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Streamed \"}}]}\n\n")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer.\"}}]}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
-	}))
+	})))
 	defer srv.Close()
 
 	searcher := &stubTreeSearcher{
@@ -437,7 +438,7 @@ func TestTreeSearch_Streaming(t *testing.T) {
 }
 
 func TestTreeSearch_PreserveHybridAnchors(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(testenv.NoPlans(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{
@@ -447,7 +448,7 @@ func TestTreeSearch_PreserveHybridAnchors(t *testing.T) {
 				},
 			}},
 		})
-	}))
+	})))
 	defer srv.Close()
 
 	doc := "# Report\n\n## Intro\n\nExecutive overview text.\n\n## Appendix\n\nDebt covenant is $420M.\n"
