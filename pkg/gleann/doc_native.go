@@ -381,30 +381,28 @@ func padRow(row []string, width int) []string {
 // ── PDF ────────────────────────────────────────────────────────
 // Uses ledongthuc/pdf — pure Go, no CGo.
 
-func (n *NativeExtractor) extractPDF(filePath string) (result string, err error) {
+func (n *NativeExtractor) extractPDF(filePath string) (string, error) {
 	release := acquireNativePDFSlot()
 	defer release()
 
-	pureText, pureErr := extractPDFPureGo(filePath)
-	if pureErr == nil {
-		if ok, _ := isPDFTextQualityAcceptable(pureText); ok {
-			return pureText, nil
-		}
+	// pdftotext reads more files (LZW, encryption without a password) and more
+	// fonts than the Go library, so it goes first where it is installed.
+	readable := func(text string) bool {
+		ok, _ := isPDFTextQualityAcceptable(text)
+		return ok
 	}
-
-	// Pure-Go extraction either failed or produced garbled/mojibake output
-	// (common with complex CMap/Type0 fonts in financial PDFs). Try pdftotext
-	// automatically if installed on PATH.
-	if fallbackText, fbErr := extractPDFWithPdftotext(filePath); fbErr == nil {
-		if ok, _ := isPDFTextQualityAcceptable(fallbackText); ok || pureErr != nil {
-			return fallbackText, nil
-		}
+	text, err := extractPDFWithPdftotext(filePath)
+	if err == nil && readable(text) {
+		return plainLetters(text), nil
 	}
-
-	if pureErr != nil {
-		return "", pureErr
+	pure, pureErr := extractPDFPureGo(filePath)
+	if pureErr == nil && (err != nil || readable(pure)) {
+		return plainLetters(pure), nil
 	}
-	return pureText, nil
+	if err == nil {
+		return plainLetters(text), nil
+	}
+	return "", pureErr
 }
 
 func extractPDFPureGo(filePath string) (result string, err error) {
@@ -424,13 +422,9 @@ func extractPDFPureGo(filePath string) (result string, err error) {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("# %s\n\n", filepath.Base(filePath)))
 
-	// Share a single font cache across all pages so ledongthuc/pdf does not
-	// re-parse and retain duplicate font/CMap tables on every page.
-	fonts := make(map[string]*gopdf.Font)
-
 	totalPages := r.NumPage()
 	for i := 1; i <= totalPages; i++ {
-		text := extractPDFPageSafe(r, i, fonts)
+		text := extractPDFPageSafe(r, i)
 		if text != "" {
 			if totalPages > 1 {
 				b.WriteString(fmt.Sprintf("## Page %d\n\n", i))
@@ -493,8 +487,7 @@ func isPDFTextQualityAcceptable(markdown string) (bool, string) {
 	return true, ""
 }
 
-// extractPDFWithPdftotext invokes poppler's pdftotext CLI when present on PATH
-// as an automatic fallback for PDFs whose fonts pure-Go ledongthuc/pdf cannot decode.
+// extractPDFWithPdftotext reads the PDF with poppler's pdftotext, if it is on PATH.
 func extractPDFWithPdftotext(filePath string) (string, error) {
 	bin, err := exec.LookPath("pdftotext")
 	if err != nil {
@@ -514,18 +507,16 @@ func extractPDFWithPdftotext(filePath string) (string, error) {
 	if len(raw) > maxNativePDFTextBytes {
 		raw = raw[:maxNativePDFTextBytes]
 	}
-	pages := strings.Split(raw, "\f")
+	pages := strings.Split(strings.TrimSuffix(raw, "\f"), "\f")
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("# %s\n\n", filepath.Base(filePath)))
-	pageNum := 0
-	for _, p := range pages {
+	for i, p := range pages {
 		trimmed := strings.TrimSpace(p)
 		if trimmed == "" {
 			continue
 		}
-		pageNum++
 		if len(pages) > 1 {
-			b.WriteString(fmt.Sprintf("## Page %d\n\n", pageNum))
+			b.WriteString(fmt.Sprintf("## Page %d\n\n", i+1))
 		}
 		b.WriteString(trimmed + "\n\n")
 	}
@@ -534,7 +525,7 @@ func extractPDFWithPdftotext(filePath string) (string, error) {
 
 // extractPDFPageSafe extracts plain text from a single PDF page while isolating
 // per-page panics inside ledongthuc/pdf so the remaining pages still succeed.
-func extractPDFPageSafe(r *gopdf.Reader, pageNum int, fonts map[string]*gopdf.Font) (text string) {
+func extractPDFPageSafe(r *gopdf.Reader, pageNum int) (text string) {
 	defer func() {
 		if recover() != nil {
 			text = ""
@@ -544,11 +535,8 @@ func extractPDFPageSafe(r *gopdf.Reader, pageNum int, fonts map[string]*gopdf.Fo
 	if page.V.IsNull() {
 		return ""
 	}
-	raw, err := page.GetPlainText(fonts)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(raw)
+	text, _ = pdfPageText(page)
+	return strings.TrimSpace(text)
 }
 
 // ── Plain Text / Markdown ──────────────────────────────────────

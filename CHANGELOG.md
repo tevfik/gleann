@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **The progress of a first build counts the files being read.** It stayed at 0 until the first 64 files were read and embedded, which takes many minutes with long PDFs. Now every file moves the bar and the estimate as soon as it is read.
+- **PDFs without the docs plugin keep their words.** Since v1.28.0 the built-in reader decoded no font: "yıllık" became "y�ll�k". It also glued words together where a PDF only moves the pen instead of writing a space, as LaTeX does. In 16 articles it could open, 28% of the distinct words were lost, now 2%. Where `pdftotext` (poppler) is installed it now goes first; it also reads old and encrypted files the built-in reader cannot. Pages keep their numbers after an empty one, and "classiÞcation", as old Mac fonts have it, is "classification" again. Affected PDFs get the right text when they are indexed again: `gleann index rebuild`.
 
 ## [v1.30.1] — 2026-12-29
 

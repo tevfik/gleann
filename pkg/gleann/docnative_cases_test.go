@@ -15,6 +15,17 @@ import (
 // minimalPDF builds a valid PDF with one page per text ("" gives an empty
 // page); the cross-reference table offsets are computed, not hard-coded.
 func minimalPDF(texts ...string) []byte {
+	streams := make([]string, len(texts))
+	for i, txt := range texts {
+		if txt != "" {
+			streams[i] = fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", txt)
+		}
+	}
+	return pdfOf("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", streams...)
+}
+
+// pdfOf builds a PDF with the font F1 and one page per content stream.
+func pdfOf(font string, streams ...string) []byte {
 	var buf bytes.Buffer
 	var offsets []int
 	obj := func(body string) {
@@ -22,18 +33,14 @@ func minimalPDF(texts ...string) []byte {
 		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", len(offsets), body)
 	}
 	buf.WriteString("%PDF-1.4\n")
-	kids := make([]string, len(texts))
-	for i := range texts {
+	kids := make([]string, len(streams))
+	for i := range streams {
 		kids[i] = fmt.Sprintf("%d 0 R", 4+2*i)
 	}
 	obj("<< /Type /Catalog /Pages 2 0 R >>")
-	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(texts)))
-	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-	for i, txt := range texts {
-		stream := ""
-		if txt != "" {
-			stream = fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", txt)
-		}
+	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(streams)))
+	obj(font)
+	for i, stream := range streams {
 		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>", 5+2*i))
 		obj(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream))
 	}
