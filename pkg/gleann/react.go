@@ -200,7 +200,7 @@ func NewReadDocumentTool(searcher *LeannSearcher) ReActTool {
 
 			// Add a token limit safety so we don't blow up the ReAct agent context window
 			if len(docText) > 16000 {
-				docText = docText[:16000] + "\n...[Document truncated due to length]..."
+				docText = textcut.Bytes(docText, 16000) + "\n...[Document truncated due to length]..."
 			}
 
 			return docText, nil

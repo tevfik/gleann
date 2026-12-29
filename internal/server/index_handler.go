@@ -203,34 +203,34 @@ func (s *Server) handlePatchIndex(w http.ResponseWriter, r *http.Request) {
 // stop and for the index lock.
 const deleteLockTimeout = 30 * time.Second
 
+// stopWatch stops the auto-sync of an index that is about to be deleted and
+// waits for a running one. restore puts the watch back, for a delete that fails.
+func (s *Server) stopWatch(ctx context.Context, name string) (restore func(), err error) {
+	ai := s.getAutoIndexer()
+	if ai == nil {
+		return nil, nil
+	}
+	dir := ai.WatchedDir(name)
+	restore = func() {
+		if dir == "" {
+			return
+		}
+		if err := ai.Watch(name, dir); err != nil {
+			log.Printf("delete %q: could not restore the watch on %s: %v", name, dir, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, deleteLockTimeout)
+	defer cancel()
+	if err := ai.UnwatchAndWait(ctx, name); err != nil {
+		restore()
+		return nil, fmt.Errorf("index is being synced, retry shortly: %w", err)
+	}
+	return restore, nil
+}
+
 func (s *Server) deleteIndex(ctx context.Context, name string) (bool, error) {
 	existed, err := indexadmin.DeleteIndex(ctx, s.cfg().IndexDir, name, indexadmin.DeleteHooks{
-		StopWatch: func(wctx context.Context) (func(), error) {
-			ai := s.getAutoIndexer()
-			if ai == nil {
-				return nil, nil
-			}
-			watchedDir := ai.WatchedDir(name)
-			stopCtx, wcancel := context.WithTimeout(wctx, deleteLockTimeout)
-			werr := ai.UnwatchAndWait(stopCtx, name)
-			wcancel()
-			if werr != nil {
-				if watchedDir != "" {
-					if err := ai.Watch(name, watchedDir); err != nil {
-						log.Printf("delete %q: could not restore the watch on %s: %v", name, watchedDir, err)
-					}
-				}
-				return nil, fmt.Errorf("index is being synced, retry shortly: %w", werr)
-			}
-			return func() {
-				if watchedDir == "" {
-					return
-				}
-				if err := ai.Watch(name, watchedDir); err != nil {
-					log.Printf("delete %q: could not restore the watch on %s: %v", name, watchedDir, err)
-				}
-			}, nil
-		},
+		StopWatch: func(ctx context.Context) (func(), error) { return s.stopWatch(ctx, name) },
 		// The index may have been replaced by another tenant's while the
 		// delete waited for the lock.
 		Authorize:    func() error { return s.checkIndexTags(name) },

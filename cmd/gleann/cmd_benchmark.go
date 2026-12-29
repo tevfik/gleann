@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -547,90 +548,37 @@ func runRipgrepSearch(sourceDir, query string, topK int) ([]string, int, error) 
 		return nil, 0, nil
 	}
 
-	args := []string{"-F", "-c", "-i", "--no-ignore-parent", "--no-require-git"}
+	var patterns []string
 	for _, t := range terms {
-		args = append(args, "-e", t)
+		patterns = append(patterns, "-e", t)
 	}
-	args = append(args, ".")
-
-	cmd := exec.Command("rg", args...)
-	cmd.Dir = sourceDir
-	out, err := cmd.Output()
-	if err != nil {
+	ignoreFlags := []string{"--no-ignore-parent", "--no-require-git"}
+	var out []byte
+	for {
+		args := slices.Concat([]string{"-F", "-c", "-i"}, ignoreFlags, patterns, []string{"."})
+		cmd := exec.Command("rg", args...)
+		cmd.Dir = sourceDir
+		if out, err = cmd.Output(); err == nil {
+			break
+		}
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if exitErr.ExitCode() == 1 {
-				// rg exit code 1 indicates no matches found.
-				return nil, 0, nil
-			}
-			msg := strings.TrimSpace(string(exitErr.Stderr))
-			// If exit code 2 is caused by an unsupported flag on older ripgrep (< 12.0.0),
-			// retry once without the unsupported flags instead of aborting the benchmark.
-			if exitErr.ExitCode() == 2 && isRipgrepUnsupportedFlagError(msg) {
-				var retryArgs []string
-				for _, a := range args {
-					if (strings.Contains(msg, "--no-require-git") && a == "--no-require-git") ||
-						(strings.Contains(msg, "--no-ignore-parent") && a == "--no-ignore-parent") {
-						continue
-					}
-					retryArgs = append(retryArgs, a)
-				}
-				cmdRetry := exec.Command("rg", retryArgs...)
-				cmdRetry.Dir = sourceDir
-				out, err = cmdRetry.Output()
-				if err != nil {
-					var retryExitErr *exec.ExitError
-					if errors.As(err, &retryExitErr) {
-						if retryExitErr.ExitCode() == 1 {
-							return nil, 0, nil
-						}
-						retryMsg := strings.TrimSpace(string(retryExitErr.Stderr))
-						if retryExitErr.ExitCode() == 2 && isRipgrepUnsupportedFlagError(retryMsg) {
-							var finalArgs []string
-							for _, a := range retryArgs {
-								if a == "--no-require-git" || a == "--no-ignore-parent" {
-									continue
-								}
-								finalArgs = append(finalArgs, a)
-							}
-							cmdFinal := exec.Command("rg", finalArgs...)
-							cmdFinal.Dir = sourceDir
-							out, err = cmdFinal.Output()
-							if err != nil {
-								var finalExitErr *exec.ExitError
-								if errors.As(err, &finalExitErr) {
-									if finalExitErr.ExitCode() == 1 {
-										return nil, 0, nil
-									}
-									finalMsg := strings.TrimSpace(string(finalExitErr.Stderr))
-									if finalMsg != "" {
-										return nil, 0, fmt.Errorf("running ripgrep: %w: %s", err, finalMsg)
-									}
-									return nil, 0, fmt.Errorf("running ripgrep: %w", err)
-								}
-								return nil, 0, fmt.Errorf("running ripgrep: %w", err)
-							}
-						} else {
-							if retryMsg != "" {
-								return nil, 0, fmt.Errorf("running ripgrep: %w: %s", err, retryMsg)
-							}
-							return nil, 0, fmt.Errorf("running ripgrep: %w", err)
-						}
-					} else {
-						return nil, 0, fmt.Errorf("running ripgrep: %w", err)
-					}
-				}
-			} else {
-				if msg != "" {
-					return nil, 0, fmt.Errorf("running ripgrep: %w: %s", err, msg)
-				}
-				return nil, 0, fmt.Errorf("running ripgrep: %w", err)
-			}
-		} else if errors.Is(err, exec.ErrNotFound) {
-			return nil, 0, fmt.Errorf("ripgrep not installed: %w", benchmark.ErrStrategyUnavailable)
-		} else {
+		if !errors.As(err, &exitErr) {
 			return nil, 0, fmt.Errorf("running ripgrep: %w", err)
 		}
+		if exitErr.ExitCode() == 1 { // no matches
+			return nil, 0, nil
+		}
+		msg := strings.TrimSpace(string(exitErr.Stderr))
+		// ripgrep before 12 does not know these flags: run it without the one it names.
+		known := slices.DeleteFunc(slices.Clone(ignoreFlags), func(f string) bool { return strings.Contains(msg, f) })
+		if isRipgrepUnsupportedFlagError(msg) && len(known) < len(ignoreFlags) {
+			ignoreFlags = known
+			continue
+		}
+		if msg != "" {
+			return nil, 0, fmt.Errorf("running ripgrep: %w: %s", err, msg)
+		}
+		return nil, 0, fmt.Errorf("running ripgrep: %w", err)
 	}
 
 	type match struct {

@@ -673,30 +673,9 @@ func ClearSavedKeys(keys ...string) error {
 // set or cleared must not be undone by an older nested one.
 func ClearNestedReranker(field string) error {
 	return cfgfile.Update(configPath(), func(cur map[string]json.RawMessage) (map[string]any, []string, error) {
-		raw, ok := cur["search_config"]
-		if !ok {
-			return nil, nil, nil
-		}
-		var sc map[string]json.RawMessage
-		if json.Unmarshal(raw, &sc) != nil {
-			return nil, nil, nil
-		}
-		var rc map[string]json.RawMessage
-		if json.Unmarshal(sc["reranker_config"], &rc) != nil {
-			return nil, nil, nil
-		}
-		if _, ok := rc[field]; !ok {
-			return nil, nil, nil
-		}
-		delete(rc, field)
-		if len(rc) == 0 {
-			delete(sc, "reranker_config")
-		} else {
-			sc["reranker_config"], _ = json.Marshal(rc)
-		}
-		if len(sc) == 0 {
-			return nil, []string{"search_config"}, nil
-		}
-		return map[string]any{"search_config": sc}, nil, nil
+		set := map[string]any{}
+		var remove []string
+		stripNestedRerankerInUpdate(cur, set, &remove, field)
+		return set, remove, nil
 	})
 }

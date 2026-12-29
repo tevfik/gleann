@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/tevfik/gleann/internal/textcut"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 )
@@ -163,10 +164,7 @@ func (s *Server) lookupFailureMemoryContext(errorDesc string) string {
 	if cw, err := mgr.BuildTaskContextFor(scope, errorDesc, nil, nil); err == nil && cw != nil {
 		rendered := strings.TrimSpace(cw.Render())
 		if rendered != "" && strings.Contains(strings.ToLower(rendered), "failure_memory") {
-			if len(rendered) > 1500 {
-				rendered = rendered[:1500]
-			}
-			return rendered
+			return textcut.Bytes(rendered, 1500)
 		}
 	}
 	// Fallback: match error text tokens against recorded failure blocks so
@@ -212,11 +210,7 @@ func (s *Server) lookupFailureMemoryContext(errorDesc string) string {
 	if hits == 0 {
 		return ""
 	}
-	out := strings.TrimSpace(b.String())
-	if len(out) > 1500 {
-		out = out[:1500]
-	}
-	return out
+	return textcut.Bytes(strings.TrimSpace(b.String()), 1500)
 }
 
 func (s *Server) handleDeepRefactorPrompt(ctx context.Context, request mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {

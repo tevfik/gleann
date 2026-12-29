@@ -40,29 +40,7 @@ func (a mcpRuntimeAdapter) Embedder() gleann.EmbeddingComputer {
 }
 
 func (a mcpRuntimeAdapter) StopWatch(ctx context.Context, name string) (func(), error) {
-	ai := a.s.getAutoIndexer()
-	if ai == nil {
-		return nil, nil
-	}
-	watchedDir := ai.WatchedDir(name)
-	wctx, wcancel := context.WithTimeout(ctx, deleteLockTimeout)
-	werr := ai.UnwatchAndWait(wctx, name)
-	wcancel()
-	if werr != nil {
-		if watchedDir != "" {
-			if err := ai.Watch(name, watchedDir); err != nil {
-				log.Printf("mcp delete %q: could not restore watch on %s: %v", name, watchedDir, err)
-			}
-		}
-		return nil, werr
-	}
-	return func() {
-		if watchedDir != "" {
-			if err := ai.Watch(name, watchedDir); err != nil {
-				log.Printf("mcp delete %q: could not restore watch on %s: %v", name, watchedDir, err)
-			}
-		}
-	}, nil
+	return a.s.stopWatch(ctx, name)
 }
 
 func (a mcpRuntimeAdapter) MarkDeleting(name string) func() {

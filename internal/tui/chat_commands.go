@@ -366,10 +366,7 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 				var sb strings.Builder
 				sb.WriteString(fmt.Sprintf("🧠 Memories (%d):\n", len(blocks)))
 				for _, b := range blocks {
-					label := b.Label
-					if len(label) > 12 {
-						label = label[:12]
-					}
+					label := textcut.Bytes(b.Label, 12)
 					content := b.Content
 					content = textcut.Fit(content, 60)
 					sb.WriteString(fmt.Sprintf("  [%s] %-8s %-12s %s\n", b.ID[:8], b.Tier, label, content))
