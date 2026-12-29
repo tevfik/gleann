@@ -1,12 +1,13 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tevfik/agenttui"
 

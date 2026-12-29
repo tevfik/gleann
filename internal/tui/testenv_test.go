@@ -2,9 +2,10 @@ package tui
 
 import (
 	"fmt"
-	"github.com/tevfik/gleann/internal/testenv"
 	"os"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // TestMain ensures all TUI tests run with GLEANN_TEST_MODE=true so that

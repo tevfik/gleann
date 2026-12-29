@@ -155,11 +155,11 @@ func TestDoctorWarnsAboutStaleGraph(t *testing.T) {
 	mustContain(t, "gleann doctor stale graph", r.Out, "gleann graph build fixture")
 }
 
-// TestCLICGraphExplainCountLabelsAreConsistent is the E5 red test: `graph
+// TestCLIGraphExplainCountLabelsAreConsistent is the E5 red test: `graph
 // explain` used to print "Called by (3)" and "Direct callers: 2" for the same
 // symbol, because one count included the test callers and the other did not.
 // Each number now says what it counts, and the two add up.
-func TestCLICGraphExplainCountLabelsAreConsistent(t *testing.T) {
+func TestCLIGraphExplainCountLabelsAreConsistent(t *testing.T) {
 	e := newCGraphEnv(t)
 
 	r := e.graph("explain", cSvcLoad)

@@ -100,10 +100,10 @@ func TestResolveComparePairKnownPlusUnknown(t *testing.T) {
 	}
 }
 
-// TestCLICBenchHybridNonFiniteAlpha: a NaN/Inf weight is refused like any other
+// TestCLIBenchHybridNonFiniteAlpha: a NaN/Inf weight is refused like any other
 // out-of-range weight. Otherwise the label claims a hybrid measurement while
 // the searcher silently skips the BM25 branch.
-func TestCLICBenchHybridNonFiniteAlpha(t *testing.T) {
+func TestCLIBenchHybridNonFiniteAlpha(t *testing.T) {
 	e := newCLIEnv(t)
 	for _, alpha := range []string{"NaN", "nan", "+Inf", "Inf", "-Inf"} {
 		r := e.run("bench", "--index", "demo", "--json", "--hybrid", alpha)
@@ -114,10 +114,10 @@ func TestCLICBenchHybridNonFiniteAlpha(t *testing.T) {
 	}
 }
 
-// TestCLICBenchInRunCompareKnownPlusUnknown: the in-run compare must keep the
+// TestCLIBenchInRunCompareKnownPlusUnknown: the in-run compare must keep the
 // unknown half of the spec, so the runner produces its precise not-found
 // error rather than a generic parse error.
-func TestCLICBenchInRunCompareKnownPlusUnknown(t *testing.T) {
+func TestCLIBenchInRunCompareKnownPlusUnknown(t *testing.T) {
 	e := newCLIEnv(t)
 	e.sampleDocs()
 	e.build("demo", "--graph")
@@ -210,9 +210,9 @@ func TestSplitStandaloneCompareSpec(t *testing.T) {
 	}
 }
 
-// TestCLICBenchCompareStandaloneDefaultStrategyName drives the offline
+// TestCLIBenchCompareStandaloneDefaultStrategyName drives the offline
 // comparison end to end with the default strategy name as one target.
-func TestCLICBenchCompareStandaloneDefaultStrategyName(t *testing.T) {
+func TestCLIBenchCompareStandaloneDefaultStrategyName(t *testing.T) {
 	e := newCLIEnv(t)
 	const def = "Hybrid (default, α=0.7)"
 

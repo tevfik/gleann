@@ -131,10 +131,10 @@ var (
 	covRecomputeFactory = &recomputeFactory{}
 )
 
-// covEmbedder embeds like testEmbedder (the vector depends on the text length
+// flakyEmbedder embeds like testEmbedder (the vector depends on the text length
 // only) but can be told to fail or to return a wrong number of vectors for
 // batch computations, while ComputeSingle (the query) keeps working.
-type covEmbedder struct {
+type flakyEmbedder struct {
 	dim       int
 	failBatch atomic.Bool
 	shortBy   atomic.Int32
@@ -143,7 +143,7 @@ type covEmbedder struct {
 	batches   atomic.Int32
 }
 
-func (e *covEmbedder) vec(text string) []float32 {
+func (e *flakyEmbedder) vec(text string) []float32 {
 	v := make([]float32, e.dim)
 	for j := range v {
 		v[j] = float32(len(text)+j) * 0.01
@@ -151,7 +151,7 @@ func (e *covEmbedder) vec(text string) []float32 {
 	return v
 }
 
-func (e *covEmbedder) Compute(ctx context.Context, texts []string) ([][]float32, error) {
+func (e *flakyEmbedder) Compute(ctx context.Context, texts []string) ([][]float32, error) {
 	e.batches.Add(1)
 	if e.failBatch.Load() {
 		if e.batchErr != nil {
@@ -169,26 +169,26 @@ func (e *covEmbedder) Compute(ctx context.Context, texts []string) ([][]float32,
 	return out, nil
 }
 
-func (e *covEmbedder) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
+func (e *flakyEmbedder) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
 	if e.wrongDims > 0 {
 		return make([]float32, e.wrongDims), nil
 	}
 	return e.vec(text), nil
 }
 
-func (e *covEmbedder) Dimensions() int   { return e.dim }
-func (e *covEmbedder) ModelName() string { return "test-model" }
+func (e *flakyEmbedder) Dimensions() int   { return e.dim }
+func (e *flakyEmbedder) ModelName() string { return "test-model" }
 
 // buildRecomputeIndex builds a format-2 index on the cov-recompute backend and
 // returns a loaded searcher.
-func buildRecomputeIndex(t *testing.T, items []Item) (*LeannSearcher, *LeannBuilder, *covEmbedder, string) {
+func buildRecomputeIndex(t *testing.T, items []Item) (*LeannSearcher, *LeannBuilder, *flakyEmbedder, string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	covRecomputeOnce.Do(func() { RegisterBackend(covRecomputeFactory) })
 	dir := t.TempDir()
-	emb := &covEmbedder{dim: 8}
+	emb := &flakyEmbedder{dim: 8}
 	b, err := NewBuilder(Config{IndexDir: dir, Backend: "cov-recompute"}, emb)
 	if err != nil {
 		t.Fatalf("NewBuilder: %v", err)
@@ -345,12 +345,12 @@ func TestSearchPreselected_FusesLexicalScores(t *testing.T) {
 	}
 }
 
-// covReranker reverses the order it is given and records the pool size.
-type covReranker struct {
+// testReranker reverses the order it is given and records the pool size.
+type testReranker struct {
 	pool int
 }
 
-func (r *covReranker) Rerank(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
+func (r *testReranker) Rerank(ctx context.Context, query string, results []SearchResult, topN int) ([]SearchResult, error) {
 	r.pool = len(results)
 	out := make([]SearchResult, len(results))
 	for i := range results {
@@ -409,7 +409,7 @@ func TestSearch_LexicalOnlyIndexOptions(t *testing.T) {
 	}
 
 	// The reranker sees the whole first-stage pool and has the last word.
-	rr := &covReranker{}
+	rr := &testReranker{}
 	rs, err = s.Search(ctx, "channels", WithTopK(2), WithCustomReranker(rr), WithReranker(true))
 	if err != nil {
 		t.Fatal(err)
@@ -434,7 +434,7 @@ func TestSearch_LexicalOnlyIndexOptions(t *testing.T) {
 func TestSearch_EmbedderFallbacks(t *testing.T) {
 	dir := t.TempDir()
 	initTestHNSW()
-	emb := &covEmbedder{dim: 8}
+	emb := &flakyEmbedder{dim: 8}
 	b, err := NewBuilder(Config{IndexDir: dir, Backend: "hnsw"}, emb)
 	if err != nil {
 		t.Fatal(err)
@@ -465,7 +465,7 @@ func TestSearch_EmbedderFallbacks(t *testing.T) {
 	})
 
 	t.Run("query embedding fails", func(t *testing.T) {
-		failing := &failingSingleEmbedder{covEmbedder: covEmbedder{dim: 8}}
+		failing := &failingSingleEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}}
 		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, failing)
 		if err := s.Load(ctx, "idx"); err != nil {
 			t.Fatal(err)
@@ -487,7 +487,7 @@ func TestSearch_EmbedderFallbacks(t *testing.T) {
 	})
 
 	t.Run("wrong query dimensions", func(t *testing.T) {
-		bad := &covEmbedder{dim: 8, wrongDims: 3}
+		bad := &flakyEmbedder{dim: 8, wrongDims: 3}
 		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, bad)
 		if err := s.Load(ctx, "idx"); err != nil {
 			t.Fatal(err)
@@ -504,7 +504,7 @@ func TestSearch_EmbedderFallbacks(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		rr := &covReranker{}
+		rr := &testReranker{}
 		s.SetReranker(rr)
 		rs, err := s.Search(ctx, "channels", WithTopK(1), WithHybridAlpha(0.5), WithReranker(true), WithRerankPool(100), WithOnePerFile(true))
 		if err != nil {
@@ -519,7 +519,7 @@ func TestSearch_EmbedderFallbacks(t *testing.T) {
 	})
 }
 
-type failingSingleEmbedder struct{ covEmbedder }
+type failingSingleEmbedder struct{ flakyEmbedder }
 
 func (f *failingSingleEmbedder) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
 	return nil, errors.New("query embedding failed")
@@ -564,9 +564,9 @@ func TestLoad_AlternativePaths(t *testing.T) {
 	})
 
 	t.Run("resolver swaps the embedder for the index model", func(t *testing.T) {
-		resolved := &covEmbedder{dim: 8}
+		resolved := &flakyEmbedder{dim: 8}
 		var asked string
-		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, &namedCovEmbedder{covEmbedder{dim: 8}, "other-model"})
+		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, &namedFlakyEmbedder{flakyEmbedder{dim: 8}, "other-model"})
 		s.embedderResolver = EmbedderResolverFunc(func(ctx context.Context, model string, dims int) (EmbeddingComputer, error) {
 			asked = model
 			return resolved, nil
@@ -593,7 +593,7 @@ func TestLoad_AlternativePaths(t *testing.T) {
 	})
 
 	t.Run("dimension mismatch is refused", func(t *testing.T) {
-		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, &covEmbedder{dim: 4})
+		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, &flakyEmbedder{dim: 4})
 		if err := s.Load(ctx, "idx"); err == nil || !strings.Contains(err.Error(), "dimension mismatch") {
 			t.Fatalf("want a dimension mismatch, got %v", err)
 		}
@@ -638,12 +638,12 @@ func TestLoad_AlternativePaths(t *testing.T) {
 	})
 }
 
-type namedCovEmbedder struct {
-	covEmbedder
+type namedFlakyEmbedder struct {
+	flakyEmbedder
 	name string
 }
 
-func (n *namedCovEmbedder) ModelName() string { return n.name }
+func (n *namedFlakyEmbedder) ModelName() string { return n.name }
 
 func TestSearchGraphRAG_InjectsGraphNeighbours(t *testing.T) {
 	dir := t.TempDir()

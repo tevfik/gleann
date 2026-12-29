@@ -107,6 +107,9 @@ func TestPickTimeout(t *testing.T) {
 		{"search endpoint", "/v1/search", globalTimeouts.search},
 		{"api search", "/api/search", globalTimeouts.search},
 		{"build endpoint", "/v1/build", globalTimeouts.build},
+		{"upload", "/api/indexes/docs/upload", globalTimeouts.build},
+		{"index a path", "/api/indexes/docs/index-path", globalTimeouts.build},
+		{"update", "/api/indexes/docs/update", globalTimeouts.build},
 		{"default", "/health", globalTimeouts.dflt},
 		{"root", "/", globalTimeouts.dflt},
 	}
@@ -237,16 +240,6 @@ func TestTimeoutMiddlewareSkipsSSE(t *testing.T) {
 	req.Header.Set("Accept", "text/event-stream")
 	rec = httptest.NewRecorder()
 	mw.ServeHTTP(rec, req)
-}
-
-func TestParamName(t *testing.T) {
-	result := paramName()
-	if result == nil {
-		t.Fatal("paramName() returned nil")
-	}
-	if _, ok := result["name"]; !ok {
-		t.Error("expected 'name' key in paramName result")
-	}
 }
 
 func TestRefSchema(t *testing.T) {

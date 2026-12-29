@@ -12,7 +12,7 @@ func TestOnboardOllamaHostForms(t *testing.T) {
 		"http://gpu-box:8080":  "http://gpu-box:8080",
 		"https://ollama.local": "https://ollama.local",
 	} {
-		m := h2aWizard(t, "ollama", "ollama")
+		m := testWizard(t, "ollama", "ollama")
 		m.phase = phaseEmbHost
 		m.embHostInput.SetValue(in)
 		m, _ = step(t, m, "enter")
@@ -20,7 +20,7 @@ func TestOnboardOllamaHostForms(t *testing.T) {
 			t.Errorf("embedding host %q -> %q, LLM %q, want %q", in, m.embHostInput.Value(), m.llmHostInput.Value(), want)
 		}
 
-		m = h2aWizard(t, "openai", "ollama")
+		m = testWizard(t, "openai", "ollama")
 		m.phase = phaseLLMHost
 		m.llmHostInput.SetValue(in)
 		m, _ = step(t, m, "enter")
@@ -28,7 +28,7 @@ func TestOnboardOllamaHostForms(t *testing.T) {
 			t.Errorf("LLM host %q -> %q, want %q", in, m.llmHostInput.Value(), want)
 		}
 
-		m = h2aWizard(t, "ollama", "openai")
+		m = testWizard(t, "ollama", "openai")
 		m.embHostInput.SetValue(in) // never confirmed on its own step
 		m.buildResult()
 		if m.result.OllamaHost != want {

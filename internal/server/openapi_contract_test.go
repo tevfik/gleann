@@ -10,7 +10,6 @@ import (
 
 	"encoding/json"
 	"fmt"
-	"github.com/tevfik/gleann/internal/metafault"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/metafault"
 
 	"github.com/tevfik/gleann/internal/auth"
 	"github.com/tevfik/gleann/pkg/conversations"

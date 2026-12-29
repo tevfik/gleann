@@ -221,7 +221,7 @@ func TestSearchToolErrorsAndEmpty(t *testing.T) {
 // ── citations, summariser, rerank stage, pacer ─────────────────
 
 func TestAttributeRejectsShortEmbedderAnswer(t *testing.T) {
-	emb := &covEmbedder{dim: 4}
+	emb := &flakyEmbedder{dim: 4}
 	emb.shortBy.Store(1)
 	_, err := AttributeWithPrefixes(context.Background(), emb, "", "", "The cache is flushed nightly. It is rebuilt on demand.", []SearchResult{{Text: "cache notes"}}, 0)
 	if err == nil || !strings.Contains(err.Error(), "embedder returned") {

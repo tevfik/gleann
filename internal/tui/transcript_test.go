@@ -74,7 +74,7 @@ func TestChatIsKeptForHistory(t *testing.T) {
 	if err := conversations.DefaultStore().Save(conv); err != nil {
 		t.Fatal(err)
 	}
-	ac.prompt = &h2cPrompter{ask: func(q agenttui.Question) (string, error) { return q.Options[0], nil }}
+	ac.prompt = &testPrompter{ask: func(q agenttui.Question) (string, error) { return q.Options[0], nil }}
 	runAgentCmd(t, ac, "history")
 	ask("third question")
 	ask("fourth question")

@@ -3,7 +3,6 @@ package tui
 import (
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -425,36 +424,6 @@ func TestIndexManageModelWindowSize(t *testing.T) {
 }
 
 // ── Index manage timeAgo ───────────────────────────────────────
-
-func TestTimeAgo(t *testing.T) {
-	tests := []struct {
-		d    time.Duration
-		want string
-	}{
-		{30 * time.Second, "just now"},
-		{5 * time.Minute, "5m ago"},
-		{3 * time.Hour, "3h ago"},
-		{5 * 24 * time.Hour, "5d ago"},
-	}
-	for _, tt := range tests {
-		got := timeAgo(time.Now().Add(-tt.d))
-		if got != tt.want {
-			t.Errorf("timeAgo(-%v) = %q, want %q", tt.d, got, tt.want)
-		}
-	}
-
-	// Zero time.
-	if timeAgo(time.Time{}) != "" {
-		t.Error("zero time should return empty")
-	}
-
-	// Old date.
-	old := time.Now().Add(-365 * 24 * time.Hour)
-	result := timeAgo(old)
-	if !strings.Contains(result, "20") {
-		t.Errorf("old date = %q, expected year", result)
-	}
-}
 
 // ── Onboard model ──────────────────────────────────────────────
 

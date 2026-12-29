@@ -85,11 +85,11 @@ func TestProviderKeysOnlyReachTheirProvider(t *testing.T) {
 					// opened, also after their key step was confirmed.
 					other := cfg
 					other.EmbeddingProvider, other.LLMProvider = "openai", "openai"
-					switched := h2aMenu(t, other)
+					switched := testMenu(t, other)
 					switched, _ = step(t, menuAt(t, switched, phaseEmbHost), "enter")
-					switched.embProviderIdx = h2aIdx(t, switched.embProviders, emb)
-					switched.llmProviderIdx = h2aIdx(t, switched.llmProviders, llm)
-					for _, m := range []OnboardModel{h2aMenu(t, cfg), switched} {
+					switched.embProviderIdx = testIdx(t, switched.embProviders, emb)
+					switched.llmProviderIdx = testIdx(t, switched.llmProviders, llm)
+					for _, m := range []OnboardModel{testMenu(t, cfg), switched} {
 						for _, list := range []struct {
 							what     string
 							cmd      tea.Cmd
@@ -100,7 +100,7 @@ func TestProviderKeysOnlyReachTheirProvider(t *testing.T) {
 							{"setup LLM", m.fetchLLMModels(), llm, false},
 							{"setup reranker", m.fetchRerankModels(), emb, true},
 						} {
-							h2aFetch(t, list.cmd)
+							testFetch(t, list.cmd)
 							check(t, list.what, list.provider, separate, list.emb, embedKey)
 						}
 					}
@@ -151,7 +151,7 @@ func TestProviderKeysOnlyReachTheirProvider(t *testing.T) {
 				OllamaAPIKey: "sk-ollama", OpenAIBaseURL: openai, OpenAIKey: "sk-openai", AnthropicKey: "sk-ant"}); err != nil {
 				t.Fatal(err)
 			}
-			m := NewChatModel(h2cMockChat(), "idx", "mock")
+			m := NewChatModel(testMockChat(), "idx", "mock")
 			if m.memoryMgr != nil {
 				m.memoryMgr.Close()
 			}
@@ -165,11 +165,11 @@ func TestOnboardOpenAIWithoutEndpointSendsNothing(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "")
 	ollama, keys := keyServer(t)
 	for _, emb := range []string{"ollama", "openai"} {
-		m := h2aWizard(t, emb, "openai")
+		m := testWizard(t, emb, "openai")
 		m.embHostInput.SetValue(ollama)
 		m.llmHostInput.SetValue(ollama)
 		m.embKeyInput.SetValue("sk-openai")
-		if msg := h2aFetch(t, m.fetchLLMModels()); msg.err == nil {
+		if msg := testFetch(t, m.fetchLLMModels()); msg.err == nil {
 			t.Errorf("%s: a list without an endpoint must fail", emb)
 		}
 		if got := keys(); len(got) != 0 {

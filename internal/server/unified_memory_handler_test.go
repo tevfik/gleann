@@ -221,7 +221,8 @@ func TestUnifiedIngest_WithMetadata(t *testing.T) {
 			"content": "auth uses JWT tokens",
 			"metadata": {"source_file": "auth.go", "confidence": "high"},
 			"tags": ["auth", "security"],
-			"char_limit": 500
+			"char_limit": 500,
+			"expires_in": "24h"
 		}]
 	}`
 	req := httptest.NewRequest("POST", "/api/memory/ingest", bytes.NewBufferString(body))
@@ -285,7 +286,7 @@ func TestUnifiedRecall_TagFilter(t *testing.T) {
 	ingestBody := `{
 		"facts": [
 			{"content": "Go uses goroutines for concurrency", "tags": ["go", "concurrency"]},
-			{"content": "Go compiles to native code", "tags": ["go", "compiler"]},
+			{"content": "Go frees memory with a collector", "tags": ["go", "compiler"]},
 			{"content": "Rust is memory safe", "tags": ["rust", "safety"]}
 		]
 	}`
@@ -301,6 +302,9 @@ func TestUnifiedRecall_TagFilter(t *testing.T) {
 
 	var resp UnifiedRecallResponse
 	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Blocks) == 0 {
+		t.Error("no block found")
+	}
 	// Should only return Go-tagged facts, not the Rust one.
 	for _, b := range resp.Blocks {
 		hasGoTag := false
@@ -336,6 +340,9 @@ func TestUnifiedRecall_TierFilter(t *testing.T) {
 
 	var resp UnifiedRecallResponse
 	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Blocks) == 0 {
+		t.Error("no block found")
+	}
 	for _, b := range resp.Blocks {
 		if b.Tier != "long" {
 			t.Errorf("expected tier=long, got %s", b.Tier)
@@ -361,40 +368,6 @@ func TestUnifiedRecall_DateFilter(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&resp)
 	if len(resp.Blocks) == 0 {
 		t.Error("expected recent fact to be found with after=1h filter")
-	}
-}
-
-func TestParseDuration(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"24h", "24h0m0s"},
-		{"7d", "168h0m0s"},
-		{"1w", "168h0m0s"},
-		{"30m", "30m0s"},
-	}
-	for _, tt := range tests {
-		d, err := parseDuration(tt.input)
-		if err != nil {
-			t.Errorf("parseDuration(%q) error: %v", tt.input, err)
-			continue
-		}
-		if d.String() != tt.want {
-			t.Errorf("parseDuration(%q) = %s, want %s", tt.input, d, tt.want)
-		}
-	}
-}
-
-func TestContainsAllTags(t *testing.T) {
-	if !containsAllTags([]string{"go", "rust", "python"}, []string{"go", "rust"}) {
-		t.Error("should match when all required tags present")
-	}
-	if containsAllTags([]string{"go", "rust"}, []string{"go", "python"}) {
-		t.Error("should not match when required tag missing")
-	}
-	if !containsAllTags([]string{"Go", "RUST"}, []string{"go", "rust"}) {
-		t.Error("should match case-insensitively")
 	}
 }
 

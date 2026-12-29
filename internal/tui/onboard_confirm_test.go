@@ -44,7 +44,7 @@ func TestOnboardInstallChoiceFollowsTheEntry(t *testing.T) {
 	for _, goos := range []string{"linux", "windows"} {
 		for i, opt := range installOptionsFor(goos) {
 			open := func() OnboardModel {
-				m := h2aMenu(t, ollamaCfg())
+				m := testMenu(t, ollamaCfg())
 				m.installOptions = installOptionsFor(goos)
 				m = menuAt(t, m, phaseInstall)
 				for range i {
@@ -116,14 +116,14 @@ func TestOnboardMenuEscDiscardsTheStep(t *testing.T) {
 		{"index directory", phaseIndexDir, []string{"backspace", "Z"}},
 		{"host", phaseEmbHost, []string{"backspace", "Z"}},
 	}
-	want := menuSave(t, h2aMenu(t, ollamaCfg()))
+	want := menuSave(t, testMenu(t, ollamaCfg()))
 	for _, tc := range tests {
-		m := menuAt(t, h2aMenu(t, ollamaCfg()), tc.phase)
+		m := menuAt(t, testMenu(t, ollamaCfg()), tc.phase)
 		m, _ = step(t, m, append(tc.keys, "esc")...)
 		if m.phase != phaseMenu {
 			t.Fatalf("%s: esc leads to phase %d", tc.name, m.phase)
 		}
-		before := h2aMenu(t, ollamaCfg())
+		before := testMenu(t, ollamaCfg())
 		if m.a2aOptionIdx != before.a2aOptionIdx || m.mcpOptionIdx != before.mcpOptionIdx ||
 			m.serverOptionIdx != before.serverOptionIdx || m.rerankOptionIdx != before.rerankOptionIdx {
 			t.Errorf("%s: the cursor stayed where esc left it", tc.name)
@@ -136,7 +136,7 @@ func TestOnboardMenuEscDiscardsTheStep(t *testing.T) {
 		}
 	}
 
-	m := menuAt(t, h2aMenu(t, ollamaCfg()), phaseBackend)
+	m := menuAt(t, testMenu(t, ollamaCfg()), phaseBackend)
 	m, _ = step(t, m, "down", "enter")
 	m = menuAt(t, m, phaseMCP)
 	m, _ = step(t, m, "down", "esc")
@@ -150,7 +150,7 @@ func TestOnboardMenuEscDiscardsTheStep(t *testing.T) {
 func TestOnboardMenuEscKeepsModelAndConfirmedHost(t *testing.T) {
 	fetched := modelsFetchedMsg{models: []ModelInfo{{Name: "bge-m3"}, {Name: "nomic-embed-text"}, {Name: "mxbai-embed-large", Tag: "custom"}}}
 	open := func() OnboardModel {
-		return feed(t, menuAt(t, h2aMenu(t, ollamaCfg()), phaseEmbModel), fetched)
+		return feed(t, menuAt(t, testMenu(t, ollamaCfg()), phaseEmbModel), fetched)
 	}
 	m, _ := step(t, open(), "down", "esc")
 	if r := menuSave(t, m); r.EmbeddingModel != "bge-m3" {
@@ -169,7 +169,7 @@ func TestOnboardMenuEscKeepsModelAndConfirmedHost(t *testing.T) {
 		t.Errorf("enter saved %q", r.EmbeddingModel)
 	}
 
-	m = menuAt(t, h2aMenu(t, ollamaCfg()), phaseEmbHost)
+	m = menuAt(t, testMenu(t, ollamaCfg()), phaseEmbHost)
 	m.embHostInput.SetValue("http://other:11434")
 	m, _ = step(t, m, "enter", "Z", "esc")
 	if r := menuSave(t, m); r.OllamaHost != "http://other:11434" || r.OllamaAPIKey != "" {
@@ -181,7 +181,7 @@ func TestOnboardMenuEscOnUnsupportedBackend(t *testing.T) {
 	if gleann.IsFaissSupported() {
 		t.Skip("FAISS build")
 	}
-	m := menuAt(t, h2aMenu(t, ollamaCfg()), phaseBackend)
+	m := menuAt(t, testMenu(t, ollamaCfg()), phaseBackend)
 	m, _ = step(t, m, "down", "down", "down", "down", "enter", "esc") // enter is refused
 	if r := menuSave(t, m); r.Backend != "hnsw" {
 		t.Errorf("backend = %q", r.Backend)

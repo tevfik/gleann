@@ -7,10 +7,10 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
-// TestCLIESearchExplainNoteHonoursQuiet: the multi-index --explain note is a
+// TestCLISearchExplainNoteHonoursQuiet: the multi-index --explain note is a
 // status message, not an error, so --quiet suppresses it while the results
 // stay. Without --quiet the note explains why no explanations are shown.
-func TestCLIESearchExplainNoteHonoursQuiet(t *testing.T) {
+func TestCLISearchExplainNoteHonoursQuiet(t *testing.T) {
 	e := newCLIEnv(t)
 	e.sampleDocs()
 	e.build("idx1")

@@ -42,7 +42,7 @@ func TestInitializeInstructions_IncludesIndexDescriptions(t *testing.T) {
 	writeCatalogTestMeta(t, indexDir, "nodesc", "", []string{"code"}, true)
 
 	srv := NewServer(Config{IndexDir: indexDir, ToolsProfile: "core", Version: "test"})
-	res := mcp06Initialize(t, srv)
+	res := contractInitialize(t, srv)
 
 	if !strings.Contains(res.Instructions, "Available indexes") {
 		t.Fatalf("expected Available indexes section:\n%s", res.Instructions)
@@ -56,7 +56,7 @@ func TestInitializeInstructions_IncludesIndexDescriptions(t *testing.T) {
 	if strings.Contains(res.Instructions, "- nodesc") {
 		t.Errorf("index without description should be omitted:\n%s", res.Instructions)
 	}
-	mcp06AssertMentionsRegistered(t, res.Instructions, srv)
+	contractAssertMentionsRegistered(t, res.Instructions, srv)
 }
 
 func TestInitializeInstructions_RespectsGLEANNTagsAndClientPin(t *testing.T) {
@@ -87,7 +87,7 @@ func TestInitializeInstructions_RespectsGLEANNTagsAndClientPin(t *testing.T) {
 }
 
 func TestMCP_ToolDescriptionsReflexiveTriggers(t *testing.T) {
-	srv := mcp06ProfileServer(t, Config{ToolsProfile: "core"}, "")
+	srv := contractProfileServer(t, Config{ToolsProfile: "core"}, "")
 	memTool := srv.buildMemorySearchTool()
 	if !strings.Contains(memTool.Description, "before claiming a decision was never made") {
 		t.Errorf("memory_search description missing reflexive trigger: %q", memTool.Description)

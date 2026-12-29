@@ -14,7 +14,7 @@ func TestOnboardProviderSwitchKeepsKeysApart(t *testing.T) {
 	for _, stored := range []string{"sk-ant", ""} {
 		cfg := twoKeysCfg()
 		cfg.AnthropicKey = stored
-		m := menuAt(t, h2aMenu(t, cfg), phaseLLMProvider)
+		m := menuAt(t, testMenu(t, cfg), phaseLLMProvider)
 		m, _ = step(t, m, "down", "enter")
 		if got := m.llmProviders[m.llmProviderIdx]; got != "anthropic" {
 			t.Fatalf("provider = %q", got)
@@ -29,14 +29,14 @@ func TestOnboardProviderSwitchKeepsKeysApart(t *testing.T) {
 // The OpenAI key can be edited from both the embedding and the LLM entry.
 func TestOnboardOpenAIKeyEditIsSaved(t *testing.T) {
 	for _, entry := range []wizardPhase{phaseEmbHost, phaseLLMHost} {
-		m := menuAt(t, h2aMenu(t, twoKeysCfg()), entry)
+		m := menuAt(t, testMenu(t, twoKeysCfg()), entry)
 		m, _ = step(t, m, "X", "enter")
 		if r := menuSave(t, m); r.OpenAIKey != "sk-openaiX" {
 			t.Errorf("entry %d: saved %q", entry, r.OpenAIKey)
 		}
 	}
 	// With another embedder the LLM step is the only place that asks for it.
-	m := h2aWizard(t, "ollama", "openai")
+	m := testWizard(t, "ollama", "openai")
 	m.phase = phaseLLMProvider
 	m, _ = step(t, m, "enter", "k", "e", "y")
 	m.buildResult()
@@ -46,7 +46,7 @@ func TestOnboardOpenAIKeyEditIsSaved(t *testing.T) {
 	// The Anthropic key is still typed into its own field.
 	cfg := twoKeysCfg()
 	cfg.LLMProvider = "anthropic"
-	m = menuAt(t, h2aMenu(t, cfg), phaseLLMHost)
+	m = menuAt(t, testMenu(t, cfg), phaseLLMHost)
 	m, _ = step(t, m, "X", "enter")
 	if r := menuSave(t, m); r.AnthropicKey != "sk-antX" || r.OpenAIKey != "sk-openai" {
 		t.Errorf("anthropic=%q openai=%q", r.AnthropicKey, r.OpenAIKey)

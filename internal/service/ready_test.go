@@ -38,7 +38,7 @@ func freeAddr(t *testing.T) string {
 }
 
 func TestWaitReady(t *testing.T) {
-	h2Home(t)
+	testHome(t)
 
 	// Not answering at first (503), then healthy.
 	var calls atomic.Int32
@@ -78,7 +78,7 @@ func TestWaitReady(t *testing.T) {
 }
 
 func TestStart_AddressInUse(t *testing.T) {
-	h2Home(t)
+	testHome(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

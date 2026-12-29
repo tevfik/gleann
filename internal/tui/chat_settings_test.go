@@ -7,7 +7,7 @@ import (
 
 func saveRoles(t *testing.T) {
 	t.Helper()
-	h2cHome(t)
+	testHome(t)
 	if err := SaveConfig(OnboardResult{Completed: true, Roles: map[string][]string{
 		"pirate":   {"Talk like a pirate.", "Be brief."},
 		"reviewer": {"My own reviewer."},
@@ -19,12 +19,12 @@ func saveRoles(t *testing.T) {
 // Roles of config.json change the system prompt like the built-in ones.
 func TestSettingsApplyConfigRole(t *testing.T) {
 	saveRoles(t)
-	m := NewChatModel(h2cMockChat(), "idx", "mock")
+	m := NewChatModel(testMockChat(), "idx", "mock")
 	for name, want := range map[string]string{
 		"pirate":   "Talk like a pirate.\nBe brief.",
 		"reviewer": "My own reviewer.", // wins over the built-in role
 	} {
-		m.roleIdx = h2aIdx(t, m.roleNames, name)
+		m.roleIdx = testIdx(t, m.roleNames, name)
 		m.applySettings()
 		if m.systemPrompt != want || m.chat.Config().SystemPrompt != want {
 			t.Errorf("%s: panel %q, engine %q, want %q", name, m.systemPrompt, m.chat.Config().SystemPrompt, want)
@@ -34,7 +34,7 @@ func TestSettingsApplyConfigRole(t *testing.T) {
 		}
 	}
 	// A built-in role with several parts is used whole.
-	m.roleIdx = h2aIdx(t, m.roleNames, "shell")
+	m.roleIdx = testIdx(t, m.roleNames, "shell")
 	m.applySettings()
 	if !strings.Contains(m.systemPrompt, "one-liners") || !strings.Contains(m.systemPrompt, "do not explain") {
 		t.Errorf("shell: %q", m.systemPrompt)
@@ -44,7 +44,7 @@ func TestSettingsApplyConfigRole(t *testing.T) {
 func chatKeys(t *testing.T, m ChatModel, keys ...string) ChatModel {
 	t.Helper()
 	for _, k := range keys {
-		res, _ := m.Update(h2cKey(k))
+		res, _ := m.Update(testKey(k))
 		m = res.(ChatModel)
 	}
 	return m
@@ -53,8 +53,8 @@ func chatKeys(t *testing.T, m ChatModel, keys ...string) ChatModel {
 // A prompt edited after choosing a role stays; an untouched one keeps the role.
 func TestSettingsEditedPromptWinsOverRole(t *testing.T) {
 	saveRoles(t)
-	m := NewChatModel(h2cMockChat(), "idx", "mock")
-	m.roleIdx = h2aIdx(t, m.roleNames, "pirate")
+	m := NewChatModel(testMockChat(), "idx", "mock")
+	m.roleIdx = testIdx(t, m.roleNames, "pirate")
 	m.applySettings()
 
 	m = chatKeys(t, m, "ctrl+s")
@@ -75,9 +75,9 @@ func TestSettingsEditedPromptWinsOverRole(t *testing.T) {
 // Opening the settings during an answer must not stop it; the changes reach
 // the engine when the answer is complete.
 func TestSettingsDuringAnswerKeepStreaming(t *testing.T) {
-	h2cHome(t)
+	testHome(t)
 	for _, closeEarly := range []bool{false, true} {
-		m := NewChatModel(h2cMockChat(), "idx", "mock")
+		m := NewChatModel(testMockChat(), "idx", "mock")
 		oldPenalty := m.chat.RepeatPenalty()
 		ch := make(chan string, 3)
 		ch <- "one "

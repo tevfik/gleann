@@ -198,13 +198,6 @@ func TestContainsAllTagsCaseInsensitive(t *testing.T) {
 
 // ── buildRecallContext ─────────────────────────────────────────
 
-func TestBuildRecallContextEmpty(t *testing.T) {
-	got := buildRecallContext(UnifiedRecallResponse{Query: "test"})
-	if !strings.Contains(got, "<memory_context>") || !strings.Contains(got, "</memory_context>") {
-		t.Error("should have memory_context tags")
-	}
-}
-
 func TestBuildRecallContextWithBlocks(t *testing.T) {
 	resp := UnifiedRecallResponse{
 		Query: "test",

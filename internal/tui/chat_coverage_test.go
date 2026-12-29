@@ -271,7 +271,7 @@ func TestChatSlashRememberWithMgr(t *testing.T) {
 }
 
 // /remember with no manager shows unavailable message
-func TestChatSlashRememberNoMgrCov(t *testing.T) {
+func TestChatSlashRememberNoMgr(t *testing.T) {
 	m := newTestChatModel(t)
 	m.memoryMgr = nil
 	m.textarea.SetValue("/remember some fact")
@@ -313,7 +313,7 @@ func TestChatSlashForgetWithMgr(t *testing.T) {
 }
 
 // /forget with no manager shows unavailable message
-func TestChatSlashForgetNoMgrCov(t *testing.T) {
+func TestChatSlashForgetNoMgr(t *testing.T) {
 	m := newTestChatModel(t)
 	m.memoryMgr = nil
 	m.textarea.SetValue("/forget some query")
@@ -377,22 +377,6 @@ func TestChatSlashMemoriesEmpty(t *testing.T) {
 
 // ── Settings: left/right to adjust ──────────────────────────────
 
-func TestUpdateSettingsLeftRightCov(t *testing.T) {
-	m := newTestChatModel(t)
-	m.showSettings = true
-	m.settingsCursor = 0 // temperature
-
-	result, _ := m.updateSettings(tea.KeyPressMsg{Code: 'l'})
-	cm := result.(ChatModel)
-	// Should adjust setting right (increase)
-	_ = cm // just verify no panic
-
-	result, _ = cm.updateSettings(tea.KeyPressMsg{Code: 'h'})
-	cm = result.(ChatModel)
-	// Should adjust setting left (decrease)
-	_ = cm
-}
-
 func TestUpdateSettingsEnterOnPromptField(t *testing.T) {
 	m := newTestChatModel(t)
 	m.showSettings = true
@@ -404,18 +388,6 @@ func TestUpdateSettingsEnterOnPromptField(t *testing.T) {
 
 	if !cm.editingPrompt {
 		t.Error("enter on system prompt field should enter editing mode")
-	}
-}
-
-func TestUpdateSettingsWindowSizeCov(t *testing.T) {
-	m := newTestChatModel(t)
-	m.showSettings = true
-
-	result, _ := m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
-	cm := result.(ChatModel)
-
-	if cm.width != 200 || cm.height != 60 {
-		t.Error("should update dimensions")
 	}
 }
 

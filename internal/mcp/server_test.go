@@ -188,13 +188,13 @@ func TestHandleList_EmptyIndexDir(t *testing.T) {
 func TestHandleList_WithIndexes(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a fake index directory with meta.json
+	// Create a fake index directory with its metadata file
 	indexDir := filepath.Join(tmpDir, "test-index")
 	if err := os.MkdirAll(indexDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	metaJSON := `{"name":"test-index","backend":"hnsw","embedding_model":"bge-m3","num_passages":42}`
-	if err := os.WriteFile(filepath.Join(indexDir, "meta.json"), []byte(metaJSON), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(indexDir, "test-index.meta.json"), []byte(metaJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,8 +210,8 @@ func TestHandleList_WithIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleList returned error: %v", err)
 	}
-	if result == nil {
-		t.Fatal("handleList returned nil result")
+	if got := extractText(result); !strings.Contains(got, "test-index") {
+		t.Errorf("the list does not name the index: %q", got)
 	}
 }
 

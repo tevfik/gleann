@@ -6,11 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/tevfik/gleann/internal/a2a"
-	"github.com/tevfik/gleann/internal/embedding"
-	"github.com/tevfik/gleann/internal/indexing"
-	"github.com/tevfik/gleann/internal/metafault"
-	"github.com/tevfik/gleann/internal/store"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +18,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/internal/a2a"
+	"github.com/tevfik/gleann/internal/embedding"
+	"github.com/tevfik/gleann/internal/indexing"
+	"github.com/tevfik/gleann/internal/metafault"
+	"github.com/tevfik/gleann/internal/store"
 
 	"github.com/tevfik/gleann/pkg/gleann"
 )

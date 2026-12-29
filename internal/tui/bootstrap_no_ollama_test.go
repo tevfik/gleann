@@ -8,7 +8,6 @@ package tui
 
 import (
 	"encoding/json"
-	"github.com/tevfik/gleann/internal/testenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // isolateNoOllamaEnv is isolateHome plus the XDG/GLEANN/Ollama variables, so

@@ -89,7 +89,7 @@ func explainIn(t *testing.T, indexDir, name, symbol string) cliResult {
 	return e.run("graph", "explain", symbol, "--index", name, "--index-dir", indexDir)
 }
 
-func TestCLICGraphExplainTestCallers(t *testing.T) {
+func TestCLIGraphExplainTestCallers(t *testing.T) {
 	dir, name := newImpSymIndex(t)
 
 	// 25 test callers: the count is printed and the list is capped at 20.

@@ -186,20 +186,9 @@ func TestHandleChatCompletions_SyncNoIndex(t *testing.T) {
 	}
 }
 
-func TestHandleChatCompletions_BadJSONCov(t *testing.T) {
+func TestHandleChatCompletions_BadJSON(t *testing.T) {
 	s := &Server{config: gleann.DefaultConfig(), searchers: map[string]*gleann.LeannSearcher{}}
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString("{bad"))
-	w := httptest.NewRecorder()
-	s.handleChatCompletions(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("expected 400, got %d", w.Code)
-	}
-}
-
-func TestHandleChatCompletions_EmptyMessagesCov(t *testing.T) {
-	s := &Server{config: gleann.DefaultConfig(), searchers: map[string]*gleann.LeannSearcher{}}
-	body, _ := json.Marshal(oaiChatRequest{Model: "gpt-4o", Messages: nil})
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	s.handleChatCompletions(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -236,20 +225,6 @@ func TestHandleChatCompletions_WithHeaderOptions(t *testing.T) {
 }
 
 // ── handleListConversations ────────────────────────────────────
-
-func TestHandleListConversationsCov(t *testing.T) {
-	config := gleann.DefaultConfig()
-	s := &Server{config: config, searchers: map[string]*gleann.LeannSearcher{}}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/conversations", nil)
-	w := httptest.NewRecorder()
-	s.handleListConversations(w, req)
-
-	// Just verify it returns 200 and valid JSON (uses default store)
-	if w.Code != http.StatusOK {
-		t.Errorf("expected 200, got %d", w.Code)
-	}
-}
 
 // ── handleGetConversation ──────────────────────────────────────
 
@@ -557,7 +532,7 @@ func TestHandleMetrics_PrometheusFormat(t *testing.T) {
 
 // ── writeError ─────────────────────────────────────────────────
 
-func TestWriteError_FormatCov(t *testing.T) {
+func TestWriteError_Format(t *testing.T) {
 	w := httptest.NewRecorder()
 	writeError(w, http.StatusBadRequest, "test error")
 	if w.Code != http.StatusBadRequest {
@@ -604,15 +579,6 @@ func TestWithMiddleware_OptionsRequest(t *testing.T) {
 
 // ── clientIP / sanitizeIP / isPrivate ──────────────────────────
 
-func TestClientIP_DirectConnectionCov(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "203.0.113.50:12345"
-	got := clientIP(req, nil)
-	if got != "203.0.113.50" {
-		t.Errorf("expected 203.0.113.50, got %s", got)
-	}
-}
-
 func TestClientIP_TrustsXFFFromPrivate(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
@@ -640,43 +606,6 @@ func TestClientIP_XRealIPFromLoopback(t *testing.T) {
 	got := clientIP(req, nil)
 	if got != "192.168.1.100" {
 		t.Errorf("expected 192.168.1.100 from X-Real-IP, got %s", got)
-	}
-}
-
-func TestSanitizeIPCov(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"192.168.1.1", "192.168.1.1"},
-		{"  10.0.0.1", "10.0.0.1"},
-		{"not-an-ip", ""},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		got := sanitizeIP(tt.input)
-		if got != tt.expected {
-			t.Errorf("sanitizeIP(%q) = %q, want %q", tt.input, got, tt.expected)
-		}
-	}
-}
-
-func TestIsPrivateCov(t *testing.T) {
-	tests := []struct {
-		addr     string
-		expected bool
-	}{
-		{"127.0.0.1:8080", true},
-		{"192.168.1.1:8080", true},
-		{"10.0.0.1:8080", true},
-		{"203.0.113.50:8080", false},
-		{"8.8.8.8:53", false},
-	}
-	for _, tt := range tests {
-		got := isPrivate(tt.addr)
-		if got != tt.expected {
-			t.Errorf("isPrivate(%q) = %v, want %v", tt.addr, got, tt.expected)
-		}
 	}
 }
 

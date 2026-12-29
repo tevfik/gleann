@@ -182,29 +182,6 @@ func TestFilterRerankerModelsNone(t *testing.T) {
 	}
 }
 
-func TestFormatModelSize(t *testing.T) {
-	tests := []struct {
-		bytes int64
-		want  string
-	}{
-		{0, ""},
-		{500, ""},
-		{1048576, "1MB"},
-		{5242880, "5MB"},
-		{1073741824, "1.0GB"},
-		{4294967296, "4.0GB"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.want, func(t *testing.T) {
-			got := formatModelSize(tt.bytes)
-			if got != tt.want {
-				t.Errorf("formatModelSize(%d) = %q, want %q", tt.bytes, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestPickPreferredExtended(t *testing.T) {
 	models := []ModelInfo{
 		{Name: "llama3.2"},
@@ -327,13 +304,6 @@ func TestFetchModels(t *testing.T) {
 	_, err := fetchModels("unsupported", "", "")
 	if err == nil {
 		t.Error("expected error for unsupported provider")
-	}
-}
-
-func TestSharedLibNames(t *testing.T) {
-	names := sharedLibNames()
-	if len(names) == 0 {
-		t.Error("sharedLibNames should return non-empty list")
 	}
 }
 

@@ -10,11 +10,11 @@ import (
 // with the missing-endpoint error and the LLM server gets nothing.
 func TestBatchAskOpenAIWithoutEndpointSendsNothing(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "")
-	srv, llm := h2LLMServer(t, func(c *Config) {
+	srv, llm := testLLMServer(t, func(c *Config) {
 		c.LLMProvider = "openai"
 		c.OpenAIAPIKey = "sk-batch"
 	})
-	res := h2Call(t, srv.handleBatchAsk, map[string]any{"index": "idx", "questions": []any{"secret?"}})
+	res := testCall(t, srv.handleBatchAsk, map[string]any{"index": "idx", "questions": []any{"secret?"}})
 	if out := extractText(res); !strings.Contains(out, "openai endpoint not set") {
 		t.Errorf("batch output lacks the missing-endpoint error:\n%s", out)
 	}

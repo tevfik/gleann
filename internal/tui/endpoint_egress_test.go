@@ -68,13 +68,13 @@ func (r *egressRecorder) calls() ([]string, []string) {
 // the chat it opened.
 func tuiChatConfig(t *testing.T, saved OnboardResult) *gleann.LeannChat {
 	t.Helper()
-	h2bHome(t)
-	h2bClassicChat(t)
+	testHome(t)
+	testClassicChat(t)
 	if err := SaveConfig(saved); err != nil {
 		t.Fatal(err)
 	}
 	var chat ChatModel
-	h2bScript(t, h2bPickNoIndex, h2bChatScreen(&chat))
+	testScript(t, testPickNoIndex, testChatScreen(&chat))
 	if err := RunChatFlow(); err != nil {
 		t.Fatalf("RunChatFlow: %v", err)
 	}

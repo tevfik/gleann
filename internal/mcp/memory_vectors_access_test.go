@@ -70,7 +70,7 @@ func TestMemoryToolsDoNotReachAnotherTenantsVectorIndex(t *testing.T) {
 				if tool == "delete" {
 					h = srv.handleDeleteEntity
 				}
-				if res := h2Call(t, h, args); !res.IsError || !strings.Contains(extractText(res), "access denied") {
+				if res := testCall(t, h, args); !res.IsError || !strings.Contains(extractText(res), "access denied") {
 					t.Errorf("%s: error=%v %q, want access denied", tool, res.IsError, extractText(res))
 				}
 			}
@@ -88,7 +88,7 @@ func TestMemoryToolsKeepUsingTheirOwnVectorIndex(t *testing.T) {
 	t.Setenv("GLEANN_TAGS", "team")
 	for _, id := range []string{"n1", "n2"} {
 		args := map[string]any{"index": "mine", "nodes": []any{map[string]any{"id": id, "type": "fact", "content": "fact " + id}}}
-		if res := h2Call(t, srv.handleInjectKG, args); res.IsError {
+		if res := testCall(t, srv.handleInjectKG, args); res.IsError {
 			t.Fatalf("inject %s: %s", id, extractText(res))
 		}
 	}

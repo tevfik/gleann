@@ -116,7 +116,7 @@ func TestEmbedBreaker_AbortedProbeReleasesTheSlot(t *testing.T) {
 
 // scriptedEmbedder answers every query with its current result and counts calls.
 type scriptedEmbedder struct {
-	covEmbedder
+	flakyEmbedder
 	mu    sync.Mutex
 	calls int
 	err   error // returned while set
@@ -135,7 +135,7 @@ func (e *scriptedEmbedder) ComputeSingle(ctx context.Context, text string) ([]fl
 	if err != nil {
 		return nil, err
 	}
-	return e.covEmbedder.ComputeSingle(ctx, text)
+	return e.flakyEmbedder.ComputeSingle(ctx, text)
 }
 
 func (e *scriptedEmbedder) set(err error, block bool) {
@@ -184,7 +184,7 @@ func statusSearch(t *testing.T, s *LeannSearcher, want int, opts ...SearchOption
 }
 
 func TestSearch_BreakerSkipsFailedEmbedderAndRecovers(t *testing.T) {
-	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, err: errRefused}
+	emb := &scriptedEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, err: errRefused}
 	s, clk, logs := loadBreakerSearcher(t, emb)
 
 	// The query that trips the breaker already reports that it is lexical.
@@ -223,7 +223,7 @@ func TestSearch_BreakerSkipsFailedEmbedderAndRecovers(t *testing.T) {
 // A request-level error (400, bad key, unknown model) falls back for that
 // search only: it must not take every other query of the index to BM25.
 func TestSearch_RequestErrorDoesNotTripBreaker(t *testing.T) {
-	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, err: errors.New("POST http://127.0.0.1:45003/v1/embeddings returned 400: input invalid")}
+	emb := &scriptedEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, err: errors.New("POST http://127.0.0.1:45003/v1/embeddings returned 400: input invalid")}
 	s, _, _ := loadBreakerSearcher(t, emb)
 	if st := statusSearch(t, s, 1); !st.IsLexical() {
 		t.Fatalf("the failed query itself should be lexical: %+v", st)
@@ -243,7 +243,7 @@ func TestSearch_RequestErrorDoesNotTripBreaker(t *testing.T) {
 
 // A dimension mismatch is the caller's configuration problem, not an outage.
 func TestSearch_DimensionMismatchDoesNotTripBreaker(t *testing.T) {
-	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}}
+	emb := &scriptedEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}}
 	s, _, _ := loadBreakerSearcher(t, emb)
 	s.meta.Dimensions = 5 // the index claims another size than the embedder returns
 	if _, err := s.Search(context.Background(), "tokio", WithTopK(3), WithHybridAlpha(0.5)); err == nil {
@@ -258,7 +258,7 @@ func TestSearch_DimensionMismatchDoesNotTripBreaker(t *testing.T) {
 // the caller's own deadline is much longer. The first call of a searcher may be
 // a cold model load, so only that one falls back without opening the breaker.
 func TestSearch_HungEmbedderTripsAtEmbedDeadline(t *testing.T) {
-	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, block: true}
+	emb := &scriptedEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, block: true}
 	s, _, _ := loadBreakerSearcher(t, emb)
 	s.embedTimeout = 30 * time.Millisecond
 
@@ -296,14 +296,14 @@ func TestSearch_HungEmbedderTripsAtEmbedDeadline(t *testing.T) {
 // slowEmbedder answers after a delay, ignoring the context like an in-process
 // model does.
 type slowEmbedder struct {
-	covEmbedder
+	flakyEmbedder
 	delay time.Duration
 }
 
 func (e *slowEmbedder) ComputeSingle(ctx context.Context, text string) ([]float32, error) {
 	select {
 	case <-time.After(e.delay):
-		return e.covEmbedder.ComputeSingle(ctx, text)
+		return e.flakyEmbedder.ComputeSingle(ctx, text)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -338,7 +338,7 @@ func TestSearch_EmbedDeadlineIsConfigurable(t *testing.T) {
 // over a shorter budget falls back (the second call, once warm, trips).
 func TestSearch_SlowEmbedderWithinBudgetStaysHybrid(t *testing.T) {
 	t.Setenv(EmbeddingQueryTimeoutEnv, "")
-	emb := &slowEmbedder{covEmbedder: covEmbedder{dim: 8}, delay: 150 * time.Millisecond}
+	emb := &slowEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, delay: 150 * time.Millisecond}
 	s, _, _ := loadBreakerSearcher(t, emb)
 	s.config.EmbeddingQueryTimeout = "5s" // the config key, no test override
 	for i := 0; i < 2; i++ {
@@ -355,7 +355,7 @@ func TestSearch_SlowEmbedderWithinBudgetStaysHybrid(t *testing.T) {
 
 // An in-process embedder cannot be cancelled and loads on first use: no deadline.
 func TestSearch_InProcessEmbedderHasNoDeadline(t *testing.T) {
-	emb := &inProcessEmbedder{slowEmbedder{covEmbedder: covEmbedder{dim: 8}, delay: 150 * time.Millisecond}}
+	emb := &inProcessEmbedder{slowEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, delay: 150 * time.Millisecond}}
 	s, _, _ := loadBreakerSearcher(t, emb)
 	s.embedTimeout = 10 * time.Millisecond
 	for i := 0; i < 2; i++ {
@@ -397,7 +397,7 @@ func TestSearchStatus_ConcurrentAndAggregated(t *testing.T) {
 // A caller that gives up first says nothing about the embedder, and a probe it
 // cancels does not cost a cool-down.
 func TestSearch_CallerCancelDoesNotTripAndFreesProbe(t *testing.T) {
-	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, block: true}
+	emb := &scriptedEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, block: true}
 	s, clk, _ := loadBreakerSearcher(t, emb)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
@@ -424,7 +424,7 @@ func TestSearch_CallerCancelDoesNotTripAndFreesProbe(t *testing.T) {
 
 // Degraded search keeps the one-per-file stage of the lexical path.
 func TestSearch_DegradedKeepsOnePerFile(t *testing.T) {
-	emb := &scriptedEmbedder{covEmbedder: covEmbedder{dim: 8}, err: errRefused}
+	emb := &scriptedEmbedder{flakyEmbedder: flakyEmbedder{dim: 8}, err: errRefused}
 	s, _, _ := loadBreakerSearcher(t, emb)
 	rs, err := s.Search(context.Background(), "channels", WithTopK(5), WithHybridAlpha(0.5), WithOnePerFile(true))
 	if err != nil {

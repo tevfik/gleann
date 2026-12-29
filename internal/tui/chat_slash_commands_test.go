@@ -72,10 +72,10 @@ func ollamaChat(url string) *gleann.LeannChat {
 func runScript(t *testing.T, m ChatModel, input string, whileRunning ...string) ChatModel {
 	t.Helper()
 	m.textarea.SetValue(input)
-	res, cmd := m.Update(h2cKey("enter"))
+	res, cmd := m.Update(testKey("enter"))
 	m = res.(ChatModel)
 	if !m.waiting || cmd == nil {
-		t.Fatalf("%s must run in the background: %q", input, h2cLast(m))
+		t.Fatalf("%s must run in the background: %q", input, testLast(m))
 	}
 	done := make(chan tea.Msg, 2)
 	for _, c := range cmd().(tea.BatchMsg) {
@@ -138,7 +138,7 @@ func TestScriptCommand_SavesExtractedScript(t *testing.T) {
 	for _, f := range files {
 		checkSavedScript(t, f)
 	}
-	if out := h2cLast(m); !strings.Contains(out, "Generated script") || !strings.Contains(out, "echo hello") || !strings.Contains(out, dir) {
+	if out := testLast(m); !strings.Contains(out, "Generated script") || !strings.Contains(out, "echo hello") || !strings.Contains(out, dir) {
 		t.Errorf("unexpected output: %s", out)
 	}
 }
@@ -150,16 +150,16 @@ func TestScriptCommand_Failures(t *testing.T) {
 	defer broken.Close()
 	m := newTestChatModel(t)
 	m.chat = ollamaChat(broken.URL)
-	if out := h2cLast(runScript(t, m, "/script anything")); !strings.Contains(out, "Script generation failed") {
+	if out := testLast(runScript(t, m, "/script anything")); !strings.Contains(out, "Script generation failed") {
 		t.Errorf("LLM failure: %q", out)
 	}
 	// The mock echoes the prompt, which holds no script.
-	if out := h2cLast(runScript(t, mockChatModel(t), "/script count lines")); !strings.Contains(out, "no valid script") {
+	if out := testLast(runScript(t, mockChatModel(t), "/script count lines")); !strings.Contains(out, "no valid script") {
 		t.Errorf("no script: %q", out)
 	}
 	scriptTempDir(t, filepath.Join(t.TempDir(), "missing"))
 	m.chat = ollamaChat(ollamaChatServer(t, "#!/bin/bash\necho x").URL)
-	if out := h2cLast(runScript(t, m, "/script t")); !strings.Contains(out, "Script not saved") {
+	if out := testLast(runScript(t, m, "/script t")); !strings.Contains(out, "Script not saved") {
 		t.Errorf("unwritable temp dir: %q", out)
 	}
 }
@@ -189,7 +189,7 @@ func TestScriptCommand_EscCancels(t *testing.T) {
 	url, _ := blockedLLM(t)
 	m.chat = ollamaChat(url)
 	m = runScript(t, m, "/script never ends", "esc")
-	if out := h2cLast(m); !strings.Contains(out, "cancelled") || m.quitting || m.cancelScript != nil {
+	if out := testLast(m); !strings.Contains(out, "cancelled") || m.quitting || m.cancelScript != nil {
 		t.Errorf("%q quitting=%v", out, m.quitting)
 	}
 	if files := savedScripts(t, dir); len(files) != 0 {
