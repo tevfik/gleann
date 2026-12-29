@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.30.2] — 2026-12-29
+
 ### Changed
 - **Documents before pictures.** The first build of a large folder stores its files in batches, and every batch can be searched as soon as it is stored. Pictures now come last, so an album of thousands of photos no longer delays the documents next to it.
 
