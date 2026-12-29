@@ -4,6 +4,9 @@
 package testenv
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,4 +120,29 @@ func AssertGoEnvPinned(t TB) {
 	if rel, err := filepath.Rel(home, mc); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		t.Errorf("GOMODCACHE %q is under the temp HOME %q: call testenv.PinGoEnv before swapping HOME", mc, home)
 	}
+}
+
+// FreeAddr returns a loopback address nothing listens on, for a test whose
+// server starts later, in another process or never. A port that "127.0.0.1:0"
+// gave and that was closed again does not do: the system may give it to a test
+// server of another package, which then answers in place of the missing one.
+// The ports here lie below the range the system takes such ports from (from
+// 32768 on Linux, from 49152 on macOS and Windows).
+func FreeAddr(t interface {
+	Helper()
+	Fatal(args ...any)
+}) string {
+	t.Helper()
+	const first, count = 12000, 20000
+	var err error
+	for range 100 {
+		addr := fmt.Sprintf("127.0.0.1:%d", first+rand.IntN(count))
+		var ln net.Listener
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			ln.Close()
+			return addr
+		}
+	}
+	t.Fatal("no free port:", err)
+	return ""
 }

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // TestSignalPluginProcess is not a test: TestSignalStopsPlugins runs the test
@@ -65,12 +67,7 @@ func TestSignalStopsPlugins(t *testing.T) {
 		t.Run(sig.String(), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			l, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := l.Addr().String()
-			l.Close()
+			addr := testenv.FreeAddr(t)
 			docs := filepath.Join(dir, "docs")
 			cfg := filepath.Join(dir, "home", ".gleann")
 			for _, d := range []string{docs, cfg} {

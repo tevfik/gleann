@@ -1,9 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // First-run `gleann serve` without --host resolves the Ollama host from
@@ -15,7 +16,7 @@ func TestServeFirstRunHonoursOllamaHostAndNeverPulls(t *testing.T) {
 	e.Ollama.mu.Lock()
 	e.Ollama.models = []string{"llama3.2:latest"} // none of the default models
 	e.Ollama.mu.Unlock()
-	addr := fmt.Sprintf("127.0.0.1:%d", d2FreePort(t))
+	addr := testenv.FreeAddr(t)
 
 	r, ok := d2Serve(t, e, func(string) {}, "--addr", addr)
 	wantExit(t, r, 0)

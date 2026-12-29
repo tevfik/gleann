@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tevfik/gleann/internal/testenv"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -149,17 +150,6 @@ func TestCLID2SetupCheckAndBootstrap(t *testing.T) {
 	wantExit(t, e.run("setup", "--bogus"), 2)
 }
 
-// d2FreePort returns a loopback port that was free a moment ago.
-func d2FreePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 // d2Serve runs `gleann serve args...`; once /health answers it calls probe
 // with the base URL and stops the server the way SIGINT does.
 func d2Serve(t *testing.T, e *cliEnv, probe func(base string), args ...string) (cliResult, bool) {
@@ -222,7 +212,7 @@ func TestCLID2ServeStartsAndStops(t *testing.T) {
 	e := newCLIEnv(t)
 	e.sampleDocs()
 	e.build("demo")
-	addr := fmt.Sprintf("127.0.0.1:%d", d2FreePort(t))
+	addr := testenv.FreeAddr(t)
 
 	var indexes, settingsPut, settingsGet, adminTok string
 	r, ok := d2Serve(t, e, func(base string) {
@@ -282,7 +272,8 @@ func TestCLID2ServeStartsAndStops(t *testing.T) {
 func TestCLID2ServeAuthOffAndPortFlag(t *testing.T) {
 	e := newCLIEnv(t)
 	t.Setenv("GLEANN_AUTH", "off")
-	port := d2FreePort(t)
+	addr := testenv.FreeAddr(t)
+	_, port, _ := strings.Cut(addr, ":")
 	var health string
 	stopC := make(chan chan<- os.Signal, 1)
 	orig := serveNotify
@@ -294,7 +285,7 @@ func TestCLID2ServeAuthOffAndPortFlag(t *testing.T) {
 		stop := <-stopC
 		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
-			resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/indexes", port))
+			resp, err := http.Get("http://" + addr + "/api/indexes")
 			if err == nil {
 				b, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
@@ -305,10 +296,10 @@ func TestCLID2ServeAuthOffAndPortFlag(t *testing.T) {
 		}
 		stop <- os.Interrupt
 	}()
-	r := e.run("serve", "--port", fmt.Sprint(port), "--quiet", "--host", e.Ollama.URL)
+	r := e.run("serve", "--port", port, "--quiet", "--host", e.Ollama.URL)
 	<-done
 	wantExit(t, r, 0)
-	mustContain(t, "serve auth off", r.Out, fmt.Sprintf("starting on 127.0.0.1:%d", port), "Auth:      DISABLED (loopback only)")
+	mustContain(t, "serve auth off", r.Out, "starting on "+addr, "Auth:      DISABLED (loopback only)")
 	if !strings.HasPrefix(health, "200") {
 		t.Errorf("unauthenticated GET /api/indexes with auth off = %q", health)
 	}
@@ -382,7 +373,7 @@ func TestCLID2ServeAddrHelpers(t *testing.T) {
 
 func TestCLID2ServeTokenMatchesFile(t *testing.T) {
 	e := newCLIEnv(t)
-	addr := fmt.Sprintf("127.0.0.1:%d", d2FreePort(t))
+	addr := testenv.FreeAddr(t)
 	r, ok := d2Serve(t, e, func(string) {}, "--addr", addr, "--quiet", "--host", e.Ollama.URL)
 	wantExit(t, r, 0)
 	if !ok {
@@ -400,8 +391,7 @@ func TestCLID2ServeTokenMatchesFile(t *testing.T) {
 
 func TestCLID2ServeSavedAddrAndLlamaFallback(t *testing.T) {
 	e := newCLIEnv(t)
-	port := d2FreePort(t)
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	addr := testenv.FreeAddr(t)
 	// The saved config asks for the embedded llama.cpp server, which cannot
 	// start here: serve falls back to Ollama in memory only.
 	cfg := map[string]any{

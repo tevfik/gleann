@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tevfik/gleann/internal/testenv"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -50,13 +51,7 @@ func TestFakeUploadPluginProcess(t *testing.T) {
 
 func freeURL(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return "http://" + addr
+	return "http://" + testenv.FreeAddr(t)
 }
 
 func skipWithoutUnix(t *testing.T, tools ...string) {

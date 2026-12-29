@@ -1,7 +1,6 @@
 package gleann
 
 import (
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -9,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 func requireUnixTools(t *testing.T, tools ...string) {
@@ -26,13 +27,7 @@ func requireUnixTools(t *testing.T, tools ...string) {
 // unusedURL returns an http URL on a port nothing listens on.
 func unusedURL(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return "http://" + addr
+	return "http://" + testenv.FreeAddr(t)
 }
 
 func waitClosed(t *testing.T, ch <-chan struct{}, what string) {

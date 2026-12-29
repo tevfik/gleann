@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // writePID records pid and addr the way Start does.
@@ -24,17 +26,6 @@ func writePID(t *testing.T, pid int, addr string) {
 	if err := os.WriteFile(pidFile(), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// freeAddr returns a loopback address nothing listens on.
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
 }
 
 func TestWaitReady(t *testing.T) {
@@ -71,7 +62,7 @@ func TestWaitReady(t *testing.T) {
 	}
 
 	// Dead.
-	writePID(t, 99999999, freeAddr(t))
+	writePID(t, 99999999, testenv.FreeAddr(t))
 	if ready, err := WaitReady(10 * time.Second); ready || !errors.Is(err, ErrExited) {
 		t.Errorf("dead server: ready=%v err=%v", ready, err)
 	}

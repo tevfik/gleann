@@ -5,11 +5,11 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tevfik/gleann/internal/testenv"
 	"github.com/tevfik/gleann/internal/vault"
 )
 
@@ -20,7 +20,7 @@ import (
 func TestCLID2ServeReleasesVault(t *testing.T) {
 	e := newCLIEnv(t)
 	t.Setenv("GLEANN_AUTH", "off")
-	addr := "127.0.0.1:" + strconv.Itoa(d2FreePort(t))
+	addr := testenv.FreeAddr(t)
 
 	// Hold the vault's exclusive lock so the prune goroutine is parked in its
 	// open (holding a descriptor) when the server is stopped.

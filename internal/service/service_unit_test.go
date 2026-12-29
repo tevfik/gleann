@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -134,7 +136,7 @@ func TestStatusNamesInstalledAddress(t *testing.T) {
 func TestStopSparesLaterProcessWithSamePID(t *testing.T) {
 	setHome(t)
 	bin := fakeBin(t, t.TempDir(), "gleann", "exec sleep 60")
-	if err := Start(bin, freeAddr(t)); err != nil {
+	if err := Start(bin, testenv.FreeAddr(t)); err != nil {
 		t.Fatal(err)
 	}
 	old := GetStatus()
@@ -176,7 +178,7 @@ func TestConcurrentStartsLaunchOneServer(t *testing.T) {
 	setHome(t)
 	launched := filepath.Join(t.TempDir(), "launched")
 	bin := fakeBin(t, t.TempDir(), "gleann", `echo x >> "`+launched+`"; exec sleep 60`)
-	addr := freeAddr(t)
+	addr := testenv.FreeAddr(t)
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
@@ -213,7 +215,7 @@ func TestStopWaitsForShutdown(t *testing.T) {
 	bin := fakeBin(t, dir, "gleann", `trap 'sleep 6; echo x > "`+done+`"; exit 0' INT
 echo x > "`+ready+`"
 while :; do sleep 0.1; done`)
-	if err := Start(bin, freeAddr(t)); err != nil {
+	if err := Start(bin, testenv.FreeAddr(t)); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 100; i++ {

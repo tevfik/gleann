@@ -1,6 +1,11 @@
 package testenv
 
-import "testing"
+import (
+	"net"
+	"strconv"
+	"testing"
+	"time"
+)
 
 func TestUsesDefaultOllamaPort(t *testing.T) {
 	for h, want := range map[string]bool{
@@ -30,4 +35,21 @@ func TestAssertPinnedDetectsDefaults(t *testing.T) {
 	t.Setenv("OLLAMA_HOST", "")
 	PinOllamaHost()
 	AssertPinned(t)
+}
+
+func TestFreeAddrStaysOutOfTheSystemsRange(t *testing.T) {
+	for range 50 {
+		addr := FreeAddr(t)
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := strconv.Atoi(port); err != nil || n < 1024 || n >= 32768 {
+			t.Fatalf("%s: a server on port 0 could get this port", addr)
+		}
+		if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			c.Close()
+			t.Fatalf("%s is in use", addr)
+		}
+	}
 }

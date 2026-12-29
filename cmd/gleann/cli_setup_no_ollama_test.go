@@ -5,7 +5,6 @@ package main
 // background. The cliEnv harness isolates HOME/GLEANN_*/OLLAMA_* per test.
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // deadOllamaServer answers /api/tags with 503 and counts every request.
@@ -134,7 +135,7 @@ func TestCLIServeNeverPullsMissingModels(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	addr := fmt.Sprintf("127.0.0.1:%d", d2FreePort(t))
+	addr := testenv.FreeAddr(t)
 
 	r, ok := d2Serve(t, e, func(string) {}, "--addr", addr, "--host", srv.URL)
 	if !ok {
@@ -154,7 +155,7 @@ func TestCLIServeFirstRunPrintsGuidanceOnce(t *testing.T) {
 	const marker = "No models were downloaded in the background"
 
 	run := func() cliResult {
-		addr := fmt.Sprintf("127.0.0.1:%d", d2FreePort(t))
+		addr := testenv.FreeAddr(t)
 		r, ok := d2Serve(t, e, func(string) {}, "--addr", addr, "--host", dead.URL)
 		if !ok {
 			t.Fatalf("server never became healthy:\n%s\n%s", r.Out, r.Err)

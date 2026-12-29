@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/internal/testenv"
 )
 
 // fakeBin writes an executable shell script into dir and returns its path.
@@ -274,7 +276,7 @@ func TestTaskSchedulerInstalled_ParsesQueryOutput(t *testing.T) {
 func TestStartThenWaitReady_ServerDiesLate(t *testing.T) {
 	setHome(t)
 	bin := fakeBin(t, t.TempDir(), "gleann", "sleep 0.5; exit 1")
-	if err := Start(bin, freeAddr(t)); err != nil {
+	if err := Start(bin, testenv.FreeAddr(t)); err != nil {
 		t.Fatal(err)
 	}
 	if !GetStatus().Running {

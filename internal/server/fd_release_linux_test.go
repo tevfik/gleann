@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tevfik/gleann/internal/testenv"
 	"github.com/tevfik/gleann/internal/vault"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -208,13 +209,7 @@ func TestStopBeforeStart_StartRefuses(t *testing.T) {
 	t.Setenv("GLEANN_AUTH", "off")
 	cfg := gleann.DefaultConfig()
 	cfg.IndexDir = t.TempDir()
-	// Reserve a port so that a listener could be detected afterwards.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	addr := testenv.FreeAddr(t)
 	s := NewServer(cfg, addr, "test")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
