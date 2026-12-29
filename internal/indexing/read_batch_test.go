@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tevfik/gleann/internal/multimodal"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -133,14 +134,24 @@ func TestBatchedBuildProgress(t *testing.T) {
 			}
 			env := newEnv(t)
 			opts := env.options(nil)
-			var seen []Progress
+			var seen, read []Progress
 			opts.Progress = func(p Progress) {
 				if p.Phase == "vector_index" {
 					seen = append(seen, p)
+				} else {
+					read = append(read, p)
 				}
 			}
 			if _, err := Build(context.Background(), BuildOptions{Options: opts, Name: "p", DocsDir: docs}); err != nil {
 				t.Fatal(err)
+			}
+			for i, p := range read { // every file counts as soon as it is read
+				if p.Phase != "read_documents" || p.ItemsDone != i || p.TotalItems != 5 || p.ItemsDone < 5 && p.Pct >= 100 {
+					t.Errorf("reading, step %d: %+v", i, p)
+				}
+			}
+			if len(read) != 6 {
+				t.Errorf("%d steps while reading 5 files, want 6", len(read))
 			}
 			if len(seen) < 2 {
 				t.Fatalf("progress = %+v", seen)
@@ -154,5 +165,31 @@ func TestBatchedBuildProgress(t *testing.T) {
 				t.Errorf("last = %+v", last)
 			}
 		})
+	}
+}
+
+// Pictures come after the documents, which can be searched batch by batch.
+func TestBatchedBuildReadsPicturesLast(t *testing.T) {
+	env, _ := newMediaEnv(t)
+	docs := t.TempDir()
+	for _, name := range []string{"a.png", "b.JPG", "c.txt", "d.txt", "e.txt"} {
+		writeFile(t, filepath.Join(docs, name), "content of "+name)
+	}
+	var got [][]string
+	ro := ReadOptions{NoPlugins: true, Multimodal: multimodal.NewProcessor(env.cfg.OllamaHost, "fake-vision")}
+	err := readDocumentsBatched(context.Background(), docs, ro, newPrinter(nil, nil), true, 2, 0,
+		func(items []gleann.Item, _ []*PluginDoc, _ batchPosition) error {
+			var names []string
+			for _, it := range items {
+				names = append(names, fmt.Sprint(it.Metadata["source"]))
+			}
+			got = append(got, names)
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[[c.txt d.txt] [e.txt a.png] [b.JPG]]"; fmt.Sprint(got) != want {
+		t.Errorf("batches %v, want %s", got, want)
 	}
 }

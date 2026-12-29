@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -65,6 +66,9 @@ type ReadOptions struct {
 	PluginRetry map[string]bool
 	// Stats, when non-nil, receives what the read did (see ReadStats).
 	Stats *ReadStats
+	// OnRead, when non-nil, is told after each file how many files and bytes of
+	// the read are done and how many there are. Calls do not overlap.
+	OnRead func(files, totalFiles int, bytes, totalBytes int64)
 	// Workers is the number of parallel read/chunk workers (0 = one per CPU,
 	// at most 16). The order of the returned items does not depend on it.
 	Workers int
@@ -265,6 +269,14 @@ func readDocumentsMode(ctx context.Context, dir string, ro ReadOptions, p *print
 	return allItems, allDocs, nil
 }
 
+// pictureRank orders the files of a batched build: 1 for a picture, 0 for others.
+func pictureRank(path string) int {
+	if gleann.DocumentCategory(path) == gleann.DocCategoryImage {
+		return 1
+	}
+	return 0
+}
+
 // partitionFileBatches groups files into bounded batches by file count and
 // total raw byte size. When both limits are <= 0, all files stay in one batch.
 func partitionFileBatches(files []FileEntry, maxFiles int, maxBytes int64) [][]FileEntry {
@@ -366,6 +378,10 @@ func readDocumentsBatched(
 		ro.Stats = &ReadStats{}
 	}
 
+	// Every batch can be searched once it is stored, and a picture takes as long
+	// as pages of a PDF for a line of text or none: albums must not delay documents.
+	slices.SortStableFunc(files, func(a, b FileEntry) int { return pictureRank(a.Path) - pictureRank(b.Path) })
+
 	batches := partitionFileBatches(files, maxBatchFiles, maxBatchBytes)
 	pos := batchPosition{TotalFiles: len(files), TotalBytes: entriesSize(files)}
 	for _, batch := range batches {
@@ -373,7 +389,7 @@ func readDocumentsBatched(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		items, docs, err := readFileBatch(ctx, dir, batch, ro, p, strict, pluginManager, nativeExtractor, &nativeFallbacks)
+		items, docs, err := readFileBatch(ctx, dir, batch, ro, p, strict, pluginManager, nativeExtractor, &nativeFallbacks, pos)
 		if err != nil {
 			return err
 		}
@@ -404,6 +420,7 @@ func readFileBatch(
 	pluginManager *gleann.PluginManager,
 	nativeExtractor *gleann.NativeExtractor,
 	nativeFallbacks *atomic.Int64,
+	pos batchPosition,
 ) ([]gleann.Item, []*PluginDoc, error) {
 	chunkSize, chunkOverlap, signaturesOnly := ro.ChunkSize, ro.ChunkOverlap, ro.SignaturesOnly
 	tracker, mmProcessor := ro.Tracker, ro.Multimodal
@@ -446,6 +463,23 @@ func readFileBatch(
 		pluginDocsMu.Unlock()
 	}
 
+	// jobs hands out the files and counts one as read when the worker is through with it.
+	var posMu sync.Mutex
+	jobs := func(yield func(indexedFile) bool) {
+		for job := range jobCh {
+			if !yield(job) {
+				return
+			}
+			if ro.OnRead != nil && ctx.Err() == nil {
+				posMu.Lock()
+				pos.DoneFiles++
+				pos.DoneBytes += entriesSize([]FileEntry{job.FileEntry})
+				ro.OnRead(pos.DoneFiles, pos.TotalFiles, pos.DoneBytes, pos.TotalBytes)
+				posMu.Unlock()
+			}
+		}
+	}
+
 	for i := 0; i < nWorkers; i++ {
 		workers.Add(1)
 		go func() {
@@ -461,7 +495,7 @@ func readFileBatch(
 			mdChunker := chunking.NewMarkdownChunker(chunkSize, chunkOverlap)
 			mdChunker.SetMaxTokens(ro.MaxTokens)
 
-			for job := range jobCh {
+			for job := range jobs {
 				fe, nt := job.FileEntry, &notes[job.idx]
 				// Cancelled: drain remaining jobs without doing work.
 				if ctx.Err() != nil {

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **Documents before pictures.** The first build of a large folder stores its files in batches, and every batch can be searched as soon as it is stored. Pictures now come last, so an album of thousands of photos no longer delays the documents next to it.
+
+### Fixed
+- **The progress of a first build counts the files being read.** It stayed at 0 until the first 64 files were read and embedded, which takes many minutes with long PDFs. Now every file moves the bar and the estimate as soon as it is read.
+
 ## [v1.30.1] — 2026-12-29
 
 ### Changed

@@ -478,6 +478,9 @@ func buildLocked(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 	var readStats ReadStats
 	ro := readOptionsFor(cfg, &opts.Options, tracker, mmProcessor)
 	ro.Stats = &readStats
+	ro.OnRead = func(files, totalFiles int, bytes, totalBytes int64) {
+		prog.emit("read_documents", files, totalFiles, bytes, totalBytes, files == totalFiles)
+	}
 	readStats.States = make(map[string]gleann.SourceState)
 	builder.SetSourceStates(readStats.States)
 	// BuildPassages drops the vectors of an existing index, so the new ones are
