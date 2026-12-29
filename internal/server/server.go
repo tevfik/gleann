@@ -26,7 +26,6 @@ import (
 	mcpbackend "github.com/tevfik/gleann/internal/mcp"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 
-	"github.com/tevfik/gleann/internal/eventbus"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
 	"golang.org/x/sync/singleflight"
@@ -109,7 +108,6 @@ type Server struct {
 	upstreamWarnMu sync.Mutex
 	upstreamWarned map[string]bool
 
-	bus      *eventbus.Bus // In-process pub/sub for lifecycle events
 	stopCh   chan struct{} // closed on Stop() to signal background goroutines
 	stopOnce sync.Once
 
@@ -185,16 +183,6 @@ func (s *Server) goBackground(fn func()) {
 	}()
 }
 
-// publish is a nil-safe helper that emits an event on the bus.
-// Errors are silently ignored — eventbus is best-effort instrumentation,
-// not a control-flow primitive.
-func (s *Server) publish(topic string, payload map[string]any) {
-	if s == nil || s.bus == nil {
-		return
-	}
-	_ = s.bus.Publish(topic, payload)
-}
-
 // NewServer creates a new REST API server.
 // version is the build-time version string (injected via -ldflags).
 func NewServer(config gleann.Config, addr, version string) *Server {
@@ -221,7 +209,6 @@ func NewServer(config gleann.Config, addr, version string) *Server {
 		graphPool:  newGraphDBPool(config.IndexDir),
 		memoryPool: memPool,
 		bgManager:  bgMgr,
-		bus:        eventbus.New(64, nil),
 	}
 
 	// Wire the VectorSyncer factory so that Memory Engine entities are
@@ -595,18 +582,11 @@ func (s *Server) Stop(ctx context.Context) error {
 	if ai := s.getAutoIndexer(); ai != nil {
 		ai.Stop()
 	}
-	if s.bus != nil {
-		_ = s.bus.Close()
-	}
 	return shutdownErr
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, gleann.BuildHealthInfo(s.version))
-}
-
-func withMiddleware(next http.Handler) http.Handler {
-	return withMiddlewareFor(nil, next)
 }
 
 // withMiddlewareFor is withMiddleware with extra request time per path (see

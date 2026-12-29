@@ -921,18 +921,6 @@ func visionPDFItems(analysis *multimodal.PDFAnalysis, relPath string, mdChunker 
 	return items, fullMd.String()
 }
 
-// readDocumentsForFiles reads and chunks only the specified files. It is
-// used for incremental updates (watch / sync) where only changed files need
-// processing — much faster than re-reading the entire directory. It also
-// returns tracker records for the processed files.
-//
-// A file that cannot be read is skipped: this is the best-effort read. An
-// incremental update that must not drop the passages of a changed file it
-// could not re-read uses readDocumentsForFilesStrict instead.
-func readDocumentsForFiles(ctx context.Context, dir string, filePaths []string, ro ReadOptions, p *printer) ([]gleann.Item, []*PluginDoc, []vault.FileRecord, error) {
-	return readDocumentsForFilesMode(ctx, dir, filePaths, ro, p, false)
-}
-
 // readDocumentsForFilesStrict is readDocumentsForFiles for an incremental
 // update: a changed source that exists but cannot be read (including a failure
 // of its configured plugin or native extractor) is an error, so the caller can

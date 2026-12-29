@@ -38,8 +38,8 @@ func TestNewGraphFromTopology_Basic(t *testing.T) {
 	if g.MaxLevel() != 1 {
 		t.Fatalf("MaxLevel = %d, want 1", g.MaxLevel())
 	}
-	if g.GetEntryPoint() != 0 {
-		t.Fatalf("EntryPoint = %d, want 0", g.GetEntryPoint())
+	if g.entryPoint != 0 {
+		t.Fatalf("EntryPoint = %d, want 0", g.entryPoint)
 	}
 	if g.Dimensions() != 3 {
 		t.Fatalf("Dimensions = %d, want 3", g.Dimensions())
@@ -89,7 +89,7 @@ func TestNewGraphFromTopology_CSRRoundTrip(t *testing.T) {
 		Dimensions: g.Dimensions(),
 		M:          g.m,
 		MaxLevel:   g.MaxLevel(),
-		EntryPoint: g.GetEntryPoint(),
+		EntryPoint: g.entryPoint,
 		NodeLevels: make([]int, len(allIDs)),
 		Embeddings: make([][]float32, len(allIDs)),
 		Neighbors:  make([][][]int64, len(allIDs)),
@@ -185,7 +185,7 @@ func TestNewGraphFromTopology_FieldsAndInsert(t *testing.T) {
 				Dimensions: base.Dimensions(),
 				M:          base.m,
 				MaxLevel:   base.MaxLevel(),
-				EntryPoint: base.GetEntryPoint(),
+				EntryPoint: base.entryPoint,
 				NodeLevels: make([]int, len(allIDs)),
 				Embeddings: make([][]float32, len(allIDs)),
 				Neighbors:  make([][][]int64, len(allIDs)),

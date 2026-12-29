@@ -71,13 +71,6 @@ func ComputeMakespanBounds(totalBytes, largestFileBytes int64, rateBytesPerSec f
 	return low, high
 }
 
-// EstimateJob walks dir, measures local extraction rate, and computes Graham
-// makespan bounds. It counts the files a default build would read (see
-// EstimateJobWalk).
-func EstimateJob(dir string, workers int) (*JobEstimate, error) {
-	return EstimateJobWalk(dir, workers, walker.Options{FollowSymlinks: true})
-}
-
 // EstimateJobWalk is EstimateJob with the walk options of the build it
 // estimates (e.g. IncludeSubmodules). The walk applies the same ignore rules
 // as indexing: default ignored directories (node_modules, build, ...),

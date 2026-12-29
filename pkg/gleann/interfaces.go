@@ -2,8 +2,6 @@ package gleann
 
 import (
 	"context"
-
-	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // BackendBuilder is the interface that backend builders must implement.
@@ -107,31 +105,6 @@ type EmbedderResolverFunc func(ctx context.Context, modelName string, dims int) 
 // ResolveEmbedder implements EmbedderResolver.
 func (f EmbedderResolverFunc) ResolveEmbedder(ctx context.Context, modelName string, dims int) (EmbeddingComputer, error) {
 	return f(ctx, modelName, dims)
-}
-
-// EmbeddingServer manages an in-process embedding computation service.
-// In Python LEANN, this is done via ZMQ subprocess.
-// In gleann-go, this is done via goroutines and channels.
-type EmbeddingServer interface {
-	// Start starts the embedding server.
-	Start(ctx context.Context) error
-
-	// Stop stops the embedding server.
-	Stop() error
-
-	// ComputeEmbeddings sends a request to compute embeddings for given IDs.
-	ComputeEmbeddings(ctx context.Context, ids []int64) ([][]float32, error)
-
-	// IsRunning returns whether the server is running.
-	IsRunning() bool
-}
-
-// Chunker splits text into smaller chunks for indexing.
-type Chunker interface {
-	// Chunk splits the given text into chunks.
-	Chunk(text string) []string
-
-	ChunkWithMetadata(text string, metadata map[string]any) []chunking.Chunk
 }
 
 // Scorer provides scoring for search results (e.g., BM25).

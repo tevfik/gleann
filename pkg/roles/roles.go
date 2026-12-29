@@ -118,17 +118,6 @@ func (r *Registry) List() []string {
 	return names
 }
 
-// Has checks if a role exists.
-func (r *Registry) Has(name string) bool {
-	_, ok := r.roles[name]
-	return ok
-}
-
-// Add registers a new role.
-func (r *Registry) Add(name string, messages []string) {
-	r.roles[name] = messages
-}
-
 // LoadMessage resolves a message string to its actual content.
 // Supports: plain text, file:// paths, https:// and http:// URLs.
 func LoadMessage(msg string) (string, error) {

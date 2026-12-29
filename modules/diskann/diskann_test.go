@@ -232,7 +232,7 @@ func TestDiskIndexBuild(t *testing.T) {
 	}
 
 	ramUsage := idx.RAMUsage()
-	diskUsage := idx.DiskUsage()
+	diskUsage := ramUsage + idx.NumNodes*int64(idx.Dims)*4 // plus the raw embeddings
 	t.Logf("300 vectors × 32d: RAM=%dKB, Disk=%dKB, ratio=%.1fx savings",
 		ramUsage/1024, diskUsage/1024, float64(diskUsage)/float64(ramUsage))
 

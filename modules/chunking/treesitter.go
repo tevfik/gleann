@@ -1423,7 +1423,7 @@ func elixirAttributeNonCall(call *sitter.Node, src []byte) bool {
 		if operand.Equal(call) {
 			return true
 		}
-		return IsElixirTypespecAttribute(elixirAttributeName(operand, src))
+		return elixirTypespecAttributes[elixirAttributeName(operand, src)]
 	}
 	return false
 }
@@ -1456,7 +1456,7 @@ func elixirNodeContains(outer, inner *sitter.Node) bool {
 // is a `dot` (`Mod.if(x)` calls a function named `if` on Mod), so it is a real
 // remote call and its name must not be filtered.
 func IsElixirNonCallKeywordCall(call *sitter.Node, name string) bool {
-	if !IsElixirNonCallKeyword(name) {
+	if !elixirNonCallKeywords[name] {
 		return false
 	}
 	if call == nil {
@@ -1482,7 +1482,7 @@ func elixirDefiningArguments(args *sitter.Node, src []byte) bool {
 	if target == nil || target.Type() != "identifier" {
 		return false
 	}
-	return IsElixirDefiningMacro(strings.TrimSpace(target.Content(src)))
+	return elixirDefiningMacros[strings.TrimSpace(target.Content(src))]
 }
 
 // firstNamedChild returns the first named child of node, or nil.

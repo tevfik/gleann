@@ -158,7 +158,7 @@ func TestBuildAndSearch(t *testing.T) {
 	t.Logf("Top result: %q (score: %.4f)", results[0].Text, results[0].Score)
 }
 
-func TestBuildFromTexts(t *testing.T) {
+func TestSearchFindsText(t *testing.T) {
 	dir := t.TempDir()
 
 	config := gleann.DefaultConfig()
@@ -173,16 +173,16 @@ func TestBuildFromTexts(t *testing.T) {
 		t.Fatalf("NewBuilder: %v", err)
 	}
 
-	texts := []string{
-		"Hello world",
-		"Foo bar baz",
-		"Testing one two three",
+	items := []gleann.Item{
+		{Text: "Hello world"},
+		{Text: "Foo bar baz"},
+		{Text: "Testing one two three"},
 	}
 
 	ctx := context.Background()
-	err = builder.BuildFromTexts(ctx, "text-index", texts)
+	err = builder.Build(ctx, "text-index", items)
 	if err != nil {
-		t.Fatalf("BuildFromTexts: %v", err)
+		t.Fatalf("Build: %v", err)
 	}
 
 	// Search.
@@ -217,7 +217,7 @@ func TestListAndRemoveIndexes(t *testing.T) {
 
 	ctx := context.Background()
 	for _, name := range []string{"idx1", "idx2"} {
-		builder.BuildFromTexts(ctx, name, []string{"test document " + name})
+		builder.Build(ctx, name, []gleann.Item{{Text: "test document " + name}})
 	}
 
 	indexes, err := gleann.ListIndexes(dir)

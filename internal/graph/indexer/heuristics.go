@@ -196,23 +196,6 @@ func symbolHintFromKind(name, kind string) string {
 	return kind
 }
 
-// detectSourceHint inspects the bytes immediately preceding a symbol's
-// start line and upgrades the hint when language-specific markers are
-// found. The chunker collapses many language constructs (Python
-// decorated_definition, Rust pub/impl, TS/JS export_statement, C++
-// virtual/abstract) into bare "function"/"struct"/"class" kinds, so
-// the kind alone under-weights the most important symbols.
-//
-// This is a small, bounded scan: at most 5 lines, early-exit on first
-// match. It runs once per symbol (not per AST node) so the cost is
-// amortised away.
-func detectSourceHint(lang chunking.Language, source string, startLine int, kindHint string) string {
-	if startLine <= 0 || source == "" {
-		return kindHint
-	}
-	return detectSourceHintLines(lang, strings.Split(source, "\n"), startLine, kindHint)
-}
-
 // detectSourceHintLines is detectSourceHint over the lines of the source
 // (strings.Split(source, "\n")), so a caller that asks for every symbol of a
 // file splits the file once instead of once per symbol.

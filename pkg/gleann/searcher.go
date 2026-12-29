@@ -40,10 +40,8 @@ type LeannSearcher struct {
 	// disables the lexical leg) replaces the index's own FTS5 lexical index.
 	customScorer     bool
 	reranker         Reranker
-	embServer        EmbeddingServer
 	graphDB          GraphDB
 	embedderResolver EmbedderResolver
-	expander         QueryExpander
 	now              func() time.Time // nil: time.Now; tests set it
 
 	langOnce sync.Once
@@ -128,16 +126,6 @@ func (s *LeannSearcher) SetScorer(scorer Scorer) {
 // SetReranker sets a reranker for two-stage retrieval.
 func (s *LeannSearcher) SetReranker(reranker Reranker) {
 	s.reranker = reranker
-}
-
-// SetEmbeddingServer sets the embedding server for recomputation during search.
-func (s *LeannSearcher) SetEmbeddingServer(server EmbeddingServer) {
-	s.embServer = server
-}
-
-// SetEmbedderResolver sets the dynamic embedder resolver for per-index models.
-func (s *LeannSearcher) SetEmbedderResolver(resolver EmbedderResolver) {
-	s.embedderResolver = resolver
 }
 
 // Load loads an index for searching.
@@ -820,17 +808,11 @@ func (s *LeannSearcher) fillDistances(ctx context.Context, queryEmb []float32, r
 }
 
 // vectorSearch runs the vector leg against the main file: through the
-// recomputation server when one runs, through the memory-mapped graph with an
-// ad-hoc recomputer otherwise, or against stored embeddings.
+// memory-mapped graph, which embeds the passages it needs again, or against
+// stored embeddings.
 func (s *LeannSearcher) vectorSearch(ctx context.Context, queryEmb []float32, fetch int) ([]int64, []float32, error) {
-	if s.embServer != nil && s.embServer.IsRunning() {
-		// Use dedicated recomputation server if available
-		return s.backend.SearchWithRecompute(ctx, queryEmb, fetch, s.embServer.ComputeEmbeddings)
-	}
 	if _, isMmap := s.backend.(MmapBackendSearcher); isMmap {
-		// If using Mmap Searcher but no dedicated embServer, create an ad-hoc recomputer
-		// so that the graph can traverse locally.
-		adHocRecompute := func(ctx context.Context, targetIDs []int64) ([][]float32, error) {
+		recompute := func(ctx context.Context, targetIDs []int64) ([][]float32, error) {
 			// A dead slot (its passage was removed or replaced) has no
 			// text to embed: it gets a nil vector, which the graph
 			// traversal skips, instead of the embedding of "".
@@ -859,7 +841,7 @@ func (s *LeannSearcher) vectorSearch(ctx context.Context, queryEmb []float32, fe
 			return out, nil
 		}
 		// HNSW/mmap passes context natively if we wrapper it or we just ignore the inner errors.
-		return s.backend.SearchWithRecompute(ctx, queryEmb, fetch, adHocRecompute)
+		return s.backend.SearchWithRecompute(ctx, queryEmb, fetch, recompute)
 	}
 	// Standard RAM search with stored embeddings.
 	return s.backend.Search(ctx, queryEmb, fetch)
@@ -983,9 +965,4 @@ func SameEmbeddingModel(a, b string) bool {
 // (nil for lexical-only searchers).
 func (s *LeannSearcher) Embedder() EmbeddingComputer {
 	return s.embedder
-}
-
-// IndexPath returns the directory that holds the loaded index's files.
-func (s *LeannSearcher) IndexPath() string {
-	return filepath.Join(s.config.IndexDir, s.meta.Name)
 }

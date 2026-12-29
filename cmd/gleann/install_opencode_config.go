@@ -8,10 +8,6 @@ import (
 	"strings"
 )
 
-func patchOpenCodeJSON(path string) error {
-	return patchOpenCodeJSONWithMode(path, true)
-}
-
 func patchOpenCodeJSONWithMode(path string, defaultCodemodeFalse bool) error {
 	if mcpURLFlag != "" {
 		return patchOpenCodeRemoteMCPServer(path, "gleann", mcpURLFlag, defaultCodemodeFalse)

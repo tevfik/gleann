@@ -90,11 +90,6 @@ func (sc *ShellCompressor) Compress(cmdLine, output string) CompressResult {
 	}
 }
 
-// AddPattern registers a custom compression pattern.
-func (sc *ShellCompressor) AddPattern(p ShellPattern) {
-	sc.patterns = append(sc.patterns, p)
-}
-
 // findPattern returns the best matching pattern for the given tool + sub-command.
 func (sc *ShellCompressor) findPattern(tool, sub string) *ShellPattern {
 	// Exact match first

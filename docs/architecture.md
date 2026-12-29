@@ -19,9 +19,7 @@
 │  (LLM Q&A)       │  Stdin · Pipe · Raw · Quiet                       │
 │  + retry logic    │  ↑ memory context injected as system message     │
 ├───────────────────┴──────────────────────────────────────────────────┤
-│  Retry Layer  (pkg/retry — exponential backoff + circuit breaker via failsafe-go)        │
-│  ├── DefaultResilienceConfig  (3 retries, 1s→30s backoff, CB opens at 5 failures, 5 min) │
-│  └── EmbeddingResilienceConfig  (5 retries, 10 min, higher CB threshold for GPU pressure) │
+│  Retry Layer  (pkg/retry — exponential backoff, bounded attempts)    │
 ├──────────────────────────────────────────────────────────────────────┤
 │  A2A Protocol Layer  (internal/a2a — Agent-to-Agent communication)   │
 │  ├── Agent Card   (/.well-known/agent-card.json)                     │
@@ -63,19 +61,13 @@
 ├──────────────────────────────────────────────────────────────────────┤
 │  Background Task Manager  (internal/background)                      │
 │  ├── Worker Pool   (bounded, default 2 workers)                      │
-│  ├── Task FSM      (qmuntal/stateless — 5 states: QUEUED/RUNNING/    │
-│  │                  COMPLETED/FAILED/CANCELLED; direct QUEUED→CANCELLED) │
+│  ├── Task states   (queued, running, completed, failed)              │
 │  ├── Progress Tracking  (real-time 0.0–1.0 + messages)               │
 │  ├── Auto-Index    (fsnotify watcher → incremental vector update)    │
 │  └── CLI: gleann tasks  · REST: GET /api/tasks                       │
 ├──────────────────────────────────────────────────────────────────────┤
 │  Auto-Bootstrap  (internal/autosetup)                                │
 │  └── Detects Ollama, picks best models, creates config automatically │
-├──────────────────────────────────────────────────────────────────────┤
-│  Event Bus  (internal/eventbus — Watermill GoChannel pub/sub)        │
-│  ├── 19 typed topics: index lifecycle, search, memory, tasks, A2A,   │
-│  │    plugin load/unload/error                                        │
-│  └── Decoupled consumers: plugins, TUI, metrics — no import cycles   │
 ├──────────────────────────────────────────────────────────────────────┤
 │  Multimodal Layer  (internal/multimodal)                             │
 │  ├── Media Detection  (image/audio/video classification)             │
@@ -256,7 +248,7 @@ External Agent (e.g. Cursor, Claude)
 | Long-term Memory (SQLite blocks) | — | ✅ (short/medium/long tiers, auto-injection) |
 | Rate Limiting | — | ✅ (per-IP token bucket, 429) |
 | Request Timeouts | — | ✅ (per-path context deadline, 504) |
-| Retry Logic | — | ✅ (failsafe-go: exponential backoff + circuit breaker, per-call timeout) |
+| Retry Logic | — | ✅ (exponential backoff with jitter, only for errors that can pass) |
 | Batch Query (MCP) | — | ✅ (`gleann_batch_ask` — 10 concurrent questions) |
 | Background Maintenance | — | ✅ (auto-promote blocks, prune expired) |
 | Sleep-Time Compute | — | ✅ (Letta-inspired background reflection on conversations) |
@@ -298,7 +290,7 @@ In alignment with the core mission of `gleann` as a lean, reliable agent memory 
 - **TUI Chat & Onboarding** (`internal/tui`): Kept for basic manual inspection; active development frozen.
 - **Multimodal Layer** (`internal/multimodal`): Peripheral vision/audio ingestion frozen.
 - **A2A Protocol** (`internal/a2a`): Agent-to-Agent protocol frozen.
-- **Webhooks & Event Bus consumers** (`internal/eventbus` peripheral consumers): Frozen.
+- **Webhooks** (`internal/server/webhook_handler.go`): Frozen.
 - **OpenAI-Compatible Proxy** (`/v1/chat/completions`): Frozen.
 - **Plugins & Packs** (`pkg/gleann` plugin runtime, `internal/packs`): Dynamic plugin system frozen.
 - **System Service Management** (`internal/service`): Background daemon/service helpers frozen.
@@ -317,9 +309,8 @@ In alignment with the core mission of `gleann` as a lean, reliable agent memory 
 
 `pkg/gleann` mixes the searcher/builder core, the LLM chat client
 (`chat.go`, ~1.8k lines, plus `chat_eif.go`, `react.go`), the plugin
-installer/runtime (`plugin.go`, `plugin_installer.go`, `plugin_download.go`,
-`markitdown.go`, `doc_extractor.go`) and configuration. The goal is to move
-the chat client to `internal/llm` and the plugin system to
+installer/runtime (`plugin.go`, `plugin_installer.go`, `plugin_download.go`)
+and configuration. The goal is to move the chat client to `internal/llm` and the plugin system to
 `internal/plugins` while keeping the public `pkg/gleann` API source
 compatible via type aliases and forwarding functions.
 
@@ -352,8 +343,7 @@ Step-by-step plan:
    funcs `NewChat`, `DefaultChatConfig`, `LoadMediaFiles`. White-box tests
    move with the code.
 3. **Move the plugin system.** Move `plugin.go`, `plugin_installer.go`,
-   `plugin_download.go` (and `markitdown.go` / `doc_extractor.go` if they
-   only serve plugins) to `internal/plugins`, importing `pkg/gleann/core`.
+   `plugin_download.go` to `internal/plugins`, importing `pkg/gleann/core`.
    Keep aliases (`PluginManager`, `Plugin`, `PluginRegistry`, capability
    constants) and forwarding funcs (`NewPluginManager`, `InstallPlugin`,
    `UninstallPlugin`, ...) in `pkg/gleann`. The `os.Setenv` in

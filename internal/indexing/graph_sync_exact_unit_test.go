@@ -106,9 +106,13 @@ func TestSyncExactLookupFailures(t *testing.T) {
 
 	t.Run("stored IMPLEMENTS edges", func(t *testing.T) {
 		g, dbPath, docs := open(t)
-		r, err := indexer.LoadExactDirs(syncExactPkg, docs, []string{"store"})
+		mods, err := indexer.DiscoverModules(docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := indexer.LoadExactDirsModules(mods, syncExactPkg, []string{"store"})
 		if err != nil || !r.HasFile("store/store.go") {
-			t.Fatalf("LoadExactDirs(store) = %v, %v", r, err)
+			t.Fatalf("LoadExactDirsModules(store) = %v, %v", r, err)
 		}
 		execDB(t, dbPath, `ALTER TABLE graph_edges RENAME COLUMN confidence TO zz`)
 		err = applyFileGraph(ctx, g, syncExactPkg, docs, filepath.Join(docs, "store", "store.go"), sxStore, nil, r)

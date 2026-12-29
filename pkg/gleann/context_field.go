@@ -3,7 +3,6 @@ package gleann
 import (
 	"math"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -54,13 +53,6 @@ type ContextSignal struct {
 	SemanticScore float64
 }
 
-// PhiResult holds a scored item.
-type PhiResult struct {
-	ID  string        `json:"id"`
-	Phi float64       `json:"phi"`
-	Raw ContextSignal `json:"-"`
-}
-
 // ScoreItem computes the Φ score for a single context signal.
 func (cft *ContextFieldTheory) ScoreItem(sig ContextSignal, now time.Time) float64 {
 	recency := recencyScore(sig.LastAccessed, now)
@@ -69,23 +61,6 @@ func (cft *ContextFieldTheory) ScoreItem(sig ContextSignal, now time.Time) float
 	structure := sig.StructureScore
 
 	return cft.Alpha*recency + cft.Beta*frequency + cft.Gamma*proximity + cft.Delta*structure
-}
-
-// RankItems scores and sorts items by Φ, highest first.
-func (cft *ContextFieldTheory) RankItems(signals []ContextSignal) []PhiResult {
-	now := time.Now()
-	results := make([]PhiResult, len(signals))
-	for i, sig := range signals {
-		results[i] = PhiResult{
-			ID:  sig.ID,
-			Phi: cft.ScoreItem(sig, now),
-			Raw: sig,
-		}
-	}
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Phi > results[j].Phi
-	})
-	return results
 }
 
 // EnrichSearchResults re-ranks search results by combining vector/BM25 score
@@ -161,42 +136,4 @@ func frequencyScore(accessCount, editCount int) float64 {
 	}
 	// log(1+x) / log(1+max) capped at score=1.0 when x=50
 	return math.Min(1.0, math.Log1p(combined)/math.Log1p(50))
-}
-
-// ComputeProximity calculates proximity score between two file paths.
-// Same directory → 0.8, parent directory → 0.5, same project → 0.2, unrelated → 0.0.
-func ComputeProximity(activePath, candidatePath string) float64 {
-	if activePath == "" || candidatePath == "" {
-		return 0.0
-	}
-
-	aParts := strings.Split(activePath, "/")
-	cParts := strings.Split(candidatePath, "/")
-
-	// Find common prefix length
-	common := 0
-	maxCommon := len(aParts) - 1 // exclude filename
-	if len(cParts)-1 < maxCommon {
-		maxCommon = len(cParts) - 1
-	}
-	for i := 0; i < maxCommon; i++ {
-		if i < len(aParts) && i < len(cParts) && aParts[i] == cParts[i] {
-			common++
-		} else {
-			break
-		}
-	}
-
-	totalDirs := len(aParts) - 1
-	if totalDirs <= 0 {
-		totalDirs = 1
-	}
-
-	// Same directory = same # of common parts as total dirs
-	if common >= totalDirs {
-		return 0.8
-	}
-	// Some common path
-	ratio := float64(common) / float64(totalDirs)
-	return 0.2 + ratio*0.6 // Maps [0,1] → [0.2, 0.8]
 }

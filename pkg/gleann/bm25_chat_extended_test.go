@@ -14,13 +14,6 @@ func TestNewBM25Adapter(t *testing.T) {
 	}
 }
 
-func TestNewBM25AdapterWithParams(t *testing.T) {
-	a := NewBM25AdapterWithParams(1.5, 0.8)
-	if a == nil {
-		t.Fatal("NewBM25AdapterWithParams returned nil")
-	}
-}
-
 func TestBM25AdapterAddDocuments(t *testing.T) {
 	a := NewBM25Adapter()
 

@@ -533,34 +533,6 @@ func TestCosineIndexRanksByAngle(t *testing.T) {
 	}
 }
 
-func TestADCDistanceSortedOrdersByApproximateDistance(t *testing.T) {
-	vecs := randomVectors(rand.New(rand.NewSource(5)), 40, 8)
-	pq, err := TrainPQ(vecs, 2, 8)
-	if err != nil {
-		t.Fatal(err)
-	}
-	codes := pq.EncodeAll(vecs)
-	table := pq.BuildDistanceTable(vecs[9], L2DistanceSquared)
-	got := ADCDistanceSorted(table, []int64{0, 9, 20, 31}, codes)
-	if len(got) != 4 {
-		t.Fatalf("%d candidates", len(got))
-	}
-	for i := 1; i < len(got); i++ {
-		if got[i].Distance < got[i-1].Distance {
-			t.Fatalf("not sorted: %+v", got)
-		}
-	}
-	for _, c := range got {
-		if want := ADCDistance(table, codes[c.ID]); c.Distance != want {
-			t.Fatalf("candidate %d: %v, want %v", c.ID, c.Distance, want)
-		}
-	}
-	// The query's own code is the one with the smallest table entries.
-	if got[0].ID != 9 {
-		t.Fatalf("closest = %d, want the query's own vector 9", got[0].ID)
-	}
-}
-
 func TestVamanaGraphAccessors(t *testing.T) {
 	g := NewVamanaGraph(0, 0, 4, 0, nil) // every parameter defaulted
 	if g.r != 64 || g.l != 100 || g.alpha != 1.2 || g.distFunc == nil {

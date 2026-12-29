@@ -169,7 +169,7 @@ func TestExplainAndAttributeUsePrefixes(t *testing.T) {
 	}
 	// Attribute keeps embedding without prefixes.
 	rec.texts = nil
-	if _, err := Attribute(context.Background(), rec, "It works.", []SearchResult{r}, 0); err != nil {
+	if _, err := AttributeWithPrefixes(context.Background(), rec, "", "", "It works.", []SearchResult{r}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if rec.texts[0] != "It works." {

@@ -29,9 +29,6 @@ type LeannSyncer struct {
 	mu       sync.Mutex
 }
 
-// LeannSyncerOption configures optional syncer behaviour.
-type LeannSyncerOption func(*LeannSyncer)
-
 // NewLeannSyncer creates a VectorSyncer backed by a gleann LeannBuilder.
 //
 //   - builder: a configured LeannBuilder (embeds + writes to disk).

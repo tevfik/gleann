@@ -143,7 +143,7 @@ func TestTraversalSkipsVanishedNodes(t *testing.T) {
 	// point at them.
 	dropped := 0
 	for i := int64(0); i < 25; i += 2 {
-		if n := g.nodes.get(i); n.Level == 0 && i != g.GetEntryPoint() {
+		if n := g.nodes.get(i); n.Level == 0 && i != g.entryPoint {
 			g.removeNode(i)
 			dropped++
 		}
@@ -178,7 +178,7 @@ func TestSearchWithRecomputeMissingVectors(t *testing.T) {
 	g := NewGraph(3, 20, 2)
 	for i := int64(0); i < 20; i++ {
 		g.Insert(i, []float32{float32(i), 0})
-		g.RemoveVector(i) // pruned: every vector must be recomputed
+		g.removeVector(i) // pruned: every vector must be recomputed
 	}
 	q := []float32{4, 0}
 
@@ -209,7 +209,7 @@ func TestSearchWithRecomputeSmallEf(t *testing.T) {
 	for i := int64(0); i < 30; i++ {
 		vecs[i] = []float32{float32(i), 0}
 		g.Insert(i, vecs[i])
-		g.RemoveVector(i)
+		g.removeVector(i)
 	}
 	got := g.SearchWithRecompute([]float32{7, 0}, 1, 1, func(ids []int64) [][]float32 {
 		out := make([][]float32, len(ids))
@@ -295,7 +295,7 @@ func TestSearchWithRecomputeSkipsVanishedUpperNode(t *testing.T) {
 	for i := int64(0); i < 300; i++ {
 		g.Insert(i, vec(i))
 	}
-	ep, _ := g.GetNode(g.GetEntryPoint())
+	ep, _ := g.GetNode(g.entryPoint)
 	var victim int64 = -1
 	for lc := g.MaxLevel(); lc > 0 && victim < 0; lc-- {
 		if lc < len(ep.Neighbors) && len(ep.Neighbors[lc]) > 0 {

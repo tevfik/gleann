@@ -26,14 +26,6 @@ var llamaRunnerQuiet bool
 // newLlamaRunner creates the embedded llama-server runner; a seam for tests.
 var newLlamaRunner = func(model string) llamaRunner { return llamacpp.NewRunner(model) }
 
-// initLlamaCPP intercepts the configuration. If llamacpp is requested, it starts
-// the embedded server and rewrites the config to use the standard "openai" provider.
-// It keeps the historical loud behaviour; commands that support --quiet use
-// initLlamaCPPQuiet.
-func initLlamaCPP(ctx context.Context, config *gleann.Config) error {
-	return initLlamaCPPQuiet(ctx, config, false)
-}
-
 // initLlamaCPPQuiet is initLlamaCPP with --quiet handling: the startup status
 // lines are suppressed, but a server that fails to start still returns an
 // error for the caller to print.

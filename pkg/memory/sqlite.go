@@ -329,16 +329,6 @@ func (s *Store) writeTx(fn func(tx *sql.Tx) error) error {
 	return nil
 }
 
-// EntityNamespaceEmpty reports whether the given index namespace has no rows in entities.
-func (s *Store) EntityNamespaceEmpty(ns string) (bool, error) {
-	var count int
-	err := s.reader.QueryRow(`SELECT count(*) FROM entities WHERE ns = ?`, ns).Scan(&count)
-	if err != nil {
-		return false, fmt.Errorf("checking entity namespace %s: %w", ns, err)
-	}
-	return count == 0, nil
-}
-
 // ── Row mapping ───────────────────────────────────────────────────
 
 // Timestamps are stored as Unix nanoseconds (RFC 003 section 3.5 INTEGER

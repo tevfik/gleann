@@ -47,19 +47,6 @@ type Failure struct {
 	Symbols []string
 }
 
-// RecordFailure stores a failure memory, deduplicating by normalized error
-// signature plus command (and scope): recording the same failure again
-// reinforces the existing block (Confirms++, the observation count) and unions
-// its paths and symbols instead of adding a second block. The first recording
-// sets Confirms to 1, so two recordings of the same failure leave one block
-// with Confirms 2. A Failure carrying Scope/Repo records a scoped block; the
-// empty-scope case is byte-for-byte compatible with earlier releases.
-func (m *Manager) RecordFailure(f Failure) (*Block, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.recordFailureLocked(f)
-}
-
 // RecordFailureScoped stores a failure memory bound to an explicit scope/repo.
 // Non-empty scope/repo arguments override f.Scope/f.Repo; empty arguments fall
 // back to the fields already set on f. The scope is normalized and folded into
@@ -143,23 +130,6 @@ func resolveFailureScopeRepo(scope, repo string) (string, string) {
 	return scope, repo
 }
 
-// ListFailures returns all failure blocks, newest first.
-func (m *Manager) ListFailures() ([]Block, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.store.listFailures()
-}
-
-// FailuresFor returns the failures relevant to a task that names a command
-// and/or a set of files. A failure matches when its command matches the query
-// command (normalized, prefix in either direction) or when one of its paths
-// overlaps the query paths. An empty command and no paths matches nothing.
-func (m *Manager) FailuresFor(command string, paths []string) ([]Block, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.store.failuresFor(command, paths)
-}
-
 // ListFailuresScoped returns the failure blocks visible to a scope (global
 // blocks plus the scope and its path ancestors), newest first. An empty scope
 // returns every failure. The scope is normalized, so "repo-a", "repo-a/" and
@@ -183,40 +153,10 @@ func (m *Manager) FailuresForScoped(scope, command string, paths, symbols []stri
 	return m.store.failuresForScoped(scope, command, paths, symbols)
 }
 
-// BuildTaskContext compiles the scope context and, when command or paths
-// name what the task is about, attaches the matching failures in their own
-// section. The result is capped at the injection budget like BuildContext.
-func (m *Manager) BuildTaskContext(scope, command string, paths []string) (*ContextWindow, error) {
-	scope = NormalizeScope(scope)
-	if IsAllScopesSentinel(scope) {
-		scope = ""
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	cw, err := m.buildContextLocked()
-	if err != nil {
-		return nil, err
-	}
-	if scope != "" {
-		cw.ShortTerm = filterScopeAliases(cw.ShortTerm, scope, m.scopeAliases(scope))
-		cw.MediumTerm = filterScopeAliases(cw.MediumTerm, scope, m.scopeAliases(scope))
-		cw.LongTerm = filterScopeAliases(cw.LongTerm, scope, m.scopeAliases(scope))
-	}
-	if command != "" || len(paths) > 0 {
-		cw.Failures, err = m.store.failuresForScoped(scope, command, paths, nil)
-		if err != nil {
-			return nil, err
-		}
-	}
-	m.applyBudget(cw)
-	return cw, nil
-}
-
-// BuildTaskContextFor is BuildTaskContext with a distinct symbols query and a
-// scope-aware failure lookup: both the general context and the surfaced
-// failures are restricted to the blocks visible to scope. paths and symbols are
-// separate parameters and are never folded into one another. With no command,
+// BuildTaskContextFor returns the memory context of a task: the general context
+// plus the failures that match its command, file paths or symbols. Both are
+// restricted to the blocks visible to scope. paths and symbols are separate
+// parameters and are never folded into one another. With no command,
 // paths or symbols it returns the plain scoped context (no failure section).
 // The scope is normalized like ListFailuresScoped.
 func (m *Manager) BuildTaskContextFor(scope, command string, paths, symbols []string) (*ContextWindow, error) {
@@ -342,16 +282,6 @@ func (s *Store) listFailuresScoped(scope string) ([]Block, error) {
 		return failures, nil
 	}
 	return filterScopeAliases(failures, scope, s.scopeAliases(scope)), nil
-}
-
-// failuresFor returns the failures matching command and/or paths. See
-// Manager.FailuresFor.
-func (s *Store) failuresFor(command string, paths []string) ([]Block, error) {
-	failures, err := s.listFailures()
-	if err != nil {
-		return nil, err
-	}
-	return matchFailures(failures, command, paths, nil, ""), nil
 }
 
 // failuresForScoped returns the failures visible to a scope matching command,

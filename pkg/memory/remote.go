@@ -11,8 +11,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/tevfik/gleann/internal/auth"
-	"github.com/tevfik/gleann/pkg/configpath"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,6 +19,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tevfik/gleann/internal/auth"
+	"github.com/tevfik/gleann/pkg/configpath"
 )
 
 const (
@@ -34,10 +35,6 @@ type RemoteClient struct {
 	base   string
 	client *http.Client
 }
-
-// spawnDaemon builds the command that starts the daemon; tests replace it so
-// that no real server is launched.
-var spawnDaemon = spawnDaemonCmd
 
 var (
 	remoteMu      sync.RWMutex
@@ -194,68 +191,6 @@ func Remote() *RemoteClient {
 
 	remoteVal = nil
 	return nil
-}
-
-// EnsureDaemon ensures a gleann daemon is running at addr.
-// If not reachable, it auto-spawns `gleann serve` in the background.
-func EnsureDaemon(addr string) (*RemoteClient, error) {
-	if c := Remote(); c != nil {
-		return c, nil
-	}
-
-	envAddr := os.Getenv("GLEANN_REMOTE_ADDR")
-	if envAddr == "off" {
-		return nil, fmt.Errorf("remote daemon disabled via GLEANN_REMOTE_ADDR=off")
-	}
-
-	if addr == "" {
-		addr = envAddr
-	}
-	if addr == "" {
-		addr = readConfigServerAddr()
-	}
-	if addr == "" {
-		addr = DefaultRemoteAddr
-	}
-	addr = normalizeURL(addr)
-
-	// Attempt to spawn gleann serve
-	binPath, err := os.Executable()
-	if err != nil {
-		binPath = "gleann"
-	}
-
-	// Extract port or host:port
-	serveAddr := addr
-	if strings.HasPrefix(serveAddr, "http://") {
-		serveAddr = strings.TrimPrefix(serveAddr, "http://")
-	} else if strings.HasPrefix(serveAddr, "https://") {
-		serveAddr = strings.TrimPrefix(serveAddr, "https://")
-	}
-
-	cmd := spawnDaemon(binPath, serveAddr)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("auto-spawn daemon: %w", err)
-	}
-
-	// Wait up to 2 seconds for daemon to become ready
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(100 * time.Millisecond)
-		if probeAddress(addr) {
-			remoteMu.Lock()
-			lastProbeTime = time.Now()
-			remoteVal = &RemoteClient{
-				base:   addr,
-				client: newRemoteHTTPClient(),
-			}
-			c := remoteVal
-			remoteMu.Unlock()
-			return c, nil
-		}
-	}
-
-	return nil, fmt.Errorf("daemon at %s failed to become healthy within 2s", addr)
 }
 
 // NewRemoteClient creates a RemoteClient pointing to the given base URL.

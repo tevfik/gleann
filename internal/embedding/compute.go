@@ -558,13 +558,6 @@ func (c *Computer) EngineName() string {
 	return string(c.provider)
 }
 
-// SetPromptTemplate updates the prompt template (e.g., switch between build/query templates).
-func (c *Computer) SetPromptTemplate(template string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.promptTemplate = template
-}
-
 // modelTokenLimits maps model names to their maximum token limits.
 var modelTokenLimits = map[string]int{
 	// OpenAI

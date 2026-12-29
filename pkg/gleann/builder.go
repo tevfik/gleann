@@ -19,7 +19,6 @@ type LeannBuilder struct {
 	config     Config
 	backend    BackendBuilder
 	embedder   EmbeddingComputer
-	chunker    Chunker
 	progressCb func(phase string, done, total int)
 	limits     incrementalLimits // delta and dead-slot limits of RFC 005, read once at creation
 	metaHook   func(*IndexMeta)  // applied to the metadata of every passage build before it is written (SetMetaHook)
@@ -95,11 +94,6 @@ func (b *LeannBuilder) SetPreviousMeta(m *IndexMeta) { b.fallbackMeta = m }
 // and leave an index without them.
 func (b *LeannBuilder) SetMetaHook(f func(*IndexMeta)) {
 	b.metaHook = f
-}
-
-// SetChunker sets a custom chunker for text processing.
-func (b *LeannBuilder) SetChunker(chunker Chunker) {
-	b.chunker = chunker
 }
 
 // BuildPassages creates the index directory and stores passages into the passage database,
@@ -538,15 +532,6 @@ func (b *LeannBuilder) compactStored(ctx context.Context, name string, st *Updat
 		return fmt.Errorf("index %q has no passages to rebuild from", name)
 	}
 	return b.updateIndexFormat2(ctx, name, basePath, nil, nil, st, true)
-}
-
-// BuildFromTexts is a convenience method that creates Items from plain texts.
-func (b *LeannBuilder) BuildFromTexts(ctx context.Context, name string, texts []string) error {
-	items := make([]Item, len(texts))
-	for i, text := range texts {
-		items[i] = Item{Text: text}
-	}
-	return b.Build(ctx, name, items)
 }
 
 // AddToIndex adds new items to an existing index.

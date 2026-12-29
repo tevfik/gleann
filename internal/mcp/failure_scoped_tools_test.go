@@ -95,7 +95,7 @@ func TestMemoryFailureDefaultRepoScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := memory.DetectRepoScope()
-	fs, err := mgr.ListFailures()
+	fs, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestV2MCPFailureAddScopeAllGlobal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, err := mgr.ListFailures()
+	fs, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestV2MCPContextScalarStringArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, _ := mgr.ListFailures()
+	fs, _ := mgr.ListFailuresScoped("")
 	var block *memory.Block
 	for i := range fs {
 		if fs[i].Content == "zz scalar paths probe" {

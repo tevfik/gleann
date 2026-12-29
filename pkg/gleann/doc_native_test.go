@@ -30,14 +30,6 @@ func TestNativeExtractor_CanHandle(t *testing.T) {
 	}
 }
 
-func TestNativeExtractor_SupportedExtensions(t *testing.T) {
-	n := NewNativeExtractor()
-	exts := n.SupportedExtensions()
-	if len(exts) < 8 {
-		t.Fatalf("expected at least 8 supported extensions, got %d", len(exts))
-	}
-}
-
 func TestNativeExtractor_CSV(t *testing.T) {
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "data.csv")

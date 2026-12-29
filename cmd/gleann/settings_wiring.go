@@ -87,13 +87,6 @@ func settingsHandler(srv *server.Server, args []string, asLoaded gleann.Config, 
 	})
 }
 
-// settingsRegistryFor returns the settings registry whose saves apply to srv.
-func settingsRegistryFor(srv *server.Server, args []string, asLoaded gleann.Config, overrides []string) *settings.Registry[tui.OnboardResult] {
-	return settingsRegistryForWithOverrides(srv, args, asLoaded, func() []string {
-		return overrides
-	}, nil)
-}
-
 func settingsRegistryForWithOverrides(srv *server.Server, args []string, asLoaded gleann.Config, getOverrides func() []string, onSaved func()) *settings.Registry[tui.OnboardResult] {
 	reg := tui.Settings()
 	save := reg.Save

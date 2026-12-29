@@ -3,12 +3,12 @@
 package indexer
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	gtypes "github.com/tevfik/gleann/internal/graph/types"
-	"github.com/tevfik/gleann/modules/chunking"
 )
 
 // tsExtract extracts one file as ExtractFile does for a root-level source of
@@ -226,7 +226,7 @@ func TestExtractFileElixirCalls(t *testing.T) {
 		t.Fatal("no calls extracted")
 	}
 	for _, s := range fg.Symbols {
-		if s.File == "" && chunking.IsElixirNonCallKeyword(s.Name) {
+		if s.File == "" && slices.Contains([]string{"def", "defp", "defmodule", "import", "use"}, s.Name) {
 			t.Errorf("definition keyword %q became a callee stub", s.Name)
 		}
 	}

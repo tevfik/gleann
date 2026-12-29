@@ -56,7 +56,7 @@ type ExactResolver struct {
 	// module path, also for files that fall back to the syntactic resolver.
 	modules *ModuleIndex
 
-	// partial is set by LoadExactDirs: only some packages of the module were
+	// partial is set by LoadExactDirsModules: only some packages of the module were
 	// type-checked, so the method-set IMPLEMENTS edges cover only the
 	// interfaces this load saw (JudgedInterface).
 	partial bool
@@ -89,7 +89,7 @@ type exactFile struct {
 const exactLoadTimeout = 2 * time.Minute
 
 // exactSyncLoadTimeout bounds one go/packages load of an incremental sync
-// (LoadExactDirs). With a warm Go build cache such a load takes about a second;
+// (LoadExactDirsModules). With a warm Go build cache such a load takes about a second;
 // the bound is for a cold one, where `go list -export` first compiles the
 // dependencies of the changed packages. What it compiled before the bound is
 // cached, so the next sync gets further.
@@ -618,7 +618,7 @@ func loadExactModule(m Module, timeout time.Duration) (*ExactResolver, error) {
 }
 
 // newExactResolver returns an empty resolver covering mods. partial marks a
-// resolver that type-checked only some packages of the modules (LoadExactDirs).
+// resolver that type-checked only some packages of the modules (LoadExactDirsModules).
 func newExactResolver(mods *ModuleIndex, fallback string, partial bool) *ExactResolver {
 	r := &ExactResolver{
 		module:     fallback,

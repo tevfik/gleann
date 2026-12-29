@@ -9,21 +9,6 @@ import (
 	"github.com/tevfik/gleann/modules/chunking"
 )
 
-// collectGoImplementsEdges inspects Go source with go/ast and returns
-// IMPLEMENTS edges based on:
-//   - Struct embedding an interface type (explicit embedding)
-//   - Interface embedding another interface
-//
-// Also extracts REFERENCES edges from:
-//   - Function parameter types referencing imported/local types
-//   - Function return types referencing imported/local types
-//   - Struct field types referencing imported/local types
-func collectGoImplementsEdges(module, relPath, source string, chunks []chunking.CodeChunk) (
-	impls []gtypes.EdgeImplements, refs []gtypes.EdgeReferences, extraSyms []gtypes.SymbolNode,
-) {
-	return collectGoImplementsEdgesOf(parseGoSyntax(relPath, source), module, relPath, chunks)
-}
-
 // collectGoImplementsEdgesOf is collectGoImplementsEdges over a file that is
 // already parsed (see goSyntax).
 func collectGoImplementsEdgesOf(syn *goSyntax, module, relPath string, chunks []chunking.CodeChunk) (

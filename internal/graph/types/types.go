@@ -61,12 +61,6 @@ type EdgeReferences struct {
 
 // ─── Hierarchical Graph Types ────────────────────────────────────────────────────
 
-// FolderNode represents a structural folder.
-type FolderNode struct {
-	VPath string
-	Name  string
-}
-
 // DocumentNode represents a document in the graph.
 type DocumentNode struct {
 	VPath   string
@@ -74,55 +68,4 @@ type DocumentNode struct {
 	Name    string
 	Hash    string
 	Summary string
-}
-
-// HeadingNode represents a markdown heading section.
-type HeadingNode struct {
-	ID    string
-	Name  string
-	Level int64
-}
-
-// ChunkNode represents a chunk that links the vector index to the graph.
-type ChunkNode struct {
-	ID        string
-	Text      string
-	StartChar int64
-	EndChar   int64
-}
-
-// EdgeContainsDoc represents CONTAINS_DOC (Folder→Document).
-type EdgeContainsDoc struct {
-	FolderVPath string
-	DocVPath    string
-}
-
-// EdgeHasHeading represents HAS_HEADING (Document→Heading).
-type EdgeHasHeading struct {
-	DocVPath  string
-	HeadingID string
-}
-
-// EdgeChildHeading represents CHILD_HEADING (Heading→Heading).
-type EdgeChildHeading struct {
-	ParentID string
-	ChildID  string
-}
-
-// EdgeHasChunkHeading represents HAS_CHUNK_HEADING (Heading→Chunk).
-type EdgeHasChunkHeading struct {
-	HeadingID string
-	ChunkID   string
-}
-
-// EdgeHasChunkDoc represents HAS_CHUNK_DOC (Document→Chunk).
-type EdgeHasChunkDoc struct {
-	DocVPath string
-	ChunkID  string
-}
-
-// EdgeExplains represents EXPLAINS (Chunk→Symbol).
-type EdgeExplains struct {
-	ChunkID   string
-	SymbolFQN string
 }

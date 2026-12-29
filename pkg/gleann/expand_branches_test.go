@@ -77,28 +77,6 @@ func TestExpandCacheIsBounded(t *testing.T) {
 	}
 }
 
-func TestQueryExpansionOptions(t *testing.T) {
-	var cfg SearchConfig
-	WithQueryExpansion(true)(&cfg)
-	if !cfg.Expand {
-		t.Error("WithQueryExpansion(true) did not enable expansion")
-	}
-	WithQueryExpansion(false)(&cfg)
-	if cfg.Expand {
-		t.Error("WithQueryExpansion(false) did not disable expansion")
-	}
-
-	exp := &fakeExpander{}
-	WithQueryExpander(exp)(&cfg)
-	if !cfg.Expand || cfg.Expander != exp {
-		t.Errorf("WithQueryExpander: %+v", cfg)
-	}
-	WithQueryExpander(nil)(&cfg)
-	if cfg.Expand || cfg.Expander != nil {
-		t.Errorf("WithQueryExpander(nil) must switch expansion off: %+v", cfg)
-	}
-}
-
 func TestDominantLanguageFaults(t *testing.T) {
 	cases := []struct {
 		name string

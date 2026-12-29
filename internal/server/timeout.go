@@ -130,13 +130,6 @@ func (tc timeoutConfig) mcpTool(toolName string, extra time.Duration) time.Durat
 	}
 }
 
-// timeoutMiddleware wraps next with a per-request context deadline.
-// SSE streaming endpoints (/ask?stream=true) are excluded — their read
-// loop is controlled by the client disconnect signal instead.
-func timeoutMiddleware(next http.Handler) http.Handler {
-	return timeoutMiddlewareFor(nil)(next)
-}
-
 // timeoutMiddlewareFor is timeoutMiddleware with extra: how much longer than
 // pickTimeout a request on this path may run (nil = none). The upload route
 // uses it for the time its document plugin may take to start.

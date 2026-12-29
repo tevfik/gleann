@@ -35,29 +35,6 @@ func (s *Server) uploadWriteWindow(path string) time.Duration {
 	return globalTimeouts.httpWriteTimeout(s.uploadExtraTime(path))
 }
 
-// uploadRetryAfter is the Retry-After (seconds) of a 503 that gleann itself
-// answers for an unavailable document plugin.
-const uploadRetryAfter = "5"
-
-// uploadRetryAfterValue returns the Retry-After to send for a plugin's own
-// value: delta-seconds clamped to 1..300, or an HTTP-date turned into
-// delta-seconds the same way; anything else (and a missing value) is the
-// default.
-func uploadRetryAfterValue(v string, now time.Time) string {
-	v = strings.TrimSpace(v)
-	if v == "" || len(v) > 64 {
-		return uploadRetryAfter
-	}
-	if n, err := strconv.Atoi(v); err == nil && !strings.HasPrefix(v, "+") {
-		return strconv.Itoa(min(max(n, 1), 300))
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		secs := int(t.Sub(now).Round(time.Second) / time.Second)
-		return strconv.Itoa(min(max(secs, 1), 300))
-	}
-	return uploadRetryAfter
-}
-
 // handleUpload handles binary and text file uploads via multipart form data.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// The write deadline follows the live plugin_start_timeout: the listener's

@@ -44,7 +44,7 @@ func TestRecordFailureDedupsBySignature(t *testing.T) {
 	f1 := Failure{Command: "go test ./pkg/memory", Error: "panic: nil pointer at /home/u/proj/pkg/memory/block.go:42:7", Fix: "nil check"}
 	f2 := Failure{Command: "go test ./pkg/memory", Error: "panic: nil pointer at /tmp/other/pkg/memory/block.go:99:3", Fix: "nil check"}
 
-	b1, err := mgr.RecordFailure(f1)
+	b1, err := mgr.RecordFailureScoped("", "", f1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestRecordFailureDedupsBySignature(t *testing.T) {
 		t.Fatalf("first record Confirms = %d, want 1", b1.Confirms)
 	}
 
-	b2, err := mgr.RecordFailure(f2)
+	b2, err := mgr.RecordFailureScoped("", "", f2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestRecordFailureDedupsBySignature(t *testing.T) {
 		t.Fatalf("dedup should reuse block %s, got %s", b1.ID, b2.ID)
 	}
 
-	failures, err := mgr.ListFailures()
+	failures, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,14 +77,14 @@ func TestRecordFailureDedupsBySignature(t *testing.T) {
 func TestRecordFailureDifferentCommandsDoNotDedup(t *testing.T) {
 	mgr := newFailureTestManager(t)
 
-	if _, err := mgr.RecordFailure(Failure{Command: "go test", Error: "boom", Fix: "x"}); err != nil {
+	if _, err := mgr.RecordFailureScoped("", "", Failure{Command: "go test", Error: "boom", Fix: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.RecordFailure(Failure{Command: "go build", Error: "boom", Fix: "x"}); err != nil {
+	if _, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build", Error: "boom", Fix: "x"}); err != nil {
 		t.Fatal(err)
 	}
 
-	failures, err := mgr.ListFailures()
+	failures, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,10 +98,10 @@ func TestRecordFailureDifferentCommandsDoNotDedup(t *testing.T) {
 func TestRecordFailureDedupUnionsProvenance(t *testing.T) {
 	mgr := newFailureTestManager(t)
 
-	if _, err := mgr.RecordFailure(Failure{Command: "go test", Error: "boom", Fix: "x", Paths: []string{"a.go"}}); err != nil {
+	if _, err := mgr.RecordFailureScoped("", "", Failure{Command: "go test", Error: "boom", Fix: "x", Paths: []string{"a.go"}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := mgr.RecordFailure(Failure{Command: "go test", Error: "boom", Fix: "x", Paths: []string{"b.go"}})
+	b, err := mgr.RecordFailureScoped("", "", Failure{Command: "go test", Error: "boom", Fix: "x", Paths: []string{"b.go"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,19 +110,19 @@ func TestRecordFailureDedupUnionsProvenance(t *testing.T) {
 	}
 }
 
-// FailuresFor matches on command (normalized, prefix in either direction).
+// FailuresForScoped matches on command (normalized, prefix in either direction).
 func TestFailuresForByCommand(t *testing.T) {
 	mgr := newFailureTestManager(t)
 	must := func(f Failure) {
 		t.Helper()
-		if _, err := mgr.RecordFailure(f); err != nil {
+		if _, err := mgr.RecordFailureScoped("", "", f); err != nil {
 			t.Fatal(err)
 		}
 	}
 	must(Failure{Command: "go test ./pkg/memory", Error: "boom", Fix: "x"})
 	must(Failure{Command: "go build ./cmd/gleann", Error: "bam", Fix: "y"})
 
-	got, err := mgr.FailuresFor("go test", nil)
+	got, err := mgr.FailuresForScoped("", "go test", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestFailuresForByCommand(t *testing.T) {
 	}
 
 	// A more specific command also matches its stored prefix.
-	got, err = mgr.FailuresFor("go test ./pkg/memory", nil)
+	got, err = mgr.FailuresForScoped("", "go test ./pkg/memory", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestFailuresForByCommand(t *testing.T) {
 	}
 
 	// No match.
-	got, err = mgr.FailuresFor("go vet", nil)
+	got, err = mgr.FailuresForScoped("", "go vet", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,19 +149,19 @@ func TestFailuresForByCommand(t *testing.T) {
 	}
 }
 
-// FailuresFor matches on path overlap (cleaned path and base name).
+// FailuresForScoped matches on path overlap (cleaned path and base name).
 func TestFailuresForByPath(t *testing.T) {
 	mgr := newFailureTestManager(t)
 	must := func(f Failure) {
 		t.Helper()
-		if _, err := mgr.RecordFailure(f); err != nil {
+		if _, err := mgr.RecordFailureScoped("", "", f); err != nil {
 			t.Fatal(err)
 		}
 	}
 	must(Failure{Command: "go test", Error: "boom", Fix: "x", Paths: []string{"pkg/memory/block.go"}})
 	must(Failure{Command: "go test", Error: "bam", Fix: "y", Paths: []string{"cmd/gleann/main.go"}})
 
-	got, err := mgr.FailuresFor("", []string{"pkg/memory/block.go"})
+	got, err := mgr.FailuresForScoped("", "", []string{"pkg/memory/block.go"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestFailuresForByPath(t *testing.T) {
 	}
 
 	// Base-name match.
-	got, err = mgr.FailuresFor("", []string{"block.go"})
+	got, err = mgr.FailuresForScoped("", "", []string{"block.go"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestFailuresForByPath(t *testing.T) {
 	}
 
 	// No overlap.
-	got, err = mgr.FailuresFor("", []string{"other.go"})
+	got, err = mgr.FailuresForScoped("", "", []string{"other.go"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestFailuresForByPath(t *testing.T) {
 func TestBuildTaskContextSurfacesFailures(t *testing.T) {
 	mgr := newFailureTestManager(t)
 
-	if _, err := mgr.RecordFailure(Failure{
+	if _, err := mgr.RecordFailureScoped("", "", Failure{
 		Command: "go test ./pkg/memory",
 		Error:   "panic: nil pointer at /x/y/block.go:42",
 		Fix:     "nil check",
@@ -202,7 +202,7 @@ func TestBuildTaskContextSurfacesFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cw, err := mgr.BuildTaskContext("", "go test", nil)
+	cw, err := mgr.BuildTaskContextFor("", "go test", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestBuildTaskContextSurfacesFailures(t *testing.T) {
 
 	// Without a task the failure is not surfaced, and does not appear in the
 	// regular long-term tier either.
-	cw, err = mgr.BuildTaskContext("", "", nil)
+	cw, err = mgr.BuildTaskContextFor("", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestBuildTaskContextSurfacesFailures(t *testing.T) {
 // under the cap they render, over a tiny cap they are dropped.
 func TestFailuresCountAgainstBudget(t *testing.T) {
 	mgr := newFailureTestManager(t)
-	if _, err := mgr.RecordFailure(Failure{
+	if _, err := mgr.RecordFailureScoped("", "", Failure{
 		Command: "go test ./pkg/memory",
 		Error:   "panic: nil pointer at /x/y/block.go:42",
 		Fix:     "nil check",
@@ -247,7 +247,7 @@ func TestFailuresCountAgainstBudget(t *testing.T) {
 	}
 
 	mgr.MaxContextTokens = 100000
-	cw, err := mgr.BuildTaskContext("", "go test", nil)
+	cw, err := mgr.BuildTaskContextFor("", "go test", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestFailuresCountAgainstBudget(t *testing.T) {
 	}
 
 	mgr.MaxContextTokens = 1
-	cw, err = mgr.BuildTaskContext("", "go test", nil)
+	cw, err = mgr.BuildTaskContextFor("", "go test", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

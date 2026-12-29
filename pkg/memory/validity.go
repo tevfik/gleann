@@ -57,44 +57,6 @@ func (b *Block) ValidityScore() float64 {
 	return score
 }
 
-// ValidityLabel returns a human-readable label for the block's validity score.
-func (b *Block) ValidityLabel() string {
-	score := b.ValidityScore()
-	switch {
-	case score >= 0.8:
-		return "high"
-	case score >= 0.5:
-		return "medium"
-	case score >= 0.2:
-		return "low"
-	default:
-		return "unreliable"
-	}
-}
-
-// IsStale returns true if the block hasn't been accessed or updated recently.
-// The staleness threshold depends on the tier. Long-term facts never go stale
-// by age; they change only through explicit edits, conflicts or deletion.
-func (b *Block) IsStale() bool {
-	var threshold time.Duration
-	switch b.Tier {
-	case TierShort:
-		threshold = 24 * time.Hour // 1 day
-	case TierMedium:
-		threshold = 30 * 24 * time.Hour // 30 days
-	case TierLong:
-		return false // permanent archive: no age-based staleness
-	default:
-		threshold = 90 * 24 * time.Hour
-	}
-
-	ref := b.UpdatedAt
-	if b.LastAccessedAt != nil && b.LastAccessedAt.After(ref) {
-		ref = *b.LastAccessedAt
-	}
-	return time.Since(ref) > threshold
-}
-
 // Confirm marks this block as confirmed by new evidence.
 func (b *Block) Confirm() {
 	b.Confirms++

@@ -550,16 +550,6 @@ func (m *PluginManager) ForgetStartFailureOlderThan(name string, minAge time.Dur
 	return true
 }
 
-// ForgetStartFailure drops the remembered start failure of the named plugin,
-// so that the next EnsurePluginRunning tries to start it at once. For a caller
-// that acts on a person's request (the settings screen), which must not be
-// refused for a minute because an earlier start failed.
-func (m *PluginManager) ForgetStartFailure(name string) {
-	m.mu.Lock()
-	delete(m.startFailed, name)
-	m.mu.Unlock()
-}
-
 // ensurePluginRunning is EnsurePluginRunning; with retry set (a request retry
 // after the plugin went away) it refuses to start a plugin once Close ran, so
 // a plugin that was shut down on purpose is never brought back.
@@ -863,11 +853,6 @@ func (m *PluginManager) ProcessStructuredOpts(plugin *Plugin, filePath string, o
 	}
 
 	return result, nil
-}
-
-// processRaw is the internal HTTP logic for ProcessStructured.
-func (m *PluginManager) processRaw(plugin *Plugin, filePath string) (map[string]any, error) {
-	return m.processRawOpts(plugin, filePath, ProcessOptions{})
 }
 
 func (m *PluginManager) processRawOpts(plugin *Plugin, filePath string, opts ProcessOptions) (map[string]any, error) {

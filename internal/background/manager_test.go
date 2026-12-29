@@ -59,12 +59,12 @@ func TestList(t *testing.T) {
 	defer m.Stop()
 
 	done := make(chan struct{})
-	m.Submit(TaskTypeSleepTimeCompute, func(progress func(float64, string)) error {
+	m.Submit(TaskTypeAutoIndex, func(progress func(float64, string)) error {
 		// Wait until test signals to complete.
 		<-done
 		return nil
 	})
-	m.Submit(TaskTypeHealthCheck, func(progress func(float64, string)) error {
+	m.Submit(TaskTypeReIndex, func(progress func(float64, string)) error {
 		<-done
 		return nil
 	})

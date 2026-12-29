@@ -76,32 +76,6 @@ func TestFrequencyScore(t *testing.T) {
 	}
 }
 
-func TestComputeProximity(t *testing.T) {
-	tests := []struct {
-		active    string
-		candidate string
-		minScore  float64
-		maxScore  float64
-	}{
-		// Same directory
-		{"pkg/gleann/searcher.go", "pkg/gleann/types.go", 0.7, 1.0},
-		// Parent directory
-		{"pkg/gleann/searcher.go", "pkg/backends/hnsw.go", 0.3, 0.7},
-		// Different top-level
-		{"pkg/gleann/searcher.go", "internal/mcp/server.go", 0.1, 0.5},
-		// Empty paths
-		{"", "some/file.go", 0.0, 0.01},
-		{"some/file.go", "", 0.0, 0.01},
-	}
-	for _, tt := range tests {
-		score := ComputeProximity(tt.active, tt.candidate)
-		if score < tt.minScore || score > tt.maxScore {
-			t.Errorf("ComputeProximity(%q, %q) = %f, want [%f, %f]",
-				tt.active, tt.candidate, score, tt.minScore, tt.maxScore)
-		}
-	}
-}
-
 func TestScoreItem(t *testing.T) {
 	cft := DefaultContextField()
 	now := time.Now()
@@ -126,34 +100,6 @@ func TestScoreItem(t *testing.T) {
 
 	if high <= low {
 		t.Errorf("high-value item should score higher: high=%f, low=%f", high, low)
-	}
-}
-
-func TestRankItems(t *testing.T) {
-	cft := DefaultContextField()
-	now := time.Now()
-
-	signals := []ContextSignal{
-		{ID: "low", LastAccessed: now.Add(-24 * time.Hour), AccessCount: 1, ProximityScore: 0.1, StructureScore: 0.1},
-		{ID: "high", LastAccessed: now.Add(-1 * time.Minute), AccessCount: 20, EditCount: 5, ProximityScore: 0.9, StructureScore: 0.8},
-		{ID: "med", LastAccessed: now.Add(-2 * time.Hour), AccessCount: 5, ProximityScore: 0.5, StructureScore: 0.5},
-	}
-
-	results := cft.RankItems(signals)
-	if len(results) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(results))
-	}
-	if results[0].ID != "high" {
-		t.Errorf("expected 'high' first, got %q", results[0].ID)
-	}
-	if results[2].ID != "low" {
-		t.Errorf("expected 'low' last, got %q", results[2].ID)
-	}
-	// Scores should be descending
-	for i := 1; i < len(results); i++ {
-		if results[i].Phi > results[i-1].Phi {
-			t.Errorf("results not sorted: [%d].Phi=%f > [%d].Phi=%f", i, results[i].Phi, i-1, results[i-1].Phi)
-		}
 	}
 }
 

@@ -115,7 +115,7 @@ func TestMmapDistanceToStoredEmbeddingMatchesInMemory(t *testing.T) {
 			f := GetDistanceFunc(m)
 			for i := range vecs {
 				id := int64(100 + i)
-				stored := mg.GetStoredEmbedding(id)
+				stored := mg.storedEmbedding(id)
 				got, ok := mg.DistanceToStoredEmbedding(query, id, DistanceMetric(m))
 				if !ok || stored == nil {
 					t.Fatalf("%s/%s: embedding %d not found", dtype, m, id)

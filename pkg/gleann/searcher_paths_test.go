@@ -210,9 +210,6 @@ func TestVectorSearch_MmapRecomputesPassageTexts(t *testing.T) {
 	if want := filepath.Join(dir, "idx", "idx.index"); be.loadedArg != want {
 		t.Fatalf("backend was loaded from %q, want the main file %q", be.loadedArg, want)
 	}
-	if got := s.IndexPath(); got != filepath.Join(dir, "idx") {
-		t.Errorf("IndexPath = %q", got)
-	}
 	ctx := context.Background()
 	for _, it := range f2Items() {
 		rs, err := s.Search(ctx, it.Text, WithTopK(1), WithHybridAlpha(1.0))
@@ -279,57 +276,6 @@ func TestVectorSearch_MmapRecomputeFailures(t *testing.T) {
 
 	if _, err := s.Search(ctx, "banana bread", WithTopK(1), WithHybridAlpha(1.0)); err != nil {
 		t.Fatalf("search after the embedder recovered: %v", err)
-	}
-}
-
-// covEmbServer is a recomputation server that embeds by slot: slot i gets
-// the vector of a text of length i.
-type covEmbServer struct {
-	running bool
-	calls   atomic.Int32
-}
-
-func (c *covEmbServer) Start(ctx context.Context) error { c.running = true; return nil }
-func (c *covEmbServer) Stop() error                     { c.running = false; return nil }
-func (c *covEmbServer) IsRunning() bool                 { return c.running }
-func (c *covEmbServer) ComputeEmbeddings(ctx context.Context, ids []int64) ([][]float32, error) {
-	c.calls.Add(1)
-	out := make([][]float32, len(ids))
-	for i, id := range ids {
-		v := make([]float32, 8)
-		for j := range v {
-			v[j] = float32(int(id)+j) * 0.01
-		}
-		out[i] = v
-	}
-	return out, nil
-}
-
-func TestVectorSearch_UsesRunningEmbeddingServer(t *testing.T) {
-	s, _, emb, _ := buildRecomputeIndex(t, f2Items())
-	ctx := context.Background()
-	srv := &covEmbServer{}
-	s.SetEmbeddingServer(srv)
-
-	// A stopped server is not used: the passages are re-embedded ad hoc.
-	before := emb.batches.Load()
-	if _, err := s.Search(ctx, "apple pie recipe", WithTopK(1), WithHybridAlpha(1.0)); err != nil {
-		t.Fatal(err)
-	}
-	if srv.calls.Load() != 0 || emb.batches.Load() == before {
-		t.Fatalf("stopped server: server calls=%d, embedder batches %d→%d", srv.calls.Load(), before, emb.batches.Load())
-	}
-
-	_ = srv.Start(ctx)
-	before = emb.batches.Load()
-	if _, err := s.Search(ctx, "apple pie recipe", WithTopK(1), WithHybridAlpha(1.0)); err != nil {
-		t.Fatal(err)
-	}
-	if srv.calls.Load() == 0 {
-		t.Fatal("a running embedding server was not asked for the vectors")
-	}
-	if emb.batches.Load() != before {
-		t.Errorf("the embedder re-embedded passages although the server answered")
 	}
 }
 
@@ -621,10 +567,10 @@ func TestLoad_AlternativePaths(t *testing.T) {
 		resolved := &covEmbedder{dim: 8}
 		var asked string
 		s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, &namedCovEmbedder{covEmbedder{dim: 8}, "other-model"})
-		s.SetEmbedderResolver(EmbedderResolverFunc(func(ctx context.Context, model string, dims int) (EmbeddingComputer, error) {
+		s.embedderResolver = EmbedderResolverFunc(func(ctx context.Context, model string, dims int) (EmbeddingComputer, error) {
 			asked = model
 			return resolved, nil
-		}))
+		})
 		if err := s.Load(ctx, "idx"); err != nil {
 			t.Fatal(err)
 		}
@@ -995,32 +941,7 @@ func TestRemoveIndex_IndexCompanionsAndLookalikes(t *testing.T) {
 	}
 }
 
-// A held lock file (Windows cannot delete an open file) must not make the
-// removal of an index report failure once the data is gone; on POSIX the same
-// error is still reported.
-func TestRemoveLockFileBusy(t *testing.T) {
-	errBusy := errors.New("being used by another process")
-	errOther := errors.New("the directory is not empty")
-	isBusy := func(err error) bool { return errors.Is(err, errBusy) }
-	fail := func(e error) func(string) error { return func(string) error { return e } }
-	if err := removeLockFile("x.lock", fail(errBusy), isBusy); err != nil {
-		t.Errorf("tolerated busy lock file reported: %v", err)
-	}
-	// Only a busy file is tolerated: any other failure is still reported, on
-	// every system (TestRemoveIndexReportsLeftoversItCannotDelete relies on it).
-	if err := removeLockFile("x.lock", fail(errOther), isBusy); !errors.Is(err, errOther) {
-		t.Errorf("a non-busy removal error must be reported, got %v", err)
-	}
-	if err := removeLockFile("x.lock", fail(errBusy), func(error) bool { return false }); err == nil {
-		t.Error("a busy error must be reported where busy files are not tolerated")
-	}
-	if err := removeLockFile("x.lock", fail(os.ErrNotExist), isBusy); err != nil {
-		t.Errorf("a missing lock file is not an error: %v", err)
-	}
-}
-
-// A caller holding <name>.lock removes the index but not the lock file, then
-// removes the lock file after the release.
+// A caller holding <name>.lock removes the index but not the lock file.
 func TestRemoveIndexKeepingLock(t *testing.T) {
 	dir := t.TempDir()
 	name := "idx"
@@ -1041,14 +962,5 @@ func TestRemoveIndexKeepingLock(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 1 || entries[0].Name() != name+".lock" {
 		t.Fatalf("want only %s.lock left, got %v", name, entries)
-	}
-	if err := RemoveIndexLockFile(dir, name); err != nil {
-		t.Fatal(err)
-	}
-	if entries, _ = os.ReadDir(dir); len(entries) != 0 {
-		t.Fatalf("lock file not removed: %v", entries)
-	}
-	if err := RemoveIndexLockFile(dir, ".."); err == nil {
-		t.Error("path name must be refused")
 	}
 }

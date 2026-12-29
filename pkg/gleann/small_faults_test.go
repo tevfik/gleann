@@ -2,7 +2,6 @@ package gleann
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -187,30 +186,6 @@ func TestIndexHealthReportsDamagedStoreMeta(t *testing.T) {
 		h, err := CheckIndexHealth(dir, "idx")
 		if err != nil || h.Repairable || !strings.Contains(strings.Join(h.Problems, "\n"), "cannot be read") {
 			t.Fatalf("health = %+v, %v", h, err)
-		}
-	})
-}
-
-// Reconcile reports a store it cannot read, and a removal that fails.
-func TestReconcileFailures(t *testing.T) {
-	ctx := context.Background()
-	t.Run("store unreadable", func(t *testing.T) {
-		dir := t.TempDir()
-		b, _ := newFormat2Builder(t, dir, 8)
-		if _, err := b.Reconcile(ctx, "absent", t.TempDir()); err == nil || !strings.Contains(err.Error(), "load passages") {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("removal fails", func(t *testing.T) {
-		_, base, b := fxBuilt(t)
-		fxExec(t, base, fxFail("_del", "DELETE", "passages", ""))
-		// None of the sources exist under the (empty) docs root.
-		res, err := b.Reconcile(ctx, "idx", t.TempDir())
-		if err == nil || !strings.Contains(err.Error(), "remove orphan passages") {
-			t.Fatalf("err = %v", err)
-		}
-		if res == nil || res.RemovedPassages != 4 {
-			t.Errorf("result = %+v, want the 4 passages counted before the failure", res)
 		}
 	})
 }

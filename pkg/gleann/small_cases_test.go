@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/walker"
 )
 
 // unreadableDir creates a subdirectory the walker cannot enter, or skips
@@ -135,7 +137,7 @@ func TestEstimateJobSkipsUnreadableSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = 2
-	est, err := EstimateJob(dir, 0) // 0 workers = one per CPU
+	est, err := EstimateJobWalk(dir, 0, walker.Options{FollowSymlinks: true}) // 0 workers = one per CPU
 	if err != nil {
 		t.Fatalf("EstimateJob: %v", err)
 	}
@@ -166,7 +168,7 @@ func TestEstimateJobUnreadableDirIsSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	unreadableDir(t, dir, "locked")
-	est, err := EstimateJob(dir, 2)
+	est, err := EstimateJobWalk(dir, 2, walker.Options{FollowSymlinks: true})
 	if err != nil || est.FileCount != 1 || est.TotalBytes != 3 {
 		t.Fatalf("estimate = %+v, %v", est, err)
 	}

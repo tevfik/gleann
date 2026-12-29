@@ -30,93 +30,7 @@ func TestPlatformByNameUnknown(t *testing.T) {
 
 // ── appendOrCreateFile ─────────────────────────
 
-func TestAppendOrCreateFileNew(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "TEST.md")
-	if err := appendOrCreateFile(path, "# Hello\n", "Hello"); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "# Hello") {
-		t.Fatal("expected content")
-	}
-}
-
-func TestAppendOrCreateFileAlreadyPresent(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "TEST.md")
-	os.WriteFile(path, []byte("# Hello\n"), 0o644)
-	if err := appendOrCreateFile(path, "EXTRA\n", "Hello"); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if strings.Contains(string(data), "EXTRA") {
-		t.Fatal("should not have appended duplicate")
-	}
-}
-
-func TestAppendOrCreateFileAppend(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "TEST.md")
-	os.WriteFile(path, []byte("# Existing\n"), 0o644)
-	if err := appendOrCreateFile(path, "# New\n", "sentinel"); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "# Existing") || !strings.Contains(string(data), "# New") {
-		t.Fatal("expected both sections")
-	}
-}
-
 // ── removeSection ──────────────────────────────
-
-func TestRemoveSectionPresent(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "test.md")
-	os.WriteFile(path, []byte("before\n<!-- start -->\nmiddle\n<!-- end -->\nafter\n"), 0o644)
-	if err := removeSection(path, "<!-- start -->", "<!-- end -->"); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if strings.Contains(string(data), "middle") {
-		t.Fatal("section should have been removed")
-	}
-	if !strings.Contains(string(data), "before") || !strings.Contains(string(data), "after") {
-		t.Fatal("surrounding text should remain")
-	}
-}
-
-func TestRemoveSectionNotPresent(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "test.md")
-	os.WriteFile(path, []byte("hello\n"), 0o644)
-	if err := removeSection(path, "<!-- start -->", "<!-- end -->"); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if string(data) != "hello\n" {
-		t.Fatal("file should be unchanged")
-	}
-}
-
-func TestRemoveSectionFileNotExist(t *testing.T) {
-	if err := removeSection("/nonexistent/path/file.md", "a", "b"); err != nil {
-		t.Fatal("should return nil for missing file")
-	}
-}
-
-func TestRemoveSectionNoEndSentinel(t *testing.T) {
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "test.md")
-	os.WriteFile(path, []byte("before\n<!-- start -->\nall rest\n"), 0o644)
-	if err := removeSection(path, "<!-- start -->", "<!-- end -->"); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	if strings.Contains(string(data), "all rest") {
-		t.Fatal("content after start sentinel should be removed when no end sentinel")
-	}
-}
 
 // ── patchOpenCodeJSON ──────────────────────────
 
@@ -846,41 +760,6 @@ func TestPositionalPlatform(t *testing.T) {
 		if got := positionalPlatform(c.args); got != c.want {
 			t.Errorf("positionalPlatform(%v) = %q, want %q", c.args, got, c.want)
 		}
-	}
-}
-
-func TestSymlinkGuard_AppendOrCreateFile(t *testing.T) {
-	tmp := t.TempDir()
-	targetPath := filepath.Join(tmp, "canonical.md")
-	os.WriteFile(targetPath, []byte("# Canonical fleet document\n"), 0o644)
-
-	symlinkPath := filepath.Join(tmp, "symlink.md")
-	if err := os.Symlink(targetPath, symlinkPath); err != nil {
-		t.Skipf("symlinks not supported: %v", err)
-	}
-
-	followSymlinkFlag = false
-	defer func() { followSymlinkFlag = false }()
-
-	// 1. Without --follow-symlink, symlink target must remain untouched
-	err := appendOrCreateFile(symlinkPath, "## gleann: Code Intelligence\n", "gleann: Code Intelligence")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	targetData, _ := os.ReadFile(targetPath)
-	if strings.Contains(string(targetData), "gleann: Code Intelligence") {
-		t.Fatal("target file must NOT be modified when path is a symlink and followSymlinkFlag is false")
-	}
-
-	// 2. With --follow-symlink, symlink target should be updated
-	followSymlinkFlag = true
-	err = appendOrCreateFile(symlinkPath, "## gleann: Code Intelligence\n", "gleann: Code Intelligence")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	targetData, _ = os.ReadFile(targetPath)
-	if !strings.Contains(string(targetData), "gleann: Code Intelligence") {
-		t.Fatal("target file SHOULD be modified when followSymlinkFlag is true")
 	}
 }
 

@@ -23,13 +23,6 @@ func TestBM25Adapter_NewAndScore(t *testing.T) {
 	}
 }
 
-func TestBM25Adapter_WithParams(t *testing.T) {
-	a := NewBM25AdapterWithParams(1.5, 0.75)
-	if a == nil {
-		t.Fatal("nil adapter")
-	}
-}
-
 func TestBM25Adapter_AddDocuments(t *testing.T) {
 	a := NewBM25Adapter()
 	a.AddDocuments([]Passage{
@@ -279,14 +272,6 @@ func TestNativeExtractor_CanHandle_Cov(t *testing.T) {
 	}
 	if ne.CanHandle(".xyz") {
 		t.Fatal("should not handle .xyz")
-	}
-}
-
-func TestNativeExtractor_SupportedExtensions_Cov(t *testing.T) {
-	ne := NewNativeExtractor()
-	exts := ne.SupportedExtensions()
-	if len(exts) == 0 {
-		t.Fatal("expected some extensions")
 	}
 }
 

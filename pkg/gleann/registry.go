@@ -40,12 +40,3 @@ func ListBackends() []string {
 	}
 	return names
 }
-
-// MustGetBackend returns the backend factory or panics.
-func MustGetBackend(name string) BackendFactory {
-	factory, err := GetBackend(name)
-	if err != nil {
-		panic(err)
-	}
-	return factory
-}

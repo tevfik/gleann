@@ -41,22 +41,6 @@ func TestDetectGoModule(t *testing.T) {
 	}
 }
 
-func TestPackagePrefix(t *testing.T) {
-	cases := []struct{ module, rel, want string }{
-		{"example.com/m", "internal/a/x.go", "example.com/m/internal/a"},
-		{"example.com/m/", "internal/a/x.go", "example.com/m/internal/a"}, // trailing slash trimmed
-		{"example.com/m", "main.go", "example.com/m"},
-		{"", "main.go", ""},
-		{"", "pkg/x.go", "pkg"},
-		{"example.com/m", `win\pkg\x.go`, "example.com/m/win/pkg"},
-	}
-	for _, tc := range cases {
-		if got := PackagePrefix(tc.module, tc.rel); got != tc.want {
-			t.Errorf("PackagePrefix(%q,%q) = %q, want %q", tc.module, tc.rel, got, tc.want)
-		}
-	}
-}
-
 func TestIsTestSymbol(t *testing.T) {
 	cases := []struct {
 		file, name string

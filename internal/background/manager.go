@@ -15,12 +15,9 @@ import (
 type TaskType string
 
 const (
-	TaskTypeSleepTimeCompute  TaskType = "SleepTimeCompute"
-	TaskTypeAutoIndex         TaskType = "AutoIndex"
-	TaskTypeMemoryConsolidate TaskType = "MemoryConsolidate"
-	TaskTypeHealthCheck       TaskType = "HealthCheck"
-	TaskTypeReIndex           TaskType = "ReIndex"
-	TaskTypeCustom            TaskType = "Custom"
+	TaskTypeAutoIndex TaskType = "AutoIndex"
+	TaskTypeReIndex   TaskType = "ReIndex"
+	TaskTypeCustom    TaskType = "Custom"
 )
 
 // TaskStatus represents the lifecycle state of a background task.
@@ -31,7 +28,6 @@ const (
 	StatusRunning   TaskStatus = "running"
 	StatusCompleted TaskStatus = "completed"
 	StatusFailed    TaskStatus = "failed"
-	StatusCancelled TaskStatus = "cancelled"
 )
 
 // Task represents a background operation.

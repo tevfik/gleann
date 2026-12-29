@@ -12,11 +12,6 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
-// resolveIndexName tries to auto-detect an exposed index name if none is provided.
-// It checks GLEANN_INDEX, exact/ancestor SourceDir match for cwd, basename match,
-// and single exposed index fallback.
-func (s *Server) resolveIndexName() string { return s.resolveIndexNameCtx(context.Background()) }
-
 // resolveIndexNameCtx is resolveIndexName for a request: the index the client
 // is pinned to comes first.
 func (s *Server) resolveIndexNameCtx(ctx context.Context) string {

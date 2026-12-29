@@ -43,14 +43,6 @@ func NewScorer() *Scorer {
 	}
 }
 
-// NewScorerWithParams creates a BM25 scorer with custom parameters.
-func NewScorerWithParams(k1, b float64) *Scorer {
-	s := NewScorer()
-	s.k1 = k1
-	s.b = b
-	return s
-}
-
 // AddDocument adds a document to the BM25 index.
 func (s *Scorer) AddDocument(id int64, text string) {
 	s.mu.Lock()

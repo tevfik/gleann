@@ -185,13 +185,13 @@ func TestCSRToGraph(t *testing.T) {
 	csr2, _ := ReadCSR(bytes.NewReader(buf.Bytes()))
 
 	// Convert back to graph.
-	g2 := csr2.ToGraph()
+	g2 := csr2.ToGraphWithDistance(nil)
 
 	if g2.Size() != g.Size() {
 		t.Errorf("size: got %d, want %d", g2.Size(), g.Size())
 	}
-	if g2.GetEntryPoint() != g.GetEntryPoint() {
-		t.Errorf("entry point: got %d, want %d", g2.GetEntryPoint(), g.GetEntryPoint())
+	if g2.entryPoint != g.entryPoint {
+		t.Errorf("entry point: got %d, want %d", g2.entryPoint, g.entryPoint)
 	}
 
 	// Search should still work.
@@ -328,7 +328,7 @@ func TestCSRRoundtripAllVectors(t *testing.T) {
 	}
 
 	// Reconstruct graph.
-	g2 := csr2.ToGraph()
+	g2 := csr2.ToGraphWithDistance(nil)
 	for _, id := range g2.AllNodeIDs() {
 		node, ok := g2.GetNode(id)
 		if !ok {

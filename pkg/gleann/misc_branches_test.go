@@ -120,28 +120,6 @@ func TestContextFieldEdges(t *testing.T) {
 		t.Errorf("a timestamp in the future counts as just accessed, got %v", got)
 	}
 
-	cases := []struct {
-		active, cand string
-		want         float64
-	}{
-		{"main.go", "pkg/util.go", 0.2}, // active file has no directory
-		{"a/b/c/x.go", "a/y.go", 0.5},   // candidate sits higher in the tree
-		{"a/b/x.go", "a/b/y.go", 0.8},   // same directory
-		{"", "a/b.go", 0},               // nothing to compare
-		{"a/b/x.go", "c/d/y.go", 0.2},   // unrelated: same project only
-	}
-	for _, c := range cases {
-		got := ComputeProximity(c.active, c.cand)
-		switch {
-		case c.want == 0 && got != 0:
-			t.Errorf("ComputeProximity(%q,%q) = %v, want 0", c.active, c.cand, got)
-		case c.want > 0 && (got <= 0 || got > 0.8):
-			t.Errorf("ComputeProximity(%q,%q) = %v, want a positive score <= 0.8", c.active, c.cand, got)
-		}
-	}
-	if got := ComputeProximity("a/b/x.go", "a/b/y.go"); got != 0.8 {
-		t.Errorf("same directory = %v", got)
-	}
 }
 
 func TestEnrichSearchResultsNilMetadata(t *testing.T) {
@@ -162,13 +140,6 @@ func TestEnrichSearchResultsNilMetadata(t *testing.T) {
 
 func TestShellCompressorFallbacks(t *testing.T) {
 	sc := NewShellCompressor()
-
-	// A pattern registered for a tool without a sub-command applies to any
-	// sub-command of that tool.
-	sc.AddPattern(ShellPattern{Name: "mytool_any", Tool: "mytool", Custom: func(string) string { return "custom" }})
-	if got := sc.Compress("mytool unknown-sub --flag", "lots\nof\noutput"); got.PatternUsed != "mytool_any" || got.Output != "custom" {
-		t.Errorf("tool-only pattern: %+v", got)
-	}
 
 	// cargo test output with nothing recognisable falls back to generic compression.
 	raw := "warning: something\n\n\n\nnote: other"
@@ -252,7 +223,7 @@ func TestSearchToolErrorsAndEmpty(t *testing.T) {
 func TestAttributeRejectsShortEmbedderAnswer(t *testing.T) {
 	emb := &covEmbedder{dim: 4}
 	emb.shortBy.Store(1)
-	_, err := Attribute(context.Background(), emb, "The cache is flushed nightly. It is rebuilt on demand.", []SearchResult{{Text: "cache notes"}}, 0)
+	_, err := AttributeWithPrefixes(context.Background(), emb, "", "", "The cache is flushed nightly. It is rebuilt on demand.", []SearchResult{{Text: "cache notes"}}, 0)
 	if err == nil || !strings.Contains(err.Error(), "embedder returned") {
 		t.Fatalf("err = %v", err)
 	}

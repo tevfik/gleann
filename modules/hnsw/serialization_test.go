@@ -232,7 +232,7 @@ func TestCorruptIndexNeverPanics(t *testing.T) {
 		b := append([]byte(nil), full...)
 		b[i] ^= 0x5A
 		if csr, err := ReadCSR(bytes.NewReader(b)); err == nil {
-			csr.ToGraph().Search(vecs[0], 3, 8)
+			csr.ToGraphWithDistance(nil).Search(vecs[0], 3, 8)
 		}
 		s := &MmapSearcher{config: DefaultConfig()}
 		if err := s.Load(ctx, b, IndexMeta{}); err == nil {

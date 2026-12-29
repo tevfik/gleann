@@ -424,29 +424,6 @@ func TestUploadFailureNeverDeletesAnIndexBuiltMeanwhile(t *testing.T) {
 	}
 }
 
-func TestUploadRetryAfterValues(t *testing.T) {
-	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	for _, c := range []struct{ in, want string }{
-		{"7", "7"},
-		{"0", "1"},
-		{"-3", "1"},
-		{"99999999", "300"},
-		{" 12 ", "12"},
-		{"", "5"},
-		{"abc", "5"},
-		{"1.5", "5"},
-		{"+9", "5"},
-		{strings.Repeat("9", 80), "5"},
-		{now.Add(90 * time.Second).UTC().Format(http.TimeFormat), "90"},
-		{now.Add(-time.Hour).UTC().Format(http.TimeFormat), "1"},
-		{now.Add(48 * time.Hour).UTC().Format(http.TimeFormat), "300"},
-	} {
-		if got := uploadRetryAfterValue(c.in, now); got != c.want {
-			t.Errorf("Retry-After %q -> %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 // 429, 502 and 504 from the plugin are transient: 503 with Retry-After. Other
 // error statuses stay 422.
 func TestUploadTransientPluginStatusesAre503(t *testing.T) {

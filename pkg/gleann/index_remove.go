@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tevfik/gleann/internal/fsretry"
 	"github.com/tevfik/gleann/internal/store"
 )
 
@@ -80,7 +79,7 @@ func RemoveIndex(indexDir, name string) error {
 	if err != nil {
 		return fmt.Errorf("removing index %q: %w", name, err)
 	}
-	rerr := removeIndex(indexDir, name, false)
+	rerr := removeIndex(indexDir, name)
 	// The lock file is a companion of the index and goes with it, also when
 	// part of the removal failed (as it always did).
 	if lerr := lock.ReleaseAndRemove(); rerr == nil {
@@ -92,35 +91,9 @@ func RemoveIndex(indexDir, name string) error {
 // RemoveIndexKeepingLock is RemoveIndex for a caller that holds <name>.lock
 // (the index build lock): it removes everything of the index except that lock
 // file, which Windows cannot delete while it is open. The caller releases the
-// lock and then calls RemoveIndexLockFile.
+// lock with ReleaseAndRemove.
 func RemoveIndexKeepingLock(indexDir, name string) error {
-	return removeIndex(indexDir, name, false)
-}
-
-// RemoveIndexLockFile removes <name>.lock after its holder released it. It is
-// best effort by nature: another process may have taken the lock again, in
-// which case Windows refuses and the file stays for that process.
-func RemoveIndexLockFile(indexDir, name string) error {
-	if err := checkPathName(name); err != nil {
-		return err
-	}
-	return removeLockFile(filepath.Join(indexDir, name+".lock"), os.Remove, fsretry.IsBusy)
-}
-
-// removeLockFile deletes a lock file. A failure because another handle holds
-// the file open (busy: on Windows, a build or sync holding the lock) is logged
-// and ignored, since a leftover lock file is harmless; any other failure (e.g.
-// a directory in its place) is reported.
-func removeLockFile(path string, remove func(string) error, busy func(error) bool) error {
-	err := remove(path)
-	if err == nil || os.IsNotExist(err) {
-		return nil
-	}
-	if busy(err) {
-		log.Printf("lock file %s left in place: %v", path, err)
-		return nil
-	}
-	return err
+	return removeIndex(indexDir, name)
 }
 
 // RemoveOldGraph removes the Kùzu graph a v1.9 index kept beside its directory,
@@ -144,7 +117,7 @@ func RemoveOldGraph(indexDir, name string) error {
 	return nil
 }
 
-func removeIndex(indexDir, name string, removeLock bool) error {
+func removeIndex(indexDir, name string) error {
 	// Never let a crafted name (e.g. "..") escape indexDir: RemoveAll below
 	// would otherwise delete arbitrary directories.
 	if err := checkPathName(name); err != nil {
@@ -222,16 +195,8 @@ func removeIndex(indexDir, name string, removeLock bool) error {
 		return fmt.Errorf("remove rewrite lock: %w", err)
 	}
 	// The format-2 build/migrate lock lives beside the index directory (RFC 003
-	// section 3.6). The SQLite store, its WAL companions and the .v1 rollback
+	// section 3.6); its holder removes it. The SQLite store, its WAL companions and the .v1 rollback
 	// copies are inside <name>/ and go with the directory removed above.
-	if removeLock {
-		if err := removeLockFile(filepath.Join(indexDir, name+".lock"), os.Remove, fsretry.IsBusy); err != nil {
-			if dirErr != nil {
-				return dirErr
-			}
-			return fmt.Errorf("remove index lock: %w", err)
-		}
-	}
 	// Best effort: on Windows the file cannot be deleted while a metadata
 	// update holds or polls it, and a leftover lock file is harmless (it is
 	// reused or removed with the next index of this name). On POSIX a holder

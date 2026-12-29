@@ -516,23 +516,6 @@ func updateTreeSitterMeta(ctx context.Context, g *graphstore.SQLite) error {
 	return g.SyncTreeSitterMeta(ctx)
 }
 
-// applyFileGraph extracts one file and applies its delta. Edge targets are
-// classified against the declarations already in the graph: a target declared
-// in another file is internal, anything else (third-party, standard library)
-// is external. A declaration whose FQN another file holds gets an FQN of its
-// own, as in the full build (graph_twins.go).
-//
-// resolver is the sync's type-checked view of the file's package, or nil for
-// the syntactic resolver. A resolver from a partial load re-derives the
-// method-set IMPLEMENTS edges only against the interfaces it loaded; the
-// file's stored edges to the others are carried over (carryImplements).
-// applyFileGraph is applyFileGraphModules without a module index (the fallback
-// module name prefixes every file). Kept for callers that only have a
-// single-module tree.
-func applyFileGraph(ctx context.Context, g *graphstore.SQLite, module, root, absPath, source string, batch map[string]string, resolver *indexer.ExactResolver) error {
-	return applyFileGraphModules(ctx, g, nil, module, root, absPath, source, batch, resolver, nil)
-}
-
 // applyFileGraphModules extracts one file and applies its delta, prefixing the
 // file with the path of the module that owns it.
 func applyFileGraphModules(ctx context.Context, g *graphstore.SQLite, modules *indexer.ModuleIndex, module, root, absPath, source string, batch map[string]string, resolver *indexer.ExactResolver, local *indexer.LocalTypes) error {
@@ -892,12 +875,6 @@ func batchDeclarations(modules *indexer.ModuleIndex, module, root string, files 
 		}
 	}
 	return out
-}
-
-// fileGraphToDelta is fileGraphToDeltaModules without a module index, for a
-// single-module tree.
-func fileGraphToDelta(fg indexer.FileGraph, module, hash string, own func(string) bool, internal func(string) bool, members memberIndex) graphstore.FileDelta {
-	return fileGraphToDeltaModules(fg, nil, module, hash, own, internal, members)
 }
 
 // fileGraphToDeltaModules converts extractor output into a graphstore.FileDelta.

@@ -57,14 +57,6 @@ func LoadIndexManifest(indexDir, name string) (*Manifest, error) {
 	}, nil
 }
 
-// RecordEmptySources writes the manifest rows of sources (paths relative to
-// sourceDir) that were read and hold no text. The rows of other files come
-// with their passages; these have none, and without a row change detection
-// would report them at every sync. A source that has passages is left alone.
-func RecordEmptySources(ctx context.Context, indexDir, name, sourceDir string, sources []string) error {
-	return RecordEmptySourcesRead(ctx, indexDir, name, sourceDir, sources, nil)
-}
-
 // RecordEmptySourcesRead is RecordEmptySources for files that were read in the
 // given states (see SetSourceStates): one that changed since gets no row, so the
 // next sync reads it.

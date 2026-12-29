@@ -61,55 +61,6 @@ func TestSentenceSplitterWithMetadata(t *testing.T) {
 	}
 }
 
-func TestCodeChunker(t *testing.T) {
-	c := NewCodeChunker(50, 10)
-	code := `package main
-
-import "fmt"
-
-func hello() {
-	fmt.Println("hello")
-}
-
-func world() {
-	fmt.Println("world")
-}
-
-func main() {
-	hello()
-	world()
-}`
-
-	chunks := c.Chunk(code)
-	if len(chunks) == 0 {
-		t.Fatal("expected at least 1 chunk")
-	}
-
-	t.Logf("got %d code chunks", len(chunks))
-}
-
-func TestCodeChunkerEmpty(t *testing.T) {
-	c := NewCodeChunker(100, 10)
-	chunks := c.Chunk("")
-	// Empty string splits into [""] which produces 1 empty-ish chunk.
-	if len(chunks) > 1 {
-		t.Errorf("expected 0 or 1 chunks, got %d", len(chunks))
-	}
-}
-
-func TestCodeChunkerWithMetadata(t *testing.T) {
-	c := NewCodeChunker(500, 50)
-	meta := map[string]any{"file": "main.go", "language": "go"}
-	items := c.ChunkWithMetadata("func main() {\n\tfmt.Println(\"hi\")\n}", meta)
-
-	if len(items) == 0 {
-		t.Fatal("expected at least 1 item")
-	}
-	if items[0].Metadata["file"] != "main.go" {
-		t.Error("metadata not preserved")
-	}
-}
-
 func TestIsCodeFile(t *testing.T) {
 	tests := map[string]bool{
 		"main.go":      true,
@@ -127,25 +78,6 @@ func TestIsCodeFile(t *testing.T) {
 		got := IsCodeFile(file)
 		if got != expected {
 			t.Errorf("IsCodeFile(%q) = %v, want %v", file, got, expected)
-		}
-	}
-}
-
-func TestIsCodeBoundary(t *testing.T) {
-	tests := map[string]bool{
-		"func main() {":          true,
-		"def hello():":           true,
-		"class MyClass:":         true,
-		"    x = 1":              false,
-		"type Config struct {":   true,
-		"    fmt.Println()":      false,
-		"public void method() {": true,
-	}
-
-	for line, expected := range tests {
-		got := isCodeBoundary(line)
-		if got != expected {
-			t.Errorf("isCodeBoundary(%q) = %v, want %v", line, got, expected)
 		}
 	}
 }

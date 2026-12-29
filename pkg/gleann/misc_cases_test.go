@@ -27,18 +27,6 @@ func TestBM25AdapterTopK(t *testing.T) {
 	}
 }
 
-func TestMustGetBackendPanicsOnUnknown(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("MustGetBackend of an unregistered backend must panic")
-		}
-	}()
-	if MustGetBackend("hnsw") == nil {
-		t.Error("the built-in hnsw backend must resolve")
-	}
-	MustGetBackend("covc-no-such-backend")
-}
-
 func TestNullSearcher(t *testing.T) {
 	var s Searcher = NullSearcher{}
 	res, err := s.Search(context.Background(), "anything")

@@ -672,16 +672,6 @@ func isExportedFileName(name string) bool {
 	return exportedFileRe.MatchString(filepath.ToSlash(name))
 }
 
-// removeExportedFile deletes the regular file name under dir without ever
-// following a symlink: the export root is resolved once, then every path
-// component below it is Lstat-ed and a symlinked directory or file refuses the
-// removal. It reports whether a file was deleted; a missing file is not an
-// error.
-func removeExportedFile(dir, name string) (bool, error) {
-	removed, _, err := removeExportedFileReason(dir, name)
-	return removed, err
-}
-
 // warnf reports a non-fatal export problem; a seam so tests can capture it.
 var warnf = log.Printf
 

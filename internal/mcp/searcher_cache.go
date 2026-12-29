@@ -17,14 +17,6 @@ import (
 // When exceeded, the least recently used searcher is evicted.
 const maxCachedSearchers = 16
 
-// acquireSearcher returns the cached searcher for name (loading it when
-// needed) and a release func the caller must call exactly once when done. A
-// searcher replaced or evicted while borrowed stays open until its last
-// borrower releases it.
-func (s *Server) acquireSearcher(name string) (*gleann.LeannSearcher, func(), error) {
-	return s.acquireSearcherCtx(context.Background(), name)
-}
-
 // acquireSearcherCtx is acquireSearcher bound to a request context so an
 // embedding host can abort a load or leave the request while waiting.
 func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.LeannSearcher, func(), error) {

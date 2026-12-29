@@ -159,25 +159,6 @@ func TestNativeExtractorCanHandle(t *testing.T) {
 	}
 }
 
-func TestNativeExtractorSupportedExtensions(t *testing.T) {
-	ext := NewNativeExtractor()
-	exts := ext.SupportedExtensions()
-	if len(exts) == 0 {
-		t.Error("SupportedExtensions() returned empty slice")
-	}
-
-	// Check a few known extensions
-	extMap := make(map[string]bool)
-	for _, e := range exts {
-		extMap[e] = true
-	}
-	for _, want := range []string{".csv", ".html", ".txt", ".md", ".docx", ".xlsx"} {
-		if !extMap[want] {
-			t.Errorf("missing expected extension %q", want)
-		}
-	}
-}
-
 func TestNativeExtractorExtractCSVFromTempFile(t *testing.T) {
 	ext := NewNativeExtractor()
 	tmpFile := t.TempDir() + "/test.csv"

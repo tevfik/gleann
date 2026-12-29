@@ -58,17 +58,6 @@ func DefaultPolicy() Policy {
 	}
 }
 
-// AggressivePolicy returns a policy for batch embedding where failures are
-// more likely due to GPU memory pressure (5 attempts, longer back-off).
-func AggressivePolicy() Policy {
-	return Policy{
-		MaxAttempts: 5,
-		Base:        2 * time.Second,
-		MaxDelay:    60 * time.Second,
-		JitterFrac:  0.3,
-	}
-}
-
 // Do calls fn up to p.MaxAttempts times, sleeping between attempts.
 // It stops immediately if:
 //   - fn returns nil (success)

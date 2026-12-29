@@ -16,7 +16,7 @@ func TestHandleListTasks(t *testing.T) {
 	defer s.bgManager.Stop()
 
 	// Submit a quick task.
-	s.bgManager.Submit(background.TaskTypeHealthCheck, func(p func(float64, string)) error {
+	s.bgManager.Submit(background.TaskTypeReIndex, func(p func(float64, string)) error {
 		return nil
 	})
 	time.Sleep(100 * time.Millisecond)

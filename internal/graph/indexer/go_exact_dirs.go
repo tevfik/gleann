@@ -17,7 +17,7 @@ import (
 	gtypes "github.com/tevfik/gleann/internal/graph/types"
 )
 
-// LoadExactDirs is LoadExact for an incremental sync: it loads only the
+// LoadExactDirsModules is LoadExact for an incremental sync: it loads only the
 // packages in dirs (slash-separated directories relative to root, "." for the
 // root itself) instead of the whole tree.
 //
@@ -55,29 +55,16 @@ import (
 // (Skipped, FailedFiles); a package whose _test.go files alone are broken keeps
 // its production files exact and reports just those test files, so the sync
 // retries them without falling back for the whole package.
-func LoadExactDirs(module, root string, dirs []string) (*ExactResolver, error) {
-	return loadExactDirs(module, root, dirs, exactSyncLoadTimeout)
-}
-
-// LoadExactDirsModules is LoadExactDirs for a caller that already discovered
-// the modules of the tree (an incremental sync does, to route each changed
-// directory), so the tree is not walked on every load of the same sync.
+//
+// The caller discovers the modules of the tree once (an incremental sync needs
+// them anyway, to route each changed directory), so the tree is not walked on
+// every load of the same sync.
 func LoadExactDirsModules(mods *ModuleIndex, fallback string, dirs []string) (*ExactResolver, error) {
 	return loadExactDirsModules(mods, fallback, dirs, exactSyncLoadTimeout)
 }
 
-// loadExactDirs is LoadExactDirs with the bound of the go/packages load as a
-// parameter.
-func loadExactDirs(module, root string, dirs []string, timeout time.Duration) (*ExactResolver, error) {
-	mods, err := DiscoverModules(root)
-	if err != nil {
-		return nil, fmt.Errorf("discovering Go modules: %w", err)
-	}
-	return loadExactDirsModules(mods, module, dirs, timeout)
-}
-
-// loadExactDirsModules is loadExactDirs over an already discovered module
-// index.
+// loadExactDirsModules is LoadExactDirsModules with the bound of the go/packages
+// load as a parameter.
 func loadExactDirsModules(mods *ModuleIndex, module string, dirs []string, timeout time.Duration) (*ExactResolver, error) {
 	if mods.Empty() {
 		return nil, nil

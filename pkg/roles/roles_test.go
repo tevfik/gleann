@@ -57,18 +57,6 @@ func TestRegistrySystemPrompt(t *testing.T) {
 	}
 }
 
-func TestRegistryHasAndAdd(t *testing.T) {
-	reg := NewRegistry(nil)
-	if reg.Has("custom") {
-		t.Error("should not have 'custom' role")
-	}
-
-	reg.Add("custom", []string{"Custom prompt."})
-	if !reg.Has("custom") {
-		t.Error("should have 'custom' role after Add")
-	}
-}
-
 func TestLoadMessagePlainText(t *testing.T) {
 	content, err := LoadMessage("plain text content")
 	if err != nil {

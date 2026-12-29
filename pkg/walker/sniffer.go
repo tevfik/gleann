@@ -16,13 +16,12 @@ import (
 type FileCategory string
 
 const (
-	CategoryCode     FileCategory = "code"
-	CategoryDoc      FileCategory = "doc"
-	CategoryConfig   FileCategory = "config"
-	CategoryData     FileCategory = "data"
-	CategoryBinary   FileCategory = "binary"
-	CategoryMinified FileCategory = "minified"
-	CategoryUnknown  FileCategory = "unknown"
+	CategoryCode    FileCategory = "code"
+	CategoryDoc     FileCategory = "doc"
+	CategoryConfig  FileCategory = "config"
+	CategoryData    FileCategory = "data"
+	CategoryBinary  FileCategory = "binary"
+	CategoryUnknown FileCategory = "unknown"
 )
 
 // SniffResult holds content sniffing and classification results.

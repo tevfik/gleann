@@ -66,22 +66,6 @@ func (s *nodeStore) put(id int64, n *Node) {
 	s.dense[id] = n
 }
 
-// remove drops the node with the given ID, if there is one. Edges that point
-// at it stay behind: every traversal skips an ID without a node.
-func (s *nodeStore) remove(id int64) {
-	if uint64(id) < uint64(len(s.dense)) {
-		if s.dense[id] != nil {
-			s.dense[id] = nil
-			s.count--
-		}
-		return
-	}
-	if _, ok := s.sparse[id]; ok {
-		delete(s.sparse, id)
-		s.count--
-	}
-}
-
 // growDense extends dense to cover id and moves the sparse nodes whose IDs it
 // now covers into it, which keeps the invariant. The move costs at most the
 // number of slots added, so it is paid for by the growth itself.

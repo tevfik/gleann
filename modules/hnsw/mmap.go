@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"slices"
 	"unsafe"
 
 	"github.com/tevfik/gleann/modules/vecmath"
@@ -436,20 +435,6 @@ func (mg *MmapGraph) appendNeighbors(dst []int64, internalIdx int64, level int) 
 		}
 	}
 	return dst
-}
-
-// GetStoredEmbedding tries to retrieve a stored embedding for an external ID.
-func (mg *MmapGraph) GetStoredEmbedding(externalID int64) []float32 {
-	idx := mg.internalIndex(externalID)
-	if idx < 0 || idx >= int64(len(mg.storedPos)) || mg.storedPos[idx] == 0 || mg.Dimensions == 0 {
-		return nil
-	}
-	pos := mg.storedPos[idx]
-	raw := mg.data[pos : pos+int64(mg.Dimensions*mg.bytesPerElement())]
-	if mg.VectorDType == VectorDTypeF16 {
-		return Float16SliceToFloat32(asUint16s(raw))
-	}
-	return slices.Clone(asFloat32s(raw))
 }
 
 // DistanceToStoredEmbedding computes the distance between query and a stored embedding directly

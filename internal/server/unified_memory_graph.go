@@ -14,7 +14,6 @@ import (
 // Hard safety caps so a huge top_k on a dense graph can never exhaust memory.
 const (
 	maxRecallGraphNodes = 256
-	maxRecallGraphEdges = 512
 	maxRecallGraphDepth = 10
 )
 

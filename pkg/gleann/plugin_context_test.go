@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -87,27 +86,6 @@ func TestProcessStructuredStopsWhenContextEnds(t *testing.T) {
 		t.Fatalf("the call lasted %v after the context ended", el)
 	}
 	waitClosed(t, sawCancel, "the plugin to see the cancelled request")
-}
-
-// A start failure is forgotten on request: the settings screen starts the
-// plugin at once instead of being refused for the cool-down.
-func TestForgetStartFailureLetsTheNextStartRun(t *testing.T) {
-	m := &PluginManager{Registry: &PluginRegistry{}}
-	p := &Plugin{Name: "gleann-plugin-docs", URL: unusedURL(t)}
-	m.mu.Lock()
-	m.noteStartFailureLocked(p, errors.New("boom"))
-	m.mu.Unlock()
-	if err := m.EnsurePluginRunning(p); err == nil || !errors.Is(err, ErrPluginUnavailable) {
-		t.Fatalf("within the cool-down: %v", err)
-	}
-	if err := m.EnsurePluginRunning(p); err == nil || !strings.Contains(err.Error(), "not trying again for now") {
-		t.Fatalf("within the cool-down: %v", err)
-	}
-	m.ForgetStartFailure(p.Name)
-	err := m.EnsurePluginRunning(p)
-	if err == nil || strings.Contains(err.Error(), "not trying again for now") {
-		t.Fatalf("after ForgetStartFailure the start must be tried again (no command here, so it fails differently): %v", err)
-	}
 }
 
 func countStarts(counter string) int { d, _ := os.ReadFile(counter); return len(d) }

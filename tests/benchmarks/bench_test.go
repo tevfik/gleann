@@ -247,16 +247,6 @@ func BenchmarkSentenceSplitter(b *testing.B) {
 	}
 }
 
-func BenchmarkCodeChunker(b *testing.B) {
-	code := generateLongCode(5000)
-	c := chunking.NewCodeChunker(512, 50)
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		c.Chunk(code)
-	}
-}
-
 // ---- End-to-End Pipeline Benchmark ----
 
 func BenchmarkEndToEndPipeline(b *testing.B) {
@@ -531,30 +521,6 @@ func generateLongText(words int) string {
 		}
 	}
 	return text
-}
-
-func generateLongCode(lines int) string {
-	rng := rand.New(rand.NewSource(42))
-	code := "package main\n\nimport \"fmt\"\n\n"
-	for i := 0; i < lines; i++ {
-		indent := ""
-		if rng.Float32() < 0.3 {
-			indent = "\t"
-		}
-		switch rng.Intn(5) {
-		case 0:
-			code += fmt.Sprintf("func fn%d() {\n", i)
-		case 1:
-			code += indent + fmt.Sprintf("x%d := %d\n", i, rng.Intn(100))
-		case 2:
-			code += indent + fmt.Sprintf("fmt.Println(x%d)\n", rng.Intn(i+1))
-		case 3:
-			code += "}\n\n"
-		case 4:
-			code += indent + "// comment\n"
-		}
-	}
-	return code
 }
 
 type mockEmbeddingComputer struct {

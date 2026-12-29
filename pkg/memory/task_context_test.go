@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// BuildTaskContext keeps the blocks of the task's scope (and the global
+// BuildTaskContextFor keeps the blocks of the task's scope (and the global
 // ones), and attaches only the failures that match the task's command or
 // paths.
 func TestBuildTaskContextScopeAndFailures(t *testing.T) {
@@ -20,15 +20,15 @@ func TestBuildTaskContextScopeAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A failure with no error text is stored as "<command> failed".
-	if _, err := m.RecordFailure(Failure{Command: "go test ./internal/store"}); err != nil {
+	if _, err := m.RecordFailureScoped("", "", Failure{Command: "go test ./internal/store"}); err != nil {
 		t.Fatal(err)
 	}
 	// A failure without a command is found by its paths only.
-	if _, err := m.RecordFailure(Failure{Error: "lock held", Paths: []string{"internal/store/lock.go"}}); err != nil {
+	if _, err := m.RecordFailureScoped("", "", Failure{Error: "lock held", Paths: []string{"internal/store/lock.go"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	cw, err := m.BuildTaskContext("proj-a", "go test ./internal/store", nil)
+	cw, err := m.BuildTaskContextFor("proj-a", "go test ./internal/store", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestBuildTaskContextScopeAndFailures(t *testing.T) {
 		t.Fatalf("failures for the command = %+v", cw.Failures)
 	}
 
-	cw, err = m.BuildTaskContext("", "", []string{"lock.go"})
+	cw, err = m.BuildTaskContextFor("", "", []string{"lock.go"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestBuildTaskContextScopeAndFailures(t *testing.T) {
 		t.Fatalf("failures for the path = %+v", cw.Failures)
 	}
 
-	cw, err = m.BuildTaskContext("", "", nil)
+	cw, err = m.BuildTaskContextFor("", "", nil, nil)
 	if err != nil || len(cw.Failures) != 0 {
 		t.Fatalf("a task without command or paths gets no failures: %+v, %v", cw.Failures, err)
 	}

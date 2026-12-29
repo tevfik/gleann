@@ -836,7 +836,7 @@ func (s *Store) BuildContext() (*ContextWindow, error) {
 		if block.IsExpired() {
 			continue
 		}
-		// Failure memories surface in their own section (BuildTaskContext);
+		// Failure memories surface in their own section (BuildTaskContextFor);
 		// keep them out of the regular tier rendering so they do not appear
 		// twice.
 		if block.Label == FailureLabel {

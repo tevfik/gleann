@@ -66,9 +66,6 @@ func TestManager_DatabaseFailures(t *testing.T) {
 	if got := mgr.checkContradictions(&Block{Content: "anything is not true"}); got != nil {
 		t.Errorf("checkContradictions = %v, want nil", got)
 	}
-	if stale, err := mgr.StaleBlocks(); err != nil || len(stale) != 0 {
-		t.Errorf("StaleBlocks = %v, %v", stale, err)
-	}
 	if n, err := mgr.Compact(0.5); err != nil || n != 0 {
 		t.Errorf("Compact = %d, %v", n, err)
 	}

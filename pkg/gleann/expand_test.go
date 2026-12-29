@@ -48,11 +48,6 @@ func TestRetrievalQuery(t *testing.T) {
 			t.Fatalf("fallback = %q", got)
 		}
 	}
-	// The searcher-level expander is used when none is passed.
-	s.SetQueryExpander(e)
-	if got := s.retrievalQuery(ctx, "how are results reranked", SearchConfig{Expand: true}); !strings.Contains(got, "func Rerank") {
-		t.Fatalf("searcher expander not used: %q", got)
-	}
 	// No expander at all: query unchanged.
 	if got := (&LeannSearcher{}).retrievalQuery(ctx, "how are results reranked", SearchConfig{Expand: true}); got != "how are results reranked" {
 		t.Fatalf("no expander: %q", got)

@@ -246,7 +246,7 @@ func TestComputeBatchesProgressAndTemplate(t *testing.T) {
 		mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": out})
 	})
-	c.SetPromptTemplate("q: ")
+	c.promptTemplate = "q: "
 	var progress []int
 	var total int
 	var pmu sync.Mutex

@@ -10,7 +10,6 @@ var (
 	ColorSuccess   = lipgloss.Color("#10B981") // emerald
 	ColorError     = lipgloss.Color("#EF4444") // red
 	ColorMuted     = lipgloss.Color("#6B7280") // gray
-	ColorBg        = lipgloss.Color("#1E1B2E") // dark violet bg
 	ColorFg        = lipgloss.Color("#E2E8F0") // light slate
 	ColorDimFg     = lipgloss.Color("#94A3B8") // dim slate
 )
@@ -71,14 +70,6 @@ var (
 				Foreground(ColorPrimary).
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(ColorPrimary).
-				Padding(0, 1).
-				Width(50)
-
-	// Input field (blurred).
-	BlurredInputStyle = lipgloss.NewStyle().
-				Foreground(ColorDimFg).
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(ColorMuted).
 				Padding(0, 1).
 				Width(50)
 

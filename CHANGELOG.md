@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 - **What was left of markitdown and the marker plugin.** Indexing has read documents with the built-in readers or the docs plugin for long, but the plugin screen still offered to install the `markitdown` command, and a PDF analysed by the vision model was first sent to whatever answered on port 8766, where the archived `gleann-plugin-marker` used to listen. Both are gone, with `GLEANN_MARKER_PLUGIN_URL`, `GLEANN_PDF_MARKER_ONLY` and the field `requires_markitdown` of `/api/plugins`. The Go package `pkg/gleann` loses `DocExtractor` and `MarkItDownExtractor`; use `NativeExtractor` and `MarkdownToPluginResult`.
+- **Code that no build of gleann used.** For programs that import the Go packages: `pkg/analysis`, `pkg/gleannignore` (use `pkg/walker`) and the circuit breaker of `pkg/retry` are gone, and so are functions nothing called, among them `ParseCitations`, `BuildFromTexts`, `WithQueryExpansion` (pass the expander with the search), `Block.ValidityLabel`, `Block.IsStale`, `Manager.StaleBlocks`, `EnsureDaemon` and the unscoped forms of the failure memory (`RecordFailure`, `ListFailures`, `FailuresFor`, `BuildTaskContext`; use `RecordFailureScoped`, `ListFailuresScoped`, `FailuresForScoped`, `BuildTaskContextFor`). gleann itself behaves as before and needs nine Go modules less.
+- **Task types that never ran.** `gleann tasks --help` and the OpenAPI description listed the types `SleepTimeCompute`, `MemoryConsolidate` and `HealthCheck` and the status `cancelled`; no task ever had them.
 
 ## [v1.30.0] — 2026-12-28
 

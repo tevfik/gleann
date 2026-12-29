@@ -83,25 +83,3 @@ func coverFromRequest(cfg gleann.Config, r *http.Request) *coverConfig {
 	}
 	return c
 }
-
-func proxyHitsToRetrieval(hits []proxyHit) []retrieval.Hit {
-	out := make([]retrieval.Hit, len(hits))
-	for i, h := range hits {
-		out[i] = retrieval.Hit{Index: h.index, Result: h.result}
-	}
-	return out
-}
-
-func retrievalHitsToProxy(hits []retrieval.Hit) []proxyHit {
-	out := make([]proxyHit, len(hits))
-	for i, h := range hits {
-		out[i] = proxyHit{index: h.Index, result: h.Result}
-	}
-	return out
-}
-
-// selectProxyHits is kept for the server tests; it delegates to the shared
-// retrieval selection used by both the proxy and MCP.
-func selectProxyHits(ranked []proxyHit, k, maxChars int, cover *coverConfig, alpha float32) []proxyHit {
-	return retrievalHitsToProxy(retrieval.SelectHits(proxyHitsToRetrieval(ranked), k, maxChars, cover, alpha))
-}

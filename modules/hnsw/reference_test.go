@@ -386,7 +386,7 @@ func TestInsertMatchesReferenceAfterGraphEdits(t *testing.T) {
 	edits := map[string]func(g *Graph, ref *refGraph, r *rand.Rand){
 		"vector removed": func(g *Graph, ref *refGraph, r *rand.Rand) {
 			for id := int64(0); id < 300; id += 7 {
-				g.RemoveVector(id)
+				g.removeVector(id)
 				ref.nodes[id].Vector = nil
 			}
 		},

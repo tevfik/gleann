@@ -693,13 +693,6 @@ func relationTypeAllowed(rel string, types []string) bool {
 	return false
 }
 
-// likeContainsPattern wraps a token in % wildcards, escaping LIKE
-// metacharacters so they match literally (paired with ESCAPE '\').
-func likeContainsPattern(token string) string {
-	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + esc.Replace(strings.ToLower(token)) + "%"
-}
-
 // sqlPlaceholders returns "?, ?, ..." with n bind markers.
 func sqlPlaceholders(n int) string {
 	if n <= 0 {

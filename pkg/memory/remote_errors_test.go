@@ -215,11 +215,6 @@ func TestRemote_DiscoversFromConfigAndPIDFile(t *testing.T) {
 		if c == nil || c.base != ts.URL {
 			t.Fatalf("Remote() = %+v, want client for %s", c, ts.URL)
 		}
-		// EnsureDaemon returns the reachable server without spawning anything.
-		got, err := EnsureDaemon("")
-		if err != nil || got == nil || got.base != ts.URL {
-			t.Fatalf("EnsureDaemon = %+v, %v", got, err)
-		}
 	})
 	t.Run("unreadable files", func(t *testing.T) {
 		home := isolateRemote(t)
@@ -265,28 +260,5 @@ func TestProbeAddress(t *testing.T) {
 		if got := probeAddress(tc.addr); got != tc.want {
 			t.Errorf("probeAddress(%s) = %v, want %v", tc.addr, got, tc.want)
 		}
-	}
-}
-
-// With remote access switched off, EnsureDaemon refuses to spawn a server.
-func TestEnsureDaemon_Disabled(t *testing.T) {
-	isolateRemote(t)
-	t.Setenv("GLEANN_REMOTE_ADDR", "off")
-	c, err := EnsureDaemon("http://127.0.0.1:1")
-	if c != nil || err == nil || !strings.Contains(err.Error(), "disabled") {
-		t.Fatalf("EnsureDaemon = %+v, %v; want disabled error", c, err)
-	}
-}
-
-// spawnDaemonCmd runs `<bin> serve --addr <addr> --quiet` in its own process
-// group, so the daemon outlives the CLI that started it.
-func TestSpawnDaemonCmd(t *testing.T) {
-	cmd := spawnDaemonCmd("/usr/bin/gleann", "localhost:9999")
-	want := []string{"/usr/bin/gleann", "serve", "--addr", "localhost:9999", "--quiet"}
-	if strings.Join(cmd.Args, " ") != strings.Join(want, " ") {
-		t.Fatalf("args = %v, want %v", cmd.Args, want)
-	}
-	if cmd.Process != nil {
-		t.Fatal("spawnDaemonCmd started the process")
 	}
 }

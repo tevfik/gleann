@@ -12,18 +12,6 @@ import (
 
 // ── SetPromptTemplate ───────────────────────────────────────────
 
-func TestSetPromptTemplate(t *testing.T) {
-	c := NewComputer(Options{
-		Provider: ProviderOllama,
-		Model:    "nomic-embed-text",
-		BaseURL:  "http://localhost:11434",
-	})
-	c.SetPromptTemplate("search_query: %s")
-	if c.promptTemplate != "search_query: %s" {
-		t.Errorf("expected template set, got %q", c.promptTemplate)
-	}
-}
-
 // ── isConnectionRefused ─────────────────────────────────────────
 
 func TestIsConnectionRefused_StringMatch(t *testing.T) {

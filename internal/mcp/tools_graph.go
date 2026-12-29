@@ -181,16 +181,6 @@ func (p *graphPool) releaseFunc(e *graphEntry) func() {
 	}
 }
 
-// get returns the open graph of an index without holding a borrower refcount,
-// so close/closeAll release it immediately. Production handlers use borrow.
-func (p *graphPool) get(name string) (analysisGraph, error) {
-	db, release, err := p.borrow(name)
-	if release != nil {
-		release()
-	}
-	return db, err
-}
-
 func (p *graphPool) close(name string) {
 	p.mu.Lock()
 	var toClose analysisGraph

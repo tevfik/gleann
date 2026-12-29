@@ -1388,15 +1388,6 @@ func (g *SQLite) ClearMetaTx(ctx context.Context, tx *sql.Tx, key string) error 
 	return nil
 }
 
-// ClearMetaPrefix deletes all keys starting with prefix from the meta table.
-func (g *SQLite) ClearMetaPrefix(ctx context.Context, prefix string) error {
-	_, err := g.writer.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE ? || '%'`, prefix)
-	if err != nil {
-		return fmt.Errorf("clearing meta prefix %s: %w", prefix, err)
-	}
-	return nil
-}
-
 // ClearMetaPrefixTx deletes all keys starting with prefix within tx.
 func (g *SQLite) ClearMetaPrefixTx(ctx context.Context, tx *sql.Tx, prefix string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE ? || '%'`, prefix); err != nil {
@@ -1460,11 +1451,6 @@ func (g *SQLite) applyMetaMutationsTx(ctx context.Context, tx *sql.Tx, metaMutat
 	return nil
 }
 
-// HasNonGoFiles reports whether the code graph contains symbols declared in non-Go files.
-func (g *SQLite) HasNonGoFiles() (bool, error) {
-	return hasNonGoFiles(readCtx(), g.reader)
-}
-
 // HasNonGoFilesTx is HasNonGoFiles within tx: uncommitted deltas are visible
 // there, while g.reader (WAL) would still see the pre-transaction state.
 func (g *SQLite) HasNonGoFilesTx(ctx context.Context, tx *sql.Tx) (bool, error) {
@@ -1486,21 +1472,6 @@ func hasNonGoFiles(ctx context.Context, q rowQueryer) (bool, error) {
 		return false, fmt.Errorf("checking non-Go symbols: %w", err)
 	}
 	return count > 0, nil
-}
-
-// NonGoFileCount returns the count of distinct non-Go files declared in the symbols table.
-func (g *SQLite) NonGoFileCount() (int, error) {
-	var count int
-	err := g.reader.QueryRowContext(readCtx(), `SELECT COUNT(DISTINCT file) FROM symbols WHERE file NOT LIKE '%.go'`).Scan(&count)
-	if err != nil {
-		return 0, fmt.Errorf("counting non-Go files: %w", err)
-	}
-	return count, nil
-}
-
-// LiteNonGoCount returns the number of non-Go files in the graph recorded as extracted in lite mode.
-func (g *SQLite) LiteNonGoCount() (int, error) {
-	return liteNonGoCount(readCtx(), g.reader)
 }
 
 // LiteNonGoCountTx is LiteNonGoCount within tx (see HasNonGoFilesTx on why the

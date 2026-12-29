@@ -55,14 +55,6 @@ func WithDocPriorWeight(weight float32) SearchOption {
 	}
 }
 
-// WithDocTitleBoost sets the maximum additive boost for document title, source,
-// and year matches when DocPrior is enabled (0 = default 0.15, < 0 disables).
-func WithDocTitleBoost(boost float32) SearchOption {
-	return func(c *SearchConfig) {
-		c.DocTitleBoost = boost
-	}
-}
-
 // WithMinScore sets the minimum score threshold.
 func WithMinScore(score float32) SearchOption {
 	return func(c *SearchConfig) {

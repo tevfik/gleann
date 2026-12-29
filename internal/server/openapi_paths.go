@@ -1574,7 +1574,7 @@ func openAPIPathsTasks() map[string]any {
 				"description": "Returns all background tasks. Use status query param to filter. A client restricted by GLEANN_TAGS or a target does not see the tasks of other indexes.",
 				"operationId": "listTasks",
 				"parameters": []map[string]any{
-					{"name": "status", "in": "query", "required": false, "schema": map[string]any{"type": "string", "enum": []string{"queued", "running", "completed", "failed", "cancelled"}}, "description": "Filter by task status"},
+					{"name": "status", "in": "query", "required": false, "schema": map[string]any{"type": "string", "enum": []string{"queued", "running", "completed", "failed"}}, "description": "Filter by task status"},
 				},
 				"responses": map[string]any{
 					"200": map[string]any{

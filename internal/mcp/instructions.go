@@ -38,20 +38,6 @@ func joinRuleList(parts []string) string {
 	}
 }
 
-// serverInstructionsFor returns the initialize instructions for the resolved
-// tools profile (Config.ToolsProfile, or GLEANN_TOOLS, or "core"). Every tool
-// name it emits is registered for that profile.
-func serverInstructionsFor(profile string) string {
-	return serverInstructionsWithDocs(profile, "")
-}
-
-// serverInstructionsWithDocs is serverInstructionsFor plus a summary of the
-// converted documents the configured indexes hold ("docs: 92 pdf, 14 audio"),
-// which is added when it is not empty (see documentSummary).
-func serverInstructionsWithDocs(profile, docSummary string) string {
-	return serverInstructionsWithDocsClean(profile, docSummary, false)
-}
-
 var cleanGleannToolRefRe = regexp.MustCompile(`\bgleann_([a-z0-9_]+)\b`)
 
 // serverInstructionsWithDocsClean builds initialize instructions matching the

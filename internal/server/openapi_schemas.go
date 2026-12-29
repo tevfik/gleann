@@ -1027,9 +1027,9 @@ func openAPISchemasTasks() map[string]any {
 			"description": "Background task status and metadata.",
 			"properties": map[string]any{
 				"id":         map[string]any{"type": "string"},
-				"type":       map[string]any{"type": "string", "enum": []string{"SleepTimeCompute", "AutoIndex", "MemoryConsolidate", "HealthCheck", "ReIndex", "Custom"}},
+				"type":       map[string]any{"type": "string", "enum": []string{"AutoIndex", "ReIndex", "Custom"}},
 				"index":      map[string]any{"type": "string", "description": "The index the task works on, if it is about one"},
-				"status":     map[string]any{"type": "string", "enum": []string{"queued", "running", "completed", "failed", "cancelled"}},
+				"status":     map[string]any{"type": "string", "enum": []string{"queued", "running", "completed", "failed"}},
 				"progress":   map[string]any{"type": "number", "description": "Completion percentage 0.0 – 1.0"},
 				"message":    map[string]any{"type": "string", "description": "Human-readable status message"},
 				"error":      map[string]any{"type": "string"},

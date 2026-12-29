@@ -73,9 +73,6 @@ const CSRVersion1 uint32 = 1
 // CSRVersion2 is format version 2 (with explicit VectorDType in header).
 const CSRVersion2 uint32 = 2
 
-// CSRVersion is the legacy default format version constant.
-const CSRVersion uint32 = CSRVersion1
-
 // Vector data type identifiers.
 const (
 	VectorDTypeF32 = "f32"
@@ -647,12 +644,6 @@ func readSlice[T int64 | int32 | uint16 | float32](r io.Reader, n int64) ([]T, e
 		out = append(out, buf...)
 	}
 	return out, nil
-}
-
-// ToGraph reconstructs an HNSW Graph from a CSR representation.
-// Nodes that had their embeddings pruned will have nil Vector fields.
-func (csr *CSRGraph) ToGraph() *Graph {
-	return csr.ToGraphWithDistance(nil)
 }
 
 // ToGraphWithDistance reconstructs an HNSW Graph with a custom distance function.

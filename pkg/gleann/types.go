@@ -1013,12 +1013,6 @@ func DefaultChunkConfig() ChunkConfig {
 	}
 }
 
-// EmbeddingBatch represents a batch of embeddings with their IDs.
-type EmbeddingBatch struct {
-	IDs        []int64     `json:"ids"`
-	Embeddings [][]float32 `json:"embeddings"`
-}
-
 // ── Memory Engine types ───────────────────────────────────────────────────────
 //
 // These types form the generic Knowledge Graph / Memory Engine API that allows

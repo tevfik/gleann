@@ -520,8 +520,3 @@ func (idx *DiskIndex) RAMUsage() int64 {
 	codesBytes := idx.NumNodes * int64(idx.PQM)
 	return graphBytes + codebookBytes + codesBytes
 }
-
-// DiskUsage estimates the total disk footprint.
-func (idx *DiskIndex) DiskUsage() int64 {
-	return idx.RAMUsage() + idx.NumNodes*int64(idx.Dims)*4 // + raw embeddings
-}

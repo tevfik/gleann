@@ -157,23 +157,8 @@ func TestLongTierSurvivesBuildContextAndCompact(t *testing.T) {
 	agedMedium := &memory.Block{Tier: memory.TierMedium, Label: "digest", Content: "Medium digest aged past its decay horizon"}
 	backdate(t, store, agedMedium, 365*24*time.Hour)
 
-	if agedLong.IsStale() {
-		t.Error("180-day-old TierLong block must not be stale by age")
-	}
 	if score := agedLong.ValidityScore(); score < 0.5 {
 		t.Errorf("180-day-old unconfirmed TierLong score = %f, want >= 0.5", score)
-	}
-
-	// StaleBlocks reports the aged medium block, never the aged long one.
-	stale, err := mgr.StaleBlocks()
-	if err != nil {
-		t.Fatalf("StaleBlocks: %v", err)
-	}
-	if containsContent(stale, agedLongContent) {
-		t.Error("StaleBlocks must not report the aged TierLong block")
-	}
-	if !containsContent(stale, agedMedium.Content) {
-		t.Error("StaleBlocks should report the 365-day-old TierMedium block")
 	}
 
 	// Both context builders include the aged long block and exclude the
@@ -256,9 +241,6 @@ func TestLongTierRemainsChangeable(t *testing.T) {
 	backdate(t, store, explicitExpiry, 365*24*time.Hour)
 
 	for _, b := range []*memory.Block{editable, forgettable} {
-		if b.IsStale() {
-			t.Errorf("aged TierLong block %q must not be stale", b.Content)
-		}
 		if score := b.ValidityScore(); score < 0.5 {
 			t.Errorf("aged TierLong block %q score = %f, want >= 0.5", b.Content, score)
 		}

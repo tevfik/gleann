@@ -14,16 +14,4 @@ const (
 
 	// DefaultLLMProvider is the default LLM provider.
 	DefaultLLMProvider = "ollama"
-
-	// DefaultTopK is the default number of search results.
-	DefaultTopK = 10
-
-	// DefaultMetric is the default distance metric.
-	DefaultMetric = "l2"
-
-	// DefaultRerankModel is the default reranker model.
-	DefaultRerankModel = "bge-reranker-v2-m3"
-
-	// DefaultPluginOwner is the default GitHub/Gitea owner for plugins.
-	DefaultPluginOwner = "tevfik"
 )

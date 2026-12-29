@@ -176,13 +176,6 @@ func rejectUnknownFlags(cmd string, args []string, known flagSet) {
 	}
 }
 
-// wantsHelp reports whether args ask for the command's usage: "--help" or
-// "-h" (also with "=value", which checkFlags accepts) before a literal "--".
-// It does not know the command's flags; use wantsHelpIn where they are known.
-func wantsHelp(args []string) bool {
-	return wantsHelpIn(args, nil)
-}
-
 // wantsHelpIn is wantsHelp for a command whose flags are known: the argument
 // after a value-taking flag of known ("--model -h") is that flag's value, not
 // a help request. "--flag=value" is one token, and a flag that is not in known

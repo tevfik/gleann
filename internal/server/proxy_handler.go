@@ -545,18 +545,6 @@ func (s *Server) proxyTranslation(cc gleann.ChatConfig) []gleann.SearchOption {
 // proxySource is the shared source entry written to X-Gleann-Sources.
 type proxySource = retrieval.Source
 
-// proxyHit is one search result with the index it came from (kept for
-// server tests; the shared type is retrieval.Hit).
-type proxyHit struct {
-	index  string
-	result gleann.SearchResult
-}
-
-// rankProxyHits delegates to the shared multi-index ranking.
-func rankProxyHits(perIndex map[string][]gleann.SearchResult, names []string, alpha float32) []proxyHit {
-	return retrievalHitsToProxy(retrieval.RankHits("", perIndex, names, alpha))
-}
-
 // hybridAlphaOption reads X-Gleann-Hybrid-Alpha: the weight of the vector leg against the lexical (BM25) leg, a
 // number in [0, 1]; 0 searches lexically only (no query embedding), 1 by vectors only. Like the other
 // X-Gleann-* search headers, a value that is not a number in that range is ignored (the configured weight stays).

@@ -202,11 +202,9 @@ Usage:
                                    server address, or http://127.0.0.1:8081)
 
 Background tasks include:
-  SleepTimeCompute     Extract memories from conversations
   AutoIndex            Automatic re-indexing on file changes
-  MemoryConsolidate    Promote short→medium→long term memories  
-  HealthCheck          Periodic Ollama & system health checks
   ReIndex              Manual re-index operations
+  Custom               Plugin installs and model downloads
 
 Requires: gleann serve running`)
 }

@@ -113,30 +113,7 @@ func TestManager_SuspectStaleAccess(t *testing.T) {
 		t.Fatalf("expected 1 marked by manager, got %d", marked)
 	}
 
-	// Add an old block that is stale
-	oldBlock := &Block{
-		Tier:    TierShort,
-		Label:   "old",
-		Content: "old short term block",
-	}
-	if err := s.Add(oldBlock); err != nil {
-		t.Fatalf("Add oldBlock: %v", err)
-	}
-	oldBlock.UpdatedAt = time.Now().Add(-48 * time.Hour)
-	if err := s.Update(oldBlock); err != nil {
-		t.Fatalf("Update oldBlock: %v", err)
-	}
-
-	// 3. StaleBlocks
-	stale, err := mgr.StaleBlocks()
-	if err != nil {
-		t.Fatalf("mgr.StaleBlocks: %v", err)
-	}
-	if len(stale) == 0 {
-		t.Fatalf("expected at least 1 stale block")
-	}
-
-	// 4. RecordAccess
+	// 3. RecordAccess
 	if err := mgr.RecordAccess(b.ID); err != nil {
 		t.Fatalf("mgr.RecordAccess: %v", err)
 	}

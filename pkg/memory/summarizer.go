@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/tevfik/gleann/internal/openaichat"
-	"github.com/tevfik/gleann/internal/textcut"
-	"github.com/tevfik/gleann/pkg/gleann"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/tevfik/gleann/internal/openaichat"
+	"github.com/tevfik/gleann/internal/textcut"
+	"github.com/tevfik/gleann/pkg/gleann"
 
 	"github.com/tevfik/gleann/pkg/conversations"
 )

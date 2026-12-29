@@ -754,24 +754,6 @@ func (m *Manager) applyDefaults(block *Block) {
 	}
 }
 
-// filterScope returns blocks that are global (Scope=="") or match the given scope.
-//
-// Hierarchical scope: when the query scope contains a "/" separator (e.g.
-// "myorg/backend/feature-x"), the filter also returns blocks scoped to any
-// ancestor in the path ("myorg", "myorg/backend"). This enables
-// project/repo/branch-level memory inheritance: facts stored at a parent scope
-// are automatically visible to all descendants. Global blocks (Scope=="") are
-// always visible regardless of scope structure.
-//
-// Examples (query scope -> visible scopes):
-//
-//	"myorg/backend/x" -> {"", "myorg", "myorg/backend", "myorg/backend/x"}
-//	"acme"            -> {"", "acme"}
-//	"" (no scope)     -> all blocks
-func filterScope(blocks []Block, scope string) []Block {
-	return filterScopeAliases(blocks, scope, nil)
-}
-
 // filterScopeAliases is filterScope with extra allowed scopes. aliases carries
 // the pre-v1.22 bare-basename alias of a collision-safe scope, so memory stored
 // under the old unprefixed name stays readable (finding H7).
@@ -882,26 +864,6 @@ func (m *Manager) checkContradictions(block *Block) []*Block {
 		}
 	}
 	return contradictions
-}
-
-// StaleBlocks returns all blocks that are stale across all tiers.
-func (m *Manager) StaleBlocks() ([]Block, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	var stale []Block
-	for _, tier := range []Tier{TierShort, TierMedium, TierLong} {
-		blocks, err := m.store.List(tier)
-		if err != nil {
-			continue
-		}
-		for _, b := range blocks {
-			if b.IsStale() {
-				stale = append(stale, b)
-			}
-		}
-	}
-	return stale, nil
 }
 
 // RecordAccess marks a block as accessed, updating its access count and timestamp.

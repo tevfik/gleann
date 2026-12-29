@@ -1,3 +1,5 @@
+//go:build cgo && treesitter
+
 // Elixir macro keywords that the call extractor must not treat as callees.
 //
 // In the Elixir grammar every macro invocation is a `call` node with the macro
@@ -45,11 +47,6 @@ var elixirNonCallKeywords = map[string]bool{
 	"receive": true,
 }
 
-// IsElixirNonCallKeyword reports whether name is an Elixir definition,
-// directive or control-flow macro keyword, i.e. a `call` node that must not be
-// recorded as a CALLS edge.
-func IsElixirNonCallKeyword(name string) bool { return elixirNonCallKeywords[name] }
-
 // elixirDefiningMacros holds the macros that declare a function or guard. Their
 // argument list is a definition header (a signature, optionally followed by
 // `when` guards), not a call site.
@@ -63,9 +60,6 @@ var elixirDefiningMacros = map[string]bool{
 	"defguardp":   true,
 }
 
-// IsElixirDefiningMacro reports whether name defines a function or guard.
-func IsElixirDefiningMacro(name string) bool { return elixirDefiningMacros[name] }
-
 // elixirTypespecAttributes holds the module attributes whose value is a type
 // specification. Every expression inside one declares or references a type, so
 // none of them is a function call: in `@spec foo(integer()) :: integer()` the
@@ -78,8 +72,3 @@ var elixirTypespecAttributes = map[string]bool{
 	"typep":         true,
 	"opaque":        true,
 }
-
-// IsElixirTypespecAttribute reports whether name is a module attribute whose
-// value is a typespec (`@spec`, `@callback`, `@macrocallback`, `@type`,
-// `@typep` or `@opaque`).
-func IsElixirTypespecAttribute(name string) bool { return elixirTypespecAttributes[name] }

@@ -184,15 +184,6 @@ func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
 	}
 }
 
-// SupportedExtensions returns the list of natively handled extensions.
-func (n *NativeExtractor) SupportedExtensions() []string {
-	exts := make([]string, 0, len(nativeExts))
-	for ext := range nativeExts {
-		exts = append(exts, ext)
-	}
-	return exts
-}
-
 // ── CSV ────────────────────────────────────────────────────────
 
 func (n *NativeExtractor) extractCSV(filePath string) (string, error) {

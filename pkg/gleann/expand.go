@@ -188,20 +188,6 @@ func (s *LeannSearcher) DominantLanguage(maxPassages int) string {
 
 var errStopIteration = fmt.Errorf("stop iteration")
 
-// SetQueryExpander sets the expander used when a search asks for expansion.
-func (s *LeannSearcher) SetQueryExpander(e QueryExpander) {
-	s.expander = e
-}
-
-// WithQueryExpansion enables HyDE-style expansion for natural-language
-// queries (identifier-like queries are never expanded). Needs an expander
-// set with SetQueryExpander or passed in SearchConfig.Expander.
-func WithQueryExpansion(enabled bool) SearchOption {
-	return func(c *SearchConfig) {
-		c.Expand = enabled
-	}
-}
-
 // WithQueryExpander sets a per-request expander and enables expansion.
 func WithQueryExpander(e QueryExpander) SearchOption {
 	return func(c *SearchConfig) {
@@ -216,10 +202,7 @@ func (s *LeannSearcher) expanderFor(query string, opts SearchConfig) QueryExpand
 	if !opts.Expand || IsIdentifierQuery(query) {
 		return nil
 	}
-	if opts.Expander != nil {
-		return opts.Expander
-	}
-	return s.expander
+	return opts.Expander
 }
 
 // translatorFor returns the translator of a search and the lexical index that

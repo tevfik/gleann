@@ -115,16 +115,6 @@ type RerankerConfig struct {
 	autoCodeChars bool
 }
 
-// DefaultRerankerConfig returns a default config using Ollama with bge-reranker.
-func DefaultRerankerConfig() RerankerConfig {
-	return RerankerConfig{
-		Provider: RerankerOllama,
-		Model:    "bge-reranker-v2-m3",
-		BaseURL:  DefaultOllamaHost,
-		TopN:     0,
-	}
-}
-
 // ── Cross-Encoder Reranker ─────────────────────────────────────
 
 // CrossEncoderReranker implements Reranker using a cross-encoder or

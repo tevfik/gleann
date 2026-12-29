@@ -211,23 +211,6 @@ func TestCompressUnknownTool(t *testing.T) {
 	}
 }
 
-func TestAddPattern(t *testing.T) {
-	sc := NewShellCompressor()
-	before := len(sc.patterns)
-	sc.AddPattern(ShellPattern{
-		Name: "custom_tool", Tool: "mytool", SubCommand: "run",
-		MaxLines: 5,
-	})
-	if len(sc.patterns) != before+1 {
-		t.Error("AddPattern should add one pattern")
-	}
-
-	result := sc.Compress("mytool run", "line1\nline2\nline3\nline4\nline5\nline6\nline7")
-	if result.PatternUsed != "custom_tool" {
-		t.Errorf("expected custom_tool pattern, got %q", result.PatternUsed)
-	}
-}
-
 func TestCompressCargoTest(t *testing.T) {
 	output := `   Compiling mylib v0.1.0
    Compiling myapp v0.1.0

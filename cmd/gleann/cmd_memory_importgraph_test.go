@@ -21,8 +21,8 @@ func TestCmdMemoryImportGraph(t *testing.T) {
 	if m, _ := s.GraphImportMarker("mem"); m == "" {
 		t.Fatal("no import marker after import-graph")
 	}
-	empty, err := s.EntityNamespaceEmpty("mem")
-	if err != nil || empty {
-		t.Fatalf("entities not imported: empty=%v err=%v", empty, err)
+	found, err := s.EntityService("mem", nil).EntitiesByIDs(t.Context(), []string{"alice"})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("entities not imported: %v, %v", found, err)
 	}
 }

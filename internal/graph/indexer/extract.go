@@ -71,11 +71,6 @@ func ExtractFileExactInModules(modules *ModuleIndex, module, root, absPath, sour
 	return extractFileWithModules(module, root, absPath, source, r, modules, local)
 }
 
-// extractFile keeps the historical entry point for a single-module tree.
-func extractFile(module, root, absPath, source string, r *ExactResolver) FileGraph {
-	return extractFileWithModules(module, root, absPath, source, r, nil, nil)
-}
-
 func extractFileWithModules(module, root, absPath, source string, r *ExactResolver, modules *ModuleIndex, local *LocalTypes) FileGraph {
 	module = strings.TrimSuffix(module, "/")
 	root = filepath.Clean(root)
@@ -251,13 +246,6 @@ func parseGoSyntax(relPath, source string) *goSyntax {
 func parseGoSyntaxIn(fset *token.FileSet, relPath, source string) *goSyntax {
 	file, err := parser.ParseFile(fset, relPath, source, parser.ParseComments|parser.SkipObjectResolution)
 	return &goSyntax{fset: fset, file: file, err: err}
-}
-
-// goDeclAnchors maps chunk symbol names to their declaration positions.
-// Naming mirrors the chunker's chunkGo: functions as Name / Receiver.Name,
-// type/var/const declarations by the names they declare.
-func goDeclAnchors(relPath, source string) map[string]goAnchor {
-	return goDeclAnchorsOf(parseGoSyntax(relPath, source))
 }
 
 // goDeclAnchorsOf is goDeclAnchors over a file that is already parsed.

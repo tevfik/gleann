@@ -5,11 +5,12 @@ import (
 	"io/fs"
 
 	"fmt"
-	"github.com/tevfik/gleann/internal/metafault"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/tevfik/gleann/internal/metafault"
 )
 
 // TestUpdateIndexMetaConcurrent: parallel updates of one index must all

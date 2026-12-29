@@ -31,7 +31,7 @@ func TestCmdMemoryFailureAddDedupsAndLists(t *testing.T) {
 	}
 	defer mgr.Close()
 
-	failures, err := mgr.ListFailures()
+	failures, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}

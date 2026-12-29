@@ -1,7 +1,6 @@
 package gleann
 
 import (
-	"context"
 	"testing"
 )
 
@@ -119,13 +118,5 @@ func TestSearchOptions_And_SearcherAccessors(t *testing.T) {
 	WithMetadataFilters([]MetadataFilter{{Field: "tag", Value: "go"}}, "OR")(&cfg)
 	if len(cfg.MetadataFilters) != 1 || cfg.FilterLogic != "OR" {
 		t.Errorf("WithMetadataFilters failed")
-	}
-}
-
-func TestReconcile_InvalidName(t *testing.T) {
-	b := &LeannBuilder{}
-	_, err := b.Reconcile(context.Background(), "../invalid-name", ".")
-	if err == nil {
-		t.Fatal("expected error on invalid index name")
 	}
 }

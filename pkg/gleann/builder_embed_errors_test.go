@@ -144,21 +144,3 @@ func TestBuilderArgumentErrors(t *testing.T) {
 		t.Fatal("an unknown vector dtype was accepted")
 	}
 }
-
-func TestBuildFromTextsAndChunker(t *testing.T) {
-	dir := t.TempDir()
-	b, emb := newFormat2Builder(t, dir, 8)
-	b.SetChunker(nil) // the default chunker stays in charge
-	if err := b.BuildFromTexts(context.Background(), "texts", []string{"first plain text", "second plain text, longer"}); err != nil {
-		t.Fatal(err)
-	}
-	s := NewSearcher(Config{IndexDir: dir, Backend: "hnsw"}, emb)
-	if err := s.Load(context.Background(), "texts"); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	rs, err := s.SearchBM25(context.Background(), "longer", 3)
-	if err != nil || len(rs) != 1 || rs[0].Text != "second plain text, longer" {
-		t.Fatalf("SearchBM25 = %+v, %v", rs, err)
-	}
-}

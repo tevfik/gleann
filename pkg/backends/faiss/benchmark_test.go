@@ -4,7 +4,6 @@ package faiss
 
 import (
 	"context"
-	"fmt"
 	"math/rand"
 	"testing"
 	"time"
@@ -279,9 +278,4 @@ func BenchmarkFAISSBatchSearch(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-}
-
-func init() {
-	// Register the formatter for test results.
-	fmt.Sprintf("") // avoid unused import
 }

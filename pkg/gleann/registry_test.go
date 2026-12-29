@@ -43,15 +43,6 @@ func TestListBackends(t *testing.T) {
 	}
 }
 
-func TestMustGetBackendPanics(t *testing.T) {
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic for nonexistent backend")
-		}
-	}()
-	MustGetBackend("definitely-not-registered")
-}
-
 type mockBackendFactory struct {
 	name string
 }

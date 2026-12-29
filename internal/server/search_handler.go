@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/tevfik/gleann/internal/eventbus"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -287,13 +286,6 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	serverMetrics.RecordSearch(time.Since(start), false)
-	s.publish(eventbus.TopicSearchCompleted, map[string]any{
-		"index":    name,
-		"query":    req.Query,
-		"top_k":    req.TopK,
-		"results":  len(results),
-		"query_ms": time.Since(start).Milliseconds(),
-	})
 
 	warnings := searcher.Warnings()
 	if lw := status.LexicalWarning(); lw != "" {

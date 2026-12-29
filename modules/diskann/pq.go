@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/rand"
 	"runtime"
-	"sort"
 	"sync"
 )
 
@@ -306,17 +305,4 @@ func kmeansPlusPlusInit(subVecs [][]float32, k, subDim int, rng *rand.Rand) [][]
 	}
 
 	return centroids
-}
-
-// ADCDistanceSorted computes ADC distances for multiple candidates and returns
-// them sorted. Used for PQ-based candidate prefiltering.
-func ADCDistanceSorted(table [][]float32, candidates []int64, codes [][]byte) []Candidate {
-	result := make([]Candidate, len(candidates))
-	for i, id := range candidates {
-		result[i] = Candidate{ID: id, Distance: ADCDistance(table, codes[id])}
-	}
-	sort.Slice(result, func(a, b int) bool {
-		return result[a].Distance < result[b].Distance
-	})
-	return result
 }

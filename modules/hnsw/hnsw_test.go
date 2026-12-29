@@ -21,8 +21,8 @@ func TestNewGraph(t *testing.T) {
 	if g.Size() != 0 {
 		t.Errorf("expected initial size 0, got %d", g.Size())
 	}
-	if g.GetEntryPoint() != -1 {
-		t.Errorf("expected initial entry point -1, got %d", g.GetEntryPoint())
+	if g.entryPoint != -1 {
+		t.Errorf("expected initial entry point -1, got %d", g.entryPoint)
 	}
 }
 
@@ -44,8 +44,8 @@ func TestInsertSingle(t *testing.T) {
 	if g.Size() != 1 {
 		t.Errorf("expected size 1, got %d", g.Size())
 	}
-	if g.GetEntryPoint() != 0 {
-		t.Errorf("expected entry point 0, got %d", g.GetEntryPoint())
+	if g.entryPoint != 0 {
+		t.Errorf("expected entry point 0, got %d", g.entryPoint)
 	}
 
 	node, ok := g.GetNode(0)
@@ -203,10 +203,10 @@ func TestSearchWithRecompute(t *testing.T) {
 	savedVectors := make(map[int64][]float32)
 	for i, v := range originalVectors {
 		savedVectors[int64(i)] = v
-		g.RemoveVector(int64(i))
+		g.removeVector(int64(i))
 	}
 	// Keep entry point vector.
-	ep := g.GetEntryPoint()
+	ep := g.entryPoint
 	g.nodes.get(ep).Vector = savedVectors[ep]
 
 	recompute := func(ids []int64) [][]float32 {
@@ -231,7 +231,7 @@ func TestRemoveVector(t *testing.T) {
 	g.Insert(0, []float32{1.0, 0.0, 0.0})
 	g.Insert(1, []float32{0.0, 1.0, 0.0})
 
-	g.RemoveVector(1)
+	g.removeVector(1)
 
 	node, ok := g.GetNode(1)
 	if !ok {

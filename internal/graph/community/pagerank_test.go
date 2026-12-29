@@ -2,7 +2,6 @@ package community
 
 import (
 	"math"
-	"slices"
 	"testing"
 )
 
@@ -90,37 +89,5 @@ func TestTopRanked(t *testing.T) {
 	}
 	if top[1].ID != "B" {
 		t.Errorf("second should be B, got %s", top[1].ID)
-	}
-}
-
-func TestBlastRadius(t *testing.T) {
-	edges := []Edge{
-		{From: "A", To: "B"},
-		{From: "B", To: "C"},
-		{From: "C", To: "D"},
-		{From: "D", To: "E"},
-	}
-	ranks := map[string]float64{
-		"A": 0.2, "B": 0.2, "C": 0.2, "D": 0.2, "E": 0.2,
-	}
-
-	// Only what uses C: B calls it and A calls B. D and E are used by it.
-	affected, score := BlastRadius("C", edges, ranks, 1)
-	if !slices.Equal(affected, []string{"B"}) || math.Abs(score-0.2) > 1e-9 {
-		t.Errorf("depth 1: %v, %f", affected, score)
-	}
-	affected, score = BlastRadius("C", edges, ranks, 3)
-	if !slices.Equal(affected, []string{"A", "B"}) || math.Abs(score-0.4) > 1e-9 {
-		t.Errorf("depth 3: %v, %f", affected, score)
-	}
-}
-
-func TestBlastRadius_Isolated(t *testing.T) {
-	edges := []Edge{{From: "A", To: "B"}}
-	ranks := map[string]float64{"A": 0.5, "B": 0.5}
-
-	affected, _ := BlastRadius("C", edges, ranks, 3)
-	if len(affected) != 0 {
-		t.Errorf("isolated node should have empty blast radius, got %d", len(affected))
 	}
 }

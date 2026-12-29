@@ -11,12 +11,6 @@ import (
 	"github.com/tevfik/gleann/modules/chunking"
 )
 
-// collectGoCallQueries inspects Go source with go/ast and returns CALLS edges
-// plus callee stub symbols (to be batched into a transaction by the caller).
-func collectGoCallQueries(module, relPath, source string, chunks []chunking.CodeChunk) (nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls, err error) {
-	return collectGoCallQueriesOf(parseGoSyntax(relPath, source), module, relPath, chunks)
-}
-
 // collectGoCallQueriesOf is collectGoCallQueries over a file that is already
 // parsed (see goSyntax).
 func collectGoCallQueriesOf(syn *goSyntax, module, relPath string, chunks []chunking.CodeChunk) (nodes []gtypes.SymbolNode, edges []gtypes.EdgeCalls, err error) {

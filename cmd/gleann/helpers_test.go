@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/tevfik/gleann/internal/backend/llamacpp"
+	"github.com/tevfik/gleann/internal/modelcatalog"
+	"github.com/tevfik/gleann/internal/server"
+	"github.com/tevfik/gleann/internal/tui"
+	"github.com/tevfik/gleann/modules/settings"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
@@ -125,4 +131,35 @@ func savedIndexDir() string {
 	cfg := getConfig(nil)
 	applySavedConfig(&cfg, nil)
 	return cfg.IndexDir
+}
+
+// wantsHelp reports whether args ask for the command's usage: "--help" or
+// "-h" (also with "=value", which checkFlags accepts) before a literal "--".
+// It does not know the command's flags; use wantsHelpIn where they are known.
+func wantsHelp(args []string) bool {
+	return wantsHelpIn(args, nil)
+}
+
+func patchOpenCodeJSON(path string) error {
+	return patchOpenCodeJSONWithMode(path, true)
+}
+
+// catalogEntryFor is kept for the tests of the first-run default.
+func catalogEntryFor(name string) (modelcatalog.Entry, bool) {
+	return llamacpp.ModelOptions{Lookup: llamaCatalogLookup}.CatalogEntry(name)
+}
+
+// initLlamaCPP intercepts the configuration. If llamacpp is requested, it starts
+// the embedded server and rewrites the config to use the standard "openai" provider.
+// It keeps the historical loud behaviour; commands that support --quiet use
+// initLlamaCPPQuiet.
+func initLlamaCPP(ctx context.Context, config *gleann.Config) error {
+	return initLlamaCPPQuiet(ctx, config, false)
+}
+
+// settingsRegistryFor returns the settings registry whose saves apply to srv.
+func settingsRegistryFor(srv *server.Server, args []string, asLoaded gleann.Config, overrides []string) *settings.Registry[tui.OnboardResult] {
+	return settingsRegistryForWithOverrides(srv, args, asLoaded, func() []string {
+		return overrides
+	}, nil)
 }

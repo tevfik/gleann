@@ -132,7 +132,7 @@ func TestManagerWritesReportStoreFailure(t *testing.T) {
 	_, checks["Remember"] = m.Remember("x")
 	_, checks["AddNote"] = m.AddNote(TierLong, "l", "x")
 	_, checks["AddScopedNote"] = m.AddScopedNote("scope", TierLong, "l", "x")
-	_, checks["RecordFailure"] = m.RecordFailure(Failure{Command: "go test ./...", Error: "FAIL"})
+	_, checks["RecordFailure"] = m.RecordFailureScoped("", "", Failure{Command: "go test ./...", Error: "FAIL"})
 	for name, err := range checks {
 		if err == nil || !strings.Contains(err.Error(), "injected fault") {
 			t.Errorf("%s: err = %v, want the injected fault", name, err)

@@ -733,17 +733,6 @@ func bootstrapTrackerFromIndex(ctx context.Context, tracker *vault.Tracker, docs
 	}
 }
 
-// withIndexRollback runs fn, which rewrites the index <indexDir>/<name>. The
-// existing index directory is moved aside first and restored if fn fails, so a
-// failure never replaces a working index with a partial or lexical-only one.
-//
-// The copy survives a killed process: the next run settles it first
-// (recoverSyncBackupLocked) instead of deleting it, and a cross-process guard
-// keeps a second gleann from "recovering" an index that is being rebuilt.
-func withIndexRollback(indexDir, name string, p *printer, fn func() error) error {
-	return withIndexRollbackMeta(indexDir, name, p, func(*gleann.IndexMeta) error { return fn() })
-}
-
 // withIndexRollbackMeta is withIndexRollback whose fn also gets the index's
 // metadata from before the rewrite, for the rebuild to carry over its user
 // fields from its first meta.json on.

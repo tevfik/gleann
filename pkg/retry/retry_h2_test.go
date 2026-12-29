@@ -5,71 +5,9 @@ import (
 	"errors"
 	"net/url"
 	"testing"
-	"time"
 
 	"github.com/tevfik/gleann/pkg/retry"
 )
-
-func fastConfig() retry.ResilienceConfig {
-	return retry.ResilienceConfig{
-		MaxRetries:      2,
-		RetryDelay:      time.Millisecond,
-		RetryMaxDelay:   2 * time.Millisecond,
-		CBFailThreshold: 5,
-		CBSuccessThresh: 1,
-		CBDelay:         time.Minute,
-		CallTimeout:     5 * time.Second,
-	}
-}
-
-func TestNewExecutor_RetriesTransientError(t *testing.T) {
-	exec := retry.NewExecutor[string](fastConfig())
-	calls := 0
-	got, err := exec.Get(func() (string, error) {
-		calls++
-		if calls == 1 {
-			return "", errors.New("503 service unavailable")
-		}
-		return "ok", nil
-	})
-	if err != nil || got != "ok" {
-		t.Fatalf("Get = %q, %v", got, err)
-	}
-	if calls != 2 {
-		t.Fatalf("calls = %d, want 2 (one retry)", calls)
-	}
-}
-
-func TestNewExecutor_DoesNotRetryPermanentError(t *testing.T) {
-	exec := retry.NewExecutor[string](fastConfig())
-	calls := 0
-	_, err := exec.Get(func() (string, error) {
-		calls++
-		return "", errors.New("404 not found")
-	})
-	if err == nil || calls != 1 {
-		t.Fatalf("err=%v calls=%d, want an error after a single call", err, calls)
-	}
-}
-
-func TestNewExecutor_CircuitOpens(t *testing.T) {
-	cfg := fastConfig()
-	cfg.CBFailThreshold = 1
-	exec := retry.NewExecutor[string](cfg)
-	calls := 0
-	_, err := exec.Get(func() (string, error) {
-		calls++
-		return "", errors.New("502 bad gateway")
-	})
-	if err == nil {
-		t.Fatal("expected an error with the circuit open")
-	}
-	// The first failure opens the circuit, so the retries are rejected
-	// without calling fn again.
-	if calls != 1 {
-		t.Fatalf("calls = %d, want 1", calls)
-	}
-}
 
 func TestDo_ContextAlreadyCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

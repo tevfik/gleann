@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/walker"
 )
 
 func TestComputeMakespanBounds_Table(t *testing.T) {
@@ -83,7 +85,7 @@ func TestEstimateJob_DotDirectoryRootIsWalked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".cache", "x"), make([]byte, 1000), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	est, err := EstimateJob(root, 2)
+	est, err := EstimateJobWalk(root, 2, walker.Options{FollowSymlinks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +96,7 @@ func TestEstimateJob_DotDirectoryRootIsWalked(t *testing.T) {
 
 func TestEstimateJob_LargeFileSampleAndEmptyDir(t *testing.T) {
 	dir := t.TempDir()
-	est, err := EstimateJob(dir, 0)
+	est, err := EstimateJobWalk(dir, 0, walker.Options{FollowSymlinks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func TestEstimateJob_LargeFileSampleAndEmptyDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	est, err = EstimateJob(dir, 4)
+	est, err = EstimateJobWalk(dir, 4, walker.Options{FollowSymlinks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +133,7 @@ func TestEstimateJob_LargeFileSampleAndEmptyDir(t *testing.T) {
 }
 
 func TestEstimateJob_MissingDir(t *testing.T) {
-	est, err := EstimateJob(filepath.Join(t.TempDir(), "nope"), 1)
+	est, err := EstimateJobWalk(filepath.Join(t.TempDir(), "nope"), 1, walker.Options{FollowSymlinks: true})
 	// WalkDir callback swallows the root error; the estimate is empty.
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -210,7 +212,7 @@ func TestEstimateJob_AppliesIndexingIgnoreRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	est, err := EstimateJob(root, 2)
+	est, err := EstimateJobWalk(root, 2, walker.Options{FollowSymlinks: true})
 	if err != nil {
 		t.Fatal(err)
 	}

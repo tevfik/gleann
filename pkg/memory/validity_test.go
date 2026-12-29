@@ -110,10 +110,6 @@ func TestValidityScore_LongTierNoAgeDecay(t *testing.T) {
 			if score < 0.2 {
 				t.Errorf("TierLong block %d days old must stay above the 0.2 filter threshold, got %f", age.days, score)
 			}
-			if b.IsStale() {
-				t.Errorf("TierLong block %d days old must not be stale by age", age.days)
-			}
-
 			// Confirmations still raise the score.
 			confirmed := *b
 			confirmed.Confirms = 5
@@ -150,55 +146,6 @@ func TestValidityScore_RecentAccess(t *testing.T) {
 	score := b.ValidityScore()
 	if score < 0.6 {
 		t.Errorf("recently accessed block should have higher score, got %f", score)
-	}
-}
-
-func TestValidityLabel(t *testing.T) {
-	tests := []struct {
-		name      string
-		confirms  int
-		conflicts int
-		want      string
-	}{
-		{"high", 20, 0, "high"},
-		{"medium", 3, 2, "medium"},
-		{"low_conflict", 1, 5, "low"},
-		{"unreliable", 0, 10, "unreliable"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b := &Block{
-				ID:        tt.name,
-				Confirms:  tt.confirms,
-				Conflicts: tt.conflicts,
-				CreatedAt: time.Now(),
-				UpdatedAt: time.Now(),
-			}
-			got := b.ValidityLabel()
-			if got != tt.want {
-				t.Errorf("ValidityLabel() = %q, want %q (score: %f)", got, tt.want, b.ValidityScore())
-			}
-		})
-	}
-}
-
-func TestIsStale(t *testing.T) {
-	// Short-term: stale after 1 day.
-	b := &Block{
-		Tier:      TierShort,
-		UpdatedAt: time.Now().Add(-2 * 24 * time.Hour),
-	}
-	if !b.IsStale() {
-		t.Error("short-term block 2 days old should be stale")
-	}
-
-	// Long-term: not stale within 6 months.
-	b2 := &Block{
-		Tier:      TierLong,
-		UpdatedAt: time.Now().Add(-30 * 24 * time.Hour),
-	}
-	if b2.IsStale() {
-		t.Error("long-term block 30 days old should not be stale")
 	}
 }
 

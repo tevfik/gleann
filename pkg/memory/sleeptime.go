@@ -249,14 +249,6 @@ func markResolved(prog map[string]convProgress, conv *conversations.Conversation
 	prog[conv.ID] = p
 }
 
-// Revert reverts a reflection run by ID, deleting the blocks it added.
-func (e *SleepTimeEngine) Revert(runID string) (*ChangeSet, error) {
-	if e.manager == nil {
-		return nil, fmt.Errorf("no manager configured")
-	}
-	return e.manager.RevertReflection(runID)
-}
-
 // Start launches the background goroutine. It stops when stopCh is closed.
 func (e *SleepTimeEngine) Start(stopCh <-chan struct{}) {
 	if !e.config.Enabled || e.convStore == nil {
@@ -295,11 +287,6 @@ func (e *SleepTimeEngine) Run(stopCh <-chan struct{}) {
 			e.runCycle()
 		}
 	}
-}
-
-// RunOnce executes a single sleep-time cycle synchronously. Useful for testing.
-func (e *SleepTimeEngine) RunOnce(ctx context.Context) error {
-	return e.processCycle(ctx)
 }
 
 func (e *SleepTimeEngine) runCycle() {

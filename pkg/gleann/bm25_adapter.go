@@ -16,13 +16,6 @@ func NewBM25Adapter() *BM25Adapter {
 	}
 }
 
-// NewBM25AdapterWithParams creates a new BM25Adapter with custom parameters.
-func NewBM25AdapterWithParams(k1, b float64) *BM25Adapter {
-	return &BM25Adapter{
-		scorer: bm25.NewScorerWithParams(k1, b),
-	}
-}
-
 // Score scores the query against the given passages.
 // Returns a slice of float32 scores, one per passage, in the same order.
 func (a *BM25Adapter) Score(query string, passages []Passage) []float32 {

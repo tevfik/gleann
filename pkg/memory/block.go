@@ -142,7 +142,7 @@ type ContextWindow struct {
 	Summaries  []Summary `json:"summaries,omitempty"`
 
 	// Failures holds the failure memories surfaced for the current task
-	// (see Manager.BuildTaskContext). They render in their own short
+	// (see Manager.BuildTaskContextFor). They render in their own short
 	// section and count against the injection budget like long-term blocks.
 	Failures []Block `json:"failures,omitempty"`
 

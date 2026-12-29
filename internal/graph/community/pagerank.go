@@ -92,23 +92,6 @@ type RankedNode struct {
 	Score float64 `json:"score"`
 }
 
-// BlastRadius computes the symbols a change of startID can affect: its callers,
-// their callers and so on, up to maxDepth hops, along with an impact score based
-// on PageRank. Returns them and the "blast" score, their share of all ranks.
-func BlastRadius(startID string, edges []Edge, ranks map[string]float64, maxDepth int) ([]string, float64) {
-	b := newBlastIndex(edges, ranks)
-	start, ok := b.index[startID]
-	if !ok {
-		return []string{}, 0
-	}
-	reached, score := b.radius(start, maxDepth)
-	affected := make([]string, len(reached))
-	for i, n := range reached {
-		affected[i] = b.ids[n]
-	}
-	return affected, score
-}
-
 // blastIndex answers the blast radius of one symbol after the other: building
 // the caller lists anew for each took minutes on a graph of 20,000 symbols.
 type blastIndex struct {

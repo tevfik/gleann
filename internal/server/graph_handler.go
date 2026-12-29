@@ -223,14 +223,6 @@ func (p *graphDBPool) borrow(name string) (graphDBHandle, func(), error) {
 	return e.db, p.releaseFunc(e), nil
 }
 
-func (p *graphDBPool) get(name string) (graphDBHandle, error) {
-	h, release, err := p.borrow(name)
-	if release != nil {
-		release()
-	}
-	return h, err
-}
-
 // graphDBPath is where the code graph of an index lives: the index database
 // <name>/<name>.db.
 func graphDBPath(indexDir, name string) string {

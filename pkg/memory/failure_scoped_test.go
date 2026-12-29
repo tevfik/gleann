@@ -79,7 +79,7 @@ func TestFailureScopedDedupPerScope(t *testing.T) {
 
 func mustListFailures(t *testing.T, mgr *Manager) []Block {
 	t.Helper()
-	fs, err := mgr.ListFailures()
+	fs, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func mustListFailures(t *testing.T, mgr *Manager) []Block {
 // failure is isolated to that repo and normalized.
 func TestFailureScopeDefaultsFromRepo(t *testing.T) {
 	mgr := newFailureTestManager(t)
-	b, err := mgr.RecordFailure(Failure{Repo: "github.com/org/repo", Command: "go build", Error: "boom"})
+	b, err := mgr.RecordFailureScoped("", "", Failure{Repo: "github.com/org/repo", Command: "go build", Error: "boom"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestFailureScopeDefaultsFromRepo(t *testing.T) {
 		t.Fatalf("Scope = %q, want defaulted from Repo", b.Scope)
 	}
 	// Normalization: surrounding slashes/whitespace are trimmed.
-	b2, err := mgr.RecordFailure(Failure{Scope: "  /github.com/org/repo/ ", Command: "go vet", Error: "bam"})
+	b2, err := mgr.RecordFailureScoped("", "", Failure{Scope: "  /github.com/org/repo/ ", Command: "go vet", Error: "bam"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestFailureScopeDefaultsFromRepo(t *testing.T) {
 // (command+signature only), so existing global failures are not re-keyed.
 func TestFailureEmptyScopeIDDeterminism(t *testing.T) {
 	mgr := newFailureTestManager(t)
-	b1, err := mgr.RecordFailure(Failure{Command: "go test", Error: "boom"})
+	b1, err := mgr.RecordFailureScoped("", "", Failure{Command: "go test", Error: "boom"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestFailureScopedBasenameNoCrossRepoLeak(t *testing.T) {
 
 	// A global (no repo) block is visible everywhere but its basename must not
 	// match a scoped query; only an exact path match surfaces it.
-	if _, err := mgr.RecordFailure(Failure{Command: "go build", Error: "global", Paths: []string{"glob/main.go"}}); err != nil {
+	if _, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build", Error: "global", Paths: []string{"glob/main.go"}}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = mgr.FailuresForScoped("repo-b", "", []string{"main.go"}, nil)
@@ -388,13 +388,13 @@ func TestFailuresForCommandOrPathOrSymbol(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("command-mismatch + path-match should surface, got %v", got)
 	}
-	// Legacy unscoped FailuresFor keeps the same OR behavior.
-	got, err = mgr.FailuresFor("go test", []string{"pkg/b/main.go"})
+	// An empty scope keeps the same OR behavior.
+	got, err = mgr.FailuresForScoped("", "go test", []string{"pkg/b/main.go"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 {
-		t.Fatalf("legacy FailuresFor OR semantics broken, got %v", got)
+		t.Fatalf("unscoped OR semantics broken, got %v", got)
 	}
 }
 
@@ -498,7 +498,7 @@ func TestV2FailureIDCollisionScopedThenUnscoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global, err := mgr.RecordFailure(Failure{Command: "go build", Error: "boom|repo-a"})
+	global, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build", Error: "boom|repo-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestV2FailureIDCollisionScopedThenUnscoped(t *testing.T) {
 // scoped failure, and the scoped failure must not leak into the global row.
 func TestV2FailureIDCollisionUnscopedThenScoped(t *testing.T) {
 	mgr := newFailureTestManager(t)
-	global, err := mgr.RecordFailure(Failure{Command: "go build", Error: "boom|repo-a"})
+	global, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build", Error: "boom|repo-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,11 +625,11 @@ func TestV3FailureUnscopedIDInjection(t *testing.T) {
 	}
 
 	mgr := newFailureTestManager(t)
-	a, err := mgr.RecordFailure(Failure{Command: "go build", Error: "boom|repo-a"})
+	a, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build", Error: "boom|repo-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := mgr.RecordFailure(Failure{Command: "go build|boom", Error: "repo-a"})
+	b, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build|boom", Error: "repo-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +669,7 @@ func TestV3FailureLegacyIDRowStillFound(t *testing.T) {
 
 	// Same failure, different command casing/whitespace: must reinforce the
 	// legacy row under its OLD id.
-	b, err := mgr.RecordFailure(Failure{Command: "Go  Build", Error: "boom", Fix: "retry"})
+	b, err := mgr.RecordFailureScoped("", "", Failure{Command: "Go  Build", Error: "boom", Fix: "retry"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +722,7 @@ func TestV3FailureLegacyFallbackVerifiesIdentity(t *testing.T) {
 	}
 
 	// The colliding tuple must get its own row, not merge into the victim.
-	other, err := mgr.RecordFailure(Failure{Command: "go build", Error: "boom|repo-a"})
+	other, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build", Error: "boom|repo-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -738,7 +738,7 @@ func TestV3FailureLegacyFallbackVerifiesIdentity(t *testing.T) {
 	}
 
 	// The victim's TRUE sibling still finds and reinforces it.
-	sib, err := mgr.RecordFailure(Failure{Command: "go build|boom", Error: "repo-a"})
+	sib, err := mgr.RecordFailureScoped("", "", Failure{Command: "go build|boom", Error: "repo-a"})
 	if err != nil {
 		t.Fatal(err)
 	}

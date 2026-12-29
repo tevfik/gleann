@@ -289,15 +289,3 @@ func toNameSet(names []string) map[string]bool {
 	}
 	return out
 }
-
-// LegacyScopeNames returns the bare-basename scopes that were already stored
-// when the store switched to collision-safe scopes. They stay readable from the
-// matching "local:"/"dir:" scope but never receive new blocks.
-func (s *Store) LegacyScopeNames() []string {
-	var out []string
-	for name := range s.legacyScopes {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
-}

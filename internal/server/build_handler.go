@@ -17,7 +17,6 @@ import (
 
 	"github.com/tevfik/gleann/internal/background"
 	"github.com/tevfik/gleann/internal/embedding"
-	"github.com/tevfik/gleann/internal/eventbus"
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -158,29 +157,16 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	createdHere := len(allowedTags()) > 0 && indexMissing(statErr)
 
 	start := time.Now()
-	s.publish(eventbus.TopicIndexStarted, map[string]any{
-		"index": name,
-		"count": len(items),
-	})
 	if err := builder.Build(r.Context(), name, items); err != nil {
 		if createdHere {
 			removeLockFile = s.removePartialCreate(name, req.Tags)
 		}
 		serverMetrics.RecordBuild(time.Since(start), true)
-		s.publish(eventbus.TopicIndexFailed, map[string]any{
-			"index": name,
-			"error": err.Error(),
-		})
 		writeInternalError(w, http.StatusInternalServerError, "build failed", err)
 		return
 	}
 	buildDuration := time.Since(start)
 	serverMetrics.RecordBuild(buildDuration, false)
-	s.publish(eventbus.TopicIndexCompleted, map[string]any{
-		"index":    name,
-		"count":    len(items),
-		"build_ms": buildDuration.Milliseconds(),
-	})
 
 	// Clear cached searcher (closed once in-flight requests release it).
 	s.invalidateSearcher(name)

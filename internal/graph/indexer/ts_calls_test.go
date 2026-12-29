@@ -8,6 +8,7 @@
 package indexer_test
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -93,7 +94,7 @@ end
 	}
 	for _, edge := range edges {
 		callee := edge[strings.Index(edge, " -> ")+4:]
-		if chunking.IsElixirNonCallKeyword(callee) {
+		if slices.Contains([]string{"def", "defp", "defmodule", "import", "use"}, callee) {
 			t.Errorf("definition/directive keyword %q emitted as a CALLS edge in %v", callee, edges)
 		}
 	}

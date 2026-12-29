@@ -64,8 +64,3 @@ func ensureLlamaCPPModels(ctx context.Context, config *gleann.Config, quiet bool
 func resolveLlamaCPPModel(name string) (string, error) {
 	return llamacpp.ResolveModel(context.Background(), name, llamacpp.ModelOptions{Lookup: llamaCatalogLookup})
 }
-
-// catalogEntryFor is kept for the tests of the first-run default.
-func catalogEntryFor(name string) (modelcatalog.Entry, bool) {
-	return llamacpp.ModelOptions{Lookup: llamaCatalogLookup}.CatalogEntry(name)
-}

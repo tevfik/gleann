@@ -55,7 +55,7 @@ func TestCmdMemoryFailureDefaultScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mgr.Close()
-	fs, err := mgr.ListFailures()
+	fs, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestV2CLIAddScopeAllGlobal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, err := mgr.ListFailures()
+	fs, err := mgr.ListFailuresScoped("")
 	if err != nil {
 		t.Fatal(err)
 	}

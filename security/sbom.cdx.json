@@ -2,35 +2,35 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:bf9bd4b2-6400-4b90-aef0-9606808980c3",
+  "serialNumber": "urn:uuid:ebaab38b-c2df-48af-a265-b14c59cf6fcc",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-17T14:03:27+03:00",
+    "timestamp": "2026-12-29T08:15:29+03:00",
     "tools": [
       {
         "vendor": "CycloneDX",
         "name": "cyclonedx-gomod",
-        "version": "v1.10.0",
+        "version": "v1.12.0",
         "hashes": [
           {
             "alg": "MD5",
-            "content": "f64406a585d0d6693bb34a41425095d0"
+            "content": "93f47e44433f7cd4d42be2e9bca94d71"
           },
           {
             "alg": "SHA-1",
-            "content": "fe240bf6b27cb230e06c0001397c702c51c2e741"
+            "content": "d33631897a27ffec5ce7b1a8e7db1274cfbf6756"
           },
           {
             "alg": "SHA-256",
-            "content": "c05aa3cb96b4dc8cdc2b572882bf3ad9d5ef02929d5318bbbaa6aedff76d2b5d"
+            "content": "017326a1cf3b7f2c6803e6f4f4e94e078e6550d06b66f92fc9d1b68346a5153d"
           },
           {
             "alg": "SHA-384",
-            "content": "8ba5110bb6959f925e9be74a0776438cac686a23a6c118ca0f28951198d67731c515a4a75ddacad4195979efc31403d9"
+            "content": "26cccdf5c16497612a5a281f4ce66ab02e0eda044d112d0b80b4d433ebc55cf8880e87cd1f53fec20201e586a2bc7774"
           },
           {
             "alg": "SHA-512",
-            "content": "caa89abb3de38a0d6251758c5440f85587f37088c693596c407768e6eaffe0a192824bf7c21e6ce09941408661905f40c20713f84c0935f88b57a80b7c57367b"
+            "content": "22b97e299d3ecc79c639ee834e4f1cf4e22192139b4ce3ad367b831fbfea1ce1f1ab240dec2443e841c8da436b4dcb0934e5b27035e891b6ca2a0841b1b13d90"
           }
         ],
         "externalReferences": [
@@ -46,11 +46,10 @@
       }
     ],
     "component": {
-      "bom-ref": "pkg:golang/github.com/tevfik/gleann@v1.9.1-0.20261111075624-05863e4e4263?type=module",
+      "bom-ref": "pkg:golang/github.com/tevfik/gleann?type=module",
       "type": "application",
       "name": "github.com/tevfik/gleann",
-      "version": "v1.9.1-0.20261111075624-05863e4e4263",
-      "purl": "pkg:golang/github.com/tevfik/gleann@v1.9.1-0.20261111075624-05863e4e4263?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/tevfik/gleann?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/tevfik/gleann",
@@ -128,35 +127,6 @@
         }
       ],
       "purl": "pkg:golang/charm.land/lipgloss/v2@v2.0.3?goarch=amd64\u0026goos=linux\u0026type=module",
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "MIT"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/ThreeDotsLabs/watermill@v1.5.1?type=module",
-      "type": "library",
-      "name": "github.com/ThreeDotsLabs/watermill",
-      "version": "v1.5.1",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "b79c4c8afc9ff6da665378a8ccfab2ac26571efa15d574037e285ab38b15d1f6"
-        }
-      ],
-      "purl": "pkg:golang/github.com/ThreeDotsLabs/watermill@v1.5.1?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/ThreeDotsLabs/watermill",
-          "type": "vcs"
-        }
-      ],
       "evidence": {
         "licenses": [
           {
@@ -270,93 +240,6 @@
       "externalReferences": [
         {
           "url": "https://github.com/aymerick/douceur",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "MIT"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/bahlo/generic-list-go@v0.2.0?type=module",
-      "type": "library",
-      "name": "github.com/bahlo/generic-list-go",
-      "version": "v0.2.0",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "e6ccff10400afa5b39c05f8d7aa0e9939fa235d3035eb877cf79cf9c7d56be09"
-        }
-      ],
-      "purl": "pkg:golang/github.com/bahlo/generic-list-go@v0.2.0?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/bahlo/generic-list-go",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "BSD-3-Clause"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/bits-and-blooms/bitset@v1.24.4?type=module",
-      "type": "library",
-      "name": "github.com/bits-and-blooms/bitset",
-      "version": "v1.24.4",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "f791f5e4e8357258a406b2abfc3bb3317910cc40acd4cea18681972f02d03991"
-        }
-      ],
-      "purl": "pkg:golang/github.com/bits-and-blooms/bitset@v1.24.4?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/bits-and-blooms/bitset",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "BSD-3-Clause"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/buger/jsonparser@v1.1.1?type=module",
-      "type": "library",
-      "name": "github.com/buger/jsonparser",
-      "version": "v1.1.1",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "d8f9cc8df583ef00482e3a906ede77d2fe7be80fdc01b42f116f60188a58314b"
-        }
-      ],
-      "purl": "pkg:golang/github.com/buger/jsonparser@v1.1.1?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/buger/jsonparser",
           "type": "vcs"
         }
       ],
@@ -835,35 +718,6 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/failsafe-go/failsafe-go@v0.9.6?type=module",
-      "type": "library",
-      "name": "github.com/failsafe-go/failsafe-go",
-      "version": "v0.9.6",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "bcf487d9caf2d047b972747dc1cf6ab210833ba8ddacc03d7a5049370ca8e149"
-        }
-      ],
-      "purl": "pkg:golang/github.com/failsafe-go/failsafe-go@v0.9.6?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/failsafe-go/failsafe-go",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "MIT"
-            }
-          }
-        ]
-      }
-    },
-    {
       "bom-ref": "pkg:golang/github.com/fsnotify/fsnotify@v1.9.0?type=module",
       "type": "library",
       "name": "github.com/fsnotify/fsnotify",
@@ -887,6 +741,35 @@
           {
             "license": {
               "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/google/jsonschema-go@v0.4.2?type=module",
+      "type": "library",
+      "name": "github.com/google/jsonschema-go",
+      "version": "v0.4.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b66ad4a21af0a0b6594bf3f7c7b7b1d16015927124059338ea200b6dcaa8440f"
+        }
+      ],
+      "purl": "pkg:golang/github.com/google/jsonschema-go@v0.4.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/google/jsonschema-go",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
             }
           }
         ]
@@ -951,35 +834,6 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/invopop/jsonschema@v0.13.0?type=module",
-      "type": "library",
-      "name": "github.com/invopop/jsonschema",
-      "version": "v0.13.0",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "2afa680095848d1dee0fd29b9b61d6266aac11a1edf25054a5dd2a1dc222db51"
-        }
-      ],
-      "purl": "pkg:golang/github.com/invopop/jsonschema@v0.13.0?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/invopop/jsonschema",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "MIT"
-            }
-          }
-        ]
-      }
-    },
-    {
       "bom-ref": "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20250511090121-5959a4027728?type=module",
       "type": "library",
       "name": "github.com/ledongthuc/pdf",
@@ -1003,35 +857,6 @@
           {
             "license": {
               "id": "BSD-3-Clause"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/lithammer/shortuuid/v3@v3.0.7?type=module",
-      "type": "library",
-      "name": "github.com/lithammer/shortuuid/v3",
-      "version": "v3.0.7",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "b6b5f42931f2e0f6f0a3fea26bc7ec7321e8180fa67f58d66cf255bafc89410f"
-        }
-      ],
-      "purl": "pkg:golang/github.com/lithammer/shortuuid/v3@v3.0.7?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/lithammer/shortuuid",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "MIT"
             }
           }
         ]
@@ -1067,47 +892,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/mailru/easyjson@v0.7.7?type=module",
-      "type": "library",
-      "name": "github.com/mailru/easyjson",
-      "version": "v0.7.7",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "506600bcac5edec06c103ccef1979639294841f5859716f32d97bb87015446bd"
-        }
-      ],
-      "purl": "pkg:golang/github.com/mailru/easyjson@v0.7.7?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/mailru/easyjson",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "MIT"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/mark3labs/mcp-go@v0.44.1?type=module",
+      "bom-ref": "pkg:golang/github.com/mark3labs/mcp-go@v1.10.0?type=module",
       "type": "library",
       "name": "github.com/mark3labs/mcp-go",
-      "version": "v0.44.1",
+      "version": "v1.10.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d8f2a9a58953f57d9f5e713c48d6102c05f884d8df3c1d2834ba9055c37a984f"
+          "content": "7d513a6bff3a4c7792a185a73ad2928719e9451070d9f79c1ce0b7d1aa84b967"
         }
       ],
-      "purl": "pkg:golang/github.com/mark3labs/mcp-go@v0.44.1?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/mark3labs/mcp-go@v1.10.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/mark3labs/mcp-go",
@@ -1357,64 +1153,6 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/oklog/ulid@v1.3.1?type=module",
-      "type": "library",
-      "name": "github.com/oklog/ulid",
-      "version": "v1.3.1",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "1067cd0c4c7a32a1f3f01dee355e900226f5511d8b9bdeec1e2de8700e84489e"
-        }
-      ],
-      "purl": "pkg:golang/github.com/oklog/ulid@v1.3.1?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/oklog/ulid",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "Apache-2.0"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "bom-ref": "pkg:golang/github.com/pkg/errors@v0.9.1?type=module",
-      "type": "library",
-      "name": "github.com/pkg/errors",
-      "version": "v0.9.1",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "14404bc75cd2db5e28c298f2eeab017a2c5b51192e850030acae54c0b193c2de"
-        }
-      ],
-      "purl": "pkg:golang/github.com/pkg/errors@v0.9.1?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/pkg/errors",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "BSD-2-Clause"
-            }
-          }
-        ]
-      }
-    },
-    {
       "bom-ref": "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
       "type": "library",
       "name": "github.com/pmezard/go-difflib",
@@ -1502,18 +1240,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/richardlehane/mscfb@v1.0.6?type=module",
+      "bom-ref": "pkg:golang/github.com/richardlehane/mscfb@v1.0.9?type=module",
       "type": "library",
       "name": "github.com/richardlehane/mscfb",
-      "version": "v1.0.6",
+      "version": "v1.0.9",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "78dddbbef642a74d1bb3b65fe766f1370031e6524304ad6d0ae1f5f6aab9682f"
+          "content": "f3175df5ab94bd76c5a02c372fd875b299d01d982336c497f9e938e89e80f6d1"
         }
       ],
-      "purl": "pkg:golang/github.com/richardlehane/mscfb@v1.0.6?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/richardlehane/mscfb@v1.0.9?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/richardlehane/mscfb",
@@ -1583,6 +1321,35 @@
           {
             "license": {
               "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/santhosh-tekuri/jsonschema/v6@v6.0.2?type=module",
+      "type": "library",
+      "name": "github.com/santhosh-tekuri/jsonschema/v6",
+      "version": "v6.0.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "291cc56f69bb62d765742124cece8aaa6270e27a8455918aec83769099234ee4"
+        }
+      ],
+      "purl": "pkg:golang/github.com/santhosh-tekuri/jsonschema/v6@v6.0.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/santhosh-tekuri/jsonschema",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "Apache-2.0"
             }
           }
         ]
@@ -1676,18 +1443,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/tevfik/agenttui@v0.3.2?type=module",
+      "bom-ref": "pkg:golang/github.com/tevfik/agenttui@v0.3.4-0.20261103083902-d9f4f787fa3e?type=module",
       "type": "library",
       "name": "github.com/tevfik/agenttui",
-      "version": "v0.3.2",
+      "version": "v0.3.4-0.20261103083902-d9f4f787fa3e",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "094daffb552f5448f9879099ebc374225f009bdc06a1e5ce368e971e4aa88939"
+          "content": "f57de0d83d6628abf037a57cbe3ed530acaf49d13fe501eff150d070680fe147"
         }
       ],
-      "purl": "pkg:golang/github.com/tevfik/agenttui@v0.3.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/tevfik/agenttui@v0.3.4-0.20261103083902-d9f4f787fa3e?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/tevfik/agenttui",
@@ -1763,35 +1530,6 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/wk8/go-ordered-map/v2@v2.1.8?type=module",
-      "type": "library",
-      "name": "github.com/wk8/go-ordered-map/v2",
-      "version": "v2.1.8",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "e61fc1507bbdde88f880876f1c71c6b127124cc8a37f1e4f798904fdf2606e97"
-        }
-      ],
-      "purl": "pkg:golang/github.com/wk8/go-ordered-map/v2@v2.1.8?goarch=amd64\u0026goos=linux\u0026type=module",
-      "externalReferences": [
-        {
-          "url": "https://github.com/wk8/go-ordered-map",
-          "type": "vcs"
-        }
-      ],
-      "evidence": {
-        "licenses": [
-          {
-            "license": {
-              "id": "Apache-2.0"
-            }
-          }
-        ]
-      }
-    },
-    {
       "bom-ref": "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
       "type": "library",
       "name": "github.com/xo/terminfo",
@@ -1821,18 +1559,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/xuri/efp@v0.0.1?type=module",
+      "bom-ref": "pkg:golang/github.com/xuri/efp@v0.0.3-0.20260924042702-217b81952dec?type=module",
       "type": "library",
       "name": "github.com/xuri/efp",
-      "version": "v0.0.1",
+      "version": "v0.0.3-0.20260924042702-217b81952dec",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7f0b3946fde6c97c989e2f2ec23daa2a355a44fdf43dd8de61ed98e850ec08bf"
+          "content": "b196689112e0afc9f2af39030c241cbc4601b13ad9afa7aa5dafd1f6a00ba100"
         }
       ],
-      "purl": "pkg:golang/github.com/xuri/efp@v0.0.1?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/xuri/efp@v0.0.3-0.20260924042702-217b81952dec?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/xuri/efp",
@@ -1850,18 +1588,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/xuri/excelize/v2@v2.10.1?type=module",
+      "bom-ref": "pkg:golang/github.com/xuri/excelize/v2@v2.11.1?type=module",
       "type": "library",
       "name": "github.com/xuri/excelize/v2",
-      "version": "v2.10.1",
+      "version": "v2.11.1",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "57ad9496aa2932a85ade43a99e51f2d82711570d55f04eb78c5a16526333c4dd"
+          "content": "b66fc556e7c0aef7d48895c9b46bfc8e76bfcd94b5b7d5238b6226b274bd881a"
         }
       ],
-      "purl": "pkg:golang/github.com/xuri/excelize/v2@v2.10.1?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/xuri/excelize/v2@v2.11.1?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/xuri/excelize",
@@ -1937,18 +1675,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/yuin/goldmark@v1.7.13?type=module",
+      "bom-ref": "pkg:golang/github.com/yuin/goldmark@v1.7.17?type=module",
       "type": "library",
       "name": "github.com/yuin/goldmark",
-      "version": "v1.7.13",
+      "version": "v1.7.17",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "18f75d22ceb5ec39c12c5155245829a356817deff8c5cbcc737481e6dfc3d290"
+          "content": "a77e8e556c116f6e3a887c40fd4e29f0e3c4a4e4c44a6e27fa0fbcb74104e6e0"
         }
       ],
-      "purl": "pkg:golang/github.com/yuin/goldmark@v1.7.13?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/github.com/yuin/goldmark@v1.7.17?goarch=amd64\u0026goos=linux\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/yuin/goldmark",
@@ -2018,184 +1756,207 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/crypto@v0.55.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/crypto@v0.60.0?type=module",
       "type": "library",
       "name": "golang.org/x/crypto",
-      "version": "v0.55.0",
+      "version": "v0.60.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "f8a5878db80e68043ae9d87f625919287973f59525abad40162ac047d9ed3fc3"
+          "content": "65930a7384c94c1ef75d4e87ddc7c0948e5b3964e79f8ec3530028a79d95bff2"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/crypto@v0.55.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/crypto@v0.60.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/mod@v0.39.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/mod@v0.43.0?type=module",
       "type": "library",
       "name": "golang.org/x/mod",
-      "version": "v0.39.0",
+      "version": "v0.43.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "505e73c107424515291dfc8fc2bedde14ac68957a5748b2882dcd65677332fbe"
+          "content": "305baae49eacdf95bd0f7223930c9673dbc78749c434eaede4af08a1fe287e68"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/mod@v0.39.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/mod@v0.43.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/net@v0.58.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/net@v0.64.0?type=module",
       "type": "library",
       "name": "golang.org/x/net",
-      "version": "v0.58.0",
+      "version": "v0.64.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ca7586eeba988b871ca5312e3d9d901961e4b5510cf433028fdcb30c4d10ed3a"
+          "content": "e7789fae1133a7e38d2b7d2c9010a98ecd2e719ca7fde22959486a4108eb14d3"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/net@v0.58.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/net@v0.64.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
       "type": "library",
       "name": "golang.org/x/sync",
-      "version": "v0.22.0",
+      "version": "v0.25.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "4998e96de2e6ac2938c614526453595b980551e09e1608de92f23ffa07d271e9"
+          "content": "7499e27ebd27315f3f4819c1bdda387921869eb7373b8145c7a22abed2dc991b"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/sync@v0.22.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/sync@v0.25.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
       "type": "library",
       "name": "golang.org/x/sys",
-      "version": "v0.47.0",
+      "version": "v0.50.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a3b5c63af6500800c1410e18ed536ad9d456411ec998e516f0ac71e19b0d816b"
+          "content": "7642991054c429a2ebd6c8e1b345a22aaa22f098f99c76d2dcd8e6c75528309b"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/sys@v0.47.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/sys@v0.50.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/term@v0.45.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/term@v0.48.0?type=module",
       "type": "library",
       "name": "golang.org/x/term",
-      "version": "v0.45.0",
+      "version": "v0.48.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "3705b2066a0909b7d31e9c6b5a867d0bafd5c4e7fb89cdb5f48f3165915dadfd"
+          "content": "1ba514d5e89207c9e5dc3cde506b7b320fb649cb48f2d3d2e99e7f981b7a70e9"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/term@v0.45.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/term@v0.48.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/text@v0.41.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/text@v0.44.0?type=module",
       "type": "library",
       "name": "golang.org/x/text",
-      "version": "v0.41.0",
+      "version": "v0.44.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "bf3fec780d259d7f3b3ad86ed9fff42f6e11720ad70fdfd81534ae1a38f7ac7f"
+          "content": "608b5da7f9903469ec9ab82971d039c90ddb9d1c427e8fd38ff881c865bd186a"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/text@v0.41.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/text@v0.44.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
             }
           }
         ]
       }
     },
     {
-      "bom-ref": "pkg:golang/golang.org/x/tools@v0.49.0?type=module",
+      "bom-ref": "pkg:golang/golang.org/x/time@v0.14.0?type=module",
       "type": "library",
-      "name": "golang.org/x/tools",
-      "version": "v0.49.0",
+      "name": "golang.org/x/time",
+      "version": "v0.14.0",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "dcd23b557ccbf7ed56643e760f1dadb683f00f90d6ac51a997d9856439668ac2"
+          "content": "311c7851a2eb0e8b5429474222accf0b8f2dd58f6100d14a211a4dc7e4def0f2"
         }
       ],
-      "purl": "pkg:golang/golang.org/x/tools@v0.49.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "purl": "pkg:golang/golang.org/x/time@v0.14.0?goarch=amd64\u0026goos=linux\u0026type=module",
       "evidence": {
         "licenses": [
           {
             "license": {
-              "id": "BSD-Source-Code"
+              "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/tools@v0.53.0?type=module",
+      "type": "library",
+      "name": "golang.org/x/tools",
+      "version": "v0.53.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4f76c8569df38c71bdfda122164e815f1161e7f55c6e4ec9039851ab5706f085"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/tools@v0.53.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-3-Clause"
             }
           }
         ]
@@ -2325,32 +2086,34 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:golang/github.com/tevfik/gleann@v1.9.1-0.20261111075624-05863e4e4263?type=module",
+      "ref": "pkg:golang/github.com/tevfik/gleann?type=module",
       "dependsOn": [
         "pkg:golang/charm.land/bubbles/v2@v2.1.0?type=module",
         "pkg:golang/charm.land/bubbletea/v2@v2.0.6?type=module",
         "pkg:golang/charm.land/lipgloss/v2@v2.0.3?type=module",
-        "pkg:golang/github.com/ThreeDotsLabs/watermill@v1.5.1?type=module",
         "pkg:golang/github.com/cavaliergopher/grab/v3@v3.0.1?type=module",
         "pkg:golang/github.com/charmbracelet/glamour@v1.0.0?type=module",
         "pkg:golang/github.com/charmbracelet/x/ansi@v0.11.7?type=module",
-        "pkg:golang/github.com/failsafe-go/failsafe-go@v0.9.6?type=module",
         "pkg:golang/github.com/fsnotify/fsnotify@v1.9.0?type=module",
+        "pkg:golang/github.com/google/jsonschema-go@v0.4.2?type=module",
         "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
         "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20250511090121-5959a4027728?type=module",
-        "pkg:golang/github.com/mark3labs/mcp-go@v0.44.1?type=module",
+        "pkg:golang/github.com/mark3labs/mcp-go@v1.10.0?type=module",
         "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
         "pkg:golang/github.com/maypok86/otter/v2@v2.3.0?type=module",
         "pkg:golang/github.com/qmuntal/stateless@v1.8.0?type=module",
+        "pkg:golang/github.com/richardlehane/mscfb@v1.0.9?type=module",
         "pkg:golang/github.com/smacker/go-tree-sitter@v0.0.0-20240827094217-dd81d9e9be82?type=module",
-        "pkg:golang/github.com/tevfik/agenttui@v0.3.2?type=module",
+        "pkg:golang/github.com/tevfik/agenttui@v0.3.4-0.20261103083902-d9f4f787fa3e?type=module",
         "pkg:golang/github.com/tevfik/gleann/modules/settings@v0.0.0-20261026125249-6940c866c9f4?type=module",
-        "pkg:golang/github.com/xuri/excelize/v2@v2.10.1?type=module",
+        "pkg:golang/github.com/xuri/excelize/v2@v2.11.1?type=module",
         "pkg:golang/go.etcd.io/bbolt@v1.4.3?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/term@v0.45.0?type=module",
-        "pkg:golang/golang.org/x/tools@v0.49.0?type=module",
+        "pkg:golang/golang.org/x/mod@v0.43.0?type=module",
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module",
+        "pkg:golang/golang.org/x/tools@v0.53.0?type=module",
         "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module",
         "pkg:golang/modernc.org/sqlite@v1.59.0?type=module"
       ]
@@ -2375,8 +2138,8 @@
         "pkg:golang/github.com/muesli/cancelreader@v0.2.2?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2395,8 +2158,8 @@
         "pkg:golang/github.com/muesli/cancelreader@v0.2.2?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2415,22 +2178,8 @@
         "pkg:golang/github.com/muesli/cancelreader@v0.2.2?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
-      ]
-    },
-    {
-      "ref": "pkg:golang/github.com/ThreeDotsLabs/watermill@v1.5.1?type=module",
-      "dependsOn": [
-        "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
-        "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
-        "pkg:golang/github.com/lithammer/shortuuid/v3@v3.0.7?type=module",
-        "pkg:golang/github.com/oklog/ulid@v1.3.1?type=module",
-        "pkg:golang/github.com/pkg/errors@v0.9.1?type=module",
-        "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
-        "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2449,15 +2198,6 @@
       "ref": "pkg:golang/github.com/aymerick/douceur@v0.2.0?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/bahlo/generic-list-go@v0.2.0?type=module"
-    },
-    {
-      "ref": "pkg:golang/github.com/bits-and-blooms/bitset@v1.24.4?type=module"
-    },
-    {
-      "ref": "pkg:golang/github.com/buger/jsonparser@v1.1.1?type=module"
-    },
-    {
       "ref": "pkg:golang/github.com/cavaliergopher/grab/v3@v3.0.1?type=module"
     },
     {
@@ -2470,7 +2210,7 @@
         "pkg:golang/github.com/lucasb-eyer/go-colorful@v1.4.1?type=module",
         "pkg:golang/github.com/mattn/go-runewidth@v0.0.30?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2495,12 +2235,12 @@
         "pkg:golang/github.com/muesli/termenv@v0.16.0?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/github.com/yuin/goldmark@v1.7.13?type=module",
+        "pkg:golang/github.com/yuin/goldmark@v1.7.17?type=module",
         "pkg:golang/github.com/yuin/goldmark-emoji@v1.0.6?type=module",
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/term@v0.45.0?type=module",
-        "pkg:golang/golang.org/x/text@v0.41.0?type=module"
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/term@v0.48.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
       ]
     },
     {
@@ -2517,7 +2257,7 @@
         "pkg:golang/github.com/muesli/termenv@v0.16.0?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2535,14 +2275,13 @@
         "pkg:golang/github.com/muesli/cancelreader@v0.2.2?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
       "ref": "pkg:golang/github.com/charmbracelet/x/ansi@v0.11.7?type=module",
       "dependsOn": [
-        "pkg:golang/github.com/bits-and-blooms/bitset@v1.24.4?type=module",
         "pkg:golang/github.com/clipperhouse/displaywidth@v0.11.0?type=module",
         "pkg:golang/github.com/clipperhouse/uax29/v2@v2.7.0?type=module",
         "pkg:golang/github.com/lucasb-eyer/go-colorful@v1.4.1?type=module",
@@ -2561,7 +2300,7 @@
         "pkg:golang/github.com/mattn/go-runewidth@v0.0.30?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2570,19 +2309,19 @@
     {
       "ref": "pkg:golang/github.com/charmbracelet/x/term@v0.2.2?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
       "ref": "pkg:golang/github.com/charmbracelet/x/termios@v0.1.1?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
       "ref": "pkg:golang/github.com/charmbracelet/x/windows@v0.2.2?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2604,23 +2343,13 @@
       "ref": "pkg:golang/github.com/dustin/go-humanize@v1.0.1?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/failsafe-go/failsafe-go@v0.9.6?type=module",
+      "ref": "pkg:golang/github.com/fsnotify/fsnotify@v1.9.0?type=module",
       "dependsOn": [
-        "pkg:golang/github.com/bits-and-blooms/bitset@v1.24.4?type=module",
-        "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
-        "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
-        "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/text@v0.41.0?type=module",
-        "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/github.com/fsnotify/fsnotify@v1.9.0?type=module",
-      "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
-      ]
+      "ref": "pkg:golang/github.com/google/jsonschema-go@v0.4.2?type=module"
     },
     {
       "ref": "pkg:golang/github.com/google/uuid@v1.6.0?type=module"
@@ -2629,54 +2358,32 @@
       "ref": "pkg:golang/github.com/gorilla/css@v1.0.1?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/invopop/jsonschema@v0.13.0?type=module",
-      "dependsOn": [
-        "pkg:golang/github.com/bahlo/generic-list-go@v0.2.0?type=module",
-        "pkg:golang/github.com/buger/jsonparser@v1.1.1?type=module",
-        "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
-        "pkg:golang/github.com/mailru/easyjson@v0.7.7?type=module",
-        "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
-        "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
-        "pkg:golang/github.com/wk8/go-ordered-map/v2@v2.1.8?type=module",
-        "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
-      ]
-    },
-    {
       "ref": "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20250511090121-5959a4027728?type=module"
-    },
-    {
-      "ref": "pkg:golang/github.com/lithammer/shortuuid/v3@v3.0.7?type=module",
-      "dependsOn": [
-        "pkg:golang/github.com/google/uuid@v1.6.0?type=module"
-      ]
     },
     {
       "ref": "pkg:golang/github.com/lucasb-eyer/go-colorful@v1.4.1?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/mailru/easyjson@v0.7.7?type=module"
-    },
-    {
-      "ref": "pkg:golang/github.com/mark3labs/mcp-go@v0.44.1?type=module",
+      "ref": "pkg:golang/github.com/mark3labs/mcp-go@v1.10.0?type=module",
       "dependsOn": [
-        "pkg:golang/github.com/bahlo/generic-list-go@v0.2.0?type=module",
-        "pkg:golang/github.com/buger/jsonparser@v1.1.1?type=module",
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
+        "pkg:golang/github.com/google/jsonschema-go@v0.4.2?type=module",
         "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
-        "pkg:golang/github.com/invopop/jsonschema@v0.13.0?type=module",
-        "pkg:golang/github.com/mailru/easyjson@v0.7.7?type=module",
         "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
+        "pkg:golang/github.com/santhosh-tekuri/jsonschema/v6@v6.0.2?type=module",
         "pkg:golang/github.com/spf13/cast@v1.7.1?type=module",
         "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
-        "pkg:golang/github.com/wk8/go-ordered-map/v2@v2.1.8?type=module",
         "pkg:golang/github.com/yosida95/uritemplate/v3@v3.0.2?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module",
+        "pkg:golang/golang.org/x/time@v0.14.0?type=module",
+        "pkg:golang/golang.org/x/tools@v0.53.0?type=module",
         "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
       ]
     },
     {
       "ref": "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2699,13 +2406,13 @@
       "dependsOn": [
         "pkg:golang/github.com/aymerick/douceur@v0.2.0?type=module",
         "pkg:golang/github.com/gorilla/css@v1.0.1?type=module",
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module"
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module"
       ]
     },
     {
       "ref": "pkg:golang/github.com/muesli/cancelreader@v0.2.2?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2722,17 +2429,11 @@
         "pkg:golang/github.com/lucasb-eyer/go-colorful@v1.4.1?type=module",
         "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
       "ref": "pkg:golang/github.com/ncruces/go-strftime@v1.0.0?type=module"
-    },
-    {
-      "ref": "pkg:golang/github.com/oklog/ulid@v1.3.1?type=module"
-    },
-    {
-      "ref": "pkg:golang/github.com/pkg/errors@v0.9.1?type=module"
     },
     {
       "ref": "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module"
@@ -2744,7 +2445,7 @@
       "ref": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/richardlehane/mscfb@v1.0.6?type=module",
+      "ref": "pkg:golang/github.com/richardlehane/mscfb@v1.0.9?type=module",
       "dependsOn": [
         "pkg:golang/github.com/richardlehane/msoleps@v1.0.6?type=module"
       ]
@@ -2754,6 +2455,13 @@
     },
     {
       "ref": "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/santhosh-tekuri/jsonschema/v6@v6.0.2?type=module",
+      "dependsOn": [
+        "pkg:golang/github.com/dlclark/regexp2@v1.11.5?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
+      ]
     },
     {
       "ref": "pkg:golang/github.com/smacker/go-tree-sitter@v0.0.0-20240827094217-dd81d9e9be82?type=module",
@@ -2776,7 +2484,7 @@
       ]
     },
     {
-      "ref": "pkg:golang/github.com/tevfik/agenttui@v0.3.2?type=module",
+      "ref": "pkg:golang/github.com/tevfik/agenttui@v0.3.4-0.20261103083902-d9f4f787fa3e?type=module",
       "dependsOn": [
         "pkg:golang/charm.land/bubbles/v2@v2.1.0?type=module",
         "pkg:golang/charm.land/bubbletea/v2@v2.0.6?type=module",
@@ -2811,13 +2519,13 @@
         "pkg:golang/github.com/rivo/uniseg@v0.4.7?type=module",
         "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
         "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module",
-        "pkg:golang/github.com/yuin/goldmark@v1.7.13?type=module",
+        "pkg:golang/github.com/yuin/goldmark@v1.7.17?type=module",
         "pkg:golang/github.com/yuin/goldmark-emoji@v1.0.6?type=module",
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/term@v0.45.0?type=module",
-        "pkg:golang/golang.org/x/text@v0.41.0?type=module",
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/term@v0.48.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module",
         "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
       ]
     },
@@ -2834,37 +2542,25 @@
       ]
     },
     {
-      "ref": "pkg:golang/github.com/wk8/go-ordered-map/v2@v2.1.8?type=module",
-      "dependsOn": [
-        "pkg:golang/github.com/bahlo/generic-list-go@v0.2.0?type=module",
-        "pkg:golang/github.com/buger/jsonparser@v1.1.1?type=module",
-        "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
-        "pkg:golang/github.com/mailru/easyjson@v0.7.7?type=module",
-        "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
-        "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
-        "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
-      ]
-    },
-    {
       "ref": "pkg:golang/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/xuri/efp@v0.0.1?type=module"
+      "ref": "pkg:golang/github.com/xuri/efp@v0.0.3-0.20260924042702-217b81952dec?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/xuri/excelize/v2@v2.10.1?type=module",
+      "ref": "pkg:golang/github.com/xuri/excelize/v2@v2.11.1?type=module",
       "dependsOn": [
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
         "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
-        "pkg:golang/github.com/richardlehane/mscfb@v1.0.6?type=module",
+        "pkg:golang/github.com/richardlehane/mscfb@v1.0.9?type=module",
         "pkg:golang/github.com/richardlehane/msoleps@v1.0.6?type=module",
         "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
         "pkg:golang/github.com/tiendc/go-deepcopy@v1.7.2?type=module",
-        "pkg:golang/github.com/xuri/efp@v0.0.1?type=module",
+        "pkg:golang/github.com/xuri/efp@v0.0.3-0.20260924042702-217b81952dec?type=module",
         "pkg:golang/github.com/xuri/nfp@v0.0.2-0.20250530014748-2ddeb826f9a9?type=module",
-        "pkg:golang/golang.org/x/crypto@v0.55.0?type=module",
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module",
-        "pkg:golang/golang.org/x/text@v0.41.0?type=module",
+        "pkg:golang/golang.org/x/crypto@v0.60.0?type=module",
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module",
         "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
       ]
     },
@@ -2875,12 +2571,12 @@
       "ref": "pkg:golang/github.com/yosida95/uritemplate/v3@v3.0.2?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/yuin/goldmark@v1.7.13?type=module"
+      "ref": "pkg:golang/github.com/yuin/goldmark@v1.7.17?type=module"
     },
     {
       "ref": "pkg:golang/github.com/yuin/goldmark-emoji@v1.0.6?type=module",
       "dependsOn": [
-        "pkg:golang/github.com/yuin/goldmark@v1.7.13?type=module"
+        "pkg:golang/github.com/yuin/goldmark@v1.7.17?type=module"
       ]
     },
     {
@@ -2889,63 +2585,66 @@
         "pkg:golang/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc?type=module",
         "pkg:golang/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2?type=module",
         "pkg:golang/github.com/stretchr/testify@v1.11.1?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
         "pkg:golang/gopkg.in/yaml.v3@v3.0.1?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/golang.org/x/crypto@v0.55.0?type=module",
+      "ref": "pkg:golang/golang.org/x/crypto@v0.60.0?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/term@v0.45.0?type=module",
-        "pkg:golang/golang.org/x/text@v0.41.0?type=module"
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/term@v0.48.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/golang.org/x/mod@v0.39.0?type=module",
+      "ref": "pkg:golang/golang.org/x/mod@v0.43.0?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/tools@v0.49.0?type=module"
+        "pkg:golang/golang.org/x/tools@v0.53.0?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/golang.org/x/net@v0.58.0?type=module",
+      "ref": "pkg:golang/golang.org/x/net@v0.64.0?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/crypto@v0.55.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/term@v0.45.0?type=module",
-        "pkg:golang/golang.org/x/text@v0.41.0?type=module"
+        "pkg:golang/golang.org/x/crypto@v0.60.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/term@v0.48.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/golang.org/x/sync@v0.22.0?type=module"
+      "ref": "pkg:golang/golang.org/x/sync@v0.25.0?type=module"
     },
     {
-      "ref": "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+      "ref": "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
     },
     {
-      "ref": "pkg:golang/golang.org/x/term@v0.45.0?type=module",
+      "ref": "pkg:golang/golang.org/x/term@v0.48.0?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/golang.org/x/text@v0.41.0?type=module",
+      "ref": "pkg:golang/golang.org/x/text@v0.44.0?type=module",
       "dependsOn": [
-        "pkg:golang/golang.org/x/mod@v0.39.0?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/tools@v0.49.0?type=module"
+        "pkg:golang/golang.org/x/mod@v0.43.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/tools@v0.53.0?type=module"
       ]
     },
     {
-      "ref": "pkg:golang/golang.org/x/tools@v0.49.0?type=module",
+      "ref": "pkg:golang/golang.org/x/time@v0.14.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/tools@v0.53.0?type=module",
       "dependsOn": [
-        "pkg:golang/github.com/yuin/goldmark@v1.7.13?type=module",
-        "pkg:golang/golang.org/x/mod@v0.39.0?type=module",
-        "pkg:golang/golang.org/x/net@v0.58.0?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module"
+        "pkg:golang/github.com/yuin/goldmark@v1.7.17?type=module",
+        "pkg:golang/golang.org/x/mod@v0.43.0?type=module",
+        "pkg:golang/golang.org/x/net@v0.64.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
       ]
     },
     {
@@ -2959,10 +2658,10 @@
         "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
         "pkg:golang/github.com/ncruces/go-strftime@v1.0.0?type=module",
         "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
-        "pkg:golang/golang.org/x/mod@v0.39.0?type=module",
-        "pkg:golang/golang.org/x/sync@v0.22.0?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
-        "pkg:golang/golang.org/x/tools@v0.49.0?type=module",
+        "pkg:golang/golang.org/x/mod@v0.43.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/tools@v0.53.0?type=module",
         "pkg:golang/modernc.org/mathutil@v1.7.1?type=module",
         "pkg:golang/modernc.org/memory@v1.12.1?type=module"
       ]
@@ -2977,7 +2676,7 @@
       "ref": "pkg:golang/modernc.org/memory@v1.12.1?type=module",
       "dependsOn": [
         "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
         "pkg:golang/modernc.org/mathutil@v1.7.1?type=module"
       ]
     },
@@ -2989,7 +2688,7 @@
         "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
         "pkg:golang/github.com/ncruces/go-strftime@v1.0.0?type=module",
         "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
-        "pkg:golang/golang.org/x/sys@v0.47.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
         "pkg:golang/modernc.org/libc@v1.75.7?type=module",
         "pkg:golang/modernc.org/mathutil@v1.7.1?type=module",
         "pkg:golang/modernc.org/memory@v1.12.1?type=module"

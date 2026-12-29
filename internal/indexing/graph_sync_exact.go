@@ -17,7 +17,7 @@ import (
 // syncExact gives the Go files of one incremental sync exact go/types
 // resolution. A full build type-checks the whole module once; a sync loads
 // only the packages that contain the files it re-extracts (the changed files,
-// then the graph_dirty ones), with indexer.LoadExactDirs, plus the packages
+// then the graph_dirty ones), with indexer.LoadExactDirsModules, plus the packages
 // that declare the interfaces the graph says types of those directories
 // implement (interfaceDirs), so a method-set IMPLEMENTS edge is re-judged
 // instead of carried blind. A directory triggers at most one new load per

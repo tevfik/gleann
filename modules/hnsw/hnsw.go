@@ -111,12 +111,6 @@ func NewGraph(m, efConstruction, dimensions int) *Graph {
 	return NewGraphWithOptions(m, efConstruction, dimensions, nil, true)
 }
 
-// NewGraphWithDistance creates a new HNSW graph with a custom distance function.
-// If distFunc is nil, L2 squared distance is used.
-func NewGraphWithDistance(m, efConstruction, dimensions int, distFunc DistanceFunc) *Graph {
-	return NewGraphWithOptions(m, efConstruction, dimensions, distFunc, true)
-}
-
 // NewGraphWithOptions creates a new HNSW graph with all options.
 func NewGraphWithOptions(m, efConstruction, dimensions int, distFunc DistanceFunc, useHeuristic bool) *Graph {
 	if m <= 0 {
@@ -506,13 +500,6 @@ func (g *Graph) GetNode(id int64) (*Node, bool) {
 	return n, n != nil
 }
 
-// GetEntryPoint returns the entry point node ID.
-func (g *Graph) GetEntryPoint() int64 {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	return g.entryPoint
-}
-
 // MaxLevel returns the maximum level in the graph.
 func (g *Graph) MaxLevel() int {
 	g.mu.RLock()
@@ -534,17 +521,6 @@ func (g *Graph) AllNodeIDs() []int64 {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-// RemoveVector sets a node's vector to nil (for embedding pruning).
-func (g *Graph) RemoveVector(id int64) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if node := g.nodes.get(id); node != nil {
-		node.Vector = nil
-		node.VectorF16 = nil
-		g.nbrDistOK = false
-	}
 }
 
 // searchLevel performs beam search at a given level. The result is sorted by
@@ -823,23 +799,6 @@ func (n *Node) linkDist(level int, dist float32) {
 	} else {
 		n.nbrDist[level] = nil
 	}
-}
-
-// removeNode drops a node from the node table and leaves the edges that point
-// at it behind; every traversal skips an ID without a node. No index path
-// removes nodes (deleted passages are tombstones outside the graph, RFC 005):
-// the tests use it to model a table that lost entries. Whatever removes a
-// node has to come through here, because the distances kept next to the
-// neighbour lists assume that every listed neighbour exists.
-//
-// It is a test helper and must be called with the write lock held or before
-// the graph is shared.
-func (g *Graph) removeNode(id int64) {
-	if g.nodes.get(id) != nil {
-		g.nodes.remove(id)
-		g.nodeCount--
-	}
-	g.nbrDistOK = false
 }
 
 // pruneConnections prunes a node's connections at a given level to keep only the closest mMax.

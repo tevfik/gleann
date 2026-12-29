@@ -342,11 +342,6 @@ func (c *CachedComputer) ClearCache() error {
 
 // ── Internal ───────────────────────────────────────────────────
 
-// cacheKey produces a hex-encoded SHA-256 hash of model+text.
-func cacheKey(model, text string) string {
-	return cacheKeySalted(model, "", text)
-}
-
 // cacheKeySalted is cacheKey for an inner computer whose cut policy changes
 // the vectors of long texts (see Computer.cacheSalt). An empty salt gives the
 // historical key.

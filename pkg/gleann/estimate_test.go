@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tevfik/gleann/pkg/walker"
 )
 
 func TestGrahamListScheduling(t *testing.T) {
@@ -44,7 +46,7 @@ func TestEstimateJob_WalkAndCompute(t *testing.T) {
 		}
 	}
 
-	est, err := EstimateJob(tmpDir, 2)
+	est, err := EstimateJobWalk(tmpDir, 2, walker.Options{FollowSymlinks: true})
 	if err != nil {
 		t.Fatalf("EstimateJob failed: %v", err)
 	}

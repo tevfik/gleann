@@ -27,8 +27,7 @@ func TestSearcherSetters(t *testing.T) {
 	s := NewSearcher(DefaultConfig(), nil)
 	s.SetScorer(nil)
 	s.SetReranker(nil)
-	s.SetEmbeddingServer(nil)
-	if s.scorer != nil || s.reranker != nil || s.embServer != nil {
+	if s.scorer != nil || s.reranker != nil {
 		t.Error("setters should accept nil")
 	}
 }
@@ -243,22 +242,8 @@ func TestCosineSimilarity(t *testing.T) {
 
 // ── Reranker tests ─────────────────────────────────────────────
 
-func TestDefaultRerankerConfig(t *testing.T) {
-	cfg := DefaultRerankerConfig()
-	if cfg.Provider != RerankerOllama {
-		t.Errorf("Provider = %q", cfg.Provider)
-	}
-	if cfg.Model == "" {
-		t.Error("Model should not be empty")
-	}
-	if cfg.BaseURL == "" {
-		t.Error("BaseURL should not be empty")
-	}
-}
-
 func TestNewReranker(t *testing.T) {
-	cfg := DefaultRerankerConfig()
-	r := NewReranker(cfg)
+	r := NewReranker(RerankerConfig{Provider: RerankerOllama})
 	if r == nil {
 		t.Fatal("NewReranker returned nil")
 	}
