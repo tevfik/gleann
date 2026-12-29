@@ -76,7 +76,11 @@ func DeleteIndex(ctx context.Context, indexDir, name string, hooks DeleteHooks) 
 
 	lctx, cancel := context.WithTimeout(ctx, deleteLockTimeout)
 	release, lerr := indexing.LockIndexRemovable(lctx, indexDir, name)
+	waited := lctx.Err() != nil
 	cancel()
+	if lerr != nil && !waited && !errors.Is(lerr, indexing.ErrIndexLocked) {
+		return existed, lerr
+	}
 	if lerr != nil {
 		return existed, fmt.Errorf("%w: %v", ErrBusy, lerr)
 	}

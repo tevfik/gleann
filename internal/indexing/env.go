@@ -285,6 +285,9 @@ func acquireIndexLock(ctx context.Context, indexDir, name string) (func(removeFi
 	lock, err := store.AcquireLock(filepath.Join(indexDir, name+".lock"))
 	if err != nil {
 		<-sem
+		if !errors.Is(err, store.ErrLockHeld) {
+			return nil, err // an unwritable directory, a full disk: waiting does not help
+		}
 		return nil, fmt.Errorf("%w: %v", ErrIndexLocked, err)
 	}
 	return func(removeFile bool) {

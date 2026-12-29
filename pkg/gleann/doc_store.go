@@ -692,8 +692,9 @@ func IsStoreBusy(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
+	// Whole phrases: the message may name a file such as "busy-week.pdf".
 	m := strings.ToLower(err.Error())
-	return strings.Contains(m, "locked") || strings.Contains(m, "sqlite_busy") || strings.Contains(m, "busy")
+	return strings.Contains(m, " is locked") || strings.Contains(m, "sqlite_busy")
 }
 
 // docStoreBusy bounds how long a document read waits for a locked database.

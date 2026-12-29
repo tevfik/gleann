@@ -38,6 +38,10 @@ func pluginRejectsFile(err error) bool {
 	return false
 }
 
+// ErrDamagedFile marks the error of a build of one explicit file (StrictReads)
+// whose content the built-in reader could not make sense of.
+var ErrDamagedFile = errors.New("the file is damaged, needs a password or is not what its name says")
+
 // nativeRejectsFile reports whether the native reader failed on the content of
 // a file, as opposed to failing to open or read it.
 func nativeRejectsFile(err error) bool {

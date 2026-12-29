@@ -68,6 +68,10 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, fmt.Sprintf("index %q is being built or synced by another gleann process; retry when it finishes", name))
 			return
 		}
+		if r.Context().Err() == nil {
+			writeInternalError(w, http.StatusInternalServerError, "build failed", err)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "waiting for a concurrent build of this index: "+err.Error())
 		return
 	}

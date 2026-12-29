@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - **The progress of a first build counts the files being read.** It stayed at 0 until the first 64 files were read and embedded, which takes many minutes with long PDFs. Now every file moves the bar and the estimate as soon as it is read.
 - **PDFs without the docs plugin keep their words.** Since v1.28.0 the built-in reader decoded no font: "yıllık" became "y�ll�k". It also glued words together where a PDF only moves the pen instead of writing a space, as LaTeX does. In 16 articles it could open, 28% of the distinct words were lost, now 2%. Where `pdftotext` (poppler) is installed it now goes first; it also reads old and encrypted files the built-in reader cannot. Pages keep their numbers after an empty one, and "classiÞcation", as old Mac fonts have it, is "classification" again. Affected PDFs get the right text when they are indexed again: `gleann index rebuild`.
+- **An upload says what is wrong with the file.** A damaged PDF, Word, Excel or EPUB file was answered with `500 failed to index file`; it is `422` now with the reason. A scan uploaded without the document plugin was reported as indexed although only its file name was; that is `422` too, with the hint to install the plugin.
+- **An index directory that cannot be written is not "busy".** Uploads, builds and deletes over REST answered `index is busy, retry shortly` when the directory was read-only or the disk was full, and an upload also when the name of the file held the word "busy" or "locked". That is a `500` with an error id now, and the server log has the reason.
 
 ## [v1.30.1] — 2026-12-29
 

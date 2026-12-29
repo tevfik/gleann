@@ -220,6 +220,13 @@ func classifyUploadBuildError(fileName string, err error) *UploadError {
 			Err:     err,
 		}
 	}
+	if errors.Is(err, indexing.ErrDamagedFile) {
+		return &UploadError{
+			Kind:    UploadErrExtractFailed,
+			Message: fmt.Sprintf("could not read %s: %v", fileName, indexing.ErrDamagedFile),
+			Err:     err,
+		}
+	}
 	if errors.Is(err, gleann.ErrPluginUnavailable) {
 		msg := "document plugin unavailable"
 		var un *gleann.PluginUnavailableError
@@ -256,6 +263,9 @@ func classifyNoDocuments(fileName, destPath string, nBytes int64) *UploadError {
 		return &UploadError{Kind: UploadErrNoText, Message: "the file has no text to index"}
 	}
 	ext := strings.ToLower(filepath.Ext(fileName))
+	if c := gleann.DocumentCategory(fileName); c == gleann.DocCategoryPDF || c == gleann.DocCategoryOffice && gleann.NewNativeExtractor().CanHandle(ext) {
+		return &UploadError{Kind: UploadErrNoText, Message: "the file has no text to index; if it is a scan, the document plugin reads it: gleann plugin install gleann-plugin-docs"}
+	}
 	if ext != "" && (indexing.IsCodeExtension(ext) || indexing.IsOfficeDocExtension(ext) || isPlainTextExt(ext)) {
 		return &UploadError{Kind: UploadErrNoText, Message: "the file has no text to index"}
 	}

@@ -616,13 +616,14 @@ func readFileBatch(
 					md, nerr := nativeExtractor.Extract(fe.Path)
 					if nerr != nil {
 						p.Warnf("Warning: native extraction failed for %s: %v\n", filepath.Base(fe.Path), nerr)
-						if nativeRejectsFile(nerr) {
-							nt.damaged = nerr
-						} else {
+						if !nativeRejectsFile(nerr) {
 							nt.unavailable = true
-						}
-						if !nativeRejectsFile(nerr) || ro.PluginErrorsFatal {
 							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, nerr))
+						} else {
+							nt.damaged = nerr
+							if ro.PluginErrorsFatal {
+								recordErr(fmt.Errorf("extracting %s: %w: %w", fe.Path, ErrDamagedFile, nerr))
+							}
 						}
 						out[job.idx] = result{err: readErr}
 						continue
@@ -635,6 +636,10 @@ func readFileBatch(
 						continue
 					}
 					if onlyTitle(md, fe.Path) {
+						if ro.PluginErrorsFatal { // an upload: say so instead of indexing a file name
+							out[job.idx] = result{}
+							continue
+						}
 						nt.onlyTitle = true
 						// A document plugin installed later may read it.
 						nt.fallback = nt.fallback || pluginManager == nil || pluginManager.FindDocumentExtractor(ext) == nil

@@ -11,7 +11,8 @@ import (
 )
 
 // ErrLockHeld is wrapped by the error of AcquireLock when another process (or
-// handle) holds the lock.
+// handle) holds the lock. Other errors (an unwritable directory) do not wrap
+// it: they do not pass by waiting.
 var ErrLockHeld = errors.New("lock is held")
 
 // Lock is an exclusive, OS-level lock on an index's lock file,
@@ -78,7 +79,7 @@ func acquireLock(path string, afterOpen func()) (*Lock, error) {
 		}
 		_ = l.Release()
 	}
-	return nil, fmt.Errorf("lock file %s keeps being replaced while it is locked", path)
+	return nil, fmt.Errorf("%w: lock file %s keeps being replaced while it is locked", ErrLockHeld, path)
 }
 
 // atPath reports whether the open lock file is still the file at its path.
