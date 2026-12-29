@@ -33,7 +33,7 @@ func preferDated(query string, results []SearchResult) {
 	slices.SortFunc(scores, func(a, b float32) int { return cmp.Compare(b, a) })
 	step := datedWeight * (scores[0] - scores[len(scores)-1])
 	for i, r := range results {
-		if passageKind(resultFile(r)) == "prose" && slices.ContainsFunc(resultDays(r), func(d store.Day) bool {
+		if isProse(r) && slices.ContainsFunc(resultDays(r), func(d store.Day) bool {
 			return slices.ContainsFunc(wanted, func(w store.Day) bool { return w.Holds(d) })
 		}) {
 			results[i].Score += step
@@ -62,7 +62,7 @@ const (
 // formWords are the words of a passage that can be the text of a form, sorted, or
 // nil for other passages.
 func formWords(r SearchResult) []string {
-	if isRow(r) || passageKind(resultFile(r)) != "prose" {
+	if isRow(r) || !isProse(r) {
 		return nil
 	}
 	words := strings.FieldsFunc(foldWord(r.Text), func(c rune) bool { return !unicode.IsLetter(c) })

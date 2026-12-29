@@ -340,7 +340,7 @@ func kindOfEntries(query string, results []SearchResult, next bool) (w wantedEnt
 			mail += part
 		case eventEntries.holds(r):
 			events += part
-		case passageKind(resultFile(r)) != "prose":
+		case !isProse(r):
 			code += part
 		}
 	}

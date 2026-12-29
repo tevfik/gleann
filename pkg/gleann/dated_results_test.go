@@ -40,6 +40,25 @@ func TestPreferDated(t *testing.T) {
 	preferDated("Kasım 2026", nil)
 }
 
+// The text of an electronic invoice is a document although the name of its file ends in .xml, as that of settings does.
+func TestInvoicesInXMLAreDocuments(t *testing.T) {
+	for extractor, want := range map[string]string{"native": "invoice.xml", "": "water.txt"} {
+		meta := map[string]any{"source": "invoice.xml"}
+		if extractor != "" {
+			meta["extractor"] = extractor
+		}
+		rs := []SearchResult{
+			{Score: 1, Text: "Water bill, 12.10.2026", Metadata: map[string]any{"source": "water.txt"}},
+			{Score: 0.9, Text: "Electricity, 14.11.2026", Metadata: meta},
+			{Score: 0, Text: "Receipt", Metadata: map[string]any{"source": "receipt.txt"}},
+		}
+		preferDated("bill November 2026", rs)
+		if got := resultFile(rs[0]); got != want {
+			t.Errorf("read by %q: %s comes first, want %s", extractor, got, want)
+		}
+	}
+}
+
 func TestLatestForm(t *testing.T) {
 	var items []Item
 	for i := range 24 { // two bills a month, up to December 2026

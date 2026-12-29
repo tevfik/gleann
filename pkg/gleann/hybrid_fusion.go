@@ -283,7 +283,7 @@ func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha 
 		return alpha, mode, false
 	case rare(w.Number) && w.Together == 0:
 		return rareTermAlpha, FusionConvex, false
-	case rq == query && foreignQuery(w):
+	case rq == query && f.foreign(query, w):
 		if opts.Status != nil {
 			opts.Status.markForeign(f.wordsOnly(query))
 		}
@@ -303,7 +303,23 @@ func (s *LeannSearcher) queryFusion(query, rq string, opts SearchConfig) (alpha 
 // the passages of the latter pushed down what the vector search found, and as
 // rare words they even got more weight. Scores keep the names useful.
 func foreignQuery(w store.QueryWords) bool {
-	return w.Words >= foreignMinWords && 3*w.Found < 2*w.Words
+	return w.Words >= foreignMinWords && !mostFound(w)
+}
+
+func mostFound(w store.QueryWords) bool { return 3*w.Found >= 2*w.Words }
+
+// foreign is foreignQuery for a query with the words w. That a folder of invoices does
+// not hold the words "en son" (latest) says nothing about its language: latestFirst
+// answers them, and the rest of the query decides.
+func (f *FTSScorer) foreign(query string, w store.QueryWords) bool {
+	if !foreignQuery(w) {
+		return false
+	}
+	if _, ok := asksForLatest(query); !ok {
+		return true
+	}
+	rest, err := f.queryWords(orderWords.ReplaceAllString(query, "$1$2"))
+	return err != nil || !mostFound(rest)
 }
 
 // markKeywords marks the results of a search that queryFusion found to be one for

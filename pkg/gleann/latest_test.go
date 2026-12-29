@@ -130,6 +130,29 @@ func latestSearcher(t *testing.T, items []Item) *LeannSearcher {
 	return s
 }
 
+// "En son" is not in a folder of invoices, but that does not make a question for the latest one foreign.
+func TestOrderWordsAreNotForeign(t *testing.T) {
+	var items []Item
+	for i := range 12 {
+		items = append(items, plainItem(fmt.Sprintf("a%d.txt", i), fmt.Sprintf("Fatura %d. Satıcı: Yıldırım Telekom, Ankara.", i)))
+	}
+	f := latestSearcher(t, items).scorer.(*FTSScorer)
+	for query, want := range map[string]bool{
+		"en son Yıldırım Telekom faturası":           false,
+		"en eski Yıldırım faturası":                  false,
+		"the latest electricity bill of the house":   true,
+		"en son elektrik kesintisi hakkında tutanak": true,
+	} {
+		w, err := f.queryWords(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.foreign(query, w); got != want {
+			t.Errorf("%q with %+v: %v, want %v", query, w, got, want)
+		}
+	}
+}
+
 func TestWithoutOrder(t *testing.T) {
 	bills := seriesResults("water bill 2023-01.txt", "water bill 2023-02.txt")
 	for q, want := range map[string]string{
