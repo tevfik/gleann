@@ -268,9 +268,6 @@ func TestSettingsChecks(t *testing.T) {
 	if _, err := check(c, "eif"); gleann.IsEIFSupported() != (err == nil) {
 		t.Errorf("eif provider: err = %v", err)
 	}
-	if _, err := check(c, "native"); gleann.IsNativeSupported() != (err == nil) {
-		t.Errorf("native provider: err = %v", err)
-	}
 	if v, err := check(c, "ollama"); err != nil || v != "ollama" {
 		t.Errorf("ollama provider: %v, %v", v, err)
 	}

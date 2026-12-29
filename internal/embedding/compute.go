@@ -34,7 +34,6 @@ const (
 	ProviderLlamaCPP Provider = "llamacpp"
 	ProviderOpenAI   Provider = "openai"
 	ProviderGemini   Provider = "gemini"
-	ProviderNative   Provider = "native"
 	ProviderEIF      Provider = "eif"
 	ProviderBitLLM   Provider = "bitllm" // canonical alias for in-process bitllm.c runtime
 	ProviderMock     Provider = "mock"
@@ -303,8 +302,6 @@ func (c *Computer) compute(ctx context.Context, texts []string, policy retry.Pol
 					embeddings, err = c.computeOpenAI(ctx, batch)
 				case ProviderGemini:
 					embeddings, err = c.computeGemini(ctx, batch)
-				case ProviderNative:
-					embeddings, err = c.computeNative(ctx, batch)
 				case ProviderEIF:
 					embeddings, err = c.computeEIF(ctx, batch)
 				case ProviderMock:
@@ -432,8 +429,6 @@ func (c *Computer) computeSingleRaw(ctx context.Context, text string) ([][]float
 		return c.computeOpenAI(ctx, []string{text})
 	case ProviderGemini:
 		return c.computeGemini(ctx, []string{text})
-	case ProviderNative:
-		return c.computeNative(ctx, []string{text})
 	case ProviderEIF:
 		return c.computeEIF(ctx, []string{text})
 	case ProviderMock:
@@ -498,10 +493,10 @@ func isHTTP500Error(err error) bool {
 }
 
 // InProcess reports whether the provider runs inside gleann's own process
-// (eif, native): such a call cannot be cancelled, and the first one loads the
+// (eif): such a call cannot be cancelled, and the first one loads the
 // model, so a search gives it no deadline.
 func (c *Computer) InProcess() bool {
-	return c.provider == ProviderEIF || c.provider == ProviderNative
+	return c.provider == ProviderEIF
 }
 
 // ComputeInteractive is Compute for a call a person is waiting for (a search

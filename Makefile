@@ -27,21 +27,19 @@ REPO_ROOT   := $(CURDIR)
 USER_BIN_DIR ?= $(HOME)/.local/bin
 USER_LIB_DIR ?= $(HOME)/.local/lib
 
-# v2 adds the Rust toolchain: the native tag links ext/gleann-core-rs, so the
-# Docker build path needs cargo. Bumping the tag forces a rebuild instead of
-# silently reusing an image without Rust.
-BUILDER_IMAGE ?= gleann-builder:2
+# Bump the tag when the image changes: it forces a rebuild instead of silently
+# reusing the old one.
+BUILDER_IMAGE ?= gleann-builder:3
 
 # FAISS shared lib locations
 FAISS_LIB_DIR ?= $(REPO_ROOT)/deps/faiss_install/lib
 FAISS_INC_DIR ?= $(REPO_ROOT)/deps/faiss_install/include
 
 # The single tag set of every gleann-full build: FAISS vectors (faiss),
-# tree-sitter ASTs (treesitter), the embedded Rust engine (native) and the EIF
-# runtime (eif). Keep it in sync with FULL_TAGS in Taskfile.yml — the release
-# workflow (.github/workflows/release.yml) builds with `task full`, while
-# `make full` must produce the same binary.
-FULL_TAGS ?= faiss treesitter native eif
+# tree-sitter ASTs (treesitter) and the EIF runtime (eif). Keep it in sync with
+# FULL_TAGS in Taskfile.yml: `make full` and `task full` must produce the same
+# binary.
+FULL_TAGS ?= faiss treesitter eif
 
 # Platform detection
 UNAME_S := $(shell uname -s)
@@ -263,49 +261,30 @@ docker-build-eif-arm64: docker-builder-arm64 prepare-assets
 			chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR) ext/bitllm.c/build"
 	@echo "✅ Built $(BUILD_DIR)/gleann-eif-linux-arm64 via Docker"
 
-.PHONY: build-rust-core
-build-rust-core:
-	@if command -v cargo >/dev/null 2>&1; then \
-		echo "🔧 Building Rust core..."; \
-		cd ext/gleann-core-rs && cargo build --release; \
-	elif [ -f ext/gleann-core-rs/target/release/libgleann_core_rs.$(SO_EXT) ]; then \
-		echo "✅ Using prebuilt ext/gleann-core-rs/target/release/libgleann_core_rs.$(SO_EXT) (cargo not found)"; \
-	else \
-		echo "❌ cargo not found and libgleann_core_rs.$(SO_EXT) is not built."; \
-		echo "   FULL_TAGS ($(FULL_TAGS)) includes 'native', which links ext/gleann-core-rs."; \
-		echo "   Install Rust: https://rustup.rs"; \
-		exit 1; \
-	fi
-
-# ── Full Binary (Tree-sitter + FAISS CGo + native Rust + EIF-Runtime) ───────
+# ── Full Binary (Tree-sitter + FAISS CGo + EIF-Runtime) ─────────────────────
 # Both paths below build build/stage/gleann-full-bin with FULL_TAGS and bundle
-# every library it links (libgleann_core_rs, libfaiss*, libbitllm, OpenMP/
+# every library it links (libfaiss*, libbitllm, OpenMP/
 # OpenBLAS/gfortran): RUNPATH is only $ORIGIN:$ORIGIN/../lib, so nothing may be
 # left to a system /usr/local/lib.
 #
 # The path is chosen before any prerequisite runs. A host-only prerequisite
-# such as build-rust-core would otherwise abort `make full` with "cargo not
-# found" on a machine that only has Docker, so the container fallback (which
-# installs Rust in $(BUILDER_IMAGE)) could never be reached. Force a path with
+# such as build-eif-lib would otherwise abort `make full` on a machine that
+# only has Docker, so the container fallback could never be reached. Force a path with
 # `make full FULL_BUILD_MODE=docker`.
 HAVE_GO     := $(shell command -v go >/dev/null 2>&1 && echo yes)
 HAVE_DOCKER := $(shell command -v docker >/dev/null 2>&1 && echo yes)
-HAVE_CARGO  := $(shell command -v cargo >/dev/null 2>&1 && echo yes)
-NATIVE_CORE_LIB := ext/gleann-core-rs/target/release/libgleann_core_rs.$(SO_EXT)
-HAVE_NATIVE_CORE := $(if $(HAVE_CARGO),yes,$(if $(wildcard $(NATIVE_CORE_LIB)),yes,))
 
 # FULL_BUILD_MODE is an input: a value from the command line
 # (`make full FULL_BUILD_MODE=docker`) or the environment wins, otherwise the
 # probe above decides. The prerequisites follow the mode, so overriding it
 # cannot leave a host-only prerequisite behind.
 ifeq ($(origin FULL_BUILD_MODE),undefined)
-    ifeq ($(HAVE_GO)/$(HAVE_NATIVE_CORE),yes/yes)
+    ifeq ($(HAVE_GO),yes)
         FULL_BUILD_MODE := host
     else ifeq ($(HAVE_DOCKER),yes)
         FULL_BUILD_MODE := docker
     else
-        # No usable host toolchain and no Docker: keep the host path so
-        # build-rust-core can print its actionable "install Rust" guidance.
+        # Neither: the host recipe says what is missing.
         FULL_BUILD_MODE := host
     endif
 endif
@@ -313,7 +292,7 @@ endif
 ifeq ($(FULL_BUILD_MODE),docker)
     FULL_BUILD_DEPS := prepare-assets builder-image
 else
-    FULL_BUILD_DEPS := build-rust-core build-eif-lib prepare-assets
+    FULL_BUILD_DEPS := build-eif-lib prepare-assets
 endif
 
 .PHONY: builder-image
@@ -321,7 +300,7 @@ builder-image:
 	@if command -v docker >/dev/null 2>&1; then \
 		if ! docker image inspect $(BUILDER_IMAGE) >/dev/null 2>&1; then \
 			echo "📦 Creating $(BUILDER_IMAGE) (one-time setup, eliminates apt-get on every build)..."; \
-			printf 'FROM golang:1.27\nRUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates libopenblas-dev libgomp1 pkg-config patchelf && rm -rf /var/lib/apt/lists/*\nRUN curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal\nENV PATH=/root/.cargo/bin:$$PATH\n' | docker build -t $(BUILDER_IMAGE) -; \
+			printf 'FROM golang:1.27\nRUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates libopenblas-dev libgomp1 pkg-config patchelf && rm -rf /var/lib/apt/lists/*\n' | docker build -t $(BUILDER_IMAGE) -; \
 		fi; \
 	fi
 
@@ -330,15 +309,15 @@ full: $(BINARY_FULL)
 
 ifeq ($(FULL_BUILD_MODE),docker)
 
-# Container path: compiles the Rust core, the EIF static library and the Go
-# binary inside $(BUILDER_IMAGE), so it also works from a macOS host (which
-# cannot link a Mach-O libgleann_core_rs/libbitllm.a into a Linux ELF). The
+# Container path: compiles the EIF static library and the Go binary inside
+# $(BUILDER_IMAGE), so it also works from a macOS host (which cannot link a
+# Mach-O libbitllm.a into a Linux ELF). The
 # container always links Linux libraries, hence the literal .so check.
 $(BINARY_FULL): $(FULL_BUILD_DEPS)
 	@if [ ! -f "$(FAISS_LIB_DIR)/libfaiss.a" ] && [ ! -f "$(FAISS_LIB_DIR)/libfaiss.so" ]; then \
 		echo "❌ FAISS not found in $(FAISS_LIB_DIR). Build it with: scripts/build-faiss.sh (see docs/faiss.md)"; exit 1; \
 	fi
-	@echo "🔧 Building $(BINARY_FULL) with FAISS + Tree-sitter CGo + native Rust + EIF Runtime in $(BUILDER_IMAGE) (standalone single executable)..."
+	@echo "🔧 Building $(BINARY_FULL) with FAISS + Tree-sitter CGo + EIF Runtime in $(BUILDER_IMAGE) (standalone single executable)..."
 	@docker run --rm \
 		-v gleann-go-cache:/go/pkg/mod \
 		-v gleann-build-cache:/root/.cache/go-build \
@@ -355,13 +334,11 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 			mkdir -p $(BUILD_DIR)/stage ext/bitllm.c/build; \
 			cmake -B ext/bitllm.c/build -S ext/bitllm.c -DCMAKE_BUILD_TYPE=Release -DBITLLM_ENABLE_VULKAN=OFF; \
 			cmake --build ext/bitllm.c/build --target bitllm_static; \
-			cargo build --release --manifest-path ext/gleann-core-rs/Cargo.toml; \
-			cp -L ext/gleann-core-rs/target/release/libgleann_core_rs.so $(BUILD_DIR)/stage/; \
 			cp -L /app/deps/faiss_install/lib/libfaiss* $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 			CGO_ENABLED=1 \
 			CGO_CFLAGS='-w -I/app/deps/faiss_install/include' \
 			CGO_CXXFLAGS='-w -I/app/deps/faiss_install/include' \
-			CGO_LDFLAGS='$(LINUX_RPATH_FLAGS) $(LINUX_ZNOW_FLAG) -L$(BUILD_DIR)/stage -L/app/deps/faiss_install/lib -lgleann_core_rs -lfaiss_c -lfaiss -lopenblas -lgomp -lstdc++ -lm' \
+			CGO_LDFLAGS='$(LINUX_RPATH_FLAGS) $(LINUX_ZNOW_FLAG) -L$(BUILD_DIR)/stage -L/app/deps/faiss_install/lib -lfaiss_c -lfaiss -lopenblas -lgomp -lstdc++ -lm' \
 			go build -buildvcs=false -tags '$(FULL_TAGS)' -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/stage/gleann-full-bin $(CMD); \
 			cp -L /usr/lib/x86_64-linux-gnu/libopenblas.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 			cp -L /app/deps/faiss_install/lib/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libgomp.so.1 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
@@ -376,8 +353,8 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 			tar -czf cmd/gleann-full-launcher/payload.tar.gz --files-from /dev/null; \
 			[ \$$built -eq 0 ] || exit 1; \
 			rm -rf $(BUILD_DIR)/stage; \
-			chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR) cmd/gleann-full-launcher /app/internal/server/dist /app/ext/gleann-core-rs/target /app/ext/bitllm.c/build 2>/dev/null || true"
-	@echo "✅ Built single standalone $(BINARY_FULL) with FAISS + Tree-sitter + native + EIF"
+			chown -R $$(id -u):$$(id -g) /app/$(BUILD_DIR) cmd/gleann-full-launcher /app/internal/server/dist /app/ext/bitllm.c/build 2>/dev/null || true"
+	@echo "✅ Built single standalone $(BINARY_FULL) with FAISS + Tree-sitter + EIF"
 
 else
 
@@ -388,16 +365,15 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 	@if [ ! -f "$(FAISS_LIB_DIR)/libfaiss.a" ] && [ ! -f "$(FAISS_LIB_DIR)/libfaiss.$(SO_EXT)" ]; then \
 		echo "❌ FAISS not found in $(FAISS_LIB_DIR). Build it with: scripts/build-faiss.sh (see docs/faiss.md)"; exit 1; \
 	fi
-	@echo "🔧 Building $(BINARY_FULL) with FAISS + Tree-sitter CGo + native Rust + EIF Runtime (host toolchain, standalone single executable)..."
+	@echo "🔧 Building $(BINARY_FULL) with FAISS + Tree-sitter CGo + EIF Runtime (host toolchain, standalone single executable)..."
 	@mkdir -p $(BUILD_DIR)/stage
 	@if command -v go >/dev/null 2>&1; then \
 		set -e; \
-		cp -L $(NATIVE_CORE_LIB) $(BUILD_DIR)/stage/; \
 		cp -L $(FAISS_LIB_DIR)/libfaiss* $(BUILD_DIR)/stage/ 2>/dev/null || true; \
 		CGO_ENABLED=1 \
 		CGO_CFLAGS="-w -I$(FAISS_INC_DIR)" \
 		CGO_CXXFLAGS="-w -I$(FAISS_INC_DIR)" \
-		CGO_LDFLAGS="$(RPATH_FLAGS) $(ZNOW_FLAG) -L$(BUILD_DIR)/stage -L$(FAISS_LIB_DIR) -lgleann_core_rs -lfaiss_c -lfaiss $(BLAS_LDFLAGS) $(OMP_LDFLAGS) $(STDCXX_LDFLAGS) -lm" \
+		CGO_LDFLAGS="$(RPATH_FLAGS) $(ZNOW_FLAG) -L$(BUILD_DIR)/stage -L$(FAISS_LIB_DIR) -lfaiss_c -lfaiss $(BLAS_LDFLAGS) $(OMP_LDFLAGS) $(STDCXX_LDFLAGS) -lm" \
 		go build -tags "$(FULL_TAGS)" -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/stage/gleann-full-bin $(CMD); \
 		if [ "$(UNAME_S)" != "Darwin" ]; then \
 			cp -L $(FAISS_LIB_DIR)/libopenblas.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || cp -L /usr/lib/x86_64-linux-gnu/libopenblas.so.0 $(BUILD_DIR)/stage/ 2>/dev/null || true; \
@@ -434,9 +410,9 @@ $(BINARY_FULL): $(FULL_BUILD_DEPS)
 		[ $$built -eq 0 ] || exit 1; \
 		rm -rf $(BUILD_DIR)/stage; \
 	else \
-		echo "❌ 'go' not found: install Go and Rust, or Docker, to build $(BINARY_FULL)."; exit 1; \
+		echo "❌ 'go' not found: install Go, or Docker, to build $(BINARY_FULL)."; exit 1; \
 	fi
-	@echo "✅ Built single standalone $(BINARY_FULL) with FAISS + Tree-sitter + native + EIF"
+	@echo "✅ Built single standalone $(BINARY_FULL) with FAISS + Tree-sitter + EIF"
 
 endif
 
@@ -597,8 +573,3 @@ recall-gate:
 .PHONY: bench-vectordb
 bench-vectordb:
 	cd bench/vectordb && $(VECTORDB_PIN) go run $(if $(VECTORDB_TAGS),-tags "$(VECTORDB_TAGS)",) ./cmd/vectorbench -sizes $(VECTORDB_SIZES) -dims $(VECTORDB_DIMS)
-
-# Exporter of v1.9 Kùzu memory stores (own module, CGo; see docs/memory_engine.md, "Upgrading entities from v1.9").
-.PHONY: kuzu-memory-export
-kuzu-memory-export:
-	cd tools/kuzu-memory-export && CGO_ENABLED=1 go build -o ../../bin/kuzu-memory-export .

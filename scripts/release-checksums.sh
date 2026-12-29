@@ -27,13 +27,10 @@ expected=(
   "gleann-$v-windows-arm64.zip"
   "gleann-eif-$v-linux-amd64.tar.gz"
   "gleann-eif-$v-linux-arm64.tar.gz"
-  "kuzu-memory-export-$v-linux-amd64.tar.gz"
-  "kuzu-memory-export-$v-linux-arm64.tar.gz"
 )
 if [ "$set_name" = full ]; then
   expected+=(
     "gleann-eif-$v-darwin-arm64.tar.gz"
-    "kuzu-memory-export-$v-darwin-arm64.tar.gz"
   )
 fi
 

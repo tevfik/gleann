@@ -278,111 +278,6 @@ jobs:
           retention-days: 7
 
 
-  # ── kuzu-memory-export (v1.9 memory entity exporter, nested module, CGo) ──
-  # gleann itself has no Kùzu since v1.20; this one-shot tool reads the
-  # <name>_memory Kùzu stores of v1.9.x so `gleann memory import-graph` can load
-  # them (docs/memory_engine.md, "Upgrading entities from v1.9"). go-kuzu links
-  # its bundled libkuzu dynamically, so the archive carries the library next to
-  # the binary and the binary looks for it there ($ORIGIN / @loader_path).
-  # go-kuzu ships no Windows build that gleann used, hence no Windows asset.
-  # The darwin-arm64 archive is built by release-macos.
-  release-kuzu-memory-export:
-    name: Build kuzu-memory-export (${{ matrix.suffix }})
-    needs: test
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            suffix: linux-amd64
-            lib: libkuzu.so
-            rpath: "$ORIGIN"
-          - os: ubuntu-22.04-arm
-            suffix: linux-arm64
-            lib: libkuzu.so
-            rpath: "$ORIGIN"
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: false # a release is not built from the cache CI runs write
-
-      - name: Determine version
-        id: version
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build kuzu-memory-export
-        shell: bash
-        env:
-          CGO_ENABLED: "1"
-          RPATH: ${{ matrix.rpath }}
-        working-directory: tools/kuzu-memory-export
-        run: |
-          mkdir -p build
-          GOTOOLCHAIN=auto go build -trimpath -ldflags "-s -w -extldflags '-Wl,-rpath,${RPATH}'" -o build/kuzu-memory-export .
-          # The library go-kuzu links against, from the module cache.
-          KUZU_DIR=$(GOTOOLCHAIN=auto go list -m -f '{{.Dir}}' github.com/kuzudb/go-kuzu)
-          case "${{ matrix.suffix }}" in
-            linux-amd64)  LIBDIR="${KUZU_DIR}/lib/dynamic/linux-amd64" ;;
-            linux-arm64)  LIBDIR="${KUZU_DIR}/lib/dynamic/linux-arm64" ;;
-          esac
-          cp "${LIBDIR}/${{ matrix.lib }}" build/
-          chmod 0644 "build/${{ matrix.lib }}"
-
-      - name: Smoke test with only the bundled library
-        # Move the binary and library away from the module cache path baked in
-        # by go-kuzu's own rpath, so the run proves the bundled copy is found.
-        shell: bash
-        run: |
-          SMOKE="${RUNNER_TEMP}/kme-smoke"
-          mkdir -p "${SMOKE}"
-          cp tools/kuzu-memory-export/build/* "${SMOKE}/"
-          KUZU_DIR=$(cd tools/kuzu-memory-export && GOTOOLCHAIN=auto go list -m -f '{{.Dir}}' github.com/kuzudb/go-kuzu)
-          chmod -R u+w "$(dirname "${KUZU_DIR}")" 2>/dev/null || true
-          mv "${KUZU_DIR}" "${KUZU_DIR}.hidden"
-          set +e
-          (cd / && "${SMOKE}/kuzu-memory-export" -h >/dev/null 2>&1)
-          status=$?
-          set -e
-          mv "${KUZU_DIR}.hidden" "${KUZU_DIR}"
-          # -h prints the usage and exits 0 once the dynamic loader has found libkuzu.
-          if [ "$status" -ne 0 ]; then
-            echo "::error::kuzu-memory-export did not start with the bundled ${{ matrix.lib }} (exit ${status})"
-            exit 1
-          fi
-
-      - name: Check glibc floor
-        shell: bash
-        run: scripts/check-glibc-floor.sh "$GLIBC_FLOOR" tools/kuzu-memory-export/build
-
-      - name: Compress binary and library
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          mkdir -p dist
-          SUFFIX="kuzu-memory-export-${VERSION}-${{ matrix.suffix }}"
-          tar czf "dist/${SUFFIX}.tar.gz" -C tools/kuzu-memory-export/build kuzu-memory-export "${{ matrix.lib }}"
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: kuzu-memory-export-${{ matrix.suffix }}
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
-
   # ── Licences of everything the release files contain ──
   third-party-notices:
     name: Third-party notices
@@ -410,7 +305,7 @@ jobs:
   # ── Only publish to GitHub Releases for tags ──
   publish-release:
     name: Publish Release
-    needs: [release-pure, release-eif, release-kuzu-memory-export, third-party-notices]
+    needs: [release-pure, release-eif, third-party-notices]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Creates the release, removes stale assets and edits the release body.
@@ -540,23 +435,6 @@ jobs:
           echo "$got"
           [ "$got" = "gleann ${VERSION}" ]
           tar czf "dist/${NAME}.tar.gz" -C build "${NAME}"
-
-      - name: Build and run kuzu-memory-export
-        env:
-          CGO_ENABLED: "1"
-          GOTOOLCHAIN: auto
-        run: |
-          cd tools/kuzu-memory-export
-          mkdir -p build
-          go build -trimpath -ldflags "-s -w -extldflags '-Wl,-rpath,@loader_path'" -o build/kuzu-memory-export .
-          KUZU_DIR=$(go list -m -f '{{.Dir}}' github.com/kuzudb/go-kuzu)
-          cp "${KUZU_DIR}/lib/dynamic/darwin/libkuzu.dylib" build/
-          chmod 0644 build/libkuzu.dylib
-          tar czf "../../dist/kuzu-memory-export-${VERSION}-darwin-arm64.tar.gz" -C build kuzu-memory-export libkuzu.dylib
-          # Hide the module cache copy, so the run proves the bundled library is found.
-          chmod -R u+w "$(dirname "${KUZU_DIR}")" 2>/dev/null || true
-          mv "${KUZU_DIR}" "${KUZU_DIR}.hidden"
-          cd / && "${GITHUB_WORKSPACE}/tools/kuzu-memory-export/build/kuzu-memory-export" -h
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

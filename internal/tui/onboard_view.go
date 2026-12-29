@@ -74,9 +74,6 @@ func (m OnboardModel) View() tea.View {
 		if gleann.IsEIFSupported() {
 			descriptions = append(descriptions, "EIF-Runtime (In-process CPU SIMD — zero daemon, GGUF/EIFM)")
 		}
-		if gleann.IsNativeSupported() {
-			descriptions = append(descriptions, "Native engine (Candle/Rust — fast, no dependencies)")
-		}
 
 		b.WriteString(m.renderSelect("1", "Embedding Provider",
 			"Where should gleann compute embeddings?",
@@ -298,7 +295,7 @@ func (m OnboardModel) settingsMenuValues() []string {
 
 	// Show host or masked API key depending on provider.
 	embHostOrKey := host
-	if strings.HasPrefix(embHostOrKey, "http://") && (embProv == "llamacpp" || embProv == "eif" || embProv == "native") {
+	if strings.HasPrefix(embHostOrKey, "http://") && (embProv == "llamacpp" || embProv == "eif") {
 		embHostOrKey = ""
 	}
 	if embProv == "openai" {
@@ -316,8 +313,6 @@ func (m OnboardModel) settingsMenuValues() []string {
 		if embHostOrKey == "" {
 			embHostOrKey = "(in-process CGO runtime)"
 		}
-	} else if embProv == "native" {
-		embHostOrKey = "(in-process Candle/Rust)"
 	} else if embProv == "llamacpp" {
 		if embHostOrKey == "" {
 			embHostOrKey = "(auto-scan default dirs)"
@@ -652,8 +647,6 @@ func (m OnboardModel) renderSummary() string {
 	}
 	if m.embProviders[m.embProviderIdx] == "ollama" {
 		rows = append(rows, row{"Ollama Host", m.embHostInput.Value()})
-	} else if m.embProviders[m.embProviderIdx] == "native" {
-		rows = append(rows, row{"Native Engine", "Enabled (Rust/Candle)"})
 	} else if m.embProviders[m.embProviderIdx] == "eif" {
 		rows = append(rows, row{"EIF Engine", "In-Process (C99 SIMD / GGUF)"})
 	} else if m.embProviders[m.embProviderIdx] == "llamacpp" {

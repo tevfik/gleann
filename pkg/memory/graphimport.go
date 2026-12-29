@@ -16,7 +16,7 @@ import (
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
-// Format of the files written by tools/kuzu-memory-export (RFC 004 item C).
+// Format of the files written by kuzu-memory-export (RFC 004 item C).
 // The exporter and this reader are versioned together; a file with another
 // format name or a newer version is rejected, never guessed at.
 const (
@@ -349,6 +349,9 @@ func (s *Store) LegacyKuzuStores(indexDir string) []LegacyKuzuStore {
 	return out
 }
 
+// LegacyExportToolURL is the last release that has kuzu-memory-export.
+const LegacyExportToolURL = "https://github.com/tevfik/gleann/releases/tag/v1.30.0"
+
 // LegacyImportCommands returns the two commands that carry a store over.
 func LegacyImportCommands(l LegacyKuzuStore) (export, importCmd string) {
 	return fmt.Sprintf("kuzu-memory-export -o gleann-memory-export %q", l.Path),
@@ -370,6 +373,6 @@ func (s *Store) WarnLegacyKuzuOnce(indexDir, name string) {
 		return
 	}
 	exp, imp := LegacyImportCommands(LegacyKuzuStore{Name: name, Path: p})
-	slog.Warn("entities of gleann v1.9 found in an old Kùzu store and not imported; run: "+exp+" ; then: "+imp,
+	slog.Warn("entities of gleann v1.9 found in an old Kùzu store and not imported; run: "+exp+" (from "+LegacyExportToolURL+") ; then: "+imp,
 		"index", name, "path", p)
 }

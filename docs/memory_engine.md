@@ -574,12 +574,13 @@ directory; stores created before the temporal archive existed lack the
 `Entity_Archive` table. The entities cannot be rebuilt from sources, so they
 are carried over in two steps. gleann does not read Kùzu itself.
 
-1. Export, with the separate tool (own Go module with the Kùzu binding, CGo).
-   Download `kuzu-memory-export-<version>-<os>-<arch>.tar.gz` from the
-   release assets (linux-amd64, linux-arm64, darwin-arm64; Kùzu had no Windows
-   build in gleann). The archive holds the binary and the Kùzu library
-   (`libkuzu.so` / `libkuzu.dylib`); keep them in the same folder. Or build it
-   with `make kuzu-memory-export`, which writes `bin/kuzu-memory-export`:
+1. Export, with a separate tool. v1.30.0 was the last release with it, and its
+   files work with every later gleann: download
+   `kuzu-memory-export-v1.30.0-<os>-<arch>.tar.gz` from
+   [that release](https://github.com/tevfik/gleann/releases/tag/v1.30.0)
+   (linux-amd64, linux-arm64, darwin-arm64; Kùzu had no Windows build in
+   gleann). The archive holds the binary and the Kùzu library (`libkuzu.so` /
+   `libkuzu.dylib`); keep them in the same folder:
 
    ```bash
    kuzu-memory-export -o gleann-memory-export ~/.gleann/indexes/myproj_memory

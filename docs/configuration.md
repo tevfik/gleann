@@ -91,7 +91,7 @@ Location: `~/.gleann/config.json`
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `embedding_provider` | `ollama` | Provider for embeddings: `ollama`, `openai`, `llamacpp`, `eif` (requires `-tags eif`), `gemini`, `native` (requires `-tags native`) |
+| `embedding_provider` | `ollama` | Provider for embeddings: `ollama`, `openai`, `llamacpp`, `eif` (requires `-tags eif`), `gemini` |
 | `embedding_model` | `bge-m3` | Embedding model name |
 | `code_embedding_provider` | — (embedding provider) | Optional embedding provider override for source code indexing (e.g. `eif`/`bitllm`, `ollama`, `openai`). Empty uses `embedding_provider`. CLI: `--code-provider` |
 | `code_embedding_model` | — (embedding model) | Embedding model for source code in mixed indexes. Empty uses `embedding_model`. CLI: `--code-model` |
@@ -196,7 +196,7 @@ CLI flags override both defaults and config file values.
 
 ```bash
 --model <model>         # Embedding model (default: bge-m3)
---provider <provider>   # Embedding provider: ollama (default), openai, llamacpp, eif (-tags eif), gemini, native (-tags native)
+--provider <provider>   # Embedding provider: ollama (default), openai, llamacpp, eif (-tags eif), gemini
 --host <url>            # Ollama host URL
 --ollama-api-key <key>  # Optional Ollama API key (auth proxy / hosted Ollama; env: OLLAMA_API_KEY)
 --batch-size <n>        # Embedding batch size

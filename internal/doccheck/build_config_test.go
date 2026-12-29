@@ -12,21 +12,18 @@ import (
 )
 
 // This file keeps the build entry points honest: `make full` and `task full`
-// must produce the same gleann-full binary. The release workflow calls
-// `task full` (see .github/workflows/release.yml), so the Taskfile tag set is
-// the reference; the Makefile must not drift from it. The tests also guard the
+// must produce the same gleann-full binary. The tests also guard the
 // RUNPATH: the bundled build must find its libraries through $ORIGIN, never
 // through /usr/local/lib or a user's ~/.local/lib, which would silently hide a
 // missing bundled library and pick up a mismatched system FAISS.
 
 // canonicalFullTags is the tag set of every gleann-full build: FAISS vectors
-// (faiss), tree-sitter ASTs (treesitter), the embedded Rust engine (native)
-// and the EIF runtime (eif). Release artifacts built with a subset of these
-// quietly lose features.
-var canonicalFullTags = []string{"eif", "faiss", "native", "treesitter"}
+// (faiss), tree-sitter ASTs (treesitter) and the EIF runtime (eif). Release
+// artifacts built with a subset of these quietly lose features.
+var canonicalFullTags = []string{"eif", "faiss", "treesitter"}
 
 // normalizeTagSet splits on spaces and commas, trims quotes, lowercases,
-// dedupes and sorts, so "faiss,treesitter native" and "native eif faiss
+// dedupes and sorts, so "faiss,treesitter eif" and "eif faiss
 // treesitter" compare equal.
 func normalizeTagSet(s string) []string {
 	seen := make(map[string]bool)
@@ -181,7 +178,7 @@ var probeTools = []string{
 
 // newProbe creates <tmp>/repo with the current Makefile and a tracked web
 // asset, plus <tmp>/bin holding symlinks to host tools and stub executables
-// for every toolchain the test wants to simulate (go, cargo, docker, ...).
+// for every toolchain the test wants to simulate (go, docker, ...).
 // The probe PATH contains only that directory, so the build mode is chosen by
 // the test rather than by whatever happens to be installed.
 func newProbe(t *testing.T, stubs ...string) makeProbe {
@@ -413,50 +410,25 @@ func TestFullTagSetIsSharedCanonical(t *testing.T) {
 	}
 }
 
-func TestFullBuildStagesNativeAndFAISSLibraries(t *testing.T) {
+// The FAISS libraries have to be staged beside the executable: RUNPATH only
+// searches $ORIGIN.
+func TestFullBuildStagesFAISSLibraries(t *testing.T) {
 	root := repoRoot(t)
-	mk := readFile(t, filepath.Join(root, "Makefile"))
-	tf := readFile(t, filepath.Join(root, "Taskfile.yml"))
-
-	// The Rust core path is spelled once, in NATIVE_CORE_LIB: both branches
-	// stage the platform library and the host branch also consumes it.
-	if !regexp.MustCompile(`(?m)^NATIVE_CORE_LIB\s*:=\s*ext/gleann-core-rs/target/release/libgleann_core_rs\.\$\(SO_EXT\)\s*$`).MatchString(mk) {
-		t.Errorf("Makefile: NATIVE_CORE_LIB must point at ext/gleann-core-rs/target/release/libgleann_core_rs.$(SO_EXT)")
-	}
-
-	// The runtime libraries of the native and FAISS tags have to be staged
-	// beside the executable: RUNPATH only searches $ORIGIN.
 	for _, f := range []struct {
-		name                   string
-		text                   string
-		wantCore, wantFaissLib int
-		wantLink               int
+		name string
+		want int
 	}{
-		{"Makefile", mk, 2, 2, 2},
-		{"Taskfile.yml", tf, 1, 1, 1},
+		{"Makefile", 2}, // host and Docker
+		{"Taskfile.yml", 1},
 	} {
-		var stagedCore, stagedFaiss, linked int
-		for _, line := range strings.Split(f.text, "\n") {
-			if strings.Contains(line, "cp") && strings.Contains(line, "stage") {
-				if strings.Contains(line, "libgleann_core_rs") || strings.Contains(line, "$(NATIVE_CORE_LIB)") {
-					stagedCore++
-				}
-				if strings.Contains(line, "libfaiss") {
-					stagedFaiss++
-				}
-			}
-			if strings.Contains(line, "-lgleann_core_rs") {
-				linked++
+		staged := 0
+		for _, line := range strings.Split(readFile(t, filepath.Join(root, f.name)), "\n") {
+			if strings.Contains(line, "cp") && strings.Contains(line, "stage") && strings.Contains(line, "libfaiss") {
+				staged++
 			}
 		}
-		if stagedCore < f.wantCore {
-			t.Errorf("%s: %d branches stage libgleann_core_rs, want %d (host and Docker)", f.name, stagedCore, f.wantCore)
-		}
-		if stagedFaiss < f.wantFaissLib {
-			t.Errorf("%s: %d branches stage libfaiss*, want %d (host and Docker)", f.name, stagedFaiss, f.wantFaissLib)
-		}
-		if linked < f.wantLink {
-			t.Errorf("%s: %d CGO_LDFLAGS link -lgleann_core_rs, want %d (host and Docker)", f.name, linked, f.wantLink)
+		if staged < f.want {
+			t.Errorf("%s: %d branches stage libfaiss*, want %d", f.name, staged, f.want)
 		}
 	}
 }
@@ -521,8 +493,8 @@ func TestRunpathNeverContainsSystemLibDirs(t *testing.T) {
 	}
 }
 
-// TestTaskDryRunFullCommands expands `task full` -- the entry point the
-// release workflow uses -- and checks the tag set and the rpath escaping.
+// TestTaskDryRunFullCommands expands `task full` and checks the tag
+// set and the rpath escaping.
 // Task runs commands with mvdan/sh, where "$$" is the process id: "$ORIGIN"
 // inside the double-quoted CGO_LDFLAGS assignment needs exactly one backslash.
 func TestTaskDryRunFullCommands(t *testing.T) {
@@ -579,7 +551,7 @@ func TestMakeDryRunFullCommands(t *testing.T) {
 		name  string
 		stubs []string
 	}{
-		{"host", []string{"go", "cargo"}},
+		{"host", []string{"go"}},
 		{"docker", []string{"docker"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -647,14 +619,14 @@ func TestMakeDryRunFullCommands(t *testing.T) {
 }
 
 // TestMakeFullPrerequisitesFollowTheToolchain guards the BLOCKER: a host-only
-// prerequisite (build-rust-core needs cargo) must not run before the Docker
-// fallback can be considered, or the container path is dead code on every
-// machine without a Rust toolchain.
+// prerequisite (build-eif-lib needs a C toolchain) must not run before the
+// Docker fallback can be considered, or the container path is dead code on
+// every machine without one.
 func TestMakeFullPrerequisitesFollowTheToolchain(t *testing.T) {
 	t.Run("host toolchain", func(t *testing.T) {
-		p := newProbe(t, "go", "cargo").withEnv("SKIP_WEB=1")
+		p := newProbe(t, "go").withEnv("SKIP_WEB=1")
 		got := makePrereqs(t, p)
-		for _, want := range []string{"build-rust-core", "build-eif-lib", "prepare-assets"} {
+		for _, want := range []string{"build-eif-lib", "prepare-assets"} {
 			if !containsString(got, want) {
 				t.Errorf("build/gleann-full prerequisites = %v, want %q for a host build", got, want)
 			}
@@ -663,10 +635,8 @@ func TestMakeFullPrerequisitesFollowTheToolchain(t *testing.T) {
 	t.Run("docker only", func(t *testing.T) {
 		p := newProbe(t, "docker").withEnv("SKIP_WEB=1")
 		got := makePrereqs(t, p)
-		for _, unwanted := range []string{"build-rust-core", "build-eif-lib"} {
-			if containsString(got, unwanted) {
-				t.Errorf("build/gleann-full prerequisites = %v: %q runs on the host first and aborts the Docker fallback", got, unwanted)
-			}
+		if containsString(got, "build-eif-lib") {
+			t.Errorf("build/gleann-full prerequisites = %v: build-eif-lib runs on the host first and aborts the Docker fallback", got)
 		}
 		for _, want := range []string{"prepare-assets", "builder-image"} {
 			if !containsString(got, want) {
@@ -675,12 +645,12 @@ func TestMakeFullPrerequisitesFollowTheToolchain(t *testing.T) {
 		}
 	})
 	// Overriding the mode must switch the prerequisites too, or a forced
-	// Docker build would still run the host-only Rust prerequisite first.
+	// Docker build would still run the host-only prerequisite first.
 	t.Run("forced docker on a host toolchain", func(t *testing.T) {
-		p := newProbe(t, "go", "cargo").withEnv("SKIP_WEB=1")
+		p := newProbe(t, "go").withEnv("SKIP_WEB=1")
 		out := p.make(t, "-p", "-n", "full", "FULL_BUILD_MODE=docker")
 		got := prereqsFromDatabase(t, out)
-		if containsString(got, "build-rust-core") || containsString(got, "build-eif-lib") {
+		if containsString(got, "build-eif-lib") {
 			t.Errorf("FULL_BUILD_MODE=docker prerequisites = %v: host-only targets would run first", got)
 		}
 		if !containsString(got, "builder-image") {
@@ -690,8 +660,7 @@ func TestMakeFullPrerequisitesFollowTheToolchain(t *testing.T) {
 }
 
 // TestMakeFullFallsBackToDockerWithoutHostToolchain runs the dry run with Go
-// and Cargo absent but Docker present: the container recipe must be the one
-// selected, with no host cargo invocation anywhere.
+// absent but Docker present: the container recipe must be the one selected.
 func TestMakeFullFallsBackToDockerWithoutHostToolchain(t *testing.T) {
 	mk := readFile(t, filepath.Join(repoRoot(t), "Makefile"))
 	image := regexp.MustCompile(`(?m)^BUILDER_IMAGE\s*\?=\s*(\S+)`).FindStringSubmatch(mk)
@@ -702,18 +671,9 @@ func TestMakeFullFallsBackToDockerWithoutHostToolchain(t *testing.T) {
 	p := newProbe(t, "docker").withEnv("SKIP_WEB=1")
 	out := p.make(t, "-n", "full")
 
-	for _, hostOnly := range []string{
-		"cd ext/gleann-core-rs && cargo build --release",
-		"cargo not found and libgleann_core_rs",
-	} {
-		if strings.Contains(out, hostOnly) {
-			t.Errorf("make -n full started the host Rust build (%q) before considering Docker", hostOnly)
-		}
-	}
 	for _, want := range []string{
 		"docker run",
 		image[1],
-		"cargo build --release --manifest-path ext/gleann-core-rs/Cargo.toml",
 		"gleann-full-bin",
 	} {
 		if !strings.Contains(out, want) {
@@ -881,7 +841,7 @@ func TestMakeFullHostBranchIsDarwinAware(t *testing.T) {
 // shared that line with `rm -rf internal/server/dist`, so `make -n full`
 // deleted tracked files and failed on the missing ui/dist.
 func TestMakeDryRunFullDoesNotTouchTheWorktree(t *testing.T) {
-	p := newProbe(t, "go", "cargo")
+	p := newProbe(t, "go")
 	before := p.gitStatus(t)
 	if before != "" {
 		t.Fatalf("probe repository is not clean before the dry run:\n%s", before)
@@ -988,7 +948,6 @@ func TestMakeFullRestoresThePayloadWhenTheBuildFails(t *testing.T) {
 	const payload = "cmd/gleann-full-launcher/payload.tar.gz"
 	write(payload, "empty")
 	write("faiss/libfaiss.a", "lib")
-	write("core.so", "lib")
 	// The launcher build fails; every other build writes its -o file.
 	p.stub(t, "go", `#!/bin/sh
 case "$*" in *gleann-full-launcher) exit 1 ;; esac
@@ -999,7 +958,7 @@ exit 0
 		_ = os.Symlink(gz, filepath.Join(p.bin, "gzip"))
 	}
 	cmd := exec.Command(commandPath(t, "make"), "build/gleann-full", "FULL_BUILD_MODE=host", "SKIP_WEB=1",
-		"FAISS_LIB_DIR=faiss", "NATIVE_CORE_LIB=core.so", "FULL_BUILD_DEPS=")
+		"FAISS_LIB_DIR=faiss", "FULL_BUILD_DEPS=")
 	cmd.Dir, cmd.Env = p.dir, p.env
 	out, err := cmd.CombinedOutput()
 	if err == nil {

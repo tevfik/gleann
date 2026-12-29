@@ -1442,7 +1442,7 @@ func cmdMemoryImport(args []string) {
 	}
 }
 
-// cmdMemoryImportGraph loads the export files of tools/kuzu-memory-export
+// cmdMemoryImportGraph loads the export files of kuzu-memory-export
 // (entities, relations and archive of a gleann v1.9 Memory Engine store).
 func cmdMemoryImportGraph(args []string) {
 	if len(args) != 1 {

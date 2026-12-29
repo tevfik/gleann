@@ -67,7 +67,7 @@ func TestInstallBinary_InstallsLauncherWithoutLibs(t *testing.T) {
 
 func TestBundledLibs_IncludesEverySharedLibNextToExe(t *testing.T) {
 	dir := t.TempDir()
-	for _, n := range []string{"libgleann_core_rs.so", "libkuzu.so", "libopenblas.so.0", "notes.txt"} {
+	for _, n := range []string{"libfaiss.so", "libgomp.so", "libopenblas.so.0", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func TestBundledLibs_IncludesEverySharedLibNextToExe(t *testing.T) {
 		}
 		got[l] = true
 	}
-	for _, want := range []string{"libgleann_core_rs.so", "libkuzu.so", "libopenblas.so.0"} {
+	for _, want := range []string{"libfaiss.so", "libgomp.so", "libopenblas.so.0"} {
 		if !got[want] {
 			t.Errorf("bundledLibs missed %s", want)
 		}

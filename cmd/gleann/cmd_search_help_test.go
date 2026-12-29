@@ -105,7 +105,7 @@ func TestSearchHelpListsSupportedProviders(t *testing.T) {
 		{"--provider", []string{
 			string(embedding.ProviderOllama), string(embedding.ProviderOpenAI),
 			string(embedding.ProviderLlamaCPP), string(embedding.ProviderEIF),
-			string(embedding.ProviderGemini), string(embedding.ProviderNative),
+			string(embedding.ProviderGemini),
 		}},
 		// Every non-test LLM provider; mock is test-only.
 		{"--llm-provider", []string{
@@ -135,8 +135,8 @@ func TestSearchHelpListsSupportedProviders(t *testing.T) {
 	}
 }
 
-// TestSearchHelpNotesBuildTagCaveats: `eif` embeddings, `native` embeddings
-// and the `eif` LLM only exist in builds with -tags eif / -tags native. The
+// TestSearchHelpNotesBuildTagCaveats: `eif` embeddings and the `eif` LLM only
+// exist in builds with -tags eif. The
 // default pure-Go build advertises them without the caveat, so a user who
 // follows the help gets a BM25-only search (exit 0) or a "compiled without
 // EIF" warning instead of what the help promises. The caveat belongs on the
@@ -147,7 +147,7 @@ func TestSearchHelpNotesBuildTagCaveats(t *testing.T) {
 		flag string
 		want []string
 	}{
-		{"--provider", []string{"-tags eif", "-tags native"}},
+		{"--provider", []string{"-tags eif"}},
 		{"--llm-provider", []string{"-tags eif"}},
 	}
 	for _, tc := range cases {

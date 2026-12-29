@@ -632,7 +632,7 @@ func warnLegacyMemoryStores(indexDir string, warn func(string)) {
 	}
 	for _, l := range legacy {
 		exp, imp := memory.LegacyImportCommands(l)
-		warn(fmt.Sprintf("Entities of index %q are in an old Kùzu store (%s) and not imported. Run: %s ; then: %s", l.Name, l.Path, exp, imp))
+		warn(fmt.Sprintf("Entities of index %q are in an old Kùzu store (%s) and not imported. Run: %s (from %s) ; then: %s", l.Name, l.Path, exp, memory.LegacyExportToolURL, imp))
 	}
 }
 
@@ -655,7 +655,7 @@ func describeEmbeddingEndpoint(cfg *tui.OnboardResult) (msg string, good bool) {
 	}
 	baseURL, apiKey := gc.EmbeddingEndpoint()
 	switch provider {
-	case "eif", "bitllm", "gemini", "native", "mock":
+	case "eif", "bitllm", "gemini", "mock":
 		return fmt.Sprintf("Embedding provider %s: no HTTP endpoint (local or provider default)", provider), true
 	case "ollama":
 		baseURL = gleann.ResolveOllamaHost("", cfg.OllamaHost)

@@ -22,9 +22,6 @@ func (m *OnboardModel) buildResult() {
 	} else if m.existingCfg != nil && m.existingCfg.EmbeddingModel != "" {
 		embModel = m.existingCfg.EmbeddingModel
 	}
-	if m.embProviders[m.embProviderIdx] == "native" {
-		embModel = "all-MiniLM-L6-v2"
-	}
 	llmModel := "nemotron-3-nano:4b"
 	if len(m.llmModels) > 0 && m.llmModelIdx < len(m.llmModels) {
 		if m.llmProviders[m.llmProviderIdx] == "llamacpp" || m.llmProviders[m.llmProviderIdx] == "eif" {

@@ -890,10 +890,6 @@ func checkProvider(what string) func(*OnboardResult, any) (any, error) {
 			if !gleann.IsEIFSupported() {
 				return nil, fmt.Errorf("this gleann build has no built-in %s engine (needs the eif build, e.g. gleann-eif)", what)
 			}
-		case "native":
-			if !gleann.IsNativeSupported() {
-				return nil, errors.New("this gleann build has no native embedder")
-			}
 		}
 		return v, nil
 	}
@@ -906,9 +902,6 @@ func embeddingProviderOptions() []settings.Option {
 		"llamacpp", "llama.cpp (embedded llama-server, local GGUF)")
 	if gleann.IsEIFSupported() {
 		opts = append([]settings.Option{{Value: "eif", Label: "Built-in bitllm.c (in process, local GGUF — CPU or BITLLM_GPU=1 Vulkan)"}}, opts...)
-	}
-	if gleann.IsNativeSupported() {
-		opts = append(opts, settings.Option{Value: "native", Label: "Native Go"})
 	}
 	return opts
 }

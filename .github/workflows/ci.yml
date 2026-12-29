@@ -291,16 +291,6 @@ jobs:
           GOTOOLCHAIN=auto CGO_ENABLED=0 go test -count=1 -v -timeout 15m -run TestRecallGate ./gate/
         shell: bash
 
-      - name: Build and test (tools/kuzu-memory-export, CGo)
-        # Exporter of v1.9 Kùzu memory stores; a nested module with the Kùzu
-        # binding, so the main module and the other jobs never compile it.
-        if: matrix.os == 'ubuntu-latest'
-        timeout-minutes: 10
-        run: |
-          cd tools/kuzu-memory-export
-          GOTOOLCHAIN=auto CGO_ENABLED=1 go build ./... && GOTOOLCHAIN=auto CGO_ENABLED=1 go test ./...
-        shell: bash
-
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest'
         uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
@@ -513,13 +503,11 @@ jobs:
       matrix:
         # No macOS entry: release.yml builds the CGo variant on darwin-arm64.
         os: [ubuntu-latest, windows-latest]
-        tags: ["", "treesitter", "native"]
+        tags: ["", "treesitter"]
         exclude:
           # treesitter (CGo) requires C toolchain — skip on Windows for now
           - os: windows-latest
             tags: treesitter
-          - os: windows-latest
-            tags: native
 
     steps:
       - uses: actions/checkout@v4
@@ -529,22 +517,9 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Set up Rust (for native tag)
-        if: matrix.tags == 'native'
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-
-      - name: Build Rust Core (for native tag)
-        if: matrix.tags == 'native'
-        run: cd ext/gleann-core-rs && cargo build --release
-
       - name: Build
         run: |
           if [ -n "${{ matrix.tags }}" ]; then
-            # Add RPATH for Linux to find the shared library during build-time checks if needed
-            # (though -o build_check_bin might skip some runtime checks, ld still needs the lib)
-            export CGO_LDFLAGS="-L$(pwd)/ext/gleann-core-rs/target/release"
             go build -tags "${{ matrix.tags }}" -o build_check_bin ./cmd/gleann/
             rm -f build_check_bin
           else

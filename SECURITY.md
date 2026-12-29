@@ -34,10 +34,7 @@ Gleann is designed as a **local-first** tool. Key security notes:
   stay inside the project and the exposed indexes' source directories.
 - **Index data**: every index is one SQLite database
   (`<index_dir>/<name>/<name>.db`, pure-Go driver) plus its vector files.
-  Since v1.20 gleann ships no native graph-database library (Kùzu was
-  removed). The optional `kuzu-memory-export` tool, used once to carry v1.9
-  memory entities over, links the Kùzu library and opens the old stores
-  read-only.
+  Since v1.20 gleann ships no native graph-database library.
 - **MCP server**: `gleann mcp` runs over stdio (not network), so it is
   inherently local. `gleann serve --mcp-tools ...` (off by default) also
   serves MCP over HTTP at `/mcp`, behind the REST server's authentication;

@@ -740,13 +740,6 @@ func TestOnboardMenuEnterTargets(t *testing.T) {
 	})
 	t.Run("host rows depend on the provider", func(t *testing.T) {
 		m := open(phaseEmbHost)
-		if i := provIdx(m.embProviders, "native"); m.embProviders[i] == "native" {
-			m.embProviderIdx = i
-			if m2, _ := step(t, m, "enter"); m2.phase != phaseMenu {
-				t.Fatal("a native embedder has no host to edit")
-			}
-		}
-		m = open(phaseEmbHost)
 		m.embProviderIdx = provIdx(m.embProviders, "openai")
 		if m2, _ := step(t, m, "enter"); m2.phase != phaseEmbAPIKey {
 			t.Fatalf("openai edits the key, got %d", m2.phase)

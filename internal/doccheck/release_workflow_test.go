@@ -65,7 +65,7 @@ func needsMacOS(jobs map[string]string, job string) bool {
 // and the macOS files must be started before they are added to the release.
 func TestReleaseDoesNotWaitForMacOS(t *testing.T) {
 	jobs := workflowJobs(t, readWorkflow(t, "release.yml"))
-	for _, name := range []string{"publish-release", "verify-go-install", "release-kuzu-memory-export", "release-eif"} {
+	for _, name := range []string{"publish-release", "verify-go-install", "release-eif"} {
 		if jobs[name] == "" {
 			t.Fatalf("release.yml has no job %s", name)
 		}
@@ -76,7 +76,7 @@ func TestReleaseDoesNotWaitForMacOS(t *testing.T) {
 	if !needsMacOS(jobs, "publish-macos") || !strings.Contains(jobs["publish-macos"], "gh release upload") {
 		t.Error("publish-macos must add the files release-macos built")
 	}
-	for _, run := range []string{"pure/gleann version", `"build/${NAME}" version`, "kuzu-memory-export\" -h"} {
+	for _, run := range []string{"pure/gleann version", `"build/${NAME}" version`} {
 		if !strings.Contains(jobs["release-macos"], run) {
 			t.Errorf("release-macos does not run %s", run)
 		}
@@ -172,7 +172,7 @@ func releaseFiles(t *testing.T, version string) (core, mac []string) {
 	jobs := workflowJobs(t, readWorkflow(t, "release.yml"))
 	suffix := regexp.MustCompile(`(?m)^            suffix: (\S+)$`)
 	for job, program := range map[string]string{
-		"release-pure": "gleann", "release-eif": "gleann-eif", "release-kuzu-memory-export": "kuzu-memory-export",
+		"release-pure": "gleann", "release-eif": "gleann-eif",
 	} {
 		for _, m := range suffix.FindAllStringSubmatch(jobs[job], -1) {
 			ext := ".tar.gz"
@@ -182,7 +182,7 @@ func releaseFiles(t *testing.T, version string) (core, mac []string) {
 			core = append(core, program+"-"+version+"-"+m[1]+ext)
 		}
 	}
-	for _, m := range regexp.MustCompile(`(gleann-eif|kuzu-memory-export)-\$\{VERSION\}-(darwin-[a-z0-9]+)`).FindAllStringSubmatch(jobs["release-macos"], -1) {
+	for _, m := range regexp.MustCompile(`(gleann-eif)-\$\{VERSION\}-(darwin-[a-z0-9]+)`).FindAllStringSubmatch(jobs["release-macos"], -1) {
 		mac = append(mac, m[1]+"-"+version+"-"+m[2]+".tar.gz")
 	}
 	if strings.Contains(jobs["third-party-notices"], "dist/THIRD_PARTY_NOTICES.txt") {
@@ -194,7 +194,7 @@ func releaseFiles(t *testing.T, version string) (core, mac []string) {
 
 func TestReleaseFileListMatchesWorkflow(t *testing.T) {
 	core, mac := releaseFiles(t, "v9.9.9")
-	if len(core) != 11 || len(mac) != 2 {
+	if len(core) != 9 || len(mac) != 1 {
 		t.Fatalf("files read from release.yml: %v and %v", core, mac)
 	}
 	dir := t.TempDir()

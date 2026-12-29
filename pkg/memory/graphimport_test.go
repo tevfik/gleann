@@ -113,10 +113,8 @@ func assertSameSet[K comparable, V comparable](t *testing.T, what string, got, w
 }
 
 // TestImportGraph_V190Fixture replays the export of a real gleann v1.9.0
-// store (testdata/v190/mem.kuzu-export.json, made by tools/kuzu-memory-export
-// from gleann-review/fixtures/v190-memory) and compares traverse results with
-// the goldens the v1.9.0 server returned. tools/kuzu-memory-export's own test
-// checks that the committed export equals a fresh export of the real store.
+// store (testdata/v190/mem.kuzu-export.json, made by kuzu-memory-export) and
+// compares traverse results with the goldens the v1.9.0 server returned.
 func TestImportGraph_V190Fixture(t *testing.T) {
 	s := newImportStore(t)
 	file := filepath.Join("testdata", "v190", "mem.kuzu-export.json")

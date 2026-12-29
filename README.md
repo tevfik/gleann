@@ -267,7 +267,7 @@ gleann covers a lot of ground. This table says what is measured in CI on every c
 | A2A protocol | **Experimental** | Single-turn tasks only, no streaming; multi-turn is [RFC 007](docs/plans/007-a2a-multi-turn.md) |
 | Multimodal (images, audio, video) | **Experimental** | Needs an external multimodal model or plugin; not covered by the quality gates |
 | Web UI (`gleann serve`) | **Experimental** | Settings, chat and graph views; the CLI and TUI are the main interfaces |
-| FAISS backend (`-tags faiss`), Rust core (`-tags native`) | **Optional builds** | Not in the release binaries; build from source |
+| FAISS backend (`-tags faiss`) | **Optional build** | Not in the release binaries; build from source |
 
 Experimental features work, but their interfaces may change between minor versions.
 

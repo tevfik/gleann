@@ -21,7 +21,6 @@ All agents modifying this codebase must adhere strictly to the following fundame
    - **Pure Go (Default):** Must build with `CGO_ENABLED=0` without any tags. Uses pure-Go vector indexing (HNSW, DiskANN), the pure-Go SQLite driver (`modernc.org/sqlite`) for the index database `<name>/<name>.db` (passages, FTS5 lexical index, manifest and code graph, `internal/store` + `internal/graphstore`), and in-memory caches.
    - **`-tags "eif"`:** Activates embedded C-runtime (`ext/bitllm.c`) for CPU-native BERT and BitNet quantized model inference.
    - **`-tags "treesitter"`:** Activates the Tree-sitter AST parsers only (symbols and CALLS edges for non-Go languages). The code graph itself is SQLite in every build.
-   - **`-tags "native"`:** Activates embedded Rust core acceleration (`ext/gleann-core-rs`).
    - **`-tags "faiss"`:** Activates FAISS vector indexing (requires CGo and libfaiss).
    - **Rule on Stubs:** Any code requiring CGo/Tree-sitter/FAISS **must** have a corresponding pure-Go stub file (`*_stub.go` or `*_nocgo.go`) built when the tag is omitted. Stubs must return clean, descriptive errors (e.g. `503 Service Unavailable: feature requires build with -tags treesitter`) and must never cause compiler errors or unhandled panics.
 

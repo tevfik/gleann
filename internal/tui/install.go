@@ -81,7 +81,7 @@ func InstallBinary(targetDir string) error {
 //
 // Under the gleann-full launcher the running executable is the extracted
 // gleann-full-bin inside ~/.gleann/runtime/<version>/, which only works while
-// its libraries (libgleann_core_rs, libopenblas, ...) sit beside it.
+// its libraries (libfaiss, libopenblas, ...) sit beside it.
 // Installing that file alone leaves a binary that dies with "error while
 // loading shared libraries". The launcher embeds all of them, so when it
 // announces itself (GLEANN_LAUNCHER) it is the file to install and nothing

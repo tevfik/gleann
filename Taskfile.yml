@@ -14,8 +14,8 @@ vars:
   FAISS_INC_DIR: '{{.REPO_ROOT}}/deps/faiss_install/include'
   USER_BIN_DIR: '{{.HOME}}/.local/bin'
   # The single tag set of every gleann-full build; keep it in sync with
-  # FULL_TAGS in the Makefile. The release workflow builds with `task full`.
-  FULL_TAGS: faiss treesitter native eif
+  # FULL_TAGS in the Makefile.
+  FULL_TAGS: faiss treesitter eif
   UNAME_S:
     sh: uname -s
   UNAME_M:
@@ -82,22 +82,6 @@ tasks:
       - CGO_ENABLED=1 CGO_CFLAGS="-w" go build -tags "treesitter" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/gleann-cgo {{.CMD}}
       - echo "✅ Built {{.BUILD_DIR}}/gleann-cgo (with CGo and tree-sitter)"
 
-  build-rust-core:
-    desc: Build Rust core library
-    cmds:
-      - echo "🔧 Building Rust core..."
-      - cd ext/gleann-core-rs && cargo build --release
-
-  build-native:
-    desc: Local dev build with embedded Rust native engine
-    deps: [build-rust-core]
-    cmds:
-      - echo "🔧 Building Go binary with native tags..."
-      - mkdir -p {{.BUILD_DIR}}
-      - cp ext/gleann-core-rs/target/release/libgleann_core_rs.{{.SO_EXT}} {{.BUILD_DIR}}/
-      - CGO_ENABLED=1 go build -tags "native" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/gleann-native {{.CMD}}
-      - echo "✅ Built {{.BUILD_DIR}}/gleann-native"
-
   build-eif-lib:
     desc: Build bitllm.c static library
     cmds:
@@ -123,11 +107,10 @@ tasks:
 
   full:
     desc: Build FAISS + tree-sitter single-executable binary (gleann-full)
-    deps: [build-rust-core, build-eif-lib, prepare-assets]
+    deps: [build-eif-lib, prepare-assets]
     cmds:
-      - echo "🔧 Building {{.BINARY_FULL}} with FAISS + tree-sitter + native + eif..."
+      - echo "🔧 Building {{.BINARY_FULL}} with FAISS + tree-sitter + eif..."
       - mkdir -p {{.BUILD_DIR}}/stage
-      - cp ext/gleann-core-rs/target/release/libgleann_core_rs.{{.SO_EXT}} {{.BUILD_DIR}}/stage/ 2>/dev/null || true
       - cp {{.FAISS_LIB_DIR}}/libfaiss* {{.BUILD_DIR}}/stage/ 2>/dev/null || true
       - |
         if [ "{{.UNAME_S}}" != "Darwin" ]; then
@@ -144,7 +127,7 @@ tasks:
         CGO_ENABLED=1 \
         CGO_CFLAGS="-w -I{{.FAISS_INC_DIR}} -fno-tree-vectorize -fmath-errno $CGO_CFLAGS" \
         CGO_CXXFLAGS="-w -I{{.FAISS_INC_DIR}} -fno-tree-vectorize -fmath-errno $CGO_CXXFLAGS" \
-        CGO_LDFLAGS="{{.RPATH_FLAGS}} {{.ZNOW_FLAG}} -L{{.FAISS_LIB_DIR}} -lfaiss_c -lfaiss -L{{.BUILD_DIR}}/stage -lgleann_core_rs $CGO_LDFLAGS" \
+        CGO_LDFLAGS="{{.RPATH_FLAGS}} {{.ZNOW_FLAG}} -L{{.FAISS_LIB_DIR}} -lfaiss_c -lfaiss -L{{.BUILD_DIR}}/stage $CGO_LDFLAGS" \
         go build -tags "{{.FULL_TAGS}}" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/stage/gleann-full-bin {{.CMD}}
       - |
         if command -v patchelf >/dev/null 2>&1 && [ -f {{.BUILD_DIR}}/stage/gleann-full-bin ]; then

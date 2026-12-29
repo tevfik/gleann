@@ -494,9 +494,6 @@ func buildEmbProviders() []string {
 	if gleann.IsEIFSupported() {
 		providers = append(providers, "eif")
 	}
-	if gleann.IsNativeSupported() {
-		providers = append(providers, "native")
-	}
 	return providers
 }
 

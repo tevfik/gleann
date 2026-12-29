@@ -38,12 +38,8 @@ func (m OnboardModel) handleMenuKeys(key string) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		target := item.phase
-		if target == phaseEmbHost {
-			if m.embProviders[m.embProviderIdx] == "native" {
-				return m, nil
-			} else if m.embProviders[m.embProviderIdx] == "openai" {
-				target = phaseEmbAPIKey
-			}
+		if target == phaseEmbHost && m.embProviders[m.embProviderIdx] == "openai" {
+			target = phaseEmbAPIKey
 		}
 		if target == phaseLLMHost {
 			prov := m.llmProviders[m.llmProviderIdx]
@@ -146,8 +142,8 @@ func (m OnboardModel) handleEmbProviderKeys(key string) (tea.Model, tea.Cmd) {
 			m.embHostInput.Focus()
 			m.phase = phaseEmbHost
 			return m, textinput.Blink
-		} else if prov == "llamacpp" || prov == "native" || prov == "sentence-transformers" || prov == "eif" {
-			if prov == "eif" || prov == "native" {
+		} else if prov == "llamacpp" || prov == "sentence-transformers" || prov == "eif" {
+			if prov == "eif" {
 				m.embHostInput.SetValue("")
 			}
 			m.phase = phaseEmbFetching

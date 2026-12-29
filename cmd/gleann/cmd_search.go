@@ -87,7 +87,7 @@ Embeddings (must match the index):
                           Documentation embedding model
   --doc-provider, --docs-provider, --doc-embedding-provider <p>
                           Embedding provider override for documentation indexes
-  --provider <p>          Embedding provider: ollama (default), openai, llamacpp, eif (-tags eif), gemini, native (-tags native)
+  --provider <p>          Embedding provider: ollama (default), openai, llamacpp, eif (-tags eif), gemini
   --strict-embedding      Fail with exit code 1 if embeddings are unavailable and search falls back to BM25-only
   --host <url>            Ollama server URL (default: saved config / OLLAMA_HOST)
   --ollama-api-key <key>  Optional Ollama API key (env: OLLAMA_API_KEY)

@@ -416,7 +416,7 @@ type Config struct {
 	// EmbedderResolver dynamically provides an EmbeddingComputer per index model.
 	EmbedderResolver EmbedderResolver `json:"-"`
 
-	// EmbeddingProvider specifies the embedding provider ("ollama", "openai", "sentence-transformers", "native", "llamacpp", "eif").
+	// EmbeddingProvider specifies the embedding provider ("ollama", "openai", "sentence-transformers", "llamacpp", "eif").
 	EmbeddingProvider string `json:"embedding_provider"`
 
 	// BatchSize is the number of items to embed in a single request (0 = auto).

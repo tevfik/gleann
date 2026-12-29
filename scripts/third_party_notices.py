@@ -23,7 +23,6 @@ LICENCE = re.compile(r"^(licen[sc]e|copying|notice)([.-].*)?$", re.I)
 # Parts that neither go.mod nor package-lock.json knows, with the holder and terms of their licence files.
 BUNDLED = [
     ("llama.cpp", "https://github.com/ggml-org/llama.cpp", "MIT", "Copyright (c) 2023-2026 The ggml authors"),
-    ("Kuzu", "https://github.com/kuzudb/kuzu", "MIT", "Copyright (c) 2022-2025 Kùzu Inc."),
 ]
 MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -46,14 +45,12 @@ SOFTWARE."""
 
 def go_modules():
     mods = {}
-    runs = [(ROOT, "./cmd/gleann", goos, tags) for goos, tags in BUILDS]
-    runs.append((ROOT / "tools/kuzu-memory-export", ".", "linux", ""))  # a module of its own
-    for cwd, package, goos, tags in runs:
+    for goos, tags in BUILDS:
         out = subprocess.run(
             ["go", "list", "-e", "-deps", "-tags", tags, "-f",
              "{{with .Module}}{{if and (not .Main) .Dir}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}",
-             package],
-            cwd=cwd, check=True, capture_output=True, text=True,
+             "./cmd/gleann"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
             env={**os.environ, "GOOS": goos, "GOARCH": "amd64", "CGO_ENABLED": "1"}).stdout
         for line in filter(None, out.splitlines()):
             path, version, directory = line.split("\t")

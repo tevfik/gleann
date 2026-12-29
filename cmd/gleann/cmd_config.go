@@ -400,7 +400,7 @@ func embeddingKeyToClear(key, val string) string {
 // embeddingProviderNames and llmProviderNames are the provider names the
 // engines know. "mock" works too, for tests, and is not offered.
 var (
-	embeddingProviderNames = []string{"ollama", "openai", "llamacpp", "gemini", "native", "eif", "bitllm"}
+	embeddingProviderNames = []string{"ollama", "openai", "llamacpp", "gemini", "eif", "bitllm"}
 	llmProviderNames       = []string{"ollama", "openai", "anthropic", "llamacpp", "eif", "bitllm"}
 )
 

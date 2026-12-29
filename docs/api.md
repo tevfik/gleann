@@ -129,8 +129,8 @@ The Memory Engine exposes a generic `Entity` / `RELATES_TO` graph that external
 AI agents can read from and write to without coupling to gleann's internal RAG
 pipeline.  Each `{name}` is a namespace of the memory database
 (`memory.sqlite`); entities of a v1.9 `<index-dir>/<name>_memory` Kùzu store are
-carried over with `kuzu-memory-export` and `gleann memory import-graph` (see
-[memory_engine.md](memory_engine.md)).
+carried over with `gleann memory import-graph` (see
+[memory_engine.md](memory_engine.md#upgrading-entities-from-v19)).
 
 | Method | Path | Description |
 |--------|------|-------------|
