@@ -890,9 +890,6 @@ func visionPDFItems(analysis *multimodal.PDFAnalysis, relPath string, mdChunker 
 		if page.Description != "" {
 			fmt.Fprintln(&pageMd, page.Description)
 		}
-		if page.MarkerText != "" {
-			fmt.Fprintln(&pageMd, page.MarkerText)
-		}
 		if page.Tables != nil {
 			for _, t := range page.Tables.Tables {
 				fmt.Fprintln(&pageMd, t.Markdown)

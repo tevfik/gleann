@@ -1,7 +1,6 @@
-// Package gleann provides doc_extractor.go — the bridge between markitdown CLI
-// output and the PluginResult graph-ready format. This enables Layer 0 document
-// extraction: Go calls markitdown → gets markdown → builds PluginResult with
-// the same node/edge structure as the Python plugin.
+// This file turns the Markdown of a document into the nodes and edges of the
+// document graph, whether a built-in reader or a plugin extracted it.
+
 package gleann
 
 import (
@@ -13,93 +12,8 @@ import (
 	"strings"
 )
 
-// DocExtractor is the unified document extraction interface.
-// It tries multiple layers in order:
-//   - Layer 1: Plugin server (highest quality, e.g. Docling for PDF)
-//   - Layer 0: markitdown CLI (Python CLI, intermediate quality)
-//   - Layer -1: Go-native extraction (zero deps, always available)
-type DocExtractor struct {
-	native     *NativeExtractor
-	markitdown *MarkItDownExtractor
-	plugins    *PluginManager
-}
-
-// NewDocExtractor creates a new extractor with optional layers.
-// The NativeExtractor is always created as fallback.
-func NewDocExtractor(mid *MarkItDownExtractor, pm *PluginManager) *DocExtractor {
-	return &DocExtractor{
-		native:     NewNativeExtractor(),
-		markitdown: mid,
-		plugins:    pm,
-	}
-}
-
-// Extract tries to extract document content from the given file path.
-// Priority: Plugin server → markitdown CLI → Go-native.
-// Returns a PluginResult with graph-ready nodes and edges.
-func (de *DocExtractor) Extract(filePath string) (*PluginResult, error) {
-	ext := strings.ToLower(filepath.Ext(filePath))
-
-	// Layer 1: Plugin server (higher quality, e.g. Docling for PDF).
-	if de.plugins != nil {
-		if plugin := de.plugins.FindDocumentExtractor(ext); plugin != nil {
-			result, err := de.plugins.ProcessStructured(plugin, filePath)
-			if err == nil {
-				return result, nil
-			}
-			// Plugin failed — fall through to CLI.
-		}
-	}
-
-	// Layer 0: markitdown CLI (no Python server needed, but needs markitdown installed).
-	if de.markitdown != nil && de.markitdown.CanHandle(ext) {
-		result, err := de.ExtractWithCLI(filePath)
-		if err == nil {
-			return result, nil
-		}
-		// CLI failed — fall through to native.
-	}
-
-	// Layer -1: Go-native (zero external deps, always available).
-	if de.native != nil && de.native.CanHandle(ext) {
-		return de.ExtractNative(filePath)
-	}
-
-	return nil, fmt.Errorf("no extractor available for %s", ext)
-}
-
-// ExtractNative converts a file via pure-Go parsers and builds a PluginResult.
-func (de *DocExtractor) ExtractNative(filePath string) (*PluginResult, error) {
-	if de.native == nil {
-		return nil, fmt.Errorf("native extractor not available")
-	}
-
-	markdown, err := de.native.Extract(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("native extract: %w", err)
-	}
-
-	return MarkdownToPluginResult(markdown, filePath), nil
-}
-
-// ExtractWithCLI converts a file via markitdown CLI and builds a PluginResult
-// using Go-native heading parsing. This mirrors what section_parser.py does
-// on the Python side, producing identical node/edge structure.
-func (de *DocExtractor) ExtractWithCLI(filePath string) (*PluginResult, error) {
-	if de.markitdown == nil || !de.markitdown.Available() {
-		return nil, fmt.Errorf("markitdown CLI not available")
-	}
-
-	markdown, err := de.markitdown.Extract(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("markitdown extract: %w", err)
-	}
-
-	return MarkdownToPluginResult(markdown, filePath), nil
-}
-
 // MarkdownToPluginResult converts raw markdown text into a PluginResult
-// with the same graph-ready node/edge structure as the Python section_parser.
+// with the same graph-ready node/edge structure as the docs plugin.
 //
 // Node types:
 //   - Document: {_type: "Document", path, title, format, word_count}

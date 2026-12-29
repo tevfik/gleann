@@ -758,7 +758,7 @@ type PluginEdge struct {
 type PluginResult struct {
 	Nodes    []PluginNode `json:"nodes"`
 	Edges    []PluginEdge `json:"edges"`
-	Markdown string       `json:"markdown,omitempty"` // Raw markdown fallback (e.g. from markitdown)
+	Markdown string       `json:"markdown,omitempty"` // Raw markdown, when the plugin sends no nodes
 	// PageMarks says that the plugin wrote the "--- Page N ---" lines itself, in
 	// front of the text of each page. Otherwise such a line is document text. A
 	// plugin that does not send the field is trusted for PDF only.
@@ -817,7 +817,7 @@ func (m *PluginManager) ProcessStructuredOpts(plugin *Plugin, filePath string, o
 		result.PageMarks = v
 	}
 
-	// Capture raw markdown if present (markitdown backend).
+	// Capture raw markdown if present (a plugin without nodes).
 	if md, ok := raw["markdown"].(string); ok {
 		result.Markdown = md
 	}

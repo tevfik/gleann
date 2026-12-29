@@ -12,9 +12,6 @@ func TestDefaultPDFConfig(t *testing.T) {
 	if cfg.DPI != 150 {
 		t.Errorf("expected DPI=150, got %d", cfg.DPI)
 	}
-	if !cfg.UseMarker {
-		t.Error("expected UseMarker=true")
-	}
 }
 
 func TestAnalyzePDF_NoModel(t *testing.T) {
@@ -73,27 +70,12 @@ func TestDetectChartInDescription(t *testing.T) {
 }
 
 func TestPdfPagePrompt(t *testing.T) {
-	prompt := pdfPagePrompt(3, "")
+	prompt := pdfPagePrompt(3)
 	if prompt == "" {
 		t.Error("expected non-empty prompt")
 	}
 	if !strings.Contains(prompt, "page 3") {
 		t.Error("expected page number in prompt")
-	}
-}
-
-func TestPdfPagePrompt_WithMarkerText(t *testing.T) {
-	prompt := pdfPagePrompt(1, "Some extracted text from marker")
-	if !strings.Contains(prompt, "Some extracted text") {
-		t.Error("expected marker text in prompt")
-	}
-}
-
-func TestTryMarkerExtraction_NoServer(t *testing.T) {
-	// With no marker server running (on non-standard port), should return nil.
-	result := tryMarkerExtraction("/nonexistent.pdf")
-	if result != nil {
-		t.Error("expected nil when marker not available")
 	}
 }
 

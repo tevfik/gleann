@@ -1,21 +1,8 @@
 package multimodal
 
 import (
-	"strings"
 	"testing"
 )
-
-// ── pdfPagePrompt additional coverage ─────────────────────────
-
-func TestPdfPagePromptCov_WithMarkerDetail(t *testing.T) {
-	p := pdfPagePrompt(3, "Some marker extracted text here.")
-	if !strings.Contains(p, "page 3") {
-		t.Error("expected page number in prompt")
-	}
-	if !strings.Contains(p, "Some marker extracted text") {
-		t.Error("expected marker text in prompt")
-	}
-}
 
 // ── parseTablesFromMarkdown edge cases ────────────────────────
 

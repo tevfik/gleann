@@ -21,61 +21,6 @@ func breakTempDir(t *testing.T) {
 	t.Setenv("TEMP", missing)
 }
 
-func TestTryMarkerExtraction_Paths(t *testing.T) {
-	pdf := writeTempFile(t, "doc.pdf", "%PDF-1.4 fake")
-	tests := []struct {
-		name    string
-		health  int
-		convert func(w http.ResponseWriter, r *http.Request)
-		pdfPath string
-		want    map[int]string
-	}{
-		{"markdown published under page 1", 200, func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"markdown":"# Title"}`))
-		}, pdf, map[int]string{1: "# Title"}},
-		{"health not ok", 503, nil, pdf, nil},
-		{"convert non-200", 200, func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "x", 500)
-		}, pdf, nil},
-		{"convert invalid json", 200, func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("nope"))
-		}, pdf, nil},
-		{"convert empty markdown", 200, func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"markdown":""}`))
-		}, pdf, nil},
-		{"convert connection dropped", 200, func(w http.ResponseWriter, r *http.Request) {
-			conn, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				conn.Close()
-			}
-		}, pdf, nil},
-		{"pdf missing", 200, nil, filepath.Join(t.TempDir(), "missing.pdf"), nil},
-		{"pdf is a directory", 200, nil, t.TempDir(), nil},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/health":
-					w.WriteHeader(tc.health)
-				case "/convert":
-					if tc.convert == nil {
-						t.Error("convert must not be called")
-						return
-					}
-					tc.convert(w, r)
-				}
-			}))
-			defer srv.Close()
-			t.Setenv("GLEANN_MARKER_PLUGIN_URL", srv.URL+"/")
-			got := tryMarkerExtraction(tc.pdfPath)
-			if len(got) != len(tc.want) || got[1] != tc.want[1] {
-				t.Errorf("got %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestRenderTableMarkdown_NoHeaders(t *testing.T) {
 	if got := renderTableMarkdown(&Table{Rows: [][]string{{"a"}}}); got != "" {
 		t.Errorf("table without headers rendered %q, want empty", got)

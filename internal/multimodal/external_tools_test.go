@@ -157,35 +157,6 @@ func TestAnalyzePDFRecordsPerPageVLMErrors(t *testing.T) {
 	}
 }
 
-func TestAnalyzePDFMarkerOnlySkipsVLM(t *testing.T) {
-	fakeTools(t, map[string]string{"pdftoppm": fakePdftoppm})
-	marker, converts := stubMarkerPlugin(t, "# Title text from marker")
-	defer marker.Close()
-	t.Setenv("GLEANN_MARKER_PLUGIN_URL", marker.URL)
-	stub := newChatStub(t, 0, func(string) string { return "vlm text" })
-	pdf := writeFile(t, filepath.Join(t.TempDir(), "doc.pdf"), "%PDF")
-
-	cfg := PDFVisionConfig{UseMarker: true, MarkerOnly: true}
-	an, err := NewProcessor(stub.srv.URL, "vlm").AnalyzePDF(pdf, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if converts.Load() != 1 {
-		t.Errorf("marker /convert called %d times", converts.Load())
-	}
-	// Marker publishes the whole document under page 1: that page skips the
-	// VLM, page 2 (no marker text) still goes to it.
-	if an.Pages[0].Description != "# Title text from marker" || an.Pages[0].MarkerText == "" {
-		t.Errorf("page 1 = %+v", an.Pages[0])
-	}
-	if an.Pages[1].Description != "vlm text" {
-		t.Errorf("page 2 = %+v", an.Pages[1])
-	}
-	if got := stub.calls.Load(); got != 1 {
-		t.Errorf("VLM calls = %d, want 1 (page 2 only)", got)
-	}
-}
-
 func TestAnalyzePDFWithoutRendererFails(t *testing.T) {
 	fakeTools(t, nil) // empty PATH
 	pdf := writeFile(t, filepath.Join(t.TempDir(), "doc.pdf"), "%PDF")

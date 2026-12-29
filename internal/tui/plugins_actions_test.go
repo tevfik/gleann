@@ -90,22 +90,7 @@ func TestPluginUpdateDetailActions(t *testing.T) {
 			t.Error("c without settings must do nothing")
 		}
 	})
-	t.Run("markitdown only when required and missing", func(t *testing.T) {
-		m := actionTestModel(statusInstalled)
-		if _, cmd := m.updateDetail(tea.KeyPressMsg{Code: 'm'}); cmd != nil {
-			t.Error("m must be inert when the plugin does not need markitdown")
-		}
-		m.plugins[0].RequiresMarkitdown = true
-		m.markitdown.available = true
-		if _, cmd := m.updateDetail(tea.KeyPressMsg{Code: 'm'}); cmd != nil {
-			t.Error("m must be inert when markitdown is present")
-		}
-		m.markitdown.available = false
-		got, cmd := m.updateDetail(tea.KeyPressMsg{Code: 'm'})
-		if cmd == nil || got.(PluginModel).state != psAction || !strings.Contains(got.(PluginModel).actionMsg, "markitdown") {
-			t.Errorf("m should start the install: %+v", got.(PluginModel).actionMsg)
-		}
-	})
+
 }
 
 func TestPluginStartInstallReportsFailure(t *testing.T) {

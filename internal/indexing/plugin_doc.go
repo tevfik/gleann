@@ -207,7 +207,7 @@ func chunkPluginResult(mc *chunking.MarkdownChunker, plugin *gleann.Plugin, res 
 	mc.SetPageMarks(marks)
 	chunks := mc.ChunkDocument(doc)
 	if len(chunks) == 0 && res.Markdown != "" {
-		// Text without sections (e.g. a markitdown backend).
+		// Text without sections (a plugin that sends plain Markdown).
 		md := promoteSemanticHeadings(res.Markdown)
 		marks = marks || marksAdded(res.Markdown, md)
 		mc.SetPageMarks(marks)

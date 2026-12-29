@@ -2,14 +2,11 @@
 package multimodal
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,10 +21,8 @@ import (
 
 // PDFVisionConfig controls the PDF vision pipeline.
 type PDFVisionConfig struct {
-	DPI        int  // Render DPI for PDF pages (default: 150).
-	MaxPages   int  // Max pages to process (0 = all).
-	UseMarker  bool // Try gleann-plugin-marker first, VLM fallback for tables/charts.
-	MarkerOnly bool // Bug #6: when marker returns text for a page, skip the VLM entirely.
+	DPI      int // Render DPI for PDF pages (default: 150).
+	MaxPages int // Max pages to process (0 = all).
 	// Context, when set, is checked between pages: a cancelled analysis stops
 	// before the next page and returns the context's error. A call already in
 	// flight (one page's VLM request) is not interrupted.
@@ -37,10 +32,8 @@ type PDFVisionConfig struct {
 // DefaultPDFConfig returns sensible defaults.
 func DefaultPDFConfig() PDFVisionConfig {
 	return PDFVisionConfig{
-		DPI:        150,
-		MaxPages:   0,
-		UseMarker:  true,
-		MarkerOnly: os.Getenv("GLEANN_PDF_MARKER_ONLY") == "1",
+		DPI:      150,
+		MaxPages: 0,
 	}
 }
 
@@ -53,7 +46,6 @@ type PDFPageResult struct {
 	HasChart    bool                   // Whether a chart/figure was detected.
 	Tables      *TableExtractionResult // Extracted tables (nil if no tables detected).
 	Charts      *ChartExtractionResult // Extracted charts (nil if no charts detected).
-	MarkerText  string                 // Text from marker plugin (if available).
 	Error       error
 }
 
@@ -64,10 +56,8 @@ type PDFAnalysis struct {
 	TotalPages int
 }
 
-// AnalyzePDF processes a PDF using a hybrid pipeline:
-// 1. If marker plugin is available and UseMarker is true, get text extraction first
-// 2. Render pages to images using pdftoppm/mutool
-// 3. Send page images to VLM for table/chart detection and description
+// AnalyzePDF renders the pages of a PDF to images (pdftoppm or mutool) and has the
+// vision model describe each one, with its tables and charts.
 func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysis, error) {
 	if p.Model == "" {
 		return nil, fmt.Errorf("no multimodal model configured")
@@ -80,12 +70,6 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 	// Check if PDF exists.
 	if _, err := os.Stat(pdfPath); err != nil {
 		return nil, fmt.Errorf("PDF file not found: %w", err)
-	}
-
-	// Try marker plugin first for text extraction.
-	var markerPages map[int]string
-	if cfg.UseMarker {
-		markerPages = tryMarkerExtraction(pdfPath)
 	}
 
 	// Render PDF pages to images.
@@ -119,19 +103,6 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 			ImagePath: imgPath,
 		}
 
-		// Include marker text if available.
-		if text, ok := markerPages[pageNum]; ok {
-			result.MarkerText = text
-			// Bug #6: when marker covers the page, the VLM round-trip is
-			// pure waste — the description fields are populated from the
-			// marker text and we skip the Ollama call entirely.
-			if cfg.MarkerOnly && strings.TrimSpace(text) != "" {
-				result.Description = text
-				analysis.Pages = append(analysis.Pages, result)
-				continue
-			}
-		}
-
 		// Send page image to VLM for analysis.
 		data, err := os.ReadFile(imgPath)
 		if err != nil {
@@ -141,7 +112,7 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 		}
 
 		encoded := base64.StdEncoding.EncodeToString(data)
-		prompt := pdfPagePrompt(pageNum, result.MarkerText)
+		prompt := pdfPagePrompt(pageNum)
 
 		desc, err := p.queryOllama(prompt, encoded)
 		if err != nil {
@@ -169,7 +140,7 @@ func (p *Processor) AnalyzePDF(pdfPath string, cfg PDFVisionConfig) (*PDFAnalysi
 	var usablePages int
 	var pageErrs []error
 	for _, pg := range analysis.Pages {
-		if strings.TrimSpace(pg.Description) != "" || strings.TrimSpace(pg.MarkerText) != "" {
+		if strings.TrimSpace(pg.Description) != "" {
 			usablePages++
 		}
 		if pg.Error != nil {
@@ -342,79 +313,8 @@ func trailingPageNum(name string) (int, bool) {
 	return n, true
 }
 
-// tryMarkerExtraction attempts to get text from the gleann-plugin-marker.
-// Returns a map of page_number -> text. Non-blocking: returns nil on failure.
-func tryMarkerExtraction(pdfPath string) map[int]string {
-	// Bug #6: use the env-configured marker URL (default 8766 — matches the
-	// real gleann-plugin-marker install) and actually upload the PDF via
-	// the standard /convert multipart endpoint.
-	url := os.Getenv("GLEANN_MARKER_PLUGIN_URL")
-	if url == "" {
-		url = "http://localhost:8766"
-	}
-	url = strings.TrimRight(url, "/")
-
-	healthClient := &http.Client{Timeout: 1 * time.Second}
-	resp, err := healthClient.Get(url + "/health")
-	if err != nil {
-		return nil
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-
-	file, err := os.Open(pdfPath)
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-
-	body := &bytes.Buffer{}
-	writer := multipart.NewWriter(body)
-	part, err := writer.CreateFormFile("file", filepath.Base(pdfPath))
-	if err != nil {
-		return nil
-	}
-	if _, err := io.Copy(part, file); err != nil {
-		return nil
-	}
-	if err := writer.Close(); err != nil {
-		return nil
-	}
-
-	req, err := http.NewRequest(http.MethodPost, url+"/convert", body)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-
-	client := &http.Client{Timeout: 5 * time.Minute}
-	cResp, err := client.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer cResp.Body.Close()
-	if cResp.StatusCode != http.StatusOK {
-		return nil
-	}
-	respData, _ := io.ReadAll(cResp.Body)
-
-	// Marker returns full-document markdown plus per-page metadata. We do
-	// not currently get reliable per-page splits from the plugin, so we
-	// publish the entire markdown under page 1 — callers can detect that
-	// shape and use MarkerOnly mode to short-circuit the VLM pass.
-	var parsed struct {
-		Markdown string `json:"markdown"`
-	}
-	if err := json.Unmarshal(respData, &parsed); err != nil || parsed.Markdown == "" {
-		return nil
-	}
-	return map[int]string{1: parsed.Markdown}
-}
-
 // pdfPagePrompt generates a prompt for analyzing a PDF page image.
-func pdfPagePrompt(pageNum int, markerText string) string {
+func pdfPagePrompt(pageNum int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Analyze this PDF page (page %d). ", pageNum)
 	b.WriteString("Identify and describe:\n")
@@ -423,10 +323,6 @@ func pdfPagePrompt(pageNum int, markerText string) string {
 	b.WriteString("3. Key text content and headings\n")
 	b.WriteString("4. Any diagrams or visual elements\n\n")
 	b.WriteString("Format your response with clear sections for each element found.")
-
-	if markerText != "" {
-		fmt.Fprintf(&b, "\n\nText extraction from this page (may have formatting errors):\n%s", markerText)
-	}
 
 	return b.String()
 }

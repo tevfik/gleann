@@ -149,7 +149,7 @@ func setupPythonPluginWithProgress(pluginDir, name string, progress chan<- strin
 	pip := venvBinary(venvDir, "pip")
 	reqs := filepath.Join(pluginDir, "requirements.txt")
 	if _, err := os.Stat(reqs); err == nil {
-		progress <- "📚 Installing Python dependencies (markitdown, docling, etc.)..."
+		progress <- "📚 Installing Python dependencies..."
 		progress <- "   This may take a few minutes on first install..."
 		cmd := exec.Command(pip, "install", "-r", reqs)
 		cmd.Dir = pluginDir

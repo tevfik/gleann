@@ -314,30 +314,6 @@ func TestNativeExtractor_MissingFile(t *testing.T) {
 	}
 }
 
-func TestDocExtractor_NativeLayerFallback(t *testing.T) {
-	// DocExtractor with no markitdown and no plugins should use native.
-	de := NewDocExtractor(nil, nil)
-
-	tmp := t.TempDir()
-	csvPath := filepath.Join(tmp, "test.csv")
-	f, err := os.Create(csvPath)
-	if err != nil {
-		t.Fatalf("create temp file: %v", err)
-	}
-	w := csv.NewWriter(f)
-	w.WriteAll([][]string{{"A", "B"}, {"1", "2"}})
-	f.Close()
-
-	result, err := de.Extract(csvPath)
-	if err != nil {
-		t.Fatalf("DocExtractor native fallback: %v", err)
-	}
-	if len(result.Nodes) == 0 {
-		t.Error("expected at least 1 node from native extraction")
-	}
-	t.Logf("DocExtractor native fallback: %d nodes, %d edges", len(result.Nodes), len(result.Edges))
-}
-
 func TestHtmlToMarkdown(t *testing.T) {
 	html := `<h1>Title</h1><p>Hello world</p><h2>Sub</h2><p>Details</p>`
 	md := htmlToMarkdown(html, "test.html")

@@ -10,16 +10,15 @@ import (
 
 // PluginMeta describes a known plugin from the catalog.
 type PluginMeta struct {
-	Name               string   `json:"name"`
-	Icon               string   `json:"icon"`
-	Description        string   `json:"description"`
-	RepoURL            string   `json:"repo_url"`
-	Language           string   `json:"language"`
-	Extensions         []string `json:"extensions"`
-	HasSettings        bool     `json:"has_settings"`
-	SettingsCmd        []string `json:"settings_cmd"`
-	RequiresMarkitdown bool     `json:"requires_markitdown"`
-	Version            string   `json:"version,omitempty"` // Latest version available
+	Name        string   `json:"name"`
+	Icon        string   `json:"icon"`
+	Description string   `json:"description"`
+	RepoURL     string   `json:"repo_url"`
+	Language    string   `json:"language"`
+	Extensions  []string `json:"extensions"`
+	HasSettings bool     `json:"has_settings"`
+	SettingsCmd []string `json:"settings_cmd"`
+	Version     string   `json:"version,omitempty"` // Latest version available
 }
 
 // RegistryURL is the remote URL where the dynamic catalog is hosted.
@@ -35,15 +34,14 @@ var (
 // defaultCatalog is the fallback catalog used if fetching from the registry fails.
 var defaultCatalog = []PluginMeta{
 	{
-		Name:               "gleann-plugin-docs",
-		Icon:               "📄",
-		Description:        "High-performance native document extraction with Granite Docling BitNet 1.58b VLM, OTSL table parsing, and native DOCX.",
-		RepoURL:            "https://github.com/tevfik/gleann-plugin-docs",
-		Language:           "go (bitllm.c, docling-vlm)",
-		Extensions:         []string{".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".odt", ".ods", ".odp", ".rtf", ".epub", ".html", ".htm", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".csv", ".txt", ".md"},
-		RequiresMarkitdown: false,
-		HasSettings:        true,
-		SettingsCmd:        []string{"gleann-plugin-docs", "tui"},
+		Name:        "gleann-plugin-docs",
+		Icon:        "📄",
+		Description: "High-performance native document extraction with Granite Docling BitNet 1.58b VLM, OTSL table parsing, and native DOCX.",
+		RepoURL:     "https://github.com/tevfik/gleann-plugin-docs",
+		Language:    "go (bitllm.c, docling-vlm)",
+		Extensions:  []string{".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".odt", ".ods", ".odp", ".rtf", ".epub", ".html", ".htm", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".csv", ".txt", ".md"},
+		HasSettings: true,
+		SettingsCmd: []string{"gleann-plugin-docs", "tui"},
 	},
 	{
 		Name:        "gleann-plugin-sound",

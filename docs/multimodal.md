@@ -112,7 +112,6 @@ analysis, err := proc.AnalyzePDF("report.pdf", cfg)
 // analysis.Pages[i].Description → VLM description
 // analysis.Pages[i].HasTable   → table detected
 // analysis.Pages[i].HasChart   → chart/figure detected
-// analysis.Pages[i].MarkerText → text from marker plugin
 ```
 
 **Rendering backends** (at least one required):
@@ -120,12 +119,9 @@ analysis, err := proc.AnalyzePDF("report.pdf", cfg)
 - `mutool` (mupdf-tools) — fallback
 
 The pipeline:
-1. If `UseMarker` is true and a marker-compatible plugin answers on `GLEANN_MARKER_PLUGIN_URL`
-   (default `http://localhost:8766`; gleann-plugin-marker is archived), use its text
-2. Render each page to JPEG (`mutool`: PNG) at configured DPI
-3. Send page images to VLM with a structured prompt
-4. Detect tables and charts from VLM response
-5. Combine marker text + VLM analysis per page
+1. Render each page to JPEG (`mutool`: PNG) at configured DPI
+2. Send page images to VLM with a structured prompt
+3. Detect tables and charts from VLM response
 
 ## Audio Input
 

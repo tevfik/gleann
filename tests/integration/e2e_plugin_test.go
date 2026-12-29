@@ -17,118 +17,6 @@ import (
 )
 
 // ═══════════════════════════════════════════════════════════════
-// E2E: MarkItDown CLI Wrapper
-// ═══════════════════════════════════════════════════════════════
-
-func TestE2E_FindMarkItDown(t *testing.T) {
-	path, err := gleann.FindMarkItDown()
-	if err != nil {
-		t.Skipf("markitdown not installed: %v", err)
-	}
-	if path == "" {
-		t.Fatal("FindMarkItDown returned empty path")
-	}
-	t.Logf("markitdown found at: %s", path)
-}
-
-func TestE2E_MarkItDown_CSV(t *testing.T) {
-	ext := gleann.NewMarkItDownExtractor()
-	if ext == nil {
-		t.Skip("markitdown not available")
-	}
-
-	// Create a temp CSV file.
-	dir := t.TempDir()
-	csvPath := filepath.Join(dir, "data.csv")
-	err := os.WriteFile(csvPath, []byte("name,age,city\nAlice,30,Istanbul\nBob,25,Ankara\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	md, err := ext.Extract(csvPath)
-	if err != nil {
-		t.Fatalf("Extract CSV: %v", err)
-	}
-
-	if !strings.Contains(md, "Alice") {
-		t.Errorf("expected 'Alice' in output, got: %s", md[:min(len(md), 200)])
-	}
-	if !strings.Contains(md, "Ankara") {
-		t.Errorf("expected 'Ankara' in output, got: %s", md[:min(len(md), 200)])
-	}
-	t.Logf("CSV extraction produced %d bytes", len(md))
-}
-
-func TestE2E_MarkItDown_CanHandle(t *testing.T) {
-	ext := gleann.NewMarkItDownExtractor()
-	if ext == nil {
-		t.Skip("markitdown not available")
-	}
-
-	// These should be handled.
-	for _, e := range []string{".pdf", ".docx", ".xlsx", ".pptx", ".csv", ".png", ".jpg"} {
-		if !ext.CanHandle(e) {
-			t.Errorf("expected CanHandle(%s) = true", e)
-		}
-	}
-
-	// These should NOT be handled.
-	for _, e := range []string{".go", ".py", ".txt", ".html", ".json", ".rs"} {
-		if ext.CanHandle(e) {
-			t.Errorf("expected CanHandle(%s) = false", e)
-		}
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════
-// E2E: DocExtractor (Layer 0 → PluginResult)
-// ═══════════════════════════════════════════════════════════════
-
-func TestE2E_DocExtractor_CSVToPluginResult(t *testing.T) {
-	ext := gleann.NewMarkItDownExtractor()
-	if ext == nil {
-		t.Skip("markitdown not available")
-	}
-
-	dir := t.TempDir()
-	csvPath := filepath.Join(dir, "people.csv")
-	err := os.WriteFile(csvPath, []byte("id,name,role\n1,Alice,Engineer\n2,Bob,Designer\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	de := gleann.NewDocExtractor(ext, nil)
-	result, err := de.Extract(csvPath)
-	if err != nil {
-		t.Fatalf("Extract CSV: %v", err)
-	}
-
-	// Must have at least a Document node.
-	if len(result.Nodes) < 1 {
-		t.Fatal("expected at least 1 node (Document)")
-	}
-	if result.Nodes[0].Type != "Document" {
-		t.Errorf("first node should be Document, got %s", result.Nodes[0].Type)
-	}
-
-	// Check format.
-	if result.Nodes[0].Data["format"] != "csv" {
-		t.Errorf("expected format 'csv', got %v", result.Nodes[0].Data["format"])
-	}
-
-	t.Logf("DocExtractor produced %d nodes, %d edges", len(result.Nodes), len(result.Edges))
-}
-
-func TestE2E_DocExtractor_FallbackOrder(t *testing.T) {
-	// With nil plugin manager + nil markitdown → should error.
-	de := gleann.NewDocExtractor(nil, nil)
-	_, err := de.Extract("file.pdf")
-	if err == nil {
-		t.Error("expected error with nil extractors")
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════
 // E2E: MarkdownToPluginResult (Go-native parsing)
 // ═══════════════════════════════════════════════════════════════
 
@@ -421,75 +309,6 @@ func TestE2E_CrossPlatform_SharedLibExtension(t *testing.T) {
 	t.Logf("Platform %s: shared lib ext = %s", runtime.GOOS, expectedExt)
 }
 
-func TestE2E_CrossPlatform_MarkItDownPaths(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("cannot get user home dir")
-	}
-
-	// The FindMarkItDown function should check platform-appropriate paths.
-	var expectedPaths []string
-	switch runtime.GOOS {
-	case "windows":
-		expectedPaths = []string{
-			filepath.Join(home, "AppData", "Roaming", "Python", "Scripts", "markitdown.exe"),
-			filepath.Join(home, ".local", "bin", "markitdown.exe"),
-		}
-	case "darwin":
-		expectedPaths = []string{
-			filepath.Join(home, ".local", "bin", "markitdown"),
-			filepath.Join(home, "Library", "Python", "bin", "markitdown"),
-		}
-	default: // linux
-		expectedPaths = []string{
-			filepath.Join(home, ".local", "bin", "markitdown"),
-			filepath.Join(home, ".local", "pipx", "venvs", "markitdown", "bin", "markitdown"),
-		}
-	}
-
-	t.Logf("Expected markitdown paths on %s:", runtime.GOOS)
-	for _, p := range expectedPaths {
-		exists := "✗"
-		if _, err := os.Stat(p); err == nil {
-			exists = "✓"
-		}
-		t.Logf("  %s %s", exists, p)
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════
-// E2E: Symlink (Windows compatibility)
-// ═══════════════════════════════════════════════════════════════
-
-func TestE2E_CrossPlatform_Symlink(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "source")
-	dst := filepath.Join(dir, "link")
-
-	if err := os.MkdirAll(src, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	err := os.Symlink(src, dst)
-	if err != nil {
-		if runtime.GOOS == "windows" {
-			t.Logf("Symlink failed on Windows (expected without admin): %v", err)
-			t.Log("RECOMMENDATION: Use os.Rename or directory copy on Windows instead of symlinks")
-		} else {
-			t.Fatalf("Symlink failed on %s: %v", runtime.GOOS, err)
-		}
-	} else {
-		// Verify it's a symlink.
-		info, err := os.Lstat(dst)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			t.Error("expected symlink mode")
-		}
-	}
-}
-
 // ═══════════════════════════════════════════════════════════════
 // E2E: Go-Native Document Extraction (zero Python deps)
 // ═══════════════════════════════════════════════════════════════
@@ -515,7 +334,7 @@ func TestE2E_NativeExtractor_CSV(t *testing.T) {
 }
 
 func TestE2E_NativeExtractor_FullPipeline(t *testing.T) {
-	// Full pipeline: CSV → NativeExtractor → DocExtractor → PluginResult → graph nodes
+	// Full pipeline: CSV → Markdown → graph nodes
 	tmp := t.TempDir()
 	csvPath := filepath.Join(tmp, "pipeline.csv")
 
@@ -524,12 +343,11 @@ func TestE2E_NativeExtractor_FullPipeline(t *testing.T) {
 	w.WriteAll([][]string{{"Name", "Score"}, {"Alpha", "95"}, {"Beta", "87"}})
 	f.Close()
 
-	// DocExtractor with NO markitdown, NO plugins → should use native.
-	de := gleann.NewDocExtractor(nil, nil)
-	result, err := de.Extract(csvPath)
+	md, err := gleann.NewNativeExtractor().Extract(csvPath)
 	if err != nil {
-		t.Fatalf("DocExtractor native pipeline: %v", err)
+		t.Fatalf("native CSV extract: %v", err)
 	}
+	result := gleann.MarkdownToPluginResult(md, csvPath)
 
 	if len(result.Nodes) == 0 {
 		t.Fatal("expected at least 1 node")
@@ -598,7 +416,7 @@ func TestE2E_DoclingPlugin_Health(t *testing.T) {
 	if health.Status != "ok" || health.Backends == nil {
 		t.Skipf("service at %s is not a healthy gleann document plugin (status=%q, backends=%v)", plugin.URL, health.Status, health.Backends)
 	}
-	t.Logf("Backends: markitdown=%v, docling=%v, docling-eif=%v", health.Backends["markitdown"], health.Backends["docling"], health.Backends["docling-eif"])
+	t.Logf("Backends: docling=%v, docling-eif=%v", health.Backends["docling"], health.Backends["docling-eif"])
 
 	if !health.Backends["docling"] && !health.Backends["docling-eif"] {
 		t.Skip("Docling backend is not available — skipping test since docling is not installed in plugin venv")

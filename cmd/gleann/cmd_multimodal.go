@@ -122,12 +122,7 @@ func cmdMultimodalAnalyze(args []string) {
 					fmt.Printf("  Page %d: error — %v\n", page.PageNum, page.Error)
 					continue
 				}
-				desc := page.Description
-				if page.MarkerText != "" {
-					desc = page.MarkerText
-				}
-				desc = textcut.Clip(desc, 300)
-				fmt.Printf("  Page %d: %s\n", page.PageNum, desc)
+				fmt.Printf("  Page %d: %s\n", page.PageNum, textcut.Clip(page.Description, 300))
 			}
 
 		default:

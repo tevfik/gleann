@@ -141,7 +141,7 @@ func TestH2bPluginBrokenRegistryCountsAsEmpty(t *testing.T) {
 
 func TestH2bPluginMainKeys(t *testing.T) {
 	h2bHome(t)
-	h2bEmptyPath(t) // no markitdown, pip or pipx: installs fail at once, offline
+	h2bEmptyPath(t) // no git: installs fail at once, offline
 
 	t.Run("u uninstalls only installed plugins", func(t *testing.T) {
 		m := actionTestModel(statusNotInstalled, statusInstalled)
@@ -186,28 +186,6 @@ func TestH2bPluginMainKeys(t *testing.T) {
 		}
 	})
 
-	t.Run("m installs markitdown only when needed", func(t *testing.T) {
-		m := actionTestModel(statusInstalled)
-		m.state = psMain
-		if _, cmd := m.Update(h2bKey("m")); cmd != nil {
-			t.Error("m without a markitdown dependency must do nothing")
-		}
-		m.plugins[0].RequiresMarkitdown = true
-		r, cmd := m.Update(h2bKey("m"))
-		pm := r.(PluginModel)
-		if pm.state != psAction || cmd == nil {
-			t.Fatalf("m must start the markitdown install: state=%v", pm.state)
-		}
-		msg := cmd().(pluginActionMsg)
-		if msg.plugin != "markitdown" || msg.action != "install" || msg.err == nil {
-			t.Fatalf("with no pip or pipx the install must fail: %+v", msg)
-		}
-		r, _ = pm.Update(msg)
-		if pm := r.(PluginModel); pm.state != psResult || !strings.Contains(pm.View().Content, "✗") {
-			t.Errorf("the failure must be shown: %q", pm.status)
-		}
-	})
-
 	t.Run("keys are ignored while an action runs", func(t *testing.T) {
 		m := actionTestModel(statusInstalled)
 		m.state = psAction
@@ -218,47 +196,34 @@ func TestH2bPluginMainKeys(t *testing.T) {
 	})
 }
 
-func TestH2bDetectMarkitdownMissing(t *testing.T) {
-	h2bHome(t)
-	h2bEmptyPath(t)
-	if st := detectMarkitdown(); st.available || st.path != "" {
-		t.Errorf("markitdown found with an empty PATH: %+v", st)
-	}
-}
-
-func TestH2bPluginViewsShowTheMarkitdownDependency(t *testing.T) {
+func TestH2bPluginViews(t *testing.T) {
 	h2bHome(t)
 	m := actionTestModel(statusNotInstalled)
 	m.state = psMain
-	m.plugins[0].RequiresMarkitdown = true
 	m.plugins[0].Extensions = []string{".pdf", ".docx"}
 	m.status = "↻ Refreshed"
 
 	main := m.viewMain()
-	for _, s := range []string{"markitdown not installed", "m markitdown", ".pdf .docx", "↻ Refreshed"} {
+	for _, s := range []string{".pdf .docx", "↻ Refreshed"} {
 		if !strings.Contains(main, s) {
 			t.Errorf("main view lacks %q:\n%s", s, main)
 		}
 	}
 	detail := m.viewDetail()
-	for _, s := range []string{"Dependencies", "Not installed", "press m to install", "Press i to install", "esc back • i install"} {
+	for _, s := range []string{"Press i to install", "esc back • i install"} {
 		if !strings.Contains(detail, s) {
 			t.Errorf("detail view lacks %q:\n%s", s, detail)
 		}
 	}
 
-	m.markitdown = markitdownStatus{available: true, path: filepath.Join("bin", "markitdown")}
 	m.statuses[0] = statusInstalled
 	m.plugins[0].HasSettings = false
 	detail = m.viewDetail()
-	if !strings.Contains(detail, filepath.Join("bin", "markitdown")) || !strings.Contains(detail, "Press u to uninstall") {
-		t.Errorf("detail view with markitdown present:\n%s", detail)
+	if !strings.Contains(detail, "Press u to uninstall") {
+		t.Errorf("detail view of an installed plugin:\n%s", detail)
 	}
 	if strings.Contains(detail, "configure") {
 		t.Errorf("a plugin without settings offers configure:\n%s", detail)
-	}
-	if main := m.viewMain(); strings.Contains(main, "markitdown not installed") {
-		t.Errorf("warning shown although markitdown is present:\n%s", main)
 	}
 }
 

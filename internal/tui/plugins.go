@@ -48,21 +48,6 @@ func (s pluginStatus) Badge() string {
 	}
 }
 
-// --- Layer 0 status (markitdown CLI) ---
-
-type markitdownStatus struct {
-	available bool
-	path      string
-}
-
-func detectMarkitdown() markitdownStatus {
-	path, err := gleann.FindMarkItDown()
-	if err != nil {
-		return markitdownStatus{}
-	}
-	return markitdownStatus{available: true, path: path}
-}
-
 // --- Plugin screen states ---
 
 type pluginScreenState int
@@ -95,7 +80,6 @@ type pluginInstallProgressMsg struct {
 type PluginModel struct {
 	plugins       []gleann.PluginMeta
 	statuses      []pluginStatus
-	markitdown    markitdownStatus
 	registry      *gleann.PluginRegistry
 	manager       *gleann.PluginManager
 	cursor        int
@@ -181,10 +165,7 @@ type settingsSummaryMsg struct {
 // NewPluginModel creates a new plugin management screen.
 func NewPluginModel() PluginModel {
 	catalog := gleann.FetchPluginCatalog()
-	m := PluginModel{
-		plugins:    catalog,
-		markitdown: detectMarkitdown(),
-	}
+	m := PluginModel{plugins: catalog}
 	m.statuses = make([]pluginStatus, len(catalog))
 	m.refreshStatuses()
 	return m
@@ -208,8 +189,6 @@ func (m *PluginModel) refreshStatuses() {
 	for i, info := range m.plugins {
 		m.statuses[i] = m.checkPluginStatus(info)
 	}
-
-	m.markitdown = detectMarkitdown()
 }
 
 // pluginAliases accepts legacy short-form names (e.g. "gleann-sound" →
@@ -368,12 +347,6 @@ func (m PluginModel) updateMain(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.startUninstall()
 		}
 
-	case "m":
-		// Install markitdown CLI when the selected plugin requires it.
-		if m.cursor >= 0 && m.cursor < len(m.plugins) && m.plugins[m.cursor].RequiresMarkitdown && !m.markitdown.available {
-			return m.startMarkitdownInstall()
-		}
-
 	case "r":
 		m.refreshStatuses()
 		m.status = "↻ Refreshed"
@@ -403,12 +376,6 @@ func (m PluginModel) updateDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// Open the plugin's own configuration TUI as a subprocess.
 		if m.statuses[m.cursor] != statusNotInstalled && m.plugins[m.cursor].HasSettings {
 			return m.startConfigure()
-		}
-
-	case "m":
-		// Install markitdown when this plugin requires it.
-		if m.plugins[m.cursor].RequiresMarkitdown && !m.markitdown.available {
-			return m.startMarkitdownInstall()
 		}
 
 	case "u":
@@ -666,27 +633,6 @@ func (m PluginModel) startUninstall() (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m PluginModel) startMarkitdownInstall() (tea.Model, tea.Cmd) {
-	m.state = psAction
-	m.actionMsg = "Installing markitdown CLI..."
-
-	return m, func() tea.Msg {
-		path, err := gleann.InstallMarkItDown()
-		if err != nil {
-			return pluginActionMsg{
-				plugin: "markitdown",
-				action: "install",
-				err:    err,
-			}
-		}
-		return pluginActionMsg{
-			plugin: "markitdown",
-			action: "install",
-			output: fmt.Sprintf("markitdown installed at %s", path),
-		}
-	}
-}
-
 // Quitting returns whether the user wants to leave.
 func (m PluginModel) Quitting() bool {
 	return m.quitting
@@ -743,11 +689,6 @@ func (m PluginModel) viewMain() string {
 		)
 		b.WriteString(exts + "\n")
 
-		// Inline dependency warning for plugins that need markitdown.
-		if info.RequiresMarkitdown && !m.markitdown.available {
-			warn := lipgloss.NewStyle().Foreground(ColorError).Render("    ⚠ markitdown not installed  (press m to install)")
-			b.WriteString(warn + "\n")
-		}
 		b.WriteString("\n")
 	}
 
@@ -757,11 +698,7 @@ func (m PluginModel) viewMain() string {
 	}
 
 	// Footer.
-	helpMain := "  ↑/↓ navigate • enter detail • i install • u uninstall • r refresh • q back"
-	if m.plugins[m.cursor].RequiresMarkitdown && !m.markitdown.available {
-		helpMain = "  ↑/↓ navigate • enter detail • i install • m markitdown • r refresh • q back"
-	}
-	help := HelpStyle.Render(helpMain)
+	help := HelpStyle.Render("  ↑/↓ navigate • enter detail • i install • u uninstall • r refresh • q back")
 	b.WriteString(help + "\n")
 
 	return b.String()
@@ -794,19 +731,6 @@ func (m PluginModel) viewDetail() string {
 	b.WriteString("  " + labelSt.Render("Location:") + " " + lipgloss.NewStyle().Foreground(ColorDimFg).Render(pluginDir) + "\n")
 
 	b.WriteString("\n")
-
-	// Dependencies section (e.g. markitdown for gleann-docs).
-	if info.RequiresMarkitdown {
-		b.WriteString("\n")
-		b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorAccent).Bold(true).Render("Dependencies") + "\n")
-		if m.markitdown.available {
-			b.WriteString("  " + labelSt.Render("markitdown:") + " " + SuccessBadge.Render("✓ "+m.markitdown.path) + "\n")
-		} else {
-			b.WriteString("  " + labelSt.Render("markitdown:") + " " +
-				lipgloss.NewStyle().Foreground(ColorError).Render("○ Not installed") +
-				lipgloss.NewStyle().Foreground(ColorDimFg).Render("  (press m to install)") + "\n")
-		}
-	}
 
 	b.WriteString(m.viewMissing())
 

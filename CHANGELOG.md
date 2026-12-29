@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - **No false alarm about the language.** An English question that an English index has nothing about got the note that the text is "probably in another language", which sent agents off to translate it. When the index holds text in the language of the question, the note now says that it may have nothing on the subject or use other words for it. When the language is not clear, it names both reasons.
 
+### Removed
+- **What was left of markitdown and the marker plugin.** Indexing has read documents with the built-in readers or the docs plugin for long, but the plugin screen still offered to install the `markitdown` command, and a PDF analysed by the vision model was first sent to whatever answered on port 8766, where the archived `gleann-plugin-marker` used to listen. Both are gone, with `GLEANN_MARKER_PLUGIN_URL`, `GLEANN_PDF_MARKER_ONLY` and the field `requires_markitdown` of `/api/plugins`. The Go package `pkg/gleann` loses `DocExtractor` and `MarkItDownExtractor`; use `NativeExtractor` and `MarkdownToPluginResult`.
+
 ## [v1.30.0] — 2026-12-28
 
 ### Added

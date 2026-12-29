@@ -242,17 +242,9 @@ tasks:
     desc: Run Go integration E2E tests (Requires Ollama)
     deps: [build]
     cmds:
-      - echo "🧪 Running E2E tests (requires Ollama + markitdown)..."
+      - echo "🧪 Running E2E tests (requires Ollama)..."
       - go test ./tests/integration/ -run TestE2E -v -count=1 -timeout 8m
       - echo "✅ E2E tests passed"
-
-  test-e2e-plugins:
-    desc: Run E2E plugin bash tests
-    deps: [build]
-    cmds:
-      - echo "🧪 Running E2E plugin bash tests..."
-      - bash tests/e2e/plugin_test.sh
-      - echo "✅ E2E plugin tests passed"
 
   test-e2e-full:
     desc: Run full E2E bash suite against gleann-full binary

@@ -149,14 +149,12 @@ Rate-limited requests receive `429 Too Many Requests` with a `Retry-After: 1` he
 | `GLEANN_MULTIMODAL_CACHE` | on | `0`, `off` or `false` disables the on-disk cache of generated descriptions |
 | `GLEANN_MULTIMODAL_CACHE_DIR` | `~/.gleann/cache/multimodal` | Directory of that cache |
 | `GLEANN_EXIFTOOL` | off | Set to `1` to add `exiftool` output to a file's metadata (needs `exiftool` on `PATH`) |
-| `GLEANN_PDF_MARKER_ONLY` | off | Set to `1` to extract PDF text with the marker plugin only, without the page-by-page vision pass |
 | `GLEANN_TEXT_ENCODING` | `windows-1254` | Encoding of text files that are neither UTF-8 nor marked with a byte order mark (a label such as `windows-1251`, `iso-8859-2` or `shift_jis`). The default also reads Western European files. HTML files that declare an encoding use it |
 | `GLEANN_AUDIO_PLUGIN_URL` | registered plugin | Base URL of the audio transcription plugin; `off` or `none` disables it. When unset, gleann takes the URL of a registered audio plugin and sets this variable for the process |
 | `GLEANN_AUDIO_LANGUAGE` | config `audio_language`, else auto-detect | Language code (`tr`, `en`, ...) or comma list of candidates (`tr,en`) sent to the audio transcription plugin with every file; `auto` forces detection. The variable beats the config key; an invalid value is ignored. See `audio_language` in [configuration](configuration.md) |
 | `GLEANN_VISION_PLUGIN_URL` | registered plugin | Base URL of the vision plugin; `off` disables it. When unset, gleann takes the URL of a registered vision plugin |
 | `GLEANN_AUDIO_PLUGIN_TOKEN` | plugin token | Bearer token sent to the audio plugin at `GLEANN_AUDIO_PLUGIN_URL`. gleann sets it for the process from the plugin's stored token (or `token` in plugins.json) when it resolves the audio plugin |
 | `GLEANN_VISION_PLUGIN_TOKEN` | plugin token | Bearer token sent to the vision plugin at `GLEANN_VISION_PLUGIN_URL`, set the same way |
-| `GLEANN_MARKER_PLUGIN_URL` | `http://localhost:8766` | Base URL of the marker (PDF to text) plugin |
 | `GLEANN_DOCLING_VLM` | — | Set to `1` by gleann (unless you set it) when the granite-docling model `~/.gleann/models/granite-docling/granite_docling_bitnet_dense.eifm` exists; gleann itself does not read it afterwards |
 
 **Indexing**: When set, `gleann index build` processes images/audio/video files through the multimodal model, converting them to text descriptions for search.

@@ -314,35 +314,9 @@ cat ~/.gleann/logs/my-plugin.log
 - [gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs) — PDF/DOCX/Office (Go + C: in-process Docling BitNet VLM + OTSL table parser, fast pdftotext hybrid)
 - [gleann-plugin-marker](https://github.com/tevfik/gleann-plugin-marker) — archived; High-accuracy PDF/DOCX/images (Python: marker-pdf + Surya OCR)
 - [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) — Audio transcription (Go + whisper.cpp)
+## Formats gleann Reads without a Plugin
 
-## Extraction Backend Benchmark
-
-For a comprehensive comparison of all 4 extraction backends (go-native, markitdown-cli, plugin-docs, plugin-marker (archived)) across 6 file formats with 12+ metrics, see the standalone benchmark document:
-
-**[PLUGIN_BENCHMARK.md](PLUGIN_BENCHMARK.md)**
-
-### Quick Summary
-
-| Backend | Layer | Avg Latency | Sections | Formats | Dependencies |
-|---------|:-----:|:-----------:|:--------:|:-------:|-------------|
-| **go-native** | -1 | **<1ms** | 5.7 | 6\* | Zero (always available) |
-| **plugin-docs** | 1a | <50ms (text) / ~1s (VLM) | 5.0 | 6+ | Standalone Go + C runtime (zero Python) |
-| **markitdown-cli** | 0 | 396ms | 0.0 | 2\*\* | Python markitdown |
-| **plugin-marker** | 1b | 1026ms | 9.0 | 4 | Python marker-pdf + surya OCR |
-
-\* The formats in the benchmark. The built-in readers know PDF with a text layer, DOCX, PPTX, XLSX (also with macros and as templates, such as `.xlsm`), UDF documents of UYAP, electronic invoices (UBL `.xml`), ODT, ODS, ODP, RTF, EPUB, HTML, CSV, Jupyter notebooks, saved e-mail (`.eml` and the `.msg` of Outlook), mailboxes (`.mbox`), calendars (`.ics`), contacts (`.vcf`) and web archives (`.mht`). Scans, images and the old `.doc`, `.xls` and `.ppt` need the docs plugin.
-
-\*\* markitdown-cli requires optional deps for DOCX/XLSX/PPTX (`pip install markitdown[all]`)
-
-### Running the Benchmark
-
-```bash
-# Go test (recommended — tests all 4 backends including go-native)
-go test ./tests/benchmarks/ -run TestPluginBenchmark -v -timeout 300s
-
-# Or via the shell script (3 backends, auto-starts plugins)
-./tests/e2e/plugin_benchmark.sh
-```
+The built-in readers know PDF with a text layer, DOCX, PPTX, XLSX (also with macros and as templates, such as `.xlsm`), UDF documents of UYAP, electronic invoices (UBL `.xml`), ODT, ODS, ODP, RTF, EPUB, HTML, CSV, Jupyter notebooks, saved e-mail (`.eml` and the `.msg` of Outlook), mailboxes (`.mbox`), calendars (`.ics`), contacts (`.vcf`) and web archives (`.mht`). Scans, images and the old `.doc`, `.xls` and `.ppt` need the docs plugin.
 
 ## Further Reading
 

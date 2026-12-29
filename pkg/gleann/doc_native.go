@@ -1,7 +1,5 @@
-// Package gleann provides doc_native.go — pure-Go document extraction.
-//
-// This is "Layer -1": fully Go-native extraction with ZERO external dependencies.
-// No Python, no CLI tools, no network calls. Supports:
+// The built-in document readers: pure Go, no programs, no network calls. A plugin
+// that reads the format is asked first; these are the fallback. They read:
 //
 //   - CSV:  encoding/csv (stdlib)
 //   - DOCX: archive/zip + encoding/xml (stdlib — OOXML is just zipped XML)
@@ -14,10 +12,7 @@
 //   - RTF: doc_native_rtf.go
 //   - Saved e-mail: net/mail + mime (stdlib)
 //   - Markdown: passthrough (already text)
-//
-// Fallback chain:
-//
-//	Layer -1 (Go-native) → Layer 0 (markitdown CLI) → Layer 1 (Python plugin)
+
 package gleann
 
 import (

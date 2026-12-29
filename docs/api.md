@@ -897,8 +897,8 @@ A `504` is never "it may have worked" for the client that sent the upload: the a
 has cleaned up, and a build that finishes in the same instant as the deadline is taken back too (the index is kept only
 if the response can still be sent as `200`). Limits:
 
-- Not everything is cancelled at once. The write of the passages and, for a PDF analysed by the vision model, the
-  marker pre-pass (up to 5 minutes), rendering the pages and the page that is being analysed (up to 2 minutes) run to
+- Not everything is cancelled at once. The write of the passages and, for a PDF analysed by the vision model,
+  rendering the pages and the page that is being analysed (up to 2 minutes) run to
   their end; the vision pass stops before the next page. With the default build limit (10 minutes) the write
   window of 30 minutes leaves room for all of that. With `GLEANN_TIMEOUT_BUILD_S` above about 24 minutes the margin is
   the fixed 5 minutes, and a PDF pass that long can end after the write deadline: the client then sees a closed

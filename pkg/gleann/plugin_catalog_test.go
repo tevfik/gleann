@@ -129,9 +129,6 @@ func TestCatalogRegistryParity(t *testing.T) {
 		if !reflect.DeepEqual(reg.Extensions, def.Extensions) {
 			t.Errorf("%s: Extensions registry=%v defaultCatalog=%v", def.Name, reg.Extensions, def.Extensions)
 		}
-		if reg.RequiresMarkitdown != def.RequiresMarkitdown {
-			t.Errorf("%s: RequiresMarkitdown registry=%v defaultCatalog=%v", def.Name, reg.RequiresMarkitdown, def.RequiresMarkitdown)
-		}
 		if reg.HasSettings != def.HasSettings {
 			t.Errorf("%s: HasSettings registry=%v defaultCatalog=%v", def.Name, reg.HasSettings, def.HasSettings)
 		}

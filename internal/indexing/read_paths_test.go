@@ -475,14 +475,14 @@ func TestReadDocumentsForFilesModeAndIgnore(t *testing.T) {
 
 func TestVisionPDFItems(t *testing.T) {
 	analysis := &multimodal.PDFAnalysis{Pages: []multimodal.PDFPageResult{
-		{PageNum: 1, Description: "# Cover\n\nThe cover shows a kestrel.", MarkerText: "Kestrel Annual Report"},
+		{PageNum: 1, Description: "# Cover\n\nThe cover shows a kestrel."},
 		{PageNum: 2, Description: "plain description without heading", Tables: &multimodal.TableExtractionResult{
 			Tables: []multimodal.Table{{Markdown: "| a | b |\n|---|---|\n| 1 | 2 |"}},
 		}},
 		{PageNum: 3},
 	}}
 	items, full := visionPDFItems(analysis, "report.pdf", chunking.NewMarkdownChunker(512, 0))
-	for _, want := range []string{"--- Page 1 ---", "kestrel", "Kestrel Annual Report", "--- Page 2 ---", "| 1 | 2 |", "--- Page 3 ---"} {
+	for _, want := range []string{"--- Page 1 ---", "kestrel", "--- Page 2 ---", "| 1 | 2 |", "--- Page 3 ---"} {
 		if !strings.Contains(full, want) {
 			t.Errorf("full markdown lacks %q:\n%s", want, full)
 		}

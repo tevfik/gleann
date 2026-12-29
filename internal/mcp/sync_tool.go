@@ -74,7 +74,7 @@ func (s *Server) buildSyncTool() mcp.Tool {
 			mcp.Enum("code", "docs", "all"),
 		),
 		mcp.WithBoolean("no_plugins",
-			mcp.Description("Explicitly disable external document extraction plugins (e.g. markitdown). Defaults to true when mode is 'code'."),
+			mcp.Description("Explicitly disable external document extraction plugins (e.g. gleann-plugin-docs). Defaults to true when mode is 'code'."),
 		),
 		mcp.WithArray("files",
 			mcp.Description("Optional list of specific file paths to sync. If omitted, all modified, added, and deleted files in the workspace are automatically detected and synced."),

@@ -464,7 +464,7 @@ func IsMarkdownFile(filename string) bool {
 
 // ParseMarkdownHeadings extracts heading structure from raw markdown text.
 // This is the Go-side parser for when structured JSON is not available
-// (e.g. indexing a local .md file directly or parsing markitdown output).
+// (e.g. indexing a local .md file directly or the Markdown of a plugin).
 //
 // Handles edge cases:
 //   - Skips headings inside fenced code blocks (``` or ~~~)
