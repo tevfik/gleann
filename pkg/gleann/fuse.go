@@ -19,7 +19,11 @@ import (
 // in both orders scores 1. Otherwise the results are sorted by Score as before. Reranked results keep their
 // cross-encoder scores, which already compare across indexes.
 //
-// Limits: BM25 scores use each index's own term statistics, and distances compare only between indexes embedded
+// The BM25 scores are those of the indexes taken as one (scoresTogether) when all results come with what that needs,
+// and the best passage with a word that is rare in all of them together is among the first three (seatRare).
+// Otherwise each index's own are used.
+//
+// Limits: each index's own BM25 scores use its own term statistics, and distances compare only between indexes embedded
 // the same way (same model and the same passage/query prefixes), so mixing an index built with E5 prefixes and one
 // built without makes the vector order approximate.
 func FuseAcrossIndexes(results []SearchResult, indexes int, alpha float32) []SearchResult {
@@ -54,8 +58,24 @@ func CrossIndexScores(results []SearchResult, indexes int, alpha float32) ([]flo
 	if alpha > 0 && !haveDistance {
 		return nil, false
 	}
+	rare := -1
+	bm25 := make([]*float32, len(results))
+	for i, r := range results {
+		bm25[i] = r.BM25Score
+	}
+	if alpha < 1 {
+		if together, best, ok := scoresTogether(results); ok {
+			rare = best
+			for i := range results {
+				bm25[i] = nil
+				if together[i] > 0 {
+					bm25[i] = &together[i]
+				}
+			}
+		}
+	}
 	if alpha > 0 && alpha < 1 && slices.ContainsFunc(results, func(r SearchResult) bool { return r.keywords }) {
-		return crossKeywordScores(results, min(alpha, togetherAlpha)), true
+		return crossKeywordScores(results, bm25, min(alpha, togetherAlpha)), true
 	}
 	const kRRF = 60.0
 	fused := make([]float32, len(results))
@@ -75,11 +95,11 @@ func CrossIndexScores(results []SearchResult, indexes int, alpha float32) ([]flo
 	if alpha < 1 {
 		var lex []int
 		for _, i := range order {
-			if results[i].BM25Score != nil {
+			if bm25[i] != nil {
 				lex = append(lex, i)
 			}
 		}
-		sort.SliceStable(lex, func(a, b int) bool { return *results[lex[a]].BM25Score > *results[lex[b]].BM25Score })
+		sort.SliceStable(lex, func(a, b int) bool { return *bm25[lex[a]] > *bm25[lex[b]] })
 		for rank, i := range lex {
 			fused[i] += (1 - alpha) / (kRRF + float32(rank+1))
 		}
@@ -88,19 +108,23 @@ func CrossIndexScores(results []SearchResult, indexes int, alpha float32) ([]flo
 	for i := range fused {
 		fused[i] /= best
 	}
+	if rare >= 0 {
+		seatRare(fused, rare)
+	}
 	return fused, true
 }
 
 // crossKeywordScores is CrossIndexScores for a query for keywords: by the raw
-// values instead of ranks, as in the search of one index (queryFusion).
-func crossKeywordScores(results []SearchResult, alpha float32) []float32 {
+// values instead of ranks, as in the search of one index (queryFusion). bm25 holds
+// the BM25 score of each result, nil without one.
+func crossKeywordScores(results []SearchResult, bm25 []*float32, alpha float32) []float32 {
 	lo, hi, top := float32(math.Inf(1)), float32(math.Inf(-1)), float32(0)
-	for _, r := range results {
+	for i, r := range results {
 		if r.VectorDistance != nil {
 			lo, hi = min(lo, *r.VectorDistance), max(hi, *r.VectorDistance)
 		}
-		if r.BM25Score != nil {
-			top = max(top, *r.BM25Score)
+		if bm25[i] != nil {
+			top = max(top, *bm25[i])
 		}
 	}
 	scores := make([]float32, len(results))
@@ -112,8 +136,8 @@ func crossKeywordScores(results []SearchResult, alpha float32) []float32 {
 			}
 			scores[i] = alpha * near
 		}
-		if r.BM25Score != nil && top > 0 {
-			scores[i] += (1 - alpha) * max(0, *r.BM25Score) / top
+		if bm25[i] != nil && top > 0 {
+			scores[i] += (1 - alpha) * max(0, *bm25[i]) / top
 		}
 	}
 	return scores

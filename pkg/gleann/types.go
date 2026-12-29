@@ -104,6 +104,8 @@ type SearchResult struct {
 	demoted bool
 	// keywords: found by a query whose words all occur in few passages (queryFusion).
 	keywords bool
+	// words: what the words of the query are worth in this result (fillWords).
+	words *resultWords
 	// tableRow is how much of the query one row of this table holds (rankTables).
 	tableRow float32
 	// wholeName: this is a contact whose whole name the query holds (rankTables).

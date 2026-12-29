@@ -149,6 +149,39 @@ func (f *FTSScorer) searcherIDs(ctx context.Context, rowids []int64) ([]int64, e
 	return ids, nil
 }
 
+// rowIDs translates searcher IDs to lex rowids, in their order (the other way
+// round from searcherIDs). An unknown slot becomes 0, which no passage has.
+func (f *FTSScorer) rowIDs(ctx context.Context, ids []int64) ([]int64, error) {
+	if !f.slotIDs {
+		return ids, nil
+	}
+	var slots []int64
+	for _, id := range ids {
+		if id >= 0 {
+			slots = append(slots, id)
+		}
+	}
+	ps, err := f.store.BySlot(ctx, slots)
+	if err != nil {
+		return nil, err
+	}
+	rowOf := make(map[int64]int64, len(ps))
+	for _, p := range ps {
+		if p.VecSlot != nil {
+			rowOf[*p.VecSlot] = p.ID
+		}
+	}
+	rowids := make([]int64, len(ids))
+	for i, id := range ids {
+		if id < 0 {
+			rowids[i] = -id
+		} else {
+			rowids[i] = rowOf[id]
+		}
+	}
+	return rowids, nil
+}
+
 // ScoreRowIDs scores the query against explicit lex rowids through the
 // persisted index, returning a map from rowid to BM25 score (higher is better).
 // Rowids the query does not match are absent from the map. It is the

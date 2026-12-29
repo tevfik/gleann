@@ -770,6 +770,7 @@ func (s *LeannSearcher) searchOne(ctx context.Context, query string, searchOpts 
 		results = results[:topK]
 	}
 	s.fillDistances(ctx, queryEmb, results)
+	s.fillWords(ctx, rq, results)
 
 	// Graph-augmented search: enrich results with caller/callee context.
 	if searchOpts.UseGraphContext && s.graphDB != nil {
