@@ -328,6 +328,9 @@ func PluginInstalled(name string) (bool, error) {
 	return false, nil
 }
 
+// UninstallPlugin removes the directory of a plugin under ~/.gleann/plugins and
+// its entry in plugins.json. It does not stop a plugin that runs, and the
+// plugin's own settings and models stay.
 func UninstallPlugin(name string) (string, error) {
 	// name is joined into ~/.gleann/plugins/<name> and removed recursively;
 	// reject anything that is not a single safe path component.
@@ -338,25 +341,33 @@ func UninstallPlugin(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Read the registry first: with one that cannot be read the entry would
+	// stay behind, pointing at files that are gone.
+	reg, err := LoadPlugins()
+	if err != nil {
+		return "", err
+	}
 
 	pluginDir := filepath.Join(cfgDir, "plugins", name)
 	if err := os.RemoveAll(pluginDir); err != nil {
 		return "", fmt.Errorf("remove plugin dir: %w", err)
 	}
 
-	reg, err := LoadPlugins()
-	if err == nil {
-		filtered := make([]Plugin, 0)
-		for _, p := range reg.Plugins {
-			if p.Name != name {
-				filtered = append(filtered, p)
-			}
+	filtered := make([]Plugin, 0, len(reg.Plugins))
+	for _, p := range reg.Plugins {
+		if p.Name != name {
+			filtered = append(filtered, p)
 		}
+	}
+	if len(filtered) < len(reg.Plugins) {
 		reg.Plugins = filtered
-
-		pluginFile := filepath.Join(cfgDir, "plugins.json")
-		b, _ := json.MarshalIndent(reg, "", "  ")
-		os.WriteFile(pluginFile, b, 0o644)
+		b, err := json.MarshalIndent(reg, "", "  ")
+		if err != nil {
+			return "", fmt.Errorf("encode plugins file: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, "plugins.json"), b, 0o644); err != nil {
+			return "", fmt.Errorf("the files of %s are removed, but not its entry: write plugins file: %w", name, err)
+		}
 	}
 
 	return fmt.Sprintf("Uninstalled %s", name), nil

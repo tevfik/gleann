@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -23,8 +22,7 @@ type pluginEntry struct {
 	// InCatalog is false for a plugin that is only registered in
 	// plugins.json: it can be configured and removed, not installed or updated.
 	InCatalog bool `json:"in_catalog"`
-	// State is what an installed plugin answers now: "ready", "not_ready" or
-	// "stopped" (gleann starts a stopped plugin when it needs it).
+	// State is what an installed plugin answers now (gleann.PluginState).
 	State string `json:"state,omitempty"`
 	// InstalledVersion is the version the running plugin reports, else the one
 	// it was registered with.
@@ -62,7 +60,7 @@ func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
 		// the settings request answers 501 when it has none.
 		entries = append(entries, pluginEntry{Status: "installed", PluginMeta: gleann.PluginMeta{
 			Name: p.Name, Extensions: p.Extensions, HasSettings: true,
-			Description: "Registered in plugins.json; not in the plugin catalog.",
+			Description: gleann.UnknownPluginDescription,
 		}})
 	}
 
@@ -76,32 +74,12 @@ func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(e *pluginEntry) {
 			defer wg.Done()
-			e.State, e.InstalledVersion = pluginState(p)
+			e.State, e.InstalledVersion = gleann.PluginState(p)
 		}(&entries[i])
 	}
 	wg.Wait()
 
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": entries})
-}
-
-// pluginState asks a registered plugin for its health, without starting it.
-func pluginState(p *gleann.Plugin) (state, version string) {
-	h, err := (&gleann.PluginManager{}).PingPlugin(p)
-	var ue *url.Error
-	switch {
-	case errors.As(err, &ue) && ue.Timeout():
-		return "not_ready", p.Version // it runs, and does not answer in time
-	case err != nil || h == nil:
-		return "stopped", p.Version
-	case h.Version != "":
-		version = h.Version
-	default:
-		version = p.Version
-	}
-	if !h.Ready {
-		return "not_ready", version
-	}
-	return "ready", version
 }
 
 // catalogPlugin returns the catalog entry called name, or nil.

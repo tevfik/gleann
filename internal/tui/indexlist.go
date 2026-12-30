@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -50,7 +49,7 @@ func (m IndexListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor > 0 {
 				m.cursor--
 			}
-		case "enter", " ":
+		case "enter", "space", " ":
 			// Cursor past all real indexes → "no index" option.
 			if m.cursor >= len(m.indexes) {
 				m.skipped = true
@@ -90,30 +89,21 @@ func (m IndexListModel) Skipped() bool {
 }
 
 func (m IndexListModel) View() tea.View {
-	var b strings.Builder
-
-	b.WriteString("\n")
-	b.WriteString(TitleStyle.Render(" 📚 Select an Index "))
-	b.WriteString("\n\n")
+	header := "\n" + TitleStyle.Render(" 📚 Select an Index ") + "\n\n"
 
 	if m.err != nil {
-		b.WriteString(ErrorBadge.Render(fmt.Sprintf("  Error: %v", m.err)))
-		b.WriteString("\n")
-		return tea.NewView(b.String())
+		return tea.NewView(header + ErrorBadge.Render(wrapText(fmt.Sprintf("Error: %v", m.err), m.width-2, "  ")) + "\n\n" +
+			HelpStyle.Render("  esc back"))
 	}
 
+	noIdx := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C9EFF")).Render("Continue without index (pure LLM)")
 	if len(m.indexes) == 0 {
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorMuted).Render("  No indexes found."))
-		b.WriteString("\n")
-		noIdxStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C9EFF"))
-		b.WriteString(ActiveItemStyle.Render("▸ ") + noIdxStyle.Render("Continue without index (pure LLM)"))
-		b.WriteString("\n\n")
-		b.WriteString(HelpStyle.Render("  enter continue • esc back"))
-		return tea.NewView(b.String())
+		return tea.NewView(header + lipgloss.NewStyle().Foreground(ColorMuted).Render("  No indexes found.") + "\n" +
+			ActiveItemStyle.Render("▸ ") + noIdx + "\n\n" +
+			HelpStyle.Render("  enter continue • esc back"))
 	}
 
-	// Show the "no index" option at the bottom.
-	noIdxRow := len(m.indexes)
+	var lines []string
 	for i, idx := range m.indexes {
 		cursor := "  "
 		nameStyle := NormalItemStyle
@@ -125,20 +115,16 @@ func (m IndexListModel) View() tea.View {
 		info := lipgloss.NewStyle().Foreground(ColorDimFg).Render(
 			fmt.Sprintf("  %d passages • %s • %s", idx.NumPassages, idx.Backend, idx.EmbeddingModel),
 		)
-		b.WriteString(cursor + name + info + "\n")
+		lines = append(lines, cutLine(cursor+name+info, m.width, 1))
 	}
 
-	// "No index" row.
-	b.WriteString("\n")
-	noIdxStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C9EFF"))
-	if m.cursor == noIdxRow {
-		b.WriteString(ActiveItemStyle.Render("▸ ") + noIdxStyle.Render("Continue without index (pure LLM)") + "\n")
+	// The "no index" option stays below the list, however long that is.
+	footer := "\n\n"
+	if m.cursor == len(m.indexes) {
+		footer += ActiveItemStyle.Render("▸ ") + noIdx
 	} else {
-		b.WriteString("   " + noIdxStyle.Render("Continue without index (pure LLM)") + "\n")
+		footer += "   " + noIdx
 	}
-
-	b.WriteString("\n")
-	b.WriteString(HelpStyle.Render("  ↑/↓ navigate • enter select • esc back"))
-	b.WriteString("\n")
-	return tea.NewView(b.String())
+	footer += "\n\n" + HelpStyle.Render("  ↑/↓ navigate • enter select • esc back")
+	return tea.NewView(header + fitLines(lines, min(m.cursor, len(lines)-1), m.height, header, footer) + footer)
 }

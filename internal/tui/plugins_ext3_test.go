@@ -94,7 +94,8 @@ func TestPluginUpdateMainRight(t *testing.T) {
 
 func TestPluginUpdateMainRefresh(t *testing.T) {
 	m := newTestPluginModel()
-	result, _ := m.Update(tea.KeyPressMsg{Code: 'r'})
+	result, cmd := m.Update(tea.KeyPressMsg{Code: 'r'})
+	result, _ = result.(PluginModel).Update(cmd())
 	pm := result.(PluginModel)
 	if pm.status != "↻ Refreshed" {
 		t.Errorf("status = %q, want '↻ Refreshed'", pm.status)
@@ -287,7 +288,7 @@ func TestCheckPluginStatusNotInstalledExt3(t *testing.T) {
 	if len(m.plugins) == 0 {
 		t.Skip("no plugins")
 	}
-	s := m.checkPluginStatus(m.plugins[0])
+	s, _ := checkPluginStatus(&gleann.PluginRegistry{}, m.plugins[0])
 	// In test environment, plugins are not installed.
 	if s != statusNotInstalled {
 		t.Logf("status = %s (expected not installed)", s)

@@ -6,8 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -52,10 +57,10 @@ func testRegisterPlugins(t *testing.T, home string, plugins ...gleann.Plugin) {
 }
 
 // testPluginModel is a plugin screen over the given catalog entries with
-// statuses computed the way NewPluginModel does.
+// statuses computed the way Init does.
 func testPluginModel(plugins ...gleann.PluginMeta) PluginModel {
-	m := PluginModel{plugins: plugins, statuses: make([]pluginStatus, len(plugins)), width: 100, height: 40}
-	m.refreshStatuses()
+	m := PluginModel{width: 100, height: 40}
+	m.setList(readPluginList(plugins))
 	return m
 }
 
@@ -151,6 +156,16 @@ func TestPluginMainKeys(t *testing.T) {
 		}
 		m.cursor = 1
 		r, cmd := m.Update(testKey("u"))
+		if pm := r.(PluginModel); pm.state != psConfirm || cmd != nil {
+			t.Fatalf("u must ask first: state=%v", pm.state)
+		}
+		for _, no := range []string{"n", "enter", "esc", "u"} {
+			back, cmd := r.Update(testKey(no))
+			if pm := back.(PluginModel); pm.state != psMain || cmd != nil {
+				t.Errorf("%s must mean no: state=%v", no, pm.state)
+			}
+		}
+		r, cmd = r.Update(testKey("y"))
 		if pm := r.(PluginModel); pm.state != psAction || cmd == nil || !strings.Contains(pm.actionMsg, "Uninstalling plug-b") {
 			t.Fatalf("state=%v msg=%q", pm.state, pm.actionMsg)
 		}
@@ -285,5 +300,175 @@ func TestPluginNotReadyIsNotRunning(t *testing.T) {
 	m := testPluginModel(gleann.PluginMeta{Name: "gleann-plugin-docs"})
 	if m.statuses[0] == statusRunning {
 		t.Errorf("a plugin that answers ready:false is shown as %v", m.statuses[0])
+	}
+}
+
+// The question before an uninstall names what goes, what stays, and that a
+// running plugin is not stopped; the result says so again.
+func TestPluginUninstallQuestion(t *testing.T) {
+	home := testHome(t)
+	srv := testPluginServer(t)
+	dir := filepath.Join(home, ".gleann", "plugins", "gleann-docs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Installed under the old name, and it runs.
+	testRegisterPlugins(t, home, gleann.Plugin{Name: "gleann-docs", URL: srv.URL}, gleann.Plugin{Name: "other"})
+	m := testPluginModel(gleann.PluginMeta{Name: "gleann-plugin-docs"})
+	m.width = 300 // no line breaks inside the texts
+	r, _ := m.Update(testKey("u"))
+	view := r.(PluginModel).View().Content
+	for _, s := range []string{dir, "Its settings and models stay", "keeps running until you stop it", "[y/N]"} {
+		if !strings.Contains(view, s) {
+			t.Errorf("the question lacks %q:\n%s", s, view)
+		}
+	}
+	r, cmd := r.Update(testKey("y"))
+	r, cmd = r.Update(cmd())
+	pm := r.(PluginModel)
+	if pm.state != psResult || !strings.Contains(pm.status, "✓ Uninstalled gleann-docs") || !strings.Contains(pm.status, "keeps running") {
+		t.Fatalf("state=%v status=%q", pm.state, pm.status)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("%s must be gone: %v", dir, err)
+	}
+	reg, err := gleann.LoadPlugins()
+	if err != nil || len(reg.Plugins) != 1 || reg.Plugins[0].Name != "other" {
+		t.Errorf("plugins.json = %+v, %v", reg, err)
+	}
+	r, _ = pm.Update(cmd())
+	if pm = r.(PluginModel); pm.statuses[0] != statusNotInstalled {
+		t.Errorf("status = %v", pm.statuses[0])
+	}
+}
+
+// A plugin that only plugins.json knows is listed, and can be removed but not
+// updated or installed.
+func TestPluginOutsideTheCatalogIsListed(t *testing.T) {
+	home := testHome(t)
+	testRegisterPlugins(t, home,
+		gleann.Plugin{Name: "gleann-docs"}, // the old name of a catalog plugin
+		gleann.Plugin{Name: "my-reader", Version: "0.3.0", Extensions: []string{".xyz"}, Command: []string{"/opt/my-reader"}})
+	m := testPluginModel(gleann.PluginMeta{Name: "gleann-plugin-docs"})
+	if len(m.plugins) != 2 || m.plugins[1].Name != "my-reader" || m.statuses[1] != statusInstalled || m.versions[1] != "0.3.0" {
+		t.Fatalf("plugins = %+v, statuses %v, versions %v", m.plugins, m.statuses, m.versions)
+	}
+	r, _ := m.Update(testKey("down"))
+	if r, cmd := r.Update(testKey("U")); cmd != nil || r.(PluginModel).state != psMain {
+		t.Error("U must do nothing without a repository")
+	}
+	r, _ = r.Update(testKey("enter"))
+	view := r.(PluginModel).View().Content
+	if !strings.Contains(view, "0.3.0") || !strings.Contains(view, gleann.UnknownPluginDescription) || strings.Contains(view, "U update") {
+		t.Errorf("detail view:\n%s", view)
+	}
+	r, _ = r.Update(testKey("u"))
+	if view := r.(PluginModel).View().Content; !strings.Contains(view, "was not installed by gleann") {
+		t.Errorf("the question must not promise to remove the program:\n%s", view)
+	}
+	r, cmd := r.Update(testKey("y"))
+	r, cmd = r.Update(cmd())
+	r, _ = r.Update(cmd())
+	if pm := r.(PluginModel); len(pm.plugins) != 1 || pm.cursor != 0 {
+		t.Errorf("after the uninstall: %+v, cursor %d", pm.plugins, pm.cursor)
+	}
+}
+
+// U looks first, shows both versions and asks; nothing is installed before y.
+func TestPluginUpdateAsksWithTheVersions(t *testing.T) {
+	testHome(t)
+	m := actionTestModel(statusRunning)
+	r, cmd := m.Update(testKey("U"))
+	pm := r.(PluginModel)
+	if pm.state != psAction || cmd == nil || !strings.Contains(pm.actionMsg, "latest release") {
+		t.Fatalf("state=%v msg=%q", pm.state, pm.actionMsg)
+	}
+	answer := func(u gleann.PluginUpdate, err error) PluginModel {
+		r, _ := pm.Update(pluginUpdateCheckMsg{plugin: "plug-a", update: u, err: err})
+		return r.(PluginModel)
+	}
+	if got := answer(gleann.PluginUpdate{}, os.ErrDeadlineExceeded); got.state != psResult || !strings.HasPrefix(got.status, "✗ could not look up") {
+		t.Errorf("failed check: %v %q", got.state, got.status)
+	}
+	if got := answer(gleann.PluginUpdate{Installed: "v1.2.3", Latest: "v1.2.3"}, nil); got.state != psResult || !strings.Contains(got.status, "up to date (v1.2.3)") {
+		t.Errorf("same version: %v %q", got.state, got.status)
+	}
+	asked := answer(gleann.PluginUpdate{Installed: "v1.2.3", Latest: "v1.3.0", Newer: true}, nil)
+	view := asked.View().Content
+	for _, s := range []string{"v1.2.3", "v1.3.0", "Update plug-a? [y/N]", "running copy keeps the old version"} {
+		if !strings.Contains(view, s) {
+			t.Errorf("the question lacks %q:\n%s", s, view)
+		}
+	}
+	back, cmd := asked.Update(testKey("enter"))
+	if got := back.(PluginModel); got.state != psDetail || cmd != nil || got.update.Newer {
+		t.Errorf("enter must mean no: state=%v", got.state)
+	}
+	// An answer that comes after the screen was left is dropped.
+	if late, _ := back.Update(pluginUpdateCheckMsg{plugin: "plug-a", update: gleann.PluginUpdate{Newer: true}}); late.(PluginModel).state != psDetail {
+		t.Error("a late answer opened the question")
+	}
+}
+
+// ctrl+c leaves a running action, whose goroutine must not hang on a progress
+// line that nobody takes.
+func TestPluginActionCanBeLeft(t *testing.T) {
+	testHome(t)
+	m := actionTestModel(statusInstalled)
+	finished := make(chan struct{})
+	r, _ := m.startWork("plug-a", "Updating", func(progress chan<- string) (string, error) {
+		for range 100 {
+			progress <- "line"
+		}
+		close(finished)
+		return "", nil
+	})
+	r, cmd := r.Update(testKey("ctrl+c"))
+	if !r.(PluginModel).Quitting() || cmd == nil {
+		t.Fatal("ctrl+c must leave the screen")
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the action hangs")
+	}
+}
+
+func TestPluginScreensFitTheTerminal(t *testing.T) {
+	testHome(t)
+	statuses := []pluginStatus{statusInstalled, statusNotInstalled, statusRunning, statusInstalled, statusInstalled, statusInstalled, statusInstalled}
+	m := actionTestModel(statuses...)
+	for i := range m.plugins {
+		m.plugins[i].Icon = "🔌"
+		m.plugins[i].Description = strings.Repeat("a long description ", 12)
+		m.plugins[i].Extensions = strings.Split(strings.Repeat(".ext ", 60), " ")
+	}
+	for i := range 30 {
+		m.settings = append(m.settings, settingRow{"Setting " + strconv.Itoa(i), strings.Repeat("value ", 30)})
+	}
+	for _, state := range []pluginScreenState{psMain, psDetail, psConfirm, psResult} {
+		for i := range m.plugins {
+			m.state, m.cursor, m.status = state, i, ""
+			if state == psResult {
+				m.status = "✗ " + strings.Repeat("a long error ", 20)
+			}
+			out := ansi.Strip(m.View().Content)
+			if w, h := lipgloss.Width(out), lipgloss.Height(out); w > 80 || h > 24 {
+				t.Errorf("state %v, plugin %d: %dx%d", state, i, w, h)
+			}
+			if name := m.plugins[i].Name; state != psResult && !strings.Contains(out, name) {
+				t.Errorf("state %v: %s is not on screen", state, name)
+			}
+		}
+	}
+	m.state, m.cursor = psDetail, 0
+	if strings.Contains(m.View().Content, "Setting 29") {
+		t.Fatal("the last setting cannot fit without scrolling")
+	}
+	for range 200 {
+		m = testPress(m, "down").(PluginModel)
+	}
+	if !strings.Contains(m.View().Content, "Setting 29") {
+		t.Errorf("down must scroll to the end:\n%s", m.View().Content)
 	}
 }

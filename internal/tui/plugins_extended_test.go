@@ -38,9 +38,24 @@ func TestPluginStatusBadge(t *testing.T) {
 	}
 }
 
+// newLoadedPluginModel is a new plugin screen after its list was read.
+func newLoadedPluginModel(t *testing.T) PluginModel {
+	t.Helper()
+	m := NewPluginModel()
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatal("Init must read the plugin list")
+	}
+	if v := m.View().Content; !strings.Contains(v, "Reading the plugin list") {
+		t.Errorf("the screen must be there before the list:\n%s", v)
+	}
+	r, _ := m.Update(cmd())
+	return r.(PluginModel)
+}
+
 func TestNewPluginModel(t *testing.T) {
 	// Doesn't crash even if plugin dir doesn't exist.
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	if len(m.plugins) != len(gleann.FetchPluginCatalog()) {
 		t.Errorf("expected %d plugins, got %d", len(gleann.FetchPluginCatalog()), len(m.plugins))
 	}
@@ -50,22 +65,21 @@ func TestNewPluginModel(t *testing.T) {
 }
 
 func TestPluginModelInit(t *testing.T) {
-	m := NewPluginModel()
-	cmd := m.Init()
-	if cmd != nil {
-		t.Error("Init() should return nil")
+	m := newLoadedPluginModel(t)
+	if m.Init() != nil {
+		t.Error("nothing is left to read")
 	}
 }
 
 func TestPluginModelQuitting(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	if m.Quitting() {
 		t.Error("should not be quitting initially")
 	}
 }
 
 func TestPluginModelUpdateNavigation(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	m.width = 80
 	m.height = 24
 
@@ -98,15 +112,19 @@ func TestPluginModelUpdateNavigation(t *testing.T) {
 	}
 
 	// Refresh.
-	result, _ = pm.Update(tea.KeyPressMsg{Code: 'r'})
+	result, cmd := pm.Update(tea.KeyPressMsg{Code: 'r'})
 	pm = result.(PluginModel)
-	if pm.status != "↻ Refreshed" {
+	if pm.status != "↻ Refreshing…" || cmd == nil {
 		t.Errorf("status after 'r' = %q", pm.status)
+	}
+	result, _ = pm.Update(cmd())
+	if pm = result.(PluginModel); pm.status != "↻ Refreshed" || pm.loading {
+		t.Errorf("status after the list = %q", pm.status)
 	}
 }
 
 func TestPluginModelUpdateResult(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	m.state = psResult
 	m.status = "some status"
 
@@ -119,7 +137,7 @@ func TestPluginModelUpdateResult(t *testing.T) {
 }
 
 func TestPluginModelView(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	m.width = 80
 	m.height = 24
 
@@ -160,7 +178,7 @@ func TestPluginModelView(t *testing.T) {
 }
 
 func TestPluginModelViewWithProgress(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	m.state = psAction
 	m.actionMsg = "test action"
 	m.progressLines = []string{"step 1", "✓ step 2", "🔍 step 3"}
@@ -175,7 +193,7 @@ func TestPluginModelViewWithProgress(t *testing.T) {
 }
 
 func TestPluginModelWindowSize(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	pm := result.(PluginModel)
 	if pm.width != 100 || pm.height != 40 {
@@ -184,7 +202,7 @@ func TestPluginModelWindowSize(t *testing.T) {
 }
 
 func TestPluginActionMsg(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	m.width = 80
 
 	// Success.
@@ -198,7 +216,7 @@ func TestPluginActionMsg(t *testing.T) {
 	}
 
 	// Error.
-	m2 := NewPluginModel()
+	m2 := newLoadedPluginModel(t)
 	result, _ = m2.Update(pluginActionMsg{plugin: "test", action: "install", err: os.ErrNotExist})
 	pm = result.(PluginModel)
 	if !strings.Contains(pm.status, "✗") {
@@ -207,7 +225,7 @@ func TestPluginActionMsg(t *testing.T) {
 }
 
 func TestPluginProgressMsg(t *testing.T) {
-	m := NewPluginModel()
+	m := newLoadedPluginModel(t)
 	m.width = 80
 
 	// Send progress messages.

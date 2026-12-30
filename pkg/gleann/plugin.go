@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -479,6 +480,38 @@ func (m *PluginManager) PingPlugin(p *Plugin) (*PluginHealth, error) {
 		return h, nil
 	}
 	return nil, err
+}
+
+// The states PluginState reports.
+const (
+	PluginReady    = "ready"
+	PluginNotReady = "not_ready" // it runs, but does not work (yet)
+	PluginStopped  = "stopped"   // gleann starts it when it needs it
+)
+
+// UnknownPluginDescription describes a plugin the catalog does not know.
+const UnknownPluginDescription = "Registered in plugins.json; not in the plugin catalog."
+
+// PluginState asks a registered plugin for its health, without starting it. The
+// version is the one the running plugin reports, else the one it was
+// registered with.
+func PluginState(p *Plugin) (state, version string) {
+	h, err := (&PluginManager{}).PingPlugin(p)
+	var ue *url.Error
+	switch {
+	case errors.As(err, &ue) && ue.Timeout():
+		return PluginNotReady, p.Version // it runs, and does not answer in time
+	case err != nil || h == nil:
+		return PluginStopped, p.Version
+	case h.Version != "":
+		version = h.Version
+	default:
+		version = p.Version
+	}
+	if !h.Ready {
+		return PluginNotReady, version
+	}
+	return PluginReady, version
 }
 
 // requestTimeout returns the HTTP timeout in seconds for one /convert call. The

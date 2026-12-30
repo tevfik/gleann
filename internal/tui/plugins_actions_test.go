@@ -57,6 +57,11 @@ func TestPluginUpdateDetailActions(t *testing.T) {
 		m = actionTestModel(statusInstalled)
 		got, cmd = m.updateDetail(tea.KeyPressMsg{Code: 'u'})
 		pm := got.(PluginModel)
+		if pm.state != psConfirm || cmd != nil || !strings.Contains(pm.View().Content, "Uninstall plug-a? [y/N]") {
+			t.Fatalf("u must ask first: state=%v\n%s", pm.state, pm.View().Content)
+		}
+		got, cmd = pm.Update(testKey("y"))
+		pm = got.(PluginModel)
 		if pm.state != psAction || !strings.Contains(pm.actionMsg, "Uninstalling plug-a") || cmd == nil {
 			t.Fatalf("state=%v msg=%q cmd=%v", pm.state, pm.actionMsg, cmd)
 		}
@@ -68,7 +73,8 @@ func TestPluginUpdateDetailActions(t *testing.T) {
 	t.Run("uninstall surfaces an invalid name", func(t *testing.T) {
 		m := actionTestModel(statusInstalled)
 		m.plugins[0].Name = "../escape"
-		_, cmd := m.updateDetail(tea.KeyPressMsg{Code: 'u'})
+		m.state = psConfirm
+		_, cmd := m.Update(testKey("y"))
 		if msg := cmd().(pluginActionMsg); msg.err == nil {
 			t.Error("a path-traversal plugin name must be rejected")
 		}
@@ -236,24 +242,24 @@ func TestPluginCheckStatusByDirectory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
-	m := &PluginModel{registry: &gleann.PluginRegistry{}}
+	reg := &gleann.PluginRegistry{}
 	info := gleann.PluginMeta{Name: "gleann-plugin-vision"}
-	if got := m.checkPluginStatus(info); got != statusNotInstalled {
+	if got, _ := checkPluginStatus(reg, info); got != statusNotInstalled {
 		t.Errorf("empty home: %v", got)
 	}
 	// An installed directory under its legacy name counts.
 	if err := os.MkdirAll(filepath.Join(home, ".gleann", "plugins", "gleann-vision"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.checkPluginStatus(info); got != statusInstalled {
+	if got, _ := checkPluginStatus(reg, info); got != statusInstalled {
 		t.Errorf("legacy directory: %v", got)
 	}
-	m.registry = &gleann.PluginRegistry{Plugins: []gleann.Plugin{{Name: "gleann-plugin-vision"}}}
-	if got := m.checkPluginStatus(info); got != statusInstalled {
+	reg = &gleann.PluginRegistry{Plugins: []gleann.Plugin{{Name: "gleann-plugin-vision"}}}
+	if got, _ := checkPluginStatus(reg, info); got != statusInstalled {
 		t.Errorf("registered without URL is installed, not running: %v", got)
 	}
-	m.registry = nil
-	if got := m.checkPluginStatus(info); got != statusNotInstalled {
+	reg = nil
+	if got, _ := checkPluginStatus(reg, info); got != statusNotInstalled {
 		t.Errorf("no registry: %v", got)
 	}
 }

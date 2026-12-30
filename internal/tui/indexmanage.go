@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -355,37 +356,35 @@ func (m IndexManageModel) View() tea.View {
 // ── List view ──────────────────────────────────────────────────
 
 func (m IndexManageModel) viewList() string {
-	var b strings.Builder
+	header := "\n" + TitleStyle.Render(" 📚 Index Manager ") + "\n\n"
 
-	b.WriteString("\n")
-	b.WriteString(TitleStyle.Render(" 📚 Index Manager "))
-	b.WriteString("\n\n")
-
-	if m.err != nil {
-		b.WriteString(ErrorBadge.Render(fmt.Sprintf("  Error: %v", m.err)))
-		b.WriteString("\n")
-		b.WriteString(HelpStyle.Render("  esc back"))
-		return b.String()
-	}
-
-	if len(m.indexes) == 0 {
-		empty := lipgloss.NewStyle().Foreground(ColorMuted).
-			Render("  No indexes found. Build one first:\n\n    gleann index build my-docs --docs ./documents/")
-		b.WriteString(empty)
-		b.WriteString("\n\n")
-		b.WriteString(HelpStyle.Render("  esc back"))
-		return b.String()
-	}
-
-	// Status message.
+	// The status message stands beside the keys that caused it, and is there
+	// for an empty list too (the last index was just deleted).
+	footer := "\n"
 	if m.status != "" {
 		statusStyle := lipgloss.NewStyle().Foreground(ColorSuccess).Bold(true)
 		if strings.HasPrefix(m.status, "⚠") {
 			statusStyle = statusStyle.Foreground(ColorError)
 		}
-		b.WriteString("  " + statusStyle.Render(m.status) + "\n\n")
+		footer += "\n" + statusStyle.Render(wrapText(m.status, m.width, "  ")) + "\n"
+	}
+	help := func(s string) string { return HelpStyle.Render(wrapText(s, m.helpWidth(), "  ")) }
+
+	if m.err != nil {
+		return header + ErrorBadge.Render(wrapText(fmt.Sprintf("Error: %v", m.err), m.helpWidth(), "  ")) + "\n" +
+			footer + "\n" + help("r refresh • esc back")
 	}
 
+	footer += "\n" + lipgloss.NewStyle().Foreground(ColorMuted).
+		Render(fmt.Sprintf("  New indexes use %s storage", m.defaultMode)) + "\n"
+	if len(m.indexes) == 0 {
+		return header + lipgloss.NewStyle().Foreground(ColorMuted).
+			Render("  No indexes found. Build one first:\n\n    gleann index build my-docs --docs ./documents/") +
+			footer + help("g default for new • r refresh • esc back")
+	}
+	footer += help("↑/↓ navigate • enter details • s switch vector storage • g default for new • d delete • r refresh • esc back")
+
+	var lines []string
 	for i, idx := range m.indexes {
 		cursor := "  "
 		nameStyle := NormalItemStyle
@@ -405,17 +404,14 @@ func (m IndexManageModel) viewList() string {
 		age := lipgloss.NewStyle().Foreground(ColorMuted).
 			Render(fmt.Sprintf("  %s", timeAgo(idx.CreatedAt)))
 
-		b.WriteString(cursor + name + info + age + m.storageBadge(idx) + "\n")
+		// The details view has what does not fit.
+		lines = append(lines, cutLine(cursor+name+info+age+m.storageBadge(idx), m.width, 1))
 	}
-
-	b.WriteString("\n")
-	b.WriteString(lipgloss.NewStyle().Foreground(ColorMuted).
-		Render(fmt.Sprintf("  New indexes use %s storage", m.defaultMode)) + "\n")
-	help := HelpStyle.Render("  ↑/↓ navigate • enter details • s switch vector storage • g default for new • d delete • r refresh • esc back")
-	b.WriteString(help + "\n")
-
-	return b.String()
+	return header + fitLines(lines, m.cursor, m.height, header, footer) + footer
 }
+
+// helpWidth is the width a line in HelpStyle or ErrorBadge can use.
+func (m IndexManageModel) helpWidth() int { return cmp.Or(m.width, defaultWidth) - 4 }
 
 // ── Detail view ────────────────────────────────────────────────
 
@@ -435,7 +431,6 @@ func (m IndexManageModel) viewDetail() string {
 		panelW = m.width - 10
 	}
 
-	labelSt := lipgloss.NewStyle().Foreground(ColorAccent).Bold(true).Width(18)
 	valSt := lipgloss.NewStyle().Foreground(ColorFg)
 
 	rows := []struct{ label, value string }{
@@ -456,7 +451,7 @@ func (m IndexManageModel) viewDetail() string {
 	)
 
 	for _, r := range rows {
-		b.WriteString("  " + labelSt.Render(r.label) + valSt.Render(r.value) + "\n")
+		b.WriteString(strings.Join(labelledRow(r.label, r.value, 17, m.width, valSt), "\n") + "\n")
 	}
 
 	b.WriteString("\n")
@@ -474,7 +469,7 @@ func (m IndexManageModel) viewDetail() string {
 		)
 	b.WriteString(dangerBox + "\n\n")
 
-	help := HelpStyle.Render("  ← back • s switch vector storage • d delete • esc quit")
+	help := HelpStyle.Render("  s switch vector storage • d delete • esc back")
 	b.WriteString(help + "\n")
 
 	return b.String()

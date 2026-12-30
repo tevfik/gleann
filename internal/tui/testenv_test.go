@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tevfik/gleann/internal/testenv"
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // TestMain ensures all TUI tests run with GLEANN_TEST_MODE=true so that
@@ -28,7 +29,8 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
-	testenv.PinOllamaHost() // tests never default to localhost:11434
+	testenv.PinOllamaHost()                           // tests never default to localhost:11434
+	gleann.RegistryURL = "http://127.0.0.1:1/offline" // the built-in plugin catalog
 	code := m.Run()
 	os.Unsetenv("GLEANN_TEST_MODE")
 	_ = os.RemoveAll(home)
