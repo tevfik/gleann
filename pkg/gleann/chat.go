@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tevfik/gleann/internal/modelmarks"
@@ -1264,23 +1266,6 @@ func (c *LeannChat) chatOpenAI(ctx context.Context, messages []ChatMessage) (str
 
 // --- Anthropic Chat ---
 
-type anthropicRequest struct {
-	Model       string        `json:"model"`
-	MaxTokens   int           `json:"max_tokens"`
-	System      any           `json:"system,omitempty"`
-	Messages    []ChatMessage `json:"messages"`
-	Temperature float64       `json:"temperature,omitempty"`
-}
-
-// anthropicMultimodalRequest supports structured content blocks for images.
-type anthropicMultimodalRequest struct {
-	Model       string        `json:"model"`
-	MaxTokens   int           `json:"max_tokens"`
-	System      any           `json:"system,omitempty"`
-	Messages    []interface{} `json:"messages"`
-	Temperature float64       `json:"temperature,omitempty"`
-}
-
 type anthropicContentBlock struct {
 	Type         string                `json:"type"`
 	Text         string                `json:"text,omitempty"`
@@ -1327,6 +1312,58 @@ func toAnthropicMultimodalMessages(messages []ChatMessage) []interface{} {
 	return out
 }
 
+// noTemperature remembers the temperatures a model of a server refused.
+var noTemperature sync.Map
+
+// postAnthropic sends body to the messages endpoint and returns the reply, whose
+// status is 200. Newer Claude models refuse a temperature, some of them any but
+// the default: a model that says so is asked again without one, and from then
+// on right away. Which models these are is for the server to say.
+func (c *LeannChat) postAnthropic(ctx context.Context, client *http.Client, body map[string]any, beta string) (*http.Response, error) {
+	url := c.config.BaseURL + "/v1/messages"
+	temperature, sent := body["temperature"]
+	refusal := fmt.Sprintf("%s\x00%v\x00%v", url, body["model"], temperature)
+	if _, refused := noTemperature.Load(refusal); refused {
+		body = maps.Clone(body)
+		delete(body, "temperature")
+		sent = false
+	}
+
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("marshal anthropic request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	if beta != "" {
+		req.Header.Set("anthropic-beta", beta)
+	}
+	if c.config.APIKey != "" {
+		req.Header.Set("x-api-key", c.config.APIKey)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("POST %s: %w", url, err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	answer, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		answer = []byte("(body unreadable)")
+	}
+	if sent && resp.StatusCode == http.StatusBadRequest && bytes.Contains(answer, []byte("temperature")) {
+		noTemperature.Store(refusal, true)
+		return c.postAnthropic(ctx, client, body, beta)
+	}
+	return nil, fmt.Errorf("POST %s returned %d: %s", url, resp.StatusCode, answer)
+}
+
 func (c *LeannChat) chatAnthropic(ctx context.Context, messages []ChatMessage) (string, error) {
 	// Extract system message.
 	var systemBlocks []anthropicContentBlock
@@ -1350,57 +1387,24 @@ func (c *LeannChat) chatAnthropic(ctx context.Context, messages []ChatMessage) (
 		maxTokens = 2048
 	}
 
-	var body []byte
-	var err error
-
+	var msgs any = userMessages
 	if hasImages(userMessages) {
-		reqBody := anthropicMultimodalRequest{
-			Model:       c.config.Model,
-			MaxTokens:   maxTokens,
-			System:      systemBlocks,
-			Messages:    toAnthropicMultimodalMessages(userMessages),
-			Temperature: c.config.Temperature,
-		}
-		body, err = json.Marshal(reqBody)
-	} else {
-		reqBody := anthropicRequest{
-			Model:       c.config.Model,
-			MaxTokens:   maxTokens,
-			System:      systemBlocks,
-			Messages:    userMessages,
-			Temperature: c.config.Temperature,
-		}
-		body, err = json.Marshal(reqBody)
+		msgs = toAnthropicMultimodalMessages(userMessages)
 	}
+	body := map[string]any{
+		"model":       c.config.Model,
+		"max_tokens":  maxTokens,
+		"messages":    msgs,
+		"temperature": c.config.Temperature,
+	}
+	if len(systemBlocks) > 0 {
+		body["system"] = systemBlocks
+	}
+	resp, err := c.postAnthropic(ctx, c.client, body, "prompt-caching-2024-07-31")
 	if err != nil {
-		return "", fmt.Errorf("marshal anthropic request: %w", err)
-	}
-
-	url := c.config.BaseURL + "/v1/messages"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("anthropic-version", "2023-06-01")
-	req.Header.Set("anthropic-beta", "prompt-caching-2024-07-31")
-	if c.config.APIKey != "" {
-		req.Header.Set("x-api-key", c.config.APIKey)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("POST %s: %w", url, err)
+		return "", err
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, readErr := io.ReadAll(resp.Body)
-		if readErr != nil {
-			respBody = []byte("(body unreadable)")
-		}
-		return "", fmt.Errorf("POST %s returned %d: %s", url, resp.StatusCode, string(respBody))
-	}
 
 	var result anthropicResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -1712,35 +1716,12 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 		reqBody["system"] = system
 	}
 
-	body, err := json.Marshal(reqBody)
+	resp, err := c.postAnthropic(ctx, c.getStreamClient(), reqBody, "")
 	if err != nil {
-		return fmt.Errorf("marshal request: %w", err)
+		return err
 	}
-
 	url := c.config.BaseURL + "/v1/messages"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("anthropic-version", "2023-06-01")
-	if c.config.APIKey != "" {
-		req.Header.Set("x-api-key", c.config.APIKey)
-	}
-
-	resp, err := c.getStreamClient().Do(req)
-	if err != nil {
-		return fmt.Errorf("POST %s: %w", url, err)
-	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, readErr := io.ReadAll(resp.Body)
-		if readErr != nil {
-			respBody = []byte("(body unreadable)")
-		}
-		return fmt.Errorf("POST %s returned %d: %s", url, resp.StatusCode, string(respBody))
-	}
 
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "application/json") && !strings.Contains(contentType, "text/event-stream") {

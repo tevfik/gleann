@@ -355,9 +355,70 @@ func TestChatAnthropic_WithImages(t *testing.T) {
 	}
 }
 
+// A model that refuses the temperature is asked again without it, once, and
+// from then on without it; one that takes it gets it, 0 too. Another 400 is an
+// error.
+func TestChatAnthropic_RefusedTemperature(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		temperature, sent := req["temperature"]
+		got = append(got, fmt.Sprint(temperature))
+		switch {
+		case req["model"] == "broken":
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: too large"}}`)
+		case req["model"] == "new" && sent:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"type":"error","error":{"type":"invalid_request_error","message":"`+"`temperature`"+` is not supported by this model."}}`)
+		case req["stream"] == true:
+			fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n")
+		default:
+			fmt.Fprint(w, `{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"ok"}]}`)
+		}
+	}))
+	defer srv.Close()
+
+	question := []ChatMessage{{Role: "user", Content: "hi"}}
+	ask := func(model string, temperature float64, stream bool) (string, error) {
+		chat := newTestChat(LLMAnthropic, srv.URL)
+		chat.config.Model, chat.config.Temperature = model, temperature
+		if !stream {
+			return chat.chatAnthropic(context.Background(), question)
+		}
+		var answer strings.Builder
+		err := chat.chatAnthropicStream(context.Background(), question, func(s string) { answer.WriteString(s) })
+		return answer.String(), err
+	}
+	for _, c := range []struct {
+		model       string
+		temperature float64
+		stream      bool
+		want        string // the temperatures sent
+	}{
+		{"new", 0.7, false, "[0.7 <nil>]"},
+		{"new", 0.7, true, "[<nil>]"},
+		{"new", 0.2, true, "[0.2 <nil>]"}, // a model may take one value and refuse another
+		{"old", 0.7, true, "[0.7]"},
+		{"old", 0, false, "[0]"},
+	} {
+		got = nil
+		if answer, err := ask(c.model, c.temperature, c.stream); err != nil || answer != "ok" || fmt.Sprint(got) != c.want {
+			t.Errorf("%s, %v, stream %v: %q, %v; sent %v, want %s", c.model, c.temperature, c.stream, answer, err, got, c.want)
+		}
+	}
+	got = nil
+	if _, err := ask("broken", 0.7, false); err == nil || !strings.Contains(err.Error(), "max_tokens: too large") || len(got) != 1 {
+		t.Errorf("another 400: %v after %d requests; want the server's message after one", err, len(got))
+	}
+}
+
 func TestChatAnthropic_DefaultMaxTokens(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req anthropicRequest
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+		}
 		json.NewDecoder(r.Body).Decode(&req)
 		if req.MaxTokens != 2048 {
 			t.Errorf("expected default max_tokens 2048, got %d", req.MaxTokens)
@@ -390,7 +451,9 @@ func TestChatAnthropic_PromptCaching(t *testing.T) {
 		if v := r.Header.Get("anthropic-beta"); v != "prompt-caching-2024-07-31" {
 			t.Errorf("expected anthropic-beta header, got: %s", v)
 		}
-		var req anthropicRequest
+		var req struct {
+			System any `json:"system"`
+		}
 		json.NewDecoder(r.Body).Decode(&req)
 
 		blocks, ok := req.System.([]interface{})
