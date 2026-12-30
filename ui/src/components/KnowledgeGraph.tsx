@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import ForceGraph2D from 'react-force-graph-2d';
-import { Brain } from 'lucide-react';
+import { Share2 } from 'lucide-react';
+import { ForceGraph } from './ForceGraph';
 
 export function KnowledgeGraph() {
   const [indexes, setIndexes] = useState<string[]>([]);
@@ -50,7 +50,7 @@ export function KnowledgeGraph() {
     setResults(null);
 
     try {
-      const res = await fetch(`/api/memory/${selectedIndex}/traverse`, {
+      const res = await fetch(`/api/memory/${encodeURIComponent(selectedIndex)}/traverse`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ start_id: startId, depth: depth })
@@ -68,12 +68,12 @@ export function KnowledgeGraph() {
   };
 
   return (
-    <div className="flex-1 max-w-6xl mx-auto w-full px-4 pt-6 pb-24 z-10 relative flex flex-col h-full">
+    <div className="flex-1 max-w-6xl mx-auto w-full px-4 pt-6 pb-24 z-10 relative flex flex-col min-h-full">
       <h1 className="text-2xl font-bold text-white mb-6 flex items-center gap-2">
-        <Brain className="w-6 h-6 text-purple-400" /> Knowledge Graph Explorer
+        <Share2 className="w-6 h-6 text-purple-400" /> Knowledge Graph Explorer
       </h1>
       
-      <div className="bg-[#1a1b23] border border-white/10 rounded-xl p-4 shadow-lg mb-6">
+      <div className="bg-[#1a1b23] border border-white/10 rounded-xl p-4 shadow-lg mb-3">
         <form onSubmit={handleQuery} className="flex flex-col md:flex-row gap-3 items-end">
           <div className="w-full md:w-auto">
             <label className="text-xs font-semibold text-gray-500 uppercase block mb-1">Index</label>
@@ -92,7 +92,7 @@ export function KnowledgeGraph() {
               type="text"
               value={startId}
               onChange={e => setStartId(e.target.value)}
-              placeholder="e.g., entity_123 or * for root..."
+              placeholder="e.g., entity_123"
               className="w-full bg-black/30 border border-white/10 rounded-lg text-sm text-gray-300 px-3 py-2 outline-none"
             />
           </div>
@@ -122,6 +122,11 @@ export function KnowledgeGraph() {
         </form>
       </div>
 
+      <p className="text-xs text-gray-500 mb-6">
+        Shows the entities and relations that agents and programs stored for an index (<code>POST /api/memory/&lt;index&gt;/inject</code>).
+        Calls between functions are on the AST Graph page.
+      </p>
+
       {error && (
         <div className="bg-red-500/10 border border-red-500/20 text-red-300 p-4 rounded-xl mb-6 text-sm">
           {error}
@@ -137,18 +142,9 @@ export function KnowledgeGraph() {
           
           <div className="flex-1 w-full h-[600px] bg-[#0b0c10] border border-white/5 rounded-xl overflow-hidden relative">
             {graphData && graphData.nodes.length > 0 ? (
-              <ForceGraph2D
-                graphData={graphData}
-                nodeLabel="name"
-                nodeColor="color"
-                nodeRelSize={4}
-                linkDirectionalArrowLength={3.5}
-                linkDirectionalArrowRelPos={1}
-                linkLabel="label"
-                backgroundColor="#0b0c10"
-              />
+              <ForceGraph data={graphData} height={600} linkLabel="label" />
             ) : (
-              <div className="flex items-center justify-center h-full text-gray-500">No connections found from this node.</div>
+              <div className="flex items-center justify-center h-full text-gray-500">No node with this ID in the knowledge graph of the index.</div>
             )}
           </div>
         </div>

@@ -1,21 +1,25 @@
 @import "tailwindcss";
 
+/* Native controls (checkboxes, number fields, date pickers) are drawn for the
+   dark look; without this an empty checkbox is a white box, which the light
+   theme turns into a black one that looks ticked. */
+:root {
+  color-scheme: dark;
+}
+
 /* Light Mode Overrides */
 body.light-theme {
   filter: invert(1) hue-rotate(180deg);
   background-color: #f5f5f5; /* Inverted equivalent of #0a0a0c */
 }
 
-/* Re-invert media, images, icons and syntax highlighting where necessary */
+/* Invert pictures and emoji back. Icons take the colour of their text, so they
+   follow the theme like the text does. */
 body.light-theme img,
 body.light-theme video,
 body.light-theme iframe,
-body.light-theme .lucide {
+body.light-theme .keep-colors {
   filter: invert(1) hue-rotate(180deg);
-}
-
-body.light-theme .lucide.moon {
-  filter: none;
 }
 
 select option {

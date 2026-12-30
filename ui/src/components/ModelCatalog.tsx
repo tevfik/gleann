@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, CheckCircle2, AlertCircle, Lock, RotateCw } from 'lucide-react';
-import { finished, grouped, percent, progressText, type CatalogModel } from './modelCatalogModel';
+import { finished, grouped, matching, percent, progressText, type CatalogModel } from './modelCatalogModel';
+
+// A list with more models than this gets a filter, and a group a scroll bar.
+const LONG_LIST = 10;
 
 // Lists a model catalog (gleann's own at /api/models/catalog, or a plugin's at
 // /api/plugins/{name}/models) and downloads from it. Downloads run on the
@@ -14,6 +17,7 @@ export function ModelCatalog({ url, groups, selected, onUse, onInstalled }: {
 }) {
   const [models, setModels] = useState<CatalogModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
   const prev = useRef<CatalogModel[]>([]);
   // A ref, so an inline callback does not re-create load on every render.
   const installedCb = useRef(onInstalled);
@@ -60,10 +64,15 @@ export function ModelCatalog({ url, groups, selected, onUse, onInstalled }: {
   return (
     <div className="space-y-3">
       {error && <p className="text-[11px] text-red-400">{error}</p>}
-      {grouped(models, groups).map(([group, list]) => (
+      {models.length > LONG_LIST && (
+        <input value={filter} onChange={e => setFilter(e.target.value)} aria-label="Filter the models" placeholder={`Filter ${models.length} models, e.g. by language`}
+          className="w-full bg-black/40 border border-white/10 rounded px-3 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-blue-500/50" />
+      )}
+      {filter && matching(models, filter).length === 0 && <p className="text-[11px] text-gray-500">No model matches.</p>}
+      {grouped(matching(models, filter), groups).map(([group, list]) => (
         <div key={group}>
           {(!groups || groups.length > 1) && <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">{group}</p>}
-          <ul className="space-y-1">
+          <ul className={`space-y-1 ${list.length > LONG_LIST ? 'max-h-72 overflow-y-auto pr-1' : ''}`}>
             {list.map(m => {
               const inUse = !!selected && !!m.value && m.value === selected;
               const p = percent(m);

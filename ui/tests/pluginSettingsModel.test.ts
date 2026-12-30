@@ -1,7 +1,7 @@
 // Run with: npm test  (node's built-in runner; no extra dependencies)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedValues, currentValue, isVisible, settingPayload, type SettingField } from '../src/components/pluginSettingsModel.ts';
+import { changedValues, currentValue, isVisible, settingPayload, type SettingField, notSaved } from '../src/components/pluginSettingsModel.ts';
 
 const fields: SettingField[] = [
   { key: 'language', label: 'Language', type: 'select', value: 'tr' },
@@ -75,4 +75,10 @@ test('a finished download is noticed once', () => {
   const before = [cat('a', 'downloading'), cat('b', 'available')];
   assert.deepEqual(finished(before, [cat('a', 'installed'), cat('b', 'available')]), ['a']);
   assert.deepEqual(finished([cat('a', 'installed')], [cat('a', 'installed')]), []);
+});
+
+test('a refused save names the fields to check', () => {
+  const fields: SettingField[] = [{ key: 'top_k', label: 'Results', type: 'number', value: 5 }];
+  assert.equal(notSaved(fields, { top_k: 'must be positive', other: 'x' }), 'Not saved. Check: Results, other');
+  assert.equal(notSaved(fields, { '': 'read-only' }), 'Not saved: read-only');
 });

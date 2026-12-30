@@ -45,3 +45,12 @@ export const finished = (before: CatalogModel[], after: CatalogModel[]): string[
   const was = new Set(before.filter(m => m.state === 'downloading').map(m => m.id));
   return after.filter(m => was.has(m.id) && m.state === 'installed').map(m => m.id);
 };
+
+// The models whose name, note or group holds every word of the filter.
+export const matching = (models: CatalogModel[], filter: string): CatalogModel[] => {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  return models.filter(m => {
+    const text = `${m.name} ${m.note ?? ''} ${m.group ?? ''}`.toLowerCase();
+    return words.every(w => text.includes(w));
+  });
+};

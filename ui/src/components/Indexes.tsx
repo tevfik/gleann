@@ -4,6 +4,11 @@ import {
   Plus, Check, X, FolderOpen 
 } from 'lucide-react';
 import type { IndexInfo } from '../types';
+import { Modal } from './Modal';
+
+// What the server accepts as the name of a new index (gleann.ValidateName).
+const INDEX_NAME = '[A-Za-z0-9][A-Za-z0-9._\\-]*';
+const INDEX_NAME_RULE = "Letters (a-z), digits, '.', '_' and '-', starting with a letter or digit";
 
 export function Indexes() {
   const [indexes, setIndexes] = useState<IndexInfo[]>([]);
@@ -53,7 +58,7 @@ export function Indexes() {
     setBulkTagsInput('');
 
     try {
-      const res = await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${encodeURIComponent(indexName)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: parsedTags })
@@ -110,13 +115,13 @@ export function Indexes() {
     return () => { alive.current = false; };
   }, []);
 
-  const followTask = async (name: string, known: Set<string>) => {
+  const followTask = async (name: string, known: Set<string>, first = 'Indexing…') => {
     const show = (text?: string) => setBuilding(prev => {
       const next = { ...prev };
       if (text) next[name] = text; else delete next[name];
       return next;
     });
-    show('Indexing…');
+    show(first);
     for (let waits = 0; alive.current && waits < 10;) {
       await new Promise(r => setTimeout(r, 1500));
       try {
@@ -126,7 +131,7 @@ export function Indexes() {
         const task = tasks.find(t => t.index === name && !known.has(t.id));
         if (!task || task.status === 'pending' || task.status === 'queued' || task.status === 'running') {
           if (!task) { waits++; continue; } // e.g. already queued
-          show(task.message || 'Indexing…');
+          show(task.message || first);
           continue;
         }
         loadIndexes();
@@ -151,7 +156,7 @@ export function Indexes() {
 
   const handleToggleWatch = async (idxName: string, enable: boolean, dir?: string) => {
     try {
-      const response = await fetch(`/api/indexes/${idxName}/watch`, {
+      const response = await fetch(`/api/indexes/${encodeURIComponent(idxName)}/watch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enable, dir: dir || '' })
@@ -159,7 +164,8 @@ export function Indexes() {
       if (response.ok) {
         loadIndexes();
       } else {
-        alert('Failed to toggle auto-sync.');
+        const body = await response.json().catch(() => ({}));
+        alert(`Could not change auto-sync: ${body.error || `HTTP ${response.status}`}`);
       }
     } catch (err) {
       console.error(err);
@@ -172,14 +178,15 @@ export function Indexes() {
     // Optimistic UI update
     setIndexes(prev => prev.map(idx => idx.name === name ? { ...idx, mcp_exposed: nextVal } : idx));
     try {
-      const response = await fetch(`/api/indexes/${name}`, {
+      const response = await fetch(`/api/indexes/${encodeURIComponent(name)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mcp_exposed: nextVal })
       });
       if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
         loadIndexes();
-        alert('Failed to update MCP exposure status.');
+        alert(`Could not change the MCP access: ${body.error || `HTTP ${response.status}`}`);
       }
     } catch (err) {
       console.error(err);
@@ -207,7 +214,7 @@ export function Indexes() {
     setInlineTagInput('');
 
     try {
-      const res = await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${encodeURIComponent(indexName)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: updatedTags })
@@ -230,7 +237,7 @@ export function Indexes() {
     setIndexes(prev => prev.map(idx => idx.name === indexName ? { ...idx, tags: updatedTags } : idx));
 
     try {
-      const res = await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${encodeURIComponent(indexName)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: updatedTags })
@@ -253,7 +260,7 @@ export function Indexes() {
     setEditingDescFor(null);
 
     try {
-      const res = await fetch(`/api/indexes/${indexName}`, {
+      const res = await fetch(`/api/indexes/${encodeURIComponent(indexName)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ description: newDesc })
@@ -272,10 +279,11 @@ export function Indexes() {
   const handleSwitchStorage = async (name: string, target: string) => {
     const msg = target === 'store'
       ? `Store the vectors of "${name}"? Searches become fast (only the query is embedded); the index file grows.`
-      : `Prune the vectors of "${name}"? The index file shrinks, but every search re-embeds hundreds of passages (seconds per query).`;
+      : `Prune the vectors of "${name}"? The index file shrinks, but every search embeds passages again (up to seconds per query).`;
     if (!confirm(`${msg}\n\nThe index is rebuilt from its stored passages in the background; the old files are restored if it fails.`)) return;
     setSwitching(name);
     try {
+      const known = await taskIds();
       const res = await fetch(`/api/indexes/${encodeURIComponent(name)}/storage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -283,19 +291,19 @@ export function Indexes() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      if (!body.unchanged) alert(`Switching "${name}" to ${target} storage. Follow it under System → Background Tasks.`);
+      if (!body.unchanged) await followTask(name, known, `Switching to ${target} storage…`);
     } catch (e: any) {
       alert(`Could not switch storage: ${e.message || e}`);
     } finally {
       setSwitching(null);
-      setTimeout(loadIndexes, 3000);
+      loadIndexes();
     }
   };
 
   const handleDelete = async (name: string) => {
     if (!confirm(`Are you sure you want to delete index "${name}"?`)) return;
     try {
-      const res = await fetch(`/api/indexes/${name}`, { method: 'DELETE' });
+      const res = await fetch(`/api/indexes/${encodeURIComponent(name)}`, { method: 'DELETE' });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `HTTP ${res.status}`);
@@ -318,7 +326,7 @@ export function Indexes() {
       .filter(t => t.length > 0);
 
     try {
-      const response = await fetch(`/api/indexes/${name}/build`, {
+      const response = await fetch(`/api/indexes/${encodeURIComponent(name)}/build`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -360,7 +368,7 @@ export function Indexes() {
 
     try {
       const known = await taskIds();
-      const response = await fetch(`/api/indexes/${finalIndexName}/index-path`, {
+      const response = await fetch(`/api/indexes/${encodeURIComponent(finalIndexName)}/index-path`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -430,6 +438,7 @@ export function Indexes() {
                   value={newIndexName} 
                   onChange={e => setNewIndexName(e.target.value)}
                   placeholder="e.g. backend-api" 
+                  pattern={INDEX_NAME} title={INDEX_NAME_RULE}
                   className="w-full px-3 py-2 bg-black/40 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 text-sm"
                   required
                 />
@@ -511,6 +520,7 @@ export function Indexes() {
                     value={customIndexName} 
                     onChange={e => setCustomIndexName(e.target.value)}
                     placeholder="New index name (e.g. project-docs)" 
+                    pattern={INDEX_NAME} title={INDEX_NAME_RULE}
                     className="w-full px-3 py-2 bg-black/40 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 text-sm"
                     required
                   />
@@ -570,7 +580,7 @@ export function Indexes() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-xs text-blue-400 block mb-1">💻 Code Model (optional)</label>
+                  <label className="text-xs text-blue-400 block mb-1"><span className="keep-colors">💻</span> Code Model (optional)</label>
                   <input 
                     type="text" 
                     list="index_local_models"
@@ -581,7 +591,7 @@ export function Indexes() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-emerald-400 block mb-1">📄 Docs Model (optional)</label>
+                  <label className="text-xs text-emerald-400 block mb-1"><span className="keep-colors">📄</span> Docs Model (optional)</label>
                   <input 
                     type="text" 
                     list="index_local_models"
@@ -622,7 +632,14 @@ export function Indexes() {
 
       {Object.entries(building).map(([name, text]) => (
         <div key={name} role="status" className={`flex items-center gap-2 mb-4 p-3 rounded-xl border text-sm ${text.startsWith('Failed') ? 'bg-red-500/10 border-red-500/20 text-red-300' : 'bg-blue-500/10 border-blue-500/20 text-blue-200'}`}>
-          <strong>{name}</strong> <span className="break-all">{text}</span>
+          <strong>{name}</strong> <span className="break-all flex-1">{text}</span>
+          {text.startsWith('Failed') && (
+            <button aria-label="Dismiss" className="text-red-300 hover:text-white" onClick={() => setBuilding(prev => {
+              const next = { ...prev };
+              delete next[name];
+              return next;
+            })}><X className="w-4 h-4" /></button>
+          )}
         </div>
       ))}
 
@@ -647,7 +664,7 @@ export function Indexes() {
               : 'bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white'
           }`}
         >
-          🟢 MCP Active
+          <span className="keep-colors">🟢</span> MCP Active
         </button>
         <button
           onClick={() => setTagFilter('__private__')}
@@ -657,7 +674,7 @@ export function Indexes() {
               : 'bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white'
           }`}
         >
-          🔒 Private
+          <span className="keep-colors">🔒</span> Private
         </button>
         {allTags.map(tag => (
           <button
@@ -675,8 +692,8 @@ export function Indexes() {
       </div>
 
       {/* Main Table */}
-      <div className="bg-[#1a1b23] border border-white/10 rounded-xl shadow-lg overflow-hidden">
-        <table className="w-full text-left text-sm text-gray-300">
+      <div className="bg-[#1a1b23] border border-white/10 rounded-xl shadow-lg overflow-x-auto">
+        <table className="w-full min-w-[900px] text-left text-sm text-gray-300">
           <thead className="bg-black/40 text-xs uppercase text-gray-500 border-b border-white/10">
             <tr>
               <th className="px-5 py-3">Index & Info</th>
@@ -908,9 +925,12 @@ export function Indexes() {
                   </td>
 
                   <td className="px-5 py-4">
-                    <label className="relative inline-flex items-center cursor-pointer">
+                    <label className={`relative inline-flex items-center ${!idx.auto_watch && !idx.source_dir ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                      title={!idx.auto_watch && !idx.source_dir ? 'This index has no directory yet: index one above' : undefined}>
                       <input 
                         type="checkbox" 
+                        aria-label={`Auto-sync ${idx.name}`}
+                        disabled={!idx.auto_watch && !idx.source_dir}
                         className="sr-only peer" 
                         checked={Boolean(idx.auto_watch)}
                         onChange={(e) => handleToggleWatch(idx.name, e.target.checked, idx.source_dir)}
@@ -943,7 +963,7 @@ export function Indexes() {
 
       {/* Edit All Tags Modal */}
       {editingBulkTagsFor && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <Modal label="Edit tags" onClose={() => setEditingBulkTagsFor(null)}>
           <div className="bg-[#1a1b23] border border-white/10 rounded-xl p-6 max-w-md w-full shadow-2xl">
             <h3 className="text-lg font-semibold text-white mb-2 flex items-center gap-2">
               <Tag className="w-5 h-5 text-purple-400" />
@@ -981,7 +1001,7 @@ export function Indexes() {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

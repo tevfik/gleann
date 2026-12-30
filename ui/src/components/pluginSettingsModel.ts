@@ -61,3 +61,11 @@ export const changedValues = (fields: SettingField[], edits: Edits): Record<stri
   }
   return out;
 };
+
+// The line beside the Save button when the server refuses values: the fields it
+// names can be far from the button.
+export const notSaved = (fields: SettingField[], errors: Record<string, string>): string => {
+  const labels = Object.keys(errors).filter(Boolean).map(key => fields.find(f => f.key === key)?.label ?? key);
+  if (labels.length === 0) return `Not saved: ${errors[''] || 'a value is not valid'}`;
+  return `Not saved. Check: ${labels.join(', ')}`;
+};

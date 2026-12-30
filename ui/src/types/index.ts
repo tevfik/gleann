@@ -13,6 +13,7 @@ export interface Message {
   sources?: Source[];
   status?: string;
   images?: string[];
+  isSearch?: boolean; // the sources are the answer: show them at once
 }
 
 export interface ConversationSummary {

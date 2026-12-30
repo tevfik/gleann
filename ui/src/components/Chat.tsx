@@ -1,14 +1,15 @@
 import { useState, useEffect, useRef, memo } from 'react';
 import { 
-  Send, MessageSquare, Plus, Search, Trash2, Sun, Moon, 
+  Send, MessageSquare, Plus, Search, Trash2,
   Paperclip, Brain, AlertCircle, Activity, Database,
   Copy, Check, Maximize2, Sparkles, X
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { Link } from 'react-router-dom';
 import type { Source, Message, ConversationSummary } from '../types';
 import { copiesNote, isLocalImage, uploadIndexName } from './chatModel';
-import { isLightTheme, setLightTheme } from '../theme';
+import { Modal } from './Modal';
 
 // The conversation on screen, kept while another page is open and over a reload.
 const CONVERSATION_KEY = 'gleann-conversation';
@@ -225,7 +226,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
 
         {msg.sources && msg.sources.length > 0 && (
           <div className="mt-4 pt-3 border-t border-white/5">
-            <details className="group cursor-pointer">
+            <details className="group cursor-pointer" open={msg.isSearch}>
               <summary className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1.5 list-none outline-none hover:text-gray-200 transition-colors">
                 <Database className="w-3.5 h-3.5 text-blue-400" />
                 <span>Retrieved Context ({msg.sources.length} sources)</span>
@@ -271,7 +272,6 @@ export function Chat() {
   
   const [indexes, setIndexes] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<string>('');
-  const [authRequired, setAuthRequired] = useState(false);
   
   const [mode, setMode] = useState<'ask' | 'search'>('ask');
   const [visionRAG, setVisionRAG] = useState(false);
@@ -282,7 +282,6 @@ export function Chat() {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [viewingSource, setViewingSource] = useState<Source | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [isLightMode, setIsLightMode] = useState(isLightTheme);
   const [showHistory, setShowHistory] = useState(false); // small screens only
   // Counts the conversations shown: an answer or a page that arrives for an
   // earlier one must not end up in the one on screen.
@@ -290,8 +289,6 @@ export function Chat() {
   const [pastedImages, setPastedImages] = useState<{url: string, file: File}[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => setLightTheme(isLightMode), [isLightMode]);
 
   useEffect(() => {
     if (activeConvId) sessionStorage.setItem(CONVERSATION_KEY, activeConvId);
@@ -303,15 +300,10 @@ export function Chat() {
   useEffect(() => {
     fetch('/api/indexes')
       .then(async res => {
-        if (res.status === 401) {
-          setAuthRequired(true);
-          return null;
-        }
-        setAuthRequired(false);
+        if (!res.ok) throw await failed(res);
         return res.json();
       })
       .then(data => {
-        if (!data) return;
         const idxs = data.indexes ? data.indexes.map((i: any) => i.name) : [];
         setIndexes(idxs);
         if (idxs.length > 0) setSelectedIndex(prev => idxs.includes(prev) ? prev : idxs[0]);
@@ -471,7 +463,8 @@ export function Chat() {
         update(prev => [...prev, { 
           role: 'assistant', 
           content: `**Semantic Search Results:** Found ${data.count || 0} chunks.`,
-          sources: data.results || []
+          sources: data.results || [],
+          isSearch: true
         }]);
         
       } else {
@@ -702,15 +695,6 @@ export function Chat() {
             ))
           )}
         </div>
-        <div className="p-4 border-t border-white/5">
-          <button 
-            onClick={() => setIsLightMode(!isLightMode)}
-            className="flex items-center gap-2 text-sm text-gray-400 hover:text-white transition-colors w-full p-2 rounded-lg hover:bg-white/5"
-          >
-            {isLightMode ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            {isLightMode ? 'Dark Mode' : 'Light Mode'}
-          </button>
-        </div>
       </aside>
 
       {/* Main Chat Area */}
@@ -735,20 +719,12 @@ export function Chat() {
                 I have access to your indexed code, documentation, and long-term memory. Ask me to explain the architecture, find bugs, or trace dependencies.
               </p>
               
-              {authRequired ? (
-                <div className="flex items-start gap-3 bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl text-amber-200 max-w-md">
-                  <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                  <div className="text-sm">
-                    <strong className="font-semibold block mb-1">Authentication required</strong>
-                    Open this page with <code className="bg-black/30 px-1 py-0.5 rounded text-amber-100">?token=&lt;token&gt;</code> (run <code className="bg-black/30 px-1 py-0.5 rounded text-amber-100">gleann token show</code> in your terminal).
-                  </div>
-                </div>
-              ) : indexes.length === 0 && (
+              {indexes.length === 0 && (
                 <div className="flex items-start gap-3 bg-red-500/10 border border-red-500/20 p-4 rounded-xl text-red-300 max-w-md">
                   <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
                   <div className="text-sm">
                     <strong className="font-semibold block mb-1">No indexes found</strong>
-                    Run <code className="bg-black/30 px-1 py-0.5 rounded text-red-200">gleann index build my-index --docs .</code> in your terminal to create your first knowledge base.
+                    Index a folder on the <Link to="/indexes" className="underline">Indexes</Link> page, or run <code className="bg-black/30 px-1 py-0.5 rounded text-red-200">gleann index build my-index --docs .</code> in your terminal.
                   </div>
                 </div>
               )}
@@ -790,8 +766,8 @@ export function Chat() {
         </main>
 
         {viewingSource && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-6" onClick={() => setViewingSource(null)}>
-            <div className="bg-[#111218] border border-blue-500/30 rounded-xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
+          <Modal label="Source" dismissable onClose={() => setViewingSource(null)}>
+            <div className="bg-[#111218] border border-blue-500/30 rounded-xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl">
               <div className="p-4 border-b border-white/10 flex justify-between items-center bg-black/40 rounded-t-xl">
                 <div className="flex items-center gap-2">
                   <Database className="w-5 h-5 text-blue-400" />
@@ -809,12 +785,12 @@ export function Chat() {
                 {viewingSource.score !== undefined && <span>Score: {viewingSource.score.toFixed(4)}</span>}
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {previewImage && (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4 sm:p-6" onClick={() => setPreviewImage(null)}>
-            <div className="relative max-w-5xl w-full max-h-[90vh] flex flex-col items-center" onClick={e => e.stopPropagation()}>
+          <Modal label="Image" dismissable onClose={() => setPreviewImage(null)}>
+            <div className="relative max-w-5xl w-full max-h-[90vh] flex flex-col items-center">
               <button 
                 onClick={() => setPreviewImage(null)} 
                 className="absolute -top-10 right-0 text-gray-400 hover:text-white bg-white/10 hover:bg-white/20 rounded-full p-1.5 transition-colors"
@@ -828,7 +804,7 @@ export function Chat() {
                 className="max-w-full max-h-[85vh] object-contain rounded-xl border border-white/20 shadow-2xl bg-black/50" 
               />
             </div>
-          </div>
+          </Modal>
         )}
 
         <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#0b0c10] via-[#0b0c10] to-transparent pt-10 pb-6 pointer-events-none z-20">

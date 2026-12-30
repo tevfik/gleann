@@ -7,7 +7,7 @@ import { AlertCircle, CheckCircle2, RotateCw } from 'lucide-react';
 // (/api/plugins/{name}/settings). The server describes the fields, so this
 // component knows nothing about what it configures.
 import { ModelCatalog } from './ModelCatalog';
-import { changedValues, currentValue, isVisible, type Edits, type SettingField, type SettingsForm as Form } from './pluginSettingsModel';
+import { changedValues, currentValue, isVisible, notSaved, type Edits, type SettingField, type SettingsForm as Form } from './pluginSettingsModel';
 
 const CUSTOM = '__custom__'; // the select value of the "Custom…" entry
 const PROTECTED_KEYS = new Set(['auth', 'allowed_roots', 'cors_origins', 'index_dir']);
@@ -24,6 +24,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
   const [form, setForm] = useState<Form | null>(null);
   const [edits, setEdits] = useState<Edits>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -46,6 +47,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
         setEdits({});
         setConflict(null);
         setLoadError(null);
+        setSaveError(null);
       })
       .catch(e => alive && setLoadError(String(e.message || e)));
     return () => { alive = false; };
@@ -72,6 +74,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
     setSaving(true);
     setFieldErrors({});
     setNotice(null);
+    setSaveError(null);
     try {
       const res = await fetch(url, {
         method: 'PUT',
@@ -81,10 +84,12 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
       const body = await res.json().catch(() => ({}));
       if (res.status === 422 && body.errors) {
         setFieldErrors(body.errors);
+        setSaveError(notSaved(form!.fields, body.errors));
         return;
       }
       if (res.status === 409) {
         setConflict(body.error || 'The settings were changed elsewhere. Reload to see them.');
+        setSaveError('Not saved: the settings were changed elsewhere.');
         return;
       }
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -97,9 +102,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
       // (another provider lists other models).
       await refreshForm();
     } catch (e: any) {
-      setFieldErrors({});
-      setNotice(null);
-      setLoadError(String(e.message || e));
+      setSaveError(`Not saved: ${e.message || e}`);
     } finally {
       setSaving(false);
     }
@@ -107,11 +110,13 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
 
   const saveBar = (
     <div className="flex items-center justify-between gap-3">
-      <p className="text-[11px] text-emerald-300 flex items-center gap-1.5 min-h-4">
-        {notice && <><CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {notice}</>}
+      <p role="status" className={`text-[11px] flex items-center gap-1.5 min-h-4 ${saveError ? 'text-red-300' : 'text-emerald-300'}`}>
+        {saveError
+          ? <><AlertCircle className="w-3.5 h-3.5 shrink-0" /> {saveError}</>
+          : notice && <><CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {notice}</>}
       </p>
       <div className="flex gap-2 shrink-0">
-        {dirty && <button onClick={() => setEdits({})} className="bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 px-3 py-1.5 rounded text-xs">Discard</button>}
+        {dirty && <button onClick={() => { setEdits({}); setFieldErrors({}); setSaveError(null); }} className="bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 px-3 py-1.5 rounded text-xs">Discard</button>}
         <button
           onClick={save}
           disabled={!dirty || saving || !form}
@@ -139,7 +144,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
           </button>
         </p>
       )}
-      {fieldErrors[''] && <p className="text-sm text-red-300">{fieldErrors['']}</p>}
+      
       {Object.entries(groups).map(([group, fields]) => (
         <fieldset key={group} className="space-y-3">
           <legend className="text-[11px] uppercase tracking-wider text-gray-500 mb-1">{group}</legend>
@@ -230,5 +235,7 @@ export function SettingsForm({ url, catalogUrl, idPrefix, notFound, footer, body
     </div>
   );
 
-  return footer ? <>{body}{footer(saveBar)}</> : <>{body}<div className="pt-4 mt-4 border-t border-white/10">{saveBar}</div></>;
+  // Without a footer of its own the bar sticks to the bottom of the screen: the
+  // form is several screens long.
+  return footer ? <>{body}{footer(saveBar)}</> : <>{body}<div className="sticky bottom-0 bg-[#1a1b23] py-3 mt-4 border-t border-white/10">{saveBar}</div></>;
 }

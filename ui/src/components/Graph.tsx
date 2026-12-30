@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import ForceGraph2D from 'react-force-graph-2d';
 import { GitMerge } from 'lucide-react';
+import { ForceGraph } from './ForceGraph';
 
 export function Graph() {
   const [indexes, setIndexes] = useState<string[]>([]);
@@ -17,7 +17,7 @@ export function Graph() {
   const [viewMode, setViewMode] = useState<'list'|'graph'>('graph');
 
   const graphData = useMemo(() => {
-    if (!results || !results.results) return null;
+    if (!results?.results?.length) return null;
     const nodeMap = new Map<string, any>();
     const links: any[] = [];
     
@@ -80,7 +80,7 @@ export function Graph() {
     }
 
     try {
-      const res = await fetch(`/api/graph/${selectedIndex}/query`, {
+      const res = await fetch(`/api/graph/${encodeURIComponent(selectedIndex)}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
@@ -105,7 +105,7 @@ export function Graph() {
     setError('');
     setNoGraph(false);
     try {
-      const res = await fetch(`/api/graph/${selectedIndex}/index`, {
+      const res = await fetch(`/api/graph/${encodeURIComponent(selectedIndex)}/index`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ docs_dir: sources[selectedIndex] })
@@ -120,7 +120,7 @@ export function Graph() {
   };
 
   return (
-    <div className="flex-1 max-w-5xl mx-auto w-full px-4 pt-6 pb-24 z-10 relative flex flex-col h-full">
+    <div className="flex-1 max-w-5xl mx-auto w-full px-4 pt-6 pb-24 z-10 relative flex flex-col min-h-full">
       <h1 className="text-2xl font-bold text-white mb-6 flex items-center gap-2">
         <GitMerge className="w-6 h-6 text-blue-400" /> AST Graph Explorer
       </h1>
@@ -160,7 +160,7 @@ export function Graph() {
               type="text"
               value={inputVal}
               onChange={e => setInputVal(e.target.value)}
-              placeholder="e.g., pkg/api.Server.Start"
+              placeholder={queryType === 'symbols_in_file' ? 'e.g., internal/server/server.go' : 'e.g., pkg/api.Server.Start'}
               className="w-full bg-black/30 border border-white/10 rounded-lg text-sm text-gray-300 px-3 py-2 outline-none"
             />
           </div>
@@ -256,19 +256,7 @@ export function Graph() {
           ) : (
             viewMode === 'graph' && graphData ? (
               <div className="w-full h-[500px] bg-[#0b0c10] border border-white/5 rounded-xl overflow-hidden relative">
-                <ForceGraph2D
-                  graphData={graphData}
-                  nodeLabel="name"
-                  nodeColor="color"
-                  nodeRelSize={4}
-                  linkDirectionalArrowLength={3.5}
-                  linkDirectionalArrowRelPos={1}
-                  linkColor={() => 'rgba(255,255,255,0.2)'}
-                  backgroundColor="#0b0c10"
-                  width={800}
-                  height={500}
-                  onNodeClick={(node: any) => setInputVal(node.id)}
-                />
+                <ForceGraph data={graphData} height={500} onNodeClick={node => setInputVal(node.id)} />
                 <div className="absolute top-2 left-2 flex flex-col gap-1 pointer-events-none">
                   <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-cyan-500"></span><span className="text-[10px] text-gray-400 uppercase">Search Root</span></div>
                   <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-500"></span><span className="text-[10px] text-gray-400 uppercase">Struct/Class</span></div>
