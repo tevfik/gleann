@@ -60,10 +60,15 @@ func ValidateName(name string) error {
 // of that directory checks IsIndexDir, and such index names are common.
 var companionSuffixes = []string{".lock", ".sync-bak", ".sync.json", "_graph.wal", "_graph.shadow", "_graph_file_hashes.db"}
 
-// CheckNewIndexName refuses (ErrInvalidName) to create an index with the name
-// of a companion file of another index, whose builds or deletes would then
-// fail. An index that exists keeps its name. It comes on top of ValidateName.
+// CheckNewIndexName refuses (ErrInvalidName) to create an index with a name
+// that ValidateName does not accept, because the server, the web UI and the MCP
+// tools could then neither search nor delete it, or with the name of a companion
+// file of another index, whose builds or deletes would then fail. An index that
+// exists keeps its name.
 func CheckNewIndexName(indexDir, name string) error {
+	if err := ValidateName(name); err != nil && (checkPathName(name) != nil || !IsIndexDir(indexDir, name)) {
+		return err
+	}
 	for _, suffix := range companionSuffixes {
 		if strings.HasSuffix(strings.ToLower(name), suffix) && !IsIndexDir(indexDir, name) {
 			return fmt.Errorf("%w: %q: a new index may not end in %q, gleann uses that name for a file of index %q", ErrInvalidName, name, suffix, name[:len(name)-len(suffix)])

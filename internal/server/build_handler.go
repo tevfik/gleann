@@ -460,6 +460,11 @@ func (s *Server) handleIndexPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The build reports its errors without paths; say this one now.
+	if _, err := os.Stat(docsDir); err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("cannot read %q on the server: %v", req.Path, errors.Unwrap(err)))
+		return
+	}
 	opts.DocsDir = docsDir
 
 	startWatch := func() {
