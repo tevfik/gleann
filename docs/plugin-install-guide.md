@@ -50,7 +50,7 @@ A downloaded binary is installed only when its SHA-256 checksum is in the releas
 
 `gleann-plugin-sound` comes in two builds. gleann installs its server build, which transcribes files and streams and needs neither a sound system nor a display, so it also starts on a server. The desktop build adds live dictation and the microphone commands: `gleann-plugin-sound update --flavor desktop` switches to it, `--flavor server` back. `gleann plugin update` keeps the build that is installed; a plugin binary from before there were two builds counts as a desktop build. A release of the plugin that has no server build yet is installed as before.
 
-The installation also downloads what the plugin needs to work: ONNX Runtime and the OCR models for `gleann-plugin-docs`, a Whisper and a voice-detection model for `gleann-plugin-sound`.
+The installation also downloads what the plugin needs to work: ONNX Runtime and the OCR models for `gleann-plugin-docs`, the speech recognition and voice detection models for `gleann-plugin-sound`. The sound plugin picks the model for your language: `audio_language` in the gleann configuration, or else the language of the system.
 
 ### Programs from your system
 

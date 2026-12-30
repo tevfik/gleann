@@ -289,10 +289,11 @@ func prepareDocsOCR(binary string, progress chan<- string) {
 	progress <- "✓ OCR runtime and models ready"
 }
 
-// prepareSoundModels asks the sound plugin to fetch the default speech recognition
-// model (multilingual base + Silero VAD) via `models download --default`.
+// prepareSoundModels asks the sound plugin to fetch its default speech
+// recognition models via `models download --default`. Which ones is up to the
+// plugin: it reads audio_language for the language they are for.
 func prepareSoundModels(binary string, progress chan<- string) {
-	progress <- "📦 Fetching default speech recognition models (multilingual base + Silero VAD)..."
+	progress <- "📦 Fetching the default speech recognition and voice detection models..."
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, "models", "download", "--default").CombinedOutput()
