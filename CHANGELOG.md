@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 
 - **Plugins can be managed from the web UI.** The System page shows for every plugin its version and whether it runs, checks for an update and installs it, and lists registered plugins that are not in the catalog. Over REST: `GET /api/plugins` carries `state`, `installed_version` and `in_catalog`, and `GET`/`POST /api/plugins/{name}/update` check and update.
 - **`gleann plugin remove <name>`** uninstalls a plugin; before, only the terminal menu and the web UI could.
+- **The plugin screen of `gleann tui` updates plugins.** `U` looks up the latest release, shows both versions and asks before it installs. The screen also shows the installed version and lists registered plugins that are not in the catalog, like the web UI.
 
 ### Changed
 - **`gleann plugin install gleann-plugin-sound` installs the plugin's server build** when the release has one (`gleann-sound-server-…`): the build that transcribes files and streams and needs neither a sound system nor a display, so it starts on a server without the X11 libraries. Live dictation is in the plugin's desktop build; `gleann-plugin-sound update --flavor desktop` switches to it. `gleann plugin update` keeps the build that is installed, and a plugin binary from before there were two builds keeps getting the build with dictation. Releases of the plugin without a server build are installed as before.
@@ -18,14 +19,30 @@ All notable changes to this project will be documented in this file.
 - **`gt`, `gte`, `lt` and `lte` in a metadata filter compare text** when the two values are not both numbers, which orders dates written as `2026-12-15`. Before, a value that is not a number counted as 0. The CLI's `--filter` still takes a number for them.
 
 - **The web UI, page by page.** The theme switch and the "authentication required" notice are on every page instead of only the chat. The System page has the state of the server, the tasks and the plugins beside the settings, the settings keep their Save button on the screen, and a long model list has a filter. The two graph pages write the names of the nodes and use the whole width. "Factory Reset" is called "Delete All Data", which is what it does: settings, models and plugins stay.
+- **The terminal settings follow the terminal.** Long help texts wrap, lists scroll with the cursor, every group has one heading, and the picker of a model offers the name you typed beside the matches. The model lists are read in the background: a server that does not answer no longer blocks the screen, and the reason is shown under the field.
+- **`gleann setup` proposes `gemma3:4b`** when the server lists no models, in the wizard as in `--bootstrap`.
+- **The classic chat holds back mistyped commands.** `/histroy` or a `/remember` without a text was sent to the model as a question; now a message says what is wrong. A question that starts with a path, such as `/etc/hosts`, is sent as before. `esc` during an answer cancels the answer instead of closing the chat, and `f3` switches the mouse (terminals send `ctrl+m` as enter).
 
 ### Fixed
+- **Nothing is removed without a question.** Removing gleann in the setup menu, with or without all its data, started with the key that opened the menu entry; uninstalling a plugin and deleting a conversation in the classic chat needed one key as well. Each asks now, names what goes, and only `y` means yes. The uninstall also takes the line for the completions out of `.bashrc`, and only that line. The question for a plugin says that a running copy keeps running.
+- **The setup menu saves what you changed, and only that.** It wrote every value it knew, so settings it does not show went back to their defaults, and keys of a provider that was not selected were lost. Clearing a value is saved now too. `esc` asks when something would be lost.
+- **`gleann setup` → All Settings opens the settings.** From the command the entry ended the setup without a word; it only worked in `gleann tui`. What was changed in the menu is saved first.
+- **`0` is a value.** A temperature of 0 was read as "not set" and became 0.7, on the screen and in the config file. "Agent-to-Agent" and "translate questions" were written to the config file by every save although nobody had set them.
+- **The settings of a chat save what you changed.** Closing the panel wrote all its values to the config file, among them values from the command line and the prompt of a role. The role "(none)" now brings the earlier system prompt back.
+- **An empty key field keeps the saved API key** in the settings screen. It opened empty, so `enter` deleted the key. `del` still removes it.
+- **The setup wizard asks for the address of an OpenAI-compatible server.** It was needed but never asked for, so the setup ended with a provider that could not work. Changing the provider in the menu asks for its address, key and model, and rows that a provider does not use can no longer be entered. The quick setup uses `OLLAMA_HOST` and the saved address.
+- **Pasting works** in the settings screen and in the wizard's field for a model name.
+- **Long lists stay on the screen.** The index picker, the index manager, the plugin screen, saved conversations and the settings of the classic chat ran out of a terminal with 24 rows. Messages of the index manager appear beside its keys, also when the list is empty.
+- **`gleann chat a,b` is a chat over both indexes.** The search used both, but the chat took "a,b" for the name of one, so `/index` and the saved conversation were wrong. `gleann chat --classic docs` finds the index behind the flag, and flags such as `--llm-model` count when the index is picked from the list.
+- **Warnings of a search no longer land in the middle of a chat screen.**
+- **`gleann plugin remove` and the other ways to uninstall report a `plugins.json` that cannot be read or written.** The files were removed, the entry stayed, and the message said "Uninstalled".
 - **Web UI:** a refused save says which fields to check, next to the button; "Delete All Data" reported success also when an index could not be deleted; on a phone the last columns of the index table could not be reached; in the light theme an empty checkbox looked ticked and the icon of the current page was invisible; dialogs began behind the navigation bar; search results were folded away; switching auto-sync or the MCP access said that it failed, not why.
 - **A new index gets a name that everything accepts.** `gleann index build "My Notes"` made an index that the server, the web UI and the MCP tools refused to search or delete. New names consist of letters, digits, `.`, `_` and `-`; an index that exists keeps its name.
 - **`POST /api/indexes/{name}/index-path` with a directory that does not exist** is a `400` that says so, not a background task that fails with an error id.
 
 ### Removed
 - The rules for questions about time: the word lists, the series guess, the dates computed from "yesterday" or "geçen ay" in a query, and the notes about them in responses.
+- The setting "Quiet output" (`quiet`). Nothing ever read it; a config file that has it still works. The `--quiet` flag of the commands is unchanged.
 
 ## [v1.30.2] — 2026-12-29
 

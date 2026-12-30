@@ -41,8 +41,14 @@ gleann setup
 
 ```bash
 gleann tui
-# Navigate to Plugins tab
+# Choose Plugins
 ```
+
+The screen lists the plugins of the catalog and the ones only `plugins.json` knows, with
+their version and whether they run. `i` installs, `U` looks up the latest release and asks
+before it updates, `u` asks before it uninstalls. It does not start or stop plugins: gleann
+starts one when it needs it, and a plugin that runs during an update or an uninstall keeps
+running until it is stopped.
 
 The plugin manager downloads the correct binary for your platform and registers it automatically.
 

@@ -15,8 +15,9 @@ The easiest way — the TUI auto-downloads the correct binary for your platform:
 
 ```bash
 gleann tui
-# Navigate to: Plugins → Install
-# Select the plugin → Done
+# Plugins → select the plugin → i (install)
+#   U  look for an update and install it, after a question
+#   u  uninstall, after a question; settings and models stay
 ```
 
 ## Method 2: Via Setup Wizard
