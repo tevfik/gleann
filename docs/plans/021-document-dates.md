@@ -1,7 +1,7 @@
 # RFC 021: Dates of documents instead of rules for questions
 
-Status: implemented, not released. The plan step of section 2.4 is not measured with a
-language model yet (section 4).
+Status: implemented, not released. The plan step of section 2.4 is measured with one
+small local model (section 4).
 
 ## 1. Problem & Motivation
 
@@ -109,8 +109,25 @@ The search reads no words about time.
   question whose plan has no date and no order is searched as before. The step runs when
   `translate_questions` is on (the default) and the caller gave no dates of its own; a
   failed or unreadable plan means the question is searched as it is.
+
+  The plan is a model's reading and can be wrong, so three things keep it honest:
+  - When the search by plan finds nothing with the limits of the plan, or the index has
+    no dates, the question is searched as typed (`SearchByPlan`), and a note in front of
+    the passages tells the model that they are not limited to the time asked for. "What
+    happened in 1923" still gets its passages, and "the meetings of last month" with none
+    in that month is not answered with those of another one.
+  - When the plan answered, the note says which time the passages are limited to and in
+    which order they come. Without it the small model counted "last month" again, and
+    differently, or did not take the first passage for the oldest document.
+  - The language of the question is read from the question as asked, not from the
+    query of the plan, which has too few words to tell a language by; the query is then
+    translated as before, and the documents are ordered by the words of the translation.
 - **`gleann search` on the command line** has the flags and nothing else. "en son" typed
   there is two words to search for.
+
+The prompt of the plan carries ten examples in Turkish and English with the dates of the
+day. They are what makes a small model notice words about time (section 4); they are not
+a list the search matches against, and the model carries them over to other languages.
 
 The answer prompt names today's date, and the header of each passage of a document shows
 its date, so the model can say which of two documents is the later one.
@@ -137,7 +154,7 @@ index, rows of tables, dates spelled out in a text.
 - A question with "latest" or "en son" gets no special ranking from the search any more.
   Callers without a language model and without parameters lose that (section 4).
 - `ask`, the chats and the proxy send one more short request to the LLM per question
-  (about 500 tokens in, 40 out; cached). `translate_questions: false` turns it off.
+  (about 900 tokens in, 50 out; cached). `translate_questions: false` turns it off.
 
 ## 4. Measurements
 
@@ -161,7 +178,7 @@ What the numbers say:
   questions (3 against 6). That is the price of having no rules.
 - With the right parameters it reaches the rules (17 against 18) without knowing the
   archive, when the dates of the documents are known. The row "by hand" is an upper
-  bound for the plan step, not a measurement of it.
+  bound for the plan step; how close a model comes to it is below.
 - The 5 questions lost between the last two rows are the forms whose date is only in
   their text: their date is the time of the file. Reading a date out of running text is
   a guess which of several dates is meant, so it is left out; a reader that knows the
@@ -174,9 +191,37 @@ Search quality in general is unchanged: the quality gate (400 Turkish, 400 Engli
 400 mixed questions, 39 file questions) gives the same MRR@10 for v1.30.2 and this
 branch, with no question better or worse.
 
-**Not measured:** how often a model writes the right plan. The local model was not
-running. `PlanPrompt` is tested for its form and with a scripted model only. Until it is
-measured, the default (on with `translate_questions`) is a proposal.
+### The plan step
+
+A 9B local model (thinking off, 0.5 s and about 50 tokens out per plan), made-up
+questions in Turkish, English, German, French and Spanish, through gleann's proxy
+(`bench/plan_accuracy.py` of the test project). Right: the plan limits the documents to
+the days the question means and orders them the same way.
+
+| Questions | Prompt without examples | Final prompt |
+|---|---|---|
+| 32 the prompt was tuned on | 20 | 30 |
+| 36 held out (one example was added after their first run, at 33) | 27 | 34 |
+| 16 written after that, run once | | 15 |
+
+Of the 57 questions about time in the three sets the final prompt reads 56 right (the
+miss: German "morgen" taken for today). Of the 27 others it leaves 23 alone: three get an
+order for a "first" or "last" that belongs to the subject ("the last step of the guide"),
+which moves the oldest or newest matching document up, and one gets the year of its
+subject as a limit ("what happened in 1923"), which the fallback above catches.
+
+With thinking on, the same model needs 11 s per plan and often does not finish; the plan
+is asked without it.
+
+End to end with that model on a made-up folder of 24 monthly bills (`gleann ask`, word
+index only): the latest and the first bill, the bill of last month and of a named month,
+a question without a time, a year without documents, and three of these in English were
+all answered right. Before the notes above, "last month" was answered for the wrong
+month and "the first bill" not at all, with the right passages in the context.
+
+**Not measured:** other models, and the effect on answers at scale; the questions are
+few and made up. Remaining limits of the step: it runs on every question (one more
+request, 0.5 s here), and a model weaker than this one will read fewer questions right.
 
 ## 5. Known gaps
 
@@ -188,6 +233,10 @@ measured, the default (on with `translate_questions`) is a proposal.
   would be a stated date; the document plugin can send it as a mark (not done).
 - The MCP tools for progressive retrieval have no date parameters, and `gleann ask` has
   no flags for them (the plan sets them).
+- A question over all documents of a time ("the highest bill of this year") gets the
+  best passages of that time, as many as `top_k`, not all of them.
+- The plan and the translation of a question in another language are two requests; one
+  could do both.
 - A query that names a date ("invoice 14.05.2026") is no longer ranked up by the removed
   rules; the date is searched as words, in its spelled-out forms as before.
 
@@ -197,8 +246,9 @@ measured, the default (on with `translate_questions`) is a proposal.
   subsections.
 - `pkg/gleann`: date bounds and comparison, the order of documents with and without a
   lexical index, an index without dates, several indexes, the plan parser, the calendar
-  of the prompt, a chat that searches by its plan, the marks of every reader, no mark in
-  the document graph.
+  and the examples of the prompt, a chat that searches by its plan, the fallback to the
+  typed question and the notes, a planned question in another language, the marks of
+  every reader, no mark in the document graph.
 - `internal/indexing`: dates of passages after a build and after a sync.
 - `internal/mcp`, `internal/server`, `cmd/gleann`: the parameters, their errors, and an
   index without dates.

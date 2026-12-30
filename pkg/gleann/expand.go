@@ -246,7 +246,13 @@ func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts
 	if t == nil {
 		return query, false
 	}
-	was, err := f.queryWords(query)
+	// The language is that of the question. The query of a search plan is what is left
+	// of it without its small words: too few words to tell a language by.
+	asked := query
+	if opts.Asked != "" {
+		asked = opts.Asked
+	}
+	was, err := f.queryWords(asked)
 	if err != nil || !foreignQuery(was) {
 		return query, false
 	}
@@ -254,12 +260,17 @@ func (s *LeannSearcher) translateForeign(ctx context.Context, query string, opts
 	if f.analyzer.Language == "tr" {
 		language, code = "Turkish", textlang.Turkish
 	}
-	if textlang.Detect(query) == code { // a small index just does not have the words
+	if textlang.Detect(asked) == code { // a small index just does not have the words
 		return query, false
 	}
 	out := translateQuery(ctx, t, query, language)
 	if out == "" {
 		return query, false
+	}
+	if asked != query {
+		if was, err = f.queryWords(query); err != nil {
+			return query, false
+		}
 	}
 	is, err := f.queryWords(out)
 	if err != nil || is.Found*was.Words <= was.Found*is.Words {

@@ -309,9 +309,14 @@ func (c *LeannChat) searchFresh(ctx context.Context, question string, opts ...Se
 	}
 	// A question about a time is searched by the dates of the documents. Its plan
 	// already says what it refers to in the questions before it.
+	c.searchNote = ""
 	if plan, ok := PlanSearch(ctx, question, c.earlierQuestions(), opts); ok {
-		planned := append(opts[:len(opts):len(opts)], plan.Options()...)
-		search = func() ([]SearchResult, error) { return c.searcher.Search(ctx, plan.Query, planned...) }
+		planned, typed := append(opts[:len(opts):len(opts)], plan.Options()...), search
+		search = func() ([]SearchResult, error) {
+			results, note, err := SearchByPlan(plan, func() ([]SearchResult, error) { return c.searcher.Search(ctx, plan.Query, planned...) }, typed)
+			c.searchNote = note
+			return results, err
+		}
 	}
 	results, err := search()
 	if refreshable && errors.Is(err, ErrIndexChanged) {

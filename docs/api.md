@@ -685,6 +685,13 @@ month and so on), is cached, and is skipped when `translate_questions` is off or
 The prompt of the answer names today's date, and each passage of a document is headed
 with its date. This step costs one more request to the LLM per question.
 
+A note in front of the passages tells the model what the search did: which time they
+are limited to and that they come newest or oldest first. When nothing is found with the
+limits of the plan, or the index has no dates, the question is searched as it was typed
+and the note says that the passages are not limited to the time asked for; a model can
+take a year that a question is about for the time of its documents. In pass-through
+mode the note is the first line of the context block.
+
 **Ask request fields**:
 
 | Field | Type | Default | Description |

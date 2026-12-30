@@ -3,6 +3,7 @@ package gleann
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -54,6 +55,26 @@ func TestPlanPromptHasTheCalendar(t *testing.T) {
 	}
 	if strings.Contains(p, "- old\n") {
 		t.Error("the prompt has more earlier questions than it should")
+	}
+	// The examples carry the dates of that day, not fixed ones.
+	for _, want := range []string{
+		`bugün gelen faturalar -> {"query": "faturalar", "from": "2026-12-29", "to": "2026-12-29", "order": "", "ext": []}`,
+		`geçen ayki servis raporu -> {"query": "servis raporu", "from": "2026-11", "to": "2026-11", "order": "", "ext": []}`,
+		`what was signed last week? -> {"query": "signed", "from": "2026-12-21", "to": "2026-12-27", "order": "", "ext": []}`,
+		`payments made this year -> {"query": "payments", "from": "2026", "to": "2026", "order": "", "ext": []}`,
+		`the last mail from Maria about the roof -> {"query": "Maria roof", "from": "", "to": "", "order": "newest", "ext": ["eml", "msg", "mbox"]}`,
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks the example %q:\n%s", want, p)
+		}
+	}
+	// Every example is a plan that the parser reads.
+	for _, line := range strings.Split(p, "\n") {
+		if _, plan, ok := strings.Cut(line, " -> "); ok {
+			if _, err := ParseSearchPlan(plan); err != nil {
+				t.Errorf("the example %q is no plan: %v", line, err)
+			}
+		}
 	}
 	// The first of March: last month is February, and a Sunday ends its week.
 	p = PlanPrompt("q", nil, time.Date(2026, 3, 1, 0, 10, 0, 0, time.UTC))
@@ -151,5 +172,81 @@ func TestChatSearchesByItsPlan(t *testing.T) {
 	}
 	if len(rec.queries) != 2 || rec.queries[0] != "peki depozito?" || rec.configs[0].Order != "" {
 		t.Errorf("a question without a time is searched as %q with %+v", rec.queries, rec.configs)
+	}
+}
+
+// TestSearchByPlan: when the search by a plan finds nothing, or the index has no
+// dates, the question is searched as typed and a note says so; a plan that only
+// orders has nothing to fall back to.
+func TestSearchByPlan(t *testing.T) {
+	hit := []SearchResult{{ID: 1, Text: "typed"}}
+	typed := func() ([]SearchResult, error) { return hit, nil }
+	none := func() ([]SearchResult, error) { return nil, nil }
+	month := SearchPlan{Query: "toplantı", From: "2026-11", To: "2026-11", Ext: []string{".ics"}}
+	for _, c := range []struct {
+		name    string
+		plan    SearchPlan
+		planned func() ([]SearchResult, error)
+		typed   func() ([]SearchResult, error)
+		want    string // the text of the first result, "" for none
+		note    string // what the note holds, "" for no note
+		err     bool
+	}{
+		{"the plan answers", month, func() ([]SearchResult, error) { return []SearchResult{{Text: "planned"}}, nil }, typed, "planned", "only from documents dated from 2026-11 to 2026-11, files .ics.", false},
+		{"the plan orders", SearchPlan{Query: "fatura", Order: OrderOldest}, func() ([]SearchResult, error) { return []SearchResult{{Text: "planned"}}, nil }, typed, "planned", "the oldest first: [1] is from the oldest document", false},
+		{"nothing in that time", month, none, typed, "typed", "dated from 2026-11 to 2026-11, files .ics", false},
+		{"from a day on", SearchPlan{From: "2026-11-03"}, none, typed, "typed", "dated from 2026-11-03 on", false},
+		{"nothing at all", month, none, none, "", "", false},
+		{"only an order", SearchPlan{Query: "fatura", Order: OrderNewest}, none, typed, "", "", false},
+		{"an index without dates", SearchPlan{Query: "fatura", Order: OrderNewest}, func() ([]SearchResult, error) { return nil, fmt.Errorf("index x: %w", ErrNoDates) }, typed, "typed", "does not know the dates", false},
+		{"the search fails", month, func() ([]SearchResult, error) { return nil, errors.New("broken") }, typed, "", "", true},
+		{"the typed search fails", month, none, func() ([]SearchResult, error) { return nil, errors.New("broken") }, "", "", true},
+	} {
+		results, note, err := SearchByPlan(c.plan, c.planned, c.typed)
+		got := ""
+		if len(results) > 0 {
+			got = results[0].Text
+		}
+		if got != c.want || (err != nil) != c.err || (c.note == "") != (note == "") || !strings.Contains(note, c.note) {
+			t.Errorf("%s: results %q, note %q, error %v", c.name, got, note, err)
+		}
+	}
+}
+
+// emptyByDate finds nothing for a search with dates and one passage without.
+type emptyByDate struct{ recordingSearcher }
+
+func (e *emptyByDate) Search(ctx context.Context, query string, opts ...SearchOption) ([]SearchResult, error) {
+	results, err := e.recordingSearcher.Search(ctx, query, opts...)
+	if c := e.configs[len(e.configs)-1]; c.byDate() {
+		return nil, err
+	}
+	results[0].Metadata = map[string]any{"source": "tutanak.md", "kind": "docs", MetaDate: "2026-08-14"}
+	return results, err
+}
+
+// TestChatTellsTheModelWhenThePlanFoundNothing: the passages of the typed question
+// follow a note, with their dates, and the next question starts without it.
+func TestChatTellsTheModelWhenThePlanFoundNothing(t *testing.T) {
+	ctx := context.Background()
+	rec := &emptyByDate{}
+	c := NewChat(rec, DefaultChatConfig())
+	p := &planner{plan: SearchPlan{Query: "toplantı", From: "2026-11", To: "2026-11"}}
+	results, err := c.searchFresh(ctx, "geçen ay hangi toplantılar yapıldı?", WithQueryTranslator(p))
+	if err != nil || len(results) != 1 || len(rec.queries) != 2 || rec.queries[0] != "toplantı" || rec.queries[1] != "geçen ay hangi toplantılar yapıldı?" {
+		t.Fatalf("results %v, %v, searched %q", results, err, rec.queries)
+	}
+	first := c.formatResult(results[0], 1)
+	if !strings.HasPrefix(first, "Note: nothing was found with the limits that the question seems to set (dated from 2026-11 to 2026-11).") ||
+		!strings.Contains(first, "(source: tutanak.md, dated 2026-08-14)") {
+		t.Errorf("the first passage of the context: %q", first)
+	}
+	if second := c.formatResult(results[0], 2); strings.Contains(second, "Note:") {
+		t.Errorf("the note is in front of every passage: %q", second)
+	}
+	p.plan = SearchPlan{Query: "depozito"}
+	results, err = c.searchFresh(ctx, "depozito ne kadar?", WithQueryTranslator(p))
+	if err != nil || len(results) != 1 || strings.Contains(c.formatResult(results[0], 1), "Note:") {
+		t.Errorf("the note of the question before is still there: %v, %v", results, err)
 	}
 }

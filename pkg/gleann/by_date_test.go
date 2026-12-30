@@ -320,3 +320,24 @@ func TestResultDateNote(t *testing.T) {
 		t.Errorf("the context of an answer starts %q", got)
 	}
 }
+
+// TestPlannedSearchOfAForeignQuestion: the query of a plan is the question without its
+// small words, too few to tell a language by. The language is read from the question as
+// it was asked, and the documents are ordered by the words of the translation.
+func TestPlannedSearchOfAForeignQuestion(t *testing.T) {
+	ctx := context.Background()
+	s := builtSearcher(t, invoiceItems())
+	tr := &translator{fakeExpander: fakeExpander{out: "abonelik bedeli"}}
+	plan := SearchPlan{Query: "subscription fee", Order: OrderNewest, asked: "which was my most recent subscription fee?"}
+	rs, err := s.Search(ctx, plan.Query, append([]SearchOption{WithTopK(2), WithQueryTranslator(tr)}, plan.Options()...)...)
+	if got := resultFiles(rs); err != nil || len(got) != 2 || got[0] != "e/a1.xml" || got[1] != "bills/2026-10 internet.txt" {
+		t.Errorf("the newest documents with the translated words: %v, %v", got, err)
+	}
+	if len(tr.langs) == 0 {
+		t.Error("the query of the plan was not translated")
+	}
+	alone := &translator{fakeExpander: fakeExpander{out: "abonelik bedeli"}}
+	if _, err := s.Search(ctx, "subscription fee", WithTopK(2), WithQueryTranslator(alone), WithOrder(OrderNewest)); err != nil || len(alone.langs) != 0 {
+		t.Errorf("two words without their question were translated: %v, %v", alone.langs, err)
+	}
+}

@@ -730,6 +730,9 @@ type SearchConfig struct {
 	// Order is OrderNewest or OrderOldest to get the documents that hold the words
 	// of the query by their dates instead of the best first; "" is the best first.
 	Order string `json:"order,omitempty"`
+	// Asked is the question that the query was made from, when it is not the query
+	// itself (SearchPlan): the language of a question is read from it.
+	Asked string `json:"-"`
 
 	// UseGraphContext enables graph-augmented search: each result is enriched
 	// with symbols from the same file and their caller/callee relationships.

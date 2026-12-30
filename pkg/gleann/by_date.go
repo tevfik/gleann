@@ -148,6 +148,11 @@ func (s *LeannSearcher) inOrder(ctx context.Context, query string, results []Sea
 		o.MinScore = 0 // they are not ordered by their scores
 		return filterLexicalResults(found, o)
 	}
+	// The words are those the search looked for: of a question in another language,
+	// its translation (asked for a second time, it comes from the translator's cache).
+	if t, ok := s.translateForeign(ctx, query, opts); ok {
+		query = t
+	}
 	found, listed := results, false
 	holds := func(string) float64 { return 0 }
 	if f, ok := s.scorer.(*FTSScorer); ok {

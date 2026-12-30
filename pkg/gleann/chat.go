@@ -219,6 +219,10 @@ type LeannChat struct {
 	// so the LLM retains context from earlier in the conversation.
 	sessionSummary string
 
+	// searchNote is what the model has to know about the passages of the last search
+	// (SearchByPlan); it goes in front of the first of them.
+	searchNote string
+
 	// thinkingHandler, when set, receives streamed reasoning tokens.
 	thinkingHandler StreamCallback
 
@@ -1792,7 +1796,11 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 }
 
 func (c *LeannChat) formatResult(r SearchResult, idx int) string {
-	return formatResultWithOptions(r, idx, c.config.CompressContext)
+	text := formatResultWithOptions(r, idx, c.config.CompressContext)
+	if idx == 1 && c.searchNote != "" {
+		return c.searchNote + "\n\n" + text
+	}
+	return text
 }
 
 // formatResultWithOptions formats a single SearchResult with optional AST context compression.

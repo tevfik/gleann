@@ -609,6 +609,8 @@ func skipReason(err error, searching bool) string {
 		return "old store format; run: gleann index migrate"
 	case errors.Is(err, errSearcherBusy):
 		return "busy; retry"
+	case errors.Is(err, gleann.ErrNoDates):
+		return "no dates; run: gleann index rebuild"
 	case searching:
 		return "search failed"
 	case errors.Is(err, fs.ErrNotExist):
@@ -647,51 +649,88 @@ func (s *Server) retrieveProxyContextLimited(
 	}
 
 	single := len(resolvedNames) == 1
-	perIndex := make(map[string][]gleann.SearchResult)
-	planned := false
-	for _, name := range resolvedNames {
-		// Governance: a private index is refused when asked for alone and skipped in multi-index queries.
-		// Under GLEANN_TAGS an index that is missing, unreadable or other-tagged
-		// is refused the same way (the handler has normally answered 403 already).
-		meta, merr := gleann.GetIndexMeta(s.cfg().IndexDir, name)
-		if len(allowedTags()) > 0 && (merr != nil || !s.isIndexAccessibleMeta(meta)) || merr == nil && !meta.IsMCPExposed() {
-			if single {
-				return "", nil, nil, fmt.Errorf("index %q is private and not exposed via proxy", name)
+	// A question about a time is searched by the dates of the documents
+	// (gleann.SearchPlan), and as it was typed when that finds nothing in any index;
+	// the note then tells the model so (gleann.SearchByPlan).
+	var plan gleann.SearchPlan
+	planned, byPlan := false, false
+	typedQuery, typedEarlier, typedOpts := query, earlier, searchOpts
+	// searchAll searches every index for query; undated are the indexes that have no
+	// dates for a search by plan.
+	searchAll := func() (perIndex map[string][]gleann.SearchResult, skipped []proxySkip, undated []string, found int, err error) {
+		perIndex = make(map[string][]gleann.SearchResult)
+		for _, name := range resolvedNames {
+			// Governance: a private index is refused when asked for alone and skipped in multi-index queries.
+			// Under GLEANN_TAGS an index that is missing, unreadable or other-tagged
+			// is refused the same way (the handler has normally answered 403 already).
+			meta, merr := gleann.GetIndexMeta(s.cfg().IndexDir, name)
+			if len(allowedTags()) > 0 && (merr != nil || !s.isIndexAccessibleMeta(meta)) || merr == nil && !meta.IsMCPExposed() {
+				if single {
+					return nil, nil, nil, 0, fmt.Errorf("index %q is private and not exposed via proxy", name)
+				}
+				log.Printf("proxy: index %q skipped: private", name)
+				continue
 			}
-			log.Printf("proxy: index %q skipped: private", name)
-			continue
-		}
-		searcher, release, err := s.acquireSearcher(ctx, name)
-		if err != nil {
-			if single {
-				return "", nil, nil, fmt.Errorf("load index %q: %w", name, err)
+			searcher, release, err := s.acquireSearcher(ctx, name)
+			if err != nil {
+				if single {
+					return nil, nil, nil, 0, fmt.Errorf("load index %q: %w", name, err)
+				}
+				log.Printf("proxy: index %q skipped: %v", name, err)
+				skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(err, false)})
+				continue
 			}
-			log.Printf("proxy: index %q skipped: %v", name, err)
-			skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(err, false)})
-			continue
-		}
-		// A question about a time is searched by the dates of the documents
-		// (gleann.SearchPlan). The model is asked once there is an index to search.
-		if !planned {
-			planned = true
-			if plan, ok := gleann.PlanSearch(ctx, query, earlier, searchOpts); ok {
-				query, earlier = plan.Query, nil
-				searchOpts = append(searchOpts[:len(searchOpts):len(searchOpts)], plan.Options()...)
+			// The model is asked once there is an index to search.
+			if !planned {
+				planned = true
+				if plan, byPlan = gleann.PlanSearch(ctx, query, earlier, searchOpts); byPlan {
+					query, earlier = plan.Query, nil
+					searchOpts = append(searchOpts[:len(searchOpts):len(searchOpts)], plan.Options()...)
+				}
 			}
-		}
-		results, err := gleann.SearchFollowUp(earlier, query, func(q string) ([]gleann.SearchResult, error) {
-			return searcher.Search(ctx, q, searchOpts...)
-		})
-		release()
-		if err != nil {
-			if single {
-				return "", nil, nil, fmt.Errorf("search: %w", err)
+			results, err := gleann.SearchFollowUp(earlier, query, func(q string) ([]gleann.SearchResult, error) {
+				return searcher.Search(ctx, q, searchOpts...)
+			})
+			release()
+			if byPlan && errors.Is(err, gleann.ErrNoDates) {
+				undated = append(undated, name)
+				continue
 			}
-			log.Printf("proxy: index %q skipped: search: %v", name, err)
-			skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(err, true)})
-			continue
+			if err != nil {
+				if single {
+					return nil, nil, nil, 0, fmt.Errorf("search: %w", err)
+				}
+				log.Printf("proxy: index %q skipped: search: %v", name, err)
+				skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(err, true)})
+				continue
+			}
+			perIndex[name] = results
+			found += len(results)
 		}
-		perIndex[name] = results
+		return perIndex, skipped, undated, found, nil
+	}
+	perIndex, skipped, undated, found, err := searchAll()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	note, typed := "", false
+	switch {
+	case byPlan && found > 0:
+		note = plan.Note()
+	case byPlan:
+		note = plan.FallbackNote(len(undated) > 0)
+		typed = note != ""
+	}
+	if typed {
+		byPlan, query, earlier, searchOpts = false, typedQuery, typedEarlier, typedOpts
+		if perIndex, skipped, _, _, err = searchAll(); err != nil {
+			return "", nil, nil, err
+		}
+	} else {
+		for _, name := range undated { // the other indexes answered by date
+			log.Printf("proxy: index %q skipped: %v", name, gleann.ErrNoDates)
+			skipped = append(skipped, proxySkip{Index: name, Reason: skipReason(gleann.ErrNoDates, true)})
+		}
 	}
 
 	k := 0 // one index: its own top-k as searched
@@ -712,6 +751,9 @@ func (s *Server) retrieveProxyContextLimited(
 		MaxChars: maxChars,
 		Cover:    cover,
 	})
+	if note != "" && built.Context != "" {
+		built.Context = note + "\n\n" + built.Context
+	}
 	return modelmarks.Plain(built.Context), built.Sources, skipped, nil
 }
 
