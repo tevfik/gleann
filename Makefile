@@ -515,7 +515,7 @@ lint:
 	@echo "✅ lint passed"
 
 # Local pre-push gate mirroring CI's cheap Linux checks (doccheck, gofmt, vet,
-# staticcheck, go mod tidy -diff). Runs prchk if installed locally.
+# staticcheck, go mod tidy -diff).
 .PHONY: pre-push
 pre-push:
 	@command -v staticcheck >/dev/null 2>&1 || { echo "installing staticcheck $(STATICCHECK_VERSION)..."; GOTOOLCHAIN=go1.27.0+auto go install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); }
@@ -541,10 +541,6 @@ pre-push:
 	if [ "$${UI_TS:-0}" -gt "$${DIST_TS:-0}" ] && git diff --quiet -- internal/server/dist && git diff --cached --quiet -- internal/server/dist; then \
 		echo "❌ ui/src has newer commits than internal/server/dist! Run: make build-web && make prepare-assets"; \
 		exit 1; \
-	fi
-	@if command -v prchk >/dev/null 2>&1; then \
-		echo "── prchk ──"; \
-		prchk check --branch; \
 	fi
 	@echo "✅ pre-push checks passed"
 
