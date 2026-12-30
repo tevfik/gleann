@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,8 +29,20 @@ func waitForToken(ch <-chan string) tea.Cmd {
 	}
 }
 
+// errAnswerCancelled ends an answer that esc stopped.
+var errAnswerCancelled = errors.New("answer cancelled")
+
+// endAnswer forgets the answer that just ended.
+func (m *ChatModel) endAnswer() {
+	m.streamChan = nil
+	if m.cancelAnswer != nil {
+		m.cancelAnswer() // releases its context
+		m.cancelAnswer = nil
+	}
+}
+
 // askLLMStreamWithMedia performs streaming RAG, optionally with attached media.
-func (m ChatModel) askLLMStreamWithMedia(question string, images []string) tea.Cmd {
+func (m ChatModel) askLLMStreamWithMedia(ctx context.Context, question string, images []string) tea.Cmd {
 	chat := m.chat
 	topK := m.topK
 	rerank := m.rerankEnabled
@@ -53,19 +66,22 @@ func (m ChatModel) askLLMStreamWithMedia(question string, images []string) tea.C
 			defer close(tokenChan)
 			var err error
 			if len(images) > 0 {
-				_, err = chat.AskStreamWithImages(context.Background(), question, images,
+				_, err = chat.AskStreamWithImages(ctx, question, images,
 					func(token string) {
 						tokenChan <- token
 					},
 					gleann.WithTopK(topK),
 					gleann.WithReranker(rerank))
 			} else {
-				_, err = chat.AskStream(context.Background(), question,
+				_, err = chat.AskStream(ctx, question,
 					func(token string) {
 						tokenChan <- token
 					},
 					gleann.WithTopK(topK),
 					gleann.WithReranker(rerank))
+			}
+			if ctx.Err() != nil {
+				err = errAnswerCancelled
 			}
 			if err != nil {
 				tokenChan <- "\x00ERROR:" + err.Error()

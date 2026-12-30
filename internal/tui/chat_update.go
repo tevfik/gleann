@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 
 	"charm.land/bubbles/v2/spinner"
@@ -70,6 +71,10 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cancelScript() // scriptDoneMsg follows
 				return m, nil
 			}
+			if m.cancelAnswer != nil {
+				m.cancelAnswer() // streamErrorMsg follows
+				return m, nil
+			}
 			// If textarea has content, clear it first.
 			// Only quit on ESC when input is already empty.
 			if m.textarea.Value() != "" {
@@ -93,7 +98,9 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.viewport.HalfPageDown()
 			return m, nil
 
-		case "ctrl+m":
+		// A terminal sends ctrl+m as enter, so it only works where the
+		// keyboard protocol tells them apart.
+		case "f3", "ctrl+m":
 			// Toggle mouse capture: ON = viewport scroll with wheel, OFF = native text selection.
 			m.mouseEnabled = !m.mouseEnabled
 			status := "Mouse OFF — select text with mouse, scroll with PgUp/PgDn"
@@ -147,7 +154,9 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			images := m.pendingImages
 			m.pendingImages = nil
 
-			return m, tea.Batch(m.spinner.Tick, m.askLLMStreamWithMedia(input, images))
+			ctx, cancel := context.WithCancel(context.Background())
+			m.cancelAnswer = cancel
+			return m, tea.Batch(m.spinner.Tick, m.askLLMStreamWithMedia(ctx, input, images))
 		}
 
 	case streamStartMsg:
@@ -187,7 +196,7 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamDoneMsg:
 		m.requestEnded()
-		m.streamChan = nil
+		m.endAnswer()
 		m.transcript.save(m.chat, m.scope(), m.modelName)
 		// Track approximate received tokens.
 		m.tokensReceived += m.streamingAnswer.Len() / 4
@@ -200,7 +209,7 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamErrorMsg:
 		m.requestEnded()
-		m.streamChan = nil
+		m.endAnswer()
 		// Remove the incomplete answer; a system line may have landed after it.
 		for i := len(m.messages) - 1; i >= 0 && m.messages[i].role != "user"; i-- {
 			if m.messages[i].role == "assistant" {
@@ -208,10 +217,11 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		m.messages = append(m.messages, chatMsg{
-			role:    "system",
-			content: "⚠ Error: " + msg.err.Error(),
-		})
+		note := "⚠ Error: " + msg.err.Error()
+		if msg.err.Error() == errAnswerCancelled.Error() {
+			note = "Answer cancelled."
+		}
+		m.messages = append(m.messages, chatMsg{role: "system", content: note})
 		m.viewport.SetContent(m.renderMessages())
 		m.viewport.GotoBottom()
 		focusCmd := m.textarea.Focus()

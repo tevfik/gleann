@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 )
@@ -276,7 +275,7 @@ func PlanSearch(ctx context.Context, question string, earlier []string, opts []S
 	defer cancel()
 	plan, err := p.Plan(ctx, question, earlier, time.Now())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "search plan warning: %v (searching the question as it is)\n", err)
+		fmt.Fprintf(warnings{}, "search plan warning: %v (searching the question as it is)\n", err)
 		return SearchPlan{}, false
 	}
 	plan.asked = question

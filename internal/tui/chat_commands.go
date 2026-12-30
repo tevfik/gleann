@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -231,15 +232,17 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 	case input == "/help":
 		m.messages = append(m.messages, chatMsg{
 			role: "system",
-			content: "Commands: /clear • /settings • /history • /help • /quit\n" +
+			content: "Commands: /clear • /new • /settings • /history • /help • /quit\n" +
 				"Sampling: /repeat <val> — set repetition penalty (e.g. 1.1, 1.2)\n" +
-				"Memory:   /remember <text> • /forget <query> • /memories • /new\n" +
+				"Memory:   /remember <text> • /forget <query> • /memories\n" +
 				"Media:    /image <path> — queue image for next message\n" +
 				"          /screenshot — capture screen/clipboard to analyze\n" +
+				"          /audio <path> • /video <path> • /pdf <path> — queue it for the next message\n" +
 				"Files:    /attach <path> — add file/dir to session context • /detach <path>\n" +
-				"Index:    /index <name> — switch index • /index info — show stats\n" +
+				"Index:    /index <name> — switch index • /index add <name> • /index info — show stats\n" +
+				"Code:     /graph <symbol> — callers and callees • /script <task> — write a script for a task\n" +
 				"Budget:   /budget — show token usage\n" +
-				"Shortcuts: ctrl+s settings • ctrl+m mouse toggle • pgup/pgdn scroll • esc clear/back",
+				"Shortcuts: ctrl+s settings • f3 mouse toggle • pgup/pgdn scroll • esc cancel/clear/back",
 		})
 		m.textarea.Reset()
 		m.viewport.SetContent(m.renderMessages())
@@ -558,5 +561,47 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 		m.viewport.GotoBottom()
 		return m, nil, true
 	}
-	return m, nil, false
+	reply := m.unknownCommandReply(input)
+	if reply == "" {
+		return m, nil, false
+	}
+	// The text stays in the input, to be completed or corrected.
+	m.messages = append(m.messages, chatMsg{role: "system", content: reply})
+	m.viewport.SetContent(m.renderMessages())
+	m.viewport.GotoBottom()
+	return m, nil, true
+}
+
+// unknownCommandReply answers input that starts like a command but was not
+// run: a command without its argument, or no command at all. It is "" for text
+// that is meant for the model, such as a question that starts with a path.
+func (m *ChatModel) unknownCommandReply(input string) string {
+	name, _, _ := strings.Cut(input, " ")
+	name, _, _ = strings.Cut(name, "\n")
+	switch name {
+	case "/repeat", "/repeat-penalty", "/penalty":
+		return "Usage: " + name + " <value> (e.g. 1.0, 1.1, 1.2 — typical range 1.0 - 2.0)"
+	case "/remember":
+		return "Usage: /remember <important information>"
+	case "/forget":
+		return "Usage: /forget <query or ID> (--all <query> removes every match)"
+	case "/audio":
+		return m.handleAudioCommand("")
+	case "/video":
+		return m.handleVideoCommand("")
+	case "/detach":
+		return m.handleDetachCommand("")
+	case "/quit", "/exit", "/clear", "/settings", "/help", "/history", "/memories", "/new", "/budget":
+		return name + " takes no argument."
+	}
+	word := strings.TrimPrefix(name, "/")
+	if word == name || word == "" || strings.ContainsFunc(word, func(r rune) bool {
+		return r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		return "" // no slash, or a path
+	}
+	if _, err := os.Stat(name); err == nil {
+		return "" // a directory at the root, such as /home
+	}
+	return fmt.Sprintf("Unknown command %s: not sent to the model. /help lists the commands.", name)
 }

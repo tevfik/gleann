@@ -172,11 +172,11 @@ func TestUpdateMouseScrollAndToggle(t *testing.T) {
 		t.Error("click must not move the viewport")
 	}
 
-	// ctrl+m turns capture on and says so.
-	res, _ = m.Update(testKey("ctrl+m"))
+	// f3 turns capture on and says so.
+	res, _ = m.Update(testKey("f3"))
 	m = res.(ChatModel)
 	if !m.mouseEnabled || !strings.Contains(testLast(m), "Mouse ON") {
-		t.Fatalf("ctrl+m must enable the mouse: %v %q", m.mouseEnabled, testLast(m))
+		t.Fatalf("f3 must enable the mouse: %v %q", m.mouseEnabled, testLast(m))
 	}
 	m.viewport.SetContent(strings.Repeat("line\n", 50))
 	m.viewport.GotoBottom()
@@ -196,10 +196,10 @@ func TestUpdateMouseScrollAndToggle(t *testing.T) {
 		t.Error("release must not move the viewport")
 	}
 
-	res, _ = m.Update(testKey("ctrl+m"))
+	res, _ = m.Update(testKey("f3"))
 	m = res.(ChatModel)
 	if m.mouseEnabled || !strings.Contains(testLast(m), "Mouse OFF") {
-		t.Errorf("second ctrl+m must disable the mouse: %q", testLast(m))
+		t.Errorf("second f3 must disable the mouse: %q", testLast(m))
 	}
 }
 
@@ -405,6 +405,7 @@ func TestApplySettingsResolvesRoleAndReranker(t *testing.T) {
 
 func TestViewBadges(t *testing.T) {
 	m := newTestChatModel(t)
+	m.width = 120
 	m.repeatPenalty = 1.15
 	m.tokensSent, m.tokensReceived = 7000, 2000
 	m.contextLimit = 10000

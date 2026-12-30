@@ -139,7 +139,7 @@ func TestChatModelInjectsOnlyCurrentRepoMemory(t *testing.T) {
 	})
 	m.memoryMgr = mgr
 
-	msg := m.askLLMStreamWithMedia("what is the rule?", nil)()
+	msg := m.askLLMStreamWithMedia(context.Background(), "what is the rule?", nil)()
 	start, ok := msg.(streamStartMsg)
 	if !ok {
 		t.Fatalf("expected streamStartMsg, got %T", msg)

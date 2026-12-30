@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +27,14 @@ type rerankWarner struct {
 	last     time.Time
 }
 
+// warnings writes to where package log writes: standard error, or what a
+// full-screen UI put in its place so that no line lands on the screen.
+type warnings struct{}
+
+func (warnings) Write(p []byte) (int, error) { return log.Writer().Write(p) }
+
 // rerankWarnings is the process-wide warner of rerankStage.
-var rerankWarnings = &rerankWarner{out: os.Stderr, interval: 30 * time.Second}
+var rerankWarnings = &rerankWarner{out: warnings{}, interval: 30 * time.Second}
 
 func (w *rerankWarner) warn(err error) {
 	msg := err.Error()

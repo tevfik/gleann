@@ -143,6 +143,9 @@ func RunChat(chat *gleann.LeannChat, indexName, modelName string) error {
 	if fm, ok := finalModel.(ChatModel); ok && fm.cancelScript != nil {
 		fm.cancelScript() // quit during /script
 	}
+	if fm, ok := finalModel.(ChatModel); ok && fm.cancelAnswer != nil {
+		fm.cancelAnswer() // quit during an answer
+	}
 
 	// End memory session (promote short-term → medium-term) on the model's own manager.
 	if fm, ok := finalModel.(ChatModel); ok && fm.memoryMgr != nil {
@@ -214,9 +217,15 @@ func runOnboard() error {
 	return nil
 }
 
-// RunChatFlow launches the chat flow: index picker → searcher → chat TUI.
-func RunChatFlow() error {
-	return runChatFlow()
+// PickIndex shows the index picker. ok is false when the user left it; name is
+// "" when the user chose to chat without an index.
+func PickIndex(indexDir string) (name string, ok bool, err error) {
+	result, err := runProgram(NewIndexListModel(indexDir))
+	if err != nil {
+		return "", false, fmt.Errorf("index list: %w", err)
+	}
+	il := result.(IndexListModel)
+	return il.Selected(), !il.Quitting(), nil
 }
 
 func runIndexManage() error {
@@ -241,17 +250,13 @@ func runChatFlow() error {
 	cfg := loadConfig()
 
 	// Pick an index.
-	result, err := runProgram(NewIndexListModel(cfg.IndexDir))
+	indexName, ok, err := PickIndex(cfg.IndexDir)
 	if err != nil {
-		return fmt.Errorf("index list: %w", err)
+		return err
 	}
-	il := result.(IndexListModel)
-	if il.Quitting() {
+	if !ok {
 		return nil // esc/q → go back
 	}
-
-	indexName := il.Selected()
-	skipped := il.Skipped()
 
 	// Set up LLM config (shared for both RAG and pure LLM mode).
 	chatCfg := gleann.DefaultChatConfig()
@@ -296,7 +301,7 @@ func runChatFlow() error {
 	}
 
 	// Pure LLM mode — no index selected.
-	if skipped || indexName == "" {
+	if indexName == "" {
 		searcher := gleann.NullSearcher{}
 		chat := gleann.NewChat(searcher, chatCfg)
 		return RunChat(chat, "(no index)", chatCfg.Model)

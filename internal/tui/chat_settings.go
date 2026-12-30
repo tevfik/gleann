@@ -370,9 +370,7 @@ func (m ChatModel) viewSettings() string {
 	var b strings.Builder
 
 	// Title.
-	b.WriteString("\n")
-	b.WriteString(TitleStyle.Render(" ⚙  LLM Settings "))
-	b.WriteString("\n\n")
+	header := "\n" + TitleStyle.Render(" ⚙  LLM Settings ") + "\n\n"
 
 	panelW := 60
 	if m.width > 10 && m.width-10 < panelW {
@@ -523,7 +521,7 @@ func (m ChatModel) viewSettings() string {
 	if m.editingPrompt {
 		label := LabelStyle.Render("  System Prompt")
 		b.WriteString(label + " (editing — ctrl+s to save)\n")
-		b.WriteString("  " + m.promptInput.View() + "\n")
+		b.WriteString(lipgloss.NewStyle().PaddingLeft(2).Render(inputBox(m.promptInput.View(), ColorAccent)) + "\n")
 	} else {
 		active := m.settingsCursor == fieldSystemPrompt
 		var label string
@@ -566,13 +564,19 @@ func (m ChatModel) viewSettings() string {
 	}
 	info := fmt.Sprintf("📊 Index: %s\n🤖 Model: %s\n🔤 Embedding: %s\n⚠  Changing embedding model requires index rebuild",
 		m.indexName, m.modelName, embInfo)
-	b.WriteString(infoStyle.Render(info) + "\n\n")
+	b.WriteString(infoStyle.Render(info))
 
 	// Help.
-	help := HelpStyle.Render("  ↑/↓ navigate • ←/→ adjust • enter edit prompt • esc/ctrl+s close")
-	b.WriteString(help)
+	footer := "\n\n" + HelpStyle.Render("  ↑/↓ navigate • ←/→ adjust • enter edit prompt • esc/ctrl+s close")
 
-	return b.String()
+	// Show the part around the selected setting that fits.
+	lines, cur := strings.Split(b.String(), "\n"), 0
+	for i, l := range lines {
+		if strings.Contains(l, "▸ ") || strings.Contains(l, "(editing — ") {
+			cur = i + 2
+		}
+	}
+	return header + fitLines(lines, min(cur, len(lines)-1), m.height, header, footer) + footer
 }
 
 func (m ChatModel) renderSlider(field settingsField, label, value string, ratio float64, panelW int) string {

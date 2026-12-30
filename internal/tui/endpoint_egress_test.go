@@ -75,8 +75,8 @@ func tuiChatConfig(t *testing.T, saved OnboardResult) *gleann.LeannChat {
 	}
 	var chat ChatModel
 	testScript(t, testPickNoIndex, testChatScreen(&chat))
-	if err := RunChatFlow(); err != nil {
-		t.Fatalf("RunChatFlow: %v", err)
+	if err := runChatFlow(); err != nil {
+		t.Fatalf("runChatFlow: %v", err)
 	}
 	return chat.chat
 }

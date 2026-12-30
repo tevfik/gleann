@@ -65,7 +65,9 @@ func TestChatShowsWhatTheSearchLogged(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if shown != "embedder down" {
+	// The mock server answers the search plan with prose: that warning is
+	// shown too, not written over the screen.
+	if !strings.HasPrefix(shown, "search plan warning") || !strings.HasSuffix(shown, "embedder down") {
 		t.Errorf("shown: %q", shown)
 	}
 }

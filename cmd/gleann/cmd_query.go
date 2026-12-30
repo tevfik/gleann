@@ -657,12 +657,8 @@ Options:
 		return
 	}
 
-	var indexName string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
-		indexName = args[0]
-	}
+	indexName := firstPositional(args, chatFlags)
 
-	// Set before the no-index picker flow too, which also ends in RunChat.
 	// The agenttui interface is the default; --modular is accepted for old scripts.
 	if hasFlag(args, "--classic") {
 		tui.UseClassicUI = true
@@ -672,17 +668,24 @@ Options:
 	applySavedChatConfig(&cfg, args)
 	savedCfg := tui.LoadSavedConfig()
 
-	// If no index given, launch index picker.
+	// If no index given, launch index picker. What it returns goes on below,
+	// so the flags count there too.
+	withIndex := true
 	if indexName == "" {
-		if err := tui.RunChatFlow(); err != nil {
+		name, ok, err := tui.PickIndex(cfg.IndexDir)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			exitFunc(1)
 		}
-		return
+		if !ok {
+			return
+		}
+		indexName, withIndex = name, name != ""
 	}
 
 	// Direct chat with given index (supports comma-separated multi-index).
-	if err := initLlamaCPPQuiet(context.Background(), &cfg, hasFlag(args, "--quiet")); err != nil {
+	// Without one, only a later /index needs embeddings.
+	if err := initLlamaCPPQuiet(context.Background(), &cfg, hasFlag(args, "--quiet")); err != nil && withIndex {
 		fmt.Fprintf(os.Stderr, "error initializing llamacpp: %v\n", err)
 		exitFunc(1)
 	}
@@ -697,7 +700,9 @@ Options:
 	displayName := indexName // keep original for display
 
 	var searcher gleann.Searcher
-	if len(indexNames) == 1 {
+	if !withIndex {
+		searcher, displayName = gleann.NullSearcher{}, "(no index)"
+	} else if len(indexNames) == 1 {
 		s := gleann.NewSearcher(cfg, embedder)
 		fmt.Fprintf(os.Stderr, "Loading index %q...\n", indexNames[0])
 		if err := s.Load(ctx, indexNames[0]); err != nil {
@@ -975,6 +980,25 @@ func applyAskRerankPool(config *gleann.Config, args []string) {
 	if n, ok := numberFlag(args, "--rerank-pool", 1); ok {
 		config.SearchConfig.RerankPool = n
 	}
+}
+
+// firstPositional returns the first argument that is neither a flag of flags nor
+// the value of one, "" when there is none.
+func firstPositional(args []string, flags flagSet) string {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--":
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		case !strings.HasPrefix(args[i], "-"):
+			return args[i]
+		case flags[args[i]]:
+			i++ // skip the flag's value
+		}
+	}
+	return ""
 }
 
 // extractPositionalArgs splits the arguments of `gleann ask` into the words

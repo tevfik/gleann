@@ -3,7 +3,6 @@ package gleann
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -225,7 +224,7 @@ func translateQuery(ctx context.Context, t QueryTranslator, query, language stri
 	defer cancel()
 	out, err := t.Translate(ctx, query, language)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "query translation warning: %v (searching the query as it is)\n", err)
+		fmt.Fprintf(warnings{}, "query translation warning: %v (searching the query as it is)\n", err)
 		return ""
 	}
 	out = strings.Trim(strings.Join(strings.Fields(out), " "), `"`)
@@ -311,7 +310,7 @@ func (s *LeannSearcher) retrievalQuery(ctx context.Context, query string, opts S
 	extra, err := e.Expand(ctx, query, s.DominantLanguage(200000))
 	if err != nil || strings.TrimSpace(extra) == "" {
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "query expansion warning: %v (searching the query only)\n", err)
+			fmt.Fprintf(warnings{}, "query expansion warning: %v (searching the query only)\n", err)
 		}
 		return query
 	}

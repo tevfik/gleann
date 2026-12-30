@@ -16,7 +16,7 @@ func TestChatErrorRemovesPlaceholderBeforeSystemLine(t *testing.T) {
 		{role: "user", content: "second"}, {role: "assistant"},
 	}
 	m.waiting = true
-	m = chatKeys(t, m, "ctrl+m") // adds a system line
+	m = chatKeys(t, m, "f3") // adds a system line
 	if last := m.messages[len(m.messages)-1]; last.role != "system" {
 		t.Fatalf("no system line after the placeholder: %+v", m.messages)
 	}

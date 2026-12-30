@@ -125,7 +125,7 @@ func newAgentChat(chat *gleann.LeannChat, indexName, modelName string) *agentCha
 
 	ac.app = agenttui.New(agenttui.Config{
 		Title:          "gleann",
-		Subtitle:       "RAG chat · " + indexName,
+		Subtitle:       chatSubtitle(indexName),
 		ModelName:      modelName,
 		WorkDir:        mustGetwd(),
 		Placeholder:    "Ask a question about your index… (/ for commands)",
@@ -142,7 +142,7 @@ func newAgentChat(chat *gleann.LeannChat, indexName, modelName string) *agentCha
 		InfoRows:       ac.infoRows,
 		Sidebar:        retrievalPanel{st: ac.retr},
 		SidebarFirst:   true,
-		FooterHint:     "Enter send · / commands · Ctrl+S settings · Ctrl+T thinking · Ctrl+Y copy · Ctrl+C quit",
+		FooterHint:     "Enter send · / commands · Ctrl+S settings · Ctrl+C quit",
 		OnKey: func(key string, a *agenttui.App) bool {
 			if key == "ctrl+s" {
 				a.Submit("/settings")
@@ -169,6 +169,14 @@ func newAgentChat(chat *gleann.LeannChat, indexName, modelName string) *agentCha
 	}
 	go ac.app.ScanRepoFiles(mustGetwd())
 	return ac
+}
+
+// chatSubtitle says what the chat answers from.
+func chatSubtitle(indexName string) string {
+	if indexName == "" || indexName == "(no index)" {
+		return "chat · no index"
+	}
+	return "RAG chat · " + indexName
 }
 
 var gleannBanner = []string{

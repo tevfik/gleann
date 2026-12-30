@@ -109,6 +109,8 @@ type ChatModel struct {
 
 	// cancelScript stops the running /script request; nil when there is none.
 	cancelScript context.CancelFunc
+	// cancelAnswer stops the running answer; nil when there is none.
+	cancelAnswer context.CancelFunc
 
 	// Settings changed during a request: the engine gets them when it ends.
 	settingsPending bool
@@ -161,6 +163,9 @@ type ChatModel struct {
 
 // NewChatModel creates a new chat TUI model.
 func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel {
+	// "a,b" searches both: the first is the main index of the scope, as after
+	// /index add.
+	indexNames := strings.Split(indexName, ",")
 	ta := textarea.New()
 	ta.Placeholder = "Ask a question..."
 	ta.Focus()
@@ -170,14 +175,6 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 	ta.ShowLineNumbers = false
 	taStyles := textarea.DefaultDarkStyles()
 	taStyles.Focused.CursorLine = lipgloss.NewStyle()
-	taStyles.Focused.Base = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(ColorPrimary).
-		Padding(0, 1)
-	taStyles.Blurred.Base = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(ColorMuted).
-		Padding(0, 1)
 	ta.SetStyles(taStyles)
 
 	// Disable Enter in textarea — we handle it ourselves for send.
@@ -197,10 +194,6 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 	pi.ShowLineNumbers = false
 	piStyles := textarea.DefaultDarkStyles()
 	piStyles.Focused.CursorLine = lipgloss.NewStyle()
-	piStyles.Focused.Base = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(ColorAccent).
-		Padding(0, 1)
 	pi.SetStyles(piStyles)
 
 	cfg := chat.Config()
@@ -320,12 +313,13 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 	}
 	initialMessages = append(initialMessages, chatMsg{
 		role:    "system",
-		content: fmt.Sprintf("Connected to index %q — model: %s", indexName, modelName),
+		content: fmt.Sprintf("Connected to index %q — model: %s", strings.Join(indexNames, ", "), modelName),
 	})
 
 	m := ChatModel{
 		chat:              chat,
-		indexName:         indexName,
+		indexName:         indexNames[0],
+		activeIndexes:     indexNames[1:],
 		modelName:         modelName,
 		streamingAnswer:   &strings.Builder{},
 		textarea:          ta,
@@ -359,6 +353,7 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 		m.applyReranker()
 	}
 	m = m.relayout()
+	m.settingsBase = m.currentSettings()
 	return m
 }
 

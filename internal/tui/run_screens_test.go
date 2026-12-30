@@ -35,6 +35,8 @@ func testKey(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "delete":
 		return tea.KeyPressMsg{Code: tea.KeyDelete}
+	case "f3":
+		return tea.KeyPressMsg{Code: tea.KeyF3}
 	case "space":
 		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	case "pgup":
@@ -449,8 +451,8 @@ func TestChatFlowPureLLMUsesTheSavedProvider(t *testing.T) {
 			}
 			var chat ChatModel
 			testScript(t, testPickNoIndex, testChatScreen(&chat))
-			if err := RunChatFlow(); err != nil {
-				t.Fatalf("RunChatFlow: %v", err)
+			if err := runChatFlow(); err != nil {
+				t.Fatalf("runChatFlow: %v", err)
 			}
 			if chat.indexName != "(no index)" || chat.modelName != tc.wantModel {
 				t.Errorf("chat opened for %q/%q", chat.indexName, chat.modelName)

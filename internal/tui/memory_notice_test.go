@@ -101,7 +101,7 @@ func TestChatModelMemoryNoticeOncePerFailureRun(t *testing.T) {
 			m.memoryMgr = good
 		}
 		m.messages = append(m.messages, chatMsg{role: "assistant"}) // the streaming placeholder
-		start, isStart := m.askLLMStreamWithMedia("q", nil)().(streamStartMsg)
+		start, isStart := m.askLLMStreamWithMedia(context.Background(), "q", nil)().(streamStartMsg)
 		if !isStart {
 			t.Fatalf("turn %d: want streamStartMsg", i)
 		}
@@ -217,7 +217,7 @@ func TestChatModelMemoryNoticeAgainAfterNewAndClear(t *testing.T) {
 					want = 1
 				}
 				m.messages = append(m.messages, chatMsg{role: "assistant"})
-				start := m.askLLMStreamWithMedia("q", nil)().(streamStartMsg)
+				start := m.askLLMStreamWithMedia(context.Background(), "q", nil)().(streamStartMsg)
 				for range start.tokenChan {
 				}
 				next, _ := m.Update(start)

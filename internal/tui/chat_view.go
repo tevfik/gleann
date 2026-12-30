@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -43,8 +44,17 @@ func (m ChatModel) relayout() ChatModel {
 		m.viewport.SetWidth(vpWidth)
 		m.viewport.SetHeight(vpHeight)
 	}
-	m.textarea.SetWidth(vpWidth)
+	m.textarea.SetWidth(vpWidth - inputFrame)
 	return m
+}
+
+// inputFrame is what inputBox adds to the width of an input.
+const inputFrame = 4
+
+// inputBox draws the border of a text area. As the area's own base style it
+// would be drawn twice around the placeholder.
+func inputBox(view string, border color.Color) string {
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).Render(view)
 }
 
 // ── Render ─────────────────────────────────────────────────────
@@ -126,7 +136,7 @@ func (m ChatModel) View() tea.View {
 		Render("⚡ gleann chat")
 	indexBadge := lipgloss.NewStyle().
 		Foreground(ColorSecondary).
-		Render(fmt.Sprintf(" [%s]", m.indexName))
+		Render(fmt.Sprintf(" [%s]", strings.Join(append([]string{m.indexName}, m.activeIndexes...), "+")))
 	modelBadge := lipgloss.NewStyle().
 		Foreground(ColorMuted).
 		Render(fmt.Sprintf(" • %s", m.modelName))
@@ -173,7 +183,7 @@ func (m ChatModel) View() tea.View {
 			Render(fmt.Sprintf(" • 📎×%d", len(m.attachedFiles)))
 	}
 
-	b.WriteString(header + indexBadge + modelBadge + tempBadge + repBadge + budgetBadge + imageBadge + attachBadge + "\n")
+	b.WriteString(cutLine(header+indexBadge+modelBadge+imageBadge+attachBadge+budgetBadge+tempBadge+repBadge, m.width, 1) + "\n")
 	sep := lipgloss.NewStyle().Foreground(ColorMuted).Render(strings.Repeat("─", max(0, m.width-2)))
 	b.WriteString(sep + "\n")
 
@@ -196,7 +206,11 @@ func (m ChatModel) View() tea.View {
 	}
 
 	// Input area.
-	b.WriteString(m.textarea.View())
+	border := ColorMuted
+	if m.textarea.Focused() {
+		border = ColorPrimary
+	}
+	b.WriteString(inputBox(m.textarea.View(), border))
 	b.WriteString("\n")
 
 	// Help.
@@ -204,11 +218,15 @@ func (m ChatModel) View() tea.View {
 	if m.mouseEnabled {
 		mouseLabel = "mouse:on"
 	}
-	help := HelpStyle.Render(fmt.Sprintf("  enter send • pgup/pgdn scroll • ctrl+s settings • ctrl+m %s • esc clear/back", mouseLabel))
+	esc := "esc clear/back"
+	if m.waiting {
+		esc = "esc cancel"
+	}
+	help := HelpStyle.Render(fmt.Sprintf(" enter send • pgup/pgdn scroll • ctrl+s settings • f3 %s • %s", mouseLabel, esc))
 	b.WriteString(help)
 
 	v := tea.NewView(b.String())
-	// Always use alt-screen. Mouse capture toggled by Ctrl+M.
+	// Always use alt-screen. Mouse capture toggled by F3.
 	v.AltScreen = true
 	if m.mouseEnabled {
 		v.MouseMode = tea.MouseModeCellMotion

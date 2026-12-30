@@ -15,6 +15,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/tevfik/agenttui"
 	"github.com/tevfik/gleann/pkg/gleann"
 	"github.com/tevfik/gleann/pkg/memory"
@@ -333,7 +334,7 @@ func TestAskLLMStreamWithMedia_PlainAndWithImages(t *testing.T) {
 			m.memoryMgr = memory.NewManager(mgr)
 			m.attachedFiles = []string{att}
 			m.topK = 3
-			msg := m.askLLMStreamWithMedia("what is it?", images)()
+			msg := m.askLLMStreamWithMedia(context.Background(), "what is it?", images)()
 			start, ok := msg.(streamStartMsg)
 			if !ok {
 				t.Fatalf("got %T, want streamStartMsg", msg)
@@ -355,7 +356,7 @@ func TestAskLLMStreamWithMedia_PlainAndWithImages(t *testing.T) {
 func TestAskLLMStreamWithMedia_ErrorTokenOnFailure(t *testing.T) {
 	m := newTestChatModel(t)
 	m.chat = gleann.NewChat(fakeSearcher{}, gleann.ChatConfig{Provider: "no-such-provider", Model: "x"})
-	start := m.askLLMStreamWithMedia("q", nil)().(streamStartMsg)
+	start := m.askLLMStreamWithMedia(context.Background(), "q", nil)().(streamStartMsg)
 	var last string
 	for tok := range start.tokenChan {
 		last = tok
@@ -649,7 +650,15 @@ func TestHandleSlashCommand_Dispatch(t *testing.T) {
 		{"/repeat 9", "Usage: /repeat"},
 		{"/repeat-penalty 1.3", "1.30"},
 		{"/penalty 1.2", "1.20"},
-		{"/remember", ""},
+		{"/remember", "Usage: /remember"},
+		{"/forget", "Usage: /forget"},
+		{"/repeat", "Usage: /repeat"},
+		{"/audio", "/audio <filepath>"},
+		{"/video", "/video <filepath>"},
+		{"/detach", "Usage: /detach"},
+		{"/clear now", "takes no argument"},
+		{"/histroy", "Unknown command /histroy"},
+		{"/histroy 3\nand more", "Unknown command /histroy"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
@@ -657,13 +666,7 @@ func TestHandleSlashCommand_Dispatch(t *testing.T) {
 			t.Setenv("USERPROFILE", os.Getenv("HOME"))
 			m := mockChatModel(t)
 			res, cmd, handled := m.handleSlashCommand(tc.input)
-			if tc.input == "/remember" {
-				if handled || cmd != nil {
-					t.Fatal("a bare /remember is not a command (it is sent as a question)")
-				}
-				return
-			}
-			if !handled {
+			if !handled || cmd != nil {
 				t.Fatalf("%s must be handled", tc.input)
 			}
 			cm := res.(ChatModel)
@@ -808,5 +811,118 @@ func TestHandleSlashCommand_ForgetMultiMatchNeedsAll(t *testing.T) {
 	res, _, _ = m.handleSlashCommand("/forget --all sky")
 	if got := lastSystemMessage(t, res.(ChatModel)); !strings.Contains(got, "Forgot 2 memory block(s)") {
 		t.Fatalf("/forget --all: %q", got)
+	}
+}
+
+// Only what looks like a command is held back: a question may start with a path.
+func TestSlashTextThatIsNoCommandIsSent(t *testing.T) {
+	m := mockChatModel(t)
+	root := filepath.ToSlash(t.TempDir())
+	for _, input := range []string{
+		"/home/user/project/main.go what does this do?",
+		"/etc/hosts",
+		root + " is empty?",
+		"/ means what?",
+		"// is this a comment?",
+		"what is /clear for?",
+	} {
+		if _, _, handled := m.handleSlashCommand(input); handled {
+			t.Errorf("%q must reach the model", input)
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if _, _, handled := m.handleSlashCommand("/tmp fills up, why?"); handled {
+			t.Error("/tmp is a directory, not a command")
+		}
+	}
+}
+
+// esc during an answer stops the answer, not the program.
+func TestEscCancelsTheAnswer(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/chat" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only then
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := gleann.DefaultChatConfig()
+	cfg.Provider, cfg.BaseURL, cfg.Model = gleann.LLMOllama, srv.URL, "m"
+	cfg.NoTranslate = true
+	testHome(t)
+	m := NewChatModel(gleann.NewChat(gleann.NullSearcher{}, cfg), "(no index)", "m")
+	m.width, m.height = 80, 24
+	m = m.relayout()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.waiting, m.cancelAnswer = true, cancel
+	m.messages = append(m.messages, chatMsg{role: "user", content: "q"}, chatMsg{role: "assistant"})
+	start := m.askLLMStreamWithMedia(ctx, "q", nil)().(streamStartMsg)
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the model was not asked")
+	}
+	if v := m.View().Content; !strings.Contains(v, "esc cancel") {
+		t.Errorf("the footer must say what esc does now:\n%s", v)
+	}
+	r, _ := m.Update(testKey("esc"))
+	m = r.(ChatModel)
+	if m.quitting {
+		t.Fatal("esc closed the chat")
+	}
+	msg := waitForToken(start.tokenChan)()
+	r, _ = m.Update(msg)
+	m = r.(ChatModel)
+	if m.waiting || m.cancelAnswer != nil || testLast(m) != "Answer cancelled." {
+		t.Errorf("waiting=%v last=%q (%#v)", m.waiting, testLast(m), msg)
+	}
+}
+
+func TestClassicChatFitsTheTerminal(t *testing.T) {
+	testHome(t)
+	m := NewChatModel(gleann.NewChat(gleann.NullSearcher{}, gleann.DefaultChatConfig()), "a-rather-long-index-name,and-a-second-one", "a-model-name-of-some-length:4b")
+	r, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = r.(ChatModel)
+	fitsScreen(t, "chat", m.View().Content, 80, 24)
+	if v := ansi.Strip(m.View().Content); strings.Count(v, "╭") != 1 || !strings.Contains(v, "Ask a question...") {
+		t.Errorf("the empty input has one border:\n%s", v)
+	}
+	m = chatKeys(t, m, "ctrl+s")
+	for m.settingsCursor = 0; ; m.settingsCursor++ {
+		v := m.View().Content
+		fitsScreen(t, "chat settings", v, 80, 24)
+		if !strings.Contains(v, "▸ ") || !strings.Contains(v, "esc/ctrl+s close") {
+			t.Errorf("field %d is not on screen:\n%s", m.settingsCursor, v)
+		}
+		if m.settingsCursor == fieldSystemPrompt {
+			break
+		}
+	}
+	m = chatKeys(t, m, "enter")
+	if !m.editingPrompt {
+		t.Fatal("enter edits the prompt")
+	}
+	fitsScreen(t, "prompt editor", m.View().Content, 80, 24)
+}
+
+// "gleann chat a,b" is a chat over two indexes, not over one called "a,b".
+func TestChatStartsWithSeveralIndexes(t *testing.T) {
+	testHome(t)
+	m := NewChatModel(gleann.NewChat(gleann.NullSearcher{}, gleann.DefaultChatConfig()), "a,b", "m")
+	if got := m.scope(); m.indexName != "a" || len(got) != 2 || got[1] != "b" {
+		t.Fatalf("index %q, scope %v", m.indexName, got)
+	}
+	if out := m.handleIndexCommand("remove b"); !strings.Contains(out, "Querying only: a") {
+		t.Errorf("remove b: %q", out)
 	}
 }
