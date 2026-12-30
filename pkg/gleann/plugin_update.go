@@ -108,7 +108,12 @@ func UpdatePlugin(ctx context.Context, meta PluginMeta, force bool, progress cha
 	for i, a := range rel.Assets {
 		names[i] = a.Name
 	}
-	idx, err := selectReleaseAsset(names, repo, runtime.GOOS, runtime.GOARCH)
+	// An update keeps the build that is installed: only a binary that says it
+	// is the server build is replaced by one. A desktop build, and a build
+	// from before there were two, has commands the server build leaves out,
+	// and an update must not take them away.
+	keepDesktop := serverBuilds[repo] != "" && !reportsServerBuild(ctx, binary)
+	idx, binaryName, err := selectPluginAsset(names, repo, runtime.GOOS, runtime.GOARCH, keepDesktop)
 	if err != nil {
 		return res, err
 	}
@@ -118,7 +123,7 @@ func UpdatePlugin(ctx context.Context, meta PluginMeta, force bool, progress cha
 	if real, err := filepath.EvalSymlinks(binary); err == nil {
 		binary = real
 	}
-	newPath, verified, err := DownloadReleaseBinary(ctx, rel, idx, repo, binary)
+	newPath, verified, err := DownloadReleaseBinary(ctx, rel, idx, binaryName, binary)
 	if err != nil {
 		return res, err
 	}
@@ -141,6 +146,13 @@ func UpdatePlugin(ctx context.Context, meta PluginMeta, force bool, progress cha
 		prepareDocsOCR(binary, progress)
 	}
 	return res, nil
+}
+
+// reportsServerBuild reports whether the plugin binary says, in the answer to
+// --version, that it is the server build ("... (server build)").
+func reportsServerBuild(ctx context.Context, binary string) bool {
+	out, err := RunBinaryVersion(ctx, binary, "--version")
+	return err == nil && strings.Contains(out, "server build")
 }
 
 func orUnknown(v string) string {

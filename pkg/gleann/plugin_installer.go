@@ -599,7 +599,8 @@ func downloadBinaryFromGitHub(owner, repo, destPath string, progress chan<- stri
 	for i, a := range rel.Assets {
 		names[i] = a.Name
 	}
-	idx, err := selectReleaseAsset(names, repo, runtime.GOOS, runtime.GOARCH)
+	// A new installation gets the server build of a plugin that has one.
+	idx, binaryName, err := selectPluginAsset(names, repo, runtime.GOOS, runtime.GOARCH, false)
 	if err != nil {
 		return err
 	}
@@ -609,7 +610,7 @@ func downloadBinaryFromGitHub(owner, repo, destPath string, progress chan<- stri
 	// a truncated download must never be left at destPath, because a later
 	// install sees an existing binary and skips the download ("Binary already
 	// installed").
-	tmpPath, verified, err := DownloadReleaseBinary(ctx, rel, idx, repo, destPath)
+	tmpPath, verified, err := DownloadReleaseBinary(ctx, rel, idx, binaryName, destPath)
 	if err != nil {
 		return err
 	}
@@ -652,13 +653,39 @@ func isAuxiliaryAsset(name string) bool {
 	return strings.Contains(lower, "checksum")
 }
 
+// serverBuilds names, per plugin repository, the archives of the plugin's
+// server build: the build that converts files and streams for other programs
+// and leaves out what needs a desktop (a microphone, hotkeys, a keyboard to
+// type into). It is all gleann uses of a plugin, and it starts on a machine
+// that has no sound system and no display.
+var serverBuilds = map[string]string{
+	"gleann-plugin-sound": "gleann-sound-server",
+}
+
+// selectPluginAsset picks what to install of a plugin release and returns its
+// index and the name the program inside the archive starts with. A plugin with
+// a server build gets that one, unless keepDesktop is set or the release has
+// none for the platform (a release from before the server build existed);
+// everything else is chosen by selectReleaseAsset among the archives named
+// after the repository.
+func selectPluginAsset(names []string, repo, goos, goarch string, keepDesktop bool) (int, string, error) {
+	if server := serverBuilds[repo]; server != "" && !keepDesktop {
+		if i, err := selectReleaseAsset(names, server, goos, goarch); err == nil {
+			return i, server, nil
+		}
+	}
+	i, err := selectReleaseAsset(names, repo, goos, goarch)
+	return i, repo, err
+}
+
 // selectReleaseAsset picks the binary of the plugin repo for goos/goarch from
 // release asset names. Only names that start with the repository name count: a
 // release may carry other programs (gleann-asr-helper-... beside
 // gleann-plugin-sound-...). Preference: the full "-whisper-onnx-" build, then
-// "-onnx-", then the plain build (any asset that is not a "-stub-" one), then
-// "-stub-"; within each, an archive before a bare executable. A stub build runs
-// but recognises nothing, so it is only a last resort. Checksum/signature files
+// "-onnx-", then the build without a flavour in its name (any asset that is
+// not a "-stub-" one), then "-stub-"; within each, an archive before a bare
+// executable. In releases up to 1.5 of the sound plugin a stub build ran but
+// recognised nothing, so it is only a last resort. Checksum/signature files
 // are skipped so that e.g. "plugin-linux-amd64.tar.gz.sha256" is never
 // downloaded as the binary. Unsupported architectures (e.g. linux/386) return an
 // error instead of silently selecting an amd64 build.

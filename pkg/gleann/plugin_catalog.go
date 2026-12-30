@@ -46,7 +46,7 @@ var defaultCatalog = []PluginMeta{
 	{
 		Name:        "gleann-plugin-sound",
 		Icon:        "🎙️",
-		Description: "Local speech-to-text: transcribes audio/video during index builds, plus live dictation, a live WebSocket and speaker names. Settings are editable from the Web UI.",
+		Description: "Local speech-to-text: transcribes audio/video during index builds, with a live WebSocket and speaker names; its desktop build adds live dictation. Settings are editable from the Web UI.",
 		RepoURL:     "https://github.com/tevfik/gleann-plugin-sound",
 		Language:    "go (whisper.cpp / onnxruntime)",
 		Extensions:  []string{".wav", ".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma", ".webm", ".mp4", ".mkv", ".avi"},

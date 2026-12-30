@@ -46,6 +46,8 @@ This is what the TUI does, too: it puts the plugin into `~/.gleann/plugins/<name
 
 A downloaded binary is installed only when its SHA-256 checksum is in the release and matches, and an update replaces the old binary only after the new one has started. `gleann plugin update` exits with status 1 when a plugin could not be checked or updated. To install a file of a release without a checksum, set `GLEANN_SKIP_CHECKSUM=1`; a checksum that does not match is refused even then.
 
+`gleann-plugin-sound` comes in two builds. gleann installs its server build, which transcribes files and streams and needs neither a sound system nor a display, so it also starts on a server. The desktop build adds live dictation and the microphone commands: `gleann-plugin-sound update --flavor desktop` switches to it, `--flavor server` back. `gleann plugin update` keeps the build that is installed; a plugin binary from before there were two builds counts as a desktop build. A release of the plugin that has no server build yet is installed as before.
+
 The installation also downloads what the plugin needs to work: ONNX Runtime and the OCR models for `gleann-plugin-docs`, a Whisper and a voice-detection model for `gleann-plugin-sound`.
 
 ### Programs from your system
@@ -54,7 +56,7 @@ Plugins use a few programs that your package manager installs:
 
 | Plugin | Program | Without it |
 |--------|---------|------------|
-| `gleann-plugin-sound` | `ffmpeg` | no file can be transcribed (live dictation works) |
+| `gleann-plugin-sound` | `ffmpeg` | no file can be transcribed (live dictation in the desktop build works) |
 | `gleann-plugin-docs` | poppler (`pdftotext`, `pdftoppm`) | no PDF can be read |
 | `gleann-plugin-docs` | LibreOffice (optional) | `.doc` and `.ppt` are read by the built-in converter instead |
 
@@ -72,7 +74,7 @@ curl -sSfL https://github.com/tevfik/gleann-plugin-docs/releases/latest/download
 chmod +x ~/.local/bin/gleann-plugin-docs
 ```
 
-The assets of `gleann-plugin-sound` are archives with the version in their name; take the one for your platform from its [release page](https://github.com/tevfik/gleann-plugin-sound/releases/latest) and unpack it to the same place.
+The assets of `gleann-plugin-sound` are archives with the version in their name (`gleann-sound-server-…` is the server build, `gleann-plugin-sound-…` the desktop build); take the one for your platform from its [release page](https://github.com/tevfik/gleann-plugin-sound/releases/latest) and unpack it to the same place.
 
 **Register the plugins** in `~/.gleann/plugins.json` (create it if missing):
 ```json
