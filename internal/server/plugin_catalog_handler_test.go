@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,6 +44,8 @@ func pluginCatalogServer(t *testing.T) (*Server, http.Handler, string) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/plugins", s.handleListPlugins)
 	mux.HandleFunc("POST /api/plugins/{name}/install", s.handleInstallPlugin)
+	mux.HandleFunc("GET /api/plugins/{name}/update", s.handleCheckPluginUpdate)
+	mux.HandleFunc("POST /api/plugins/{name}/update", s.handleUpdatePlugin)
 	mux.HandleFunc("DELETE /api/plugins/{name}", s.handleUninstallPlugin)
 	return s, mux, home
 }
@@ -79,6 +83,68 @@ func TestListPlugins_CatalogWithInstallStatus(t *testing.T) {
 	}
 	if status["gleann-plugin-docs"] != "not_installed" {
 		t.Errorf("unregistered catalog plugin must be 'not_installed': %v", status)
+	}
+}
+
+// Installed plugins report what they answer now, and a registered plugin that
+// the catalog does not know is listed too.
+func TestListPlugins_StateAndPluginsOutsideTheCatalog(t *testing.T) {
+	_, h, home := pluginCatalogServer(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","ready":true,"version":"2.0.0"}`))
+	}))
+	t.Cleanup(up.Close)
+	loading := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"loading","ready":false}`))
+	}))
+	t.Cleanup(loading.Close)
+	reg := `{"plugins":[
+		{"name":"gleann-plugin-docs","url":"` + up.URL + `","version":"1.0.0"},
+		{"name":"gleann-plugin-sound","url":"http://127.0.0.1:1","version":"1.5.0"},
+		{"name":"my-plugin","url":"` + loading.URL + `","version":"0.1.0"}]}`
+	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/plugins", nil))
+	var resp struct {
+		Plugins []pluginEntry `json:"plugins"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, p := range resp.Plugins {
+		got[p.Name] = fmt.Sprintf("%s %s %s catalog=%v", p.Status, p.State, p.InstalledVersion, p.InCatalog)
+	}
+	want := map[string]string{
+		"gleann-plugin-docs":  "installed ready 2.0.0 catalog=true",
+		"gleann-plugin-sound": "installed stopped 1.5.0 catalog=true",
+		"my-plugin":           "installed not_ready 0.1.0 catalog=false",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("plugins = %v, want %v", got, want)
+	}
+}
+
+func TestUpdatePlugin_Rejections(t *testing.T) {
+	_, h, _ := pluginCatalogServer(t)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for path, want := range map[string]int{
+			"/api/plugins/bad%20name/update":         http.StatusBadRequest,
+			"/api/plugins/no-such-plugin/update":     http.StatusNotFound,
+			"/api/plugins/gleann-plugin-docs/update": http.StatusNotFound, // in the catalog, not installed
+		} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+			if w.Code != want {
+				t.Errorf("%s %s: status %d, want %d: %s", method, path, w.Code, want, w.Body.String())
+			}
+		}
 	}
 }
 

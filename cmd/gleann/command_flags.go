@@ -117,7 +117,7 @@ var tokenFlagSets = map[string]flagSet{
 // pluginFlagSets maps each `gleann plugin` subcommand to its flags. The
 // "models" subcommand is not listed: its arguments belong to the plugin binary.
 var pluginFlagSets = map[string]flagSet{
-	"list": {}, "ls": {}, "install": {}, "add": {}, "info": {},
+	"list": {}, "ls": {}, "install": {}, "add": {}, "info": {}, "remove": {}, "uninstall": {}, "rm": {},
 	"update":  {"--check": false, "--force": false},
 	"upgrade": {"--check": false, "--force": false},
 }

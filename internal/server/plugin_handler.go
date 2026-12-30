@@ -6,45 +6,203 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tevfik/gleann/internal/background"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
-// handleListPlugins returns the plugin catalog and current install status.
+// pluginEntry is one plugin as GET /api/plugins reports it.
+type pluginEntry struct {
+	gleann.PluginMeta
+	Status string `json:"status"` // "not_installed" or "installed"
+	// InCatalog is false for a plugin that is only registered in
+	// plugins.json: it can be configured and removed, not installed or updated.
+	InCatalog bool `json:"in_catalog"`
+	// State is what an installed plugin answers now: "ready", "not_ready" or
+	// "stopped" (gleann starts a stopped plugin when it needs it).
+	State string `json:"state,omitempty"`
+	// InstalledVersion is the version the running plugin reports, else the one
+	// it was registered with.
+	InstalledVersion string `json:"installed_version,omitempty"`
+}
+
+// handleListPlugins returns the plugin catalog and current install status,
+// followed by the registered plugins that the catalog does not know.
 // GET /api/plugins
 func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
-	catalog := gleann.FetchPluginCatalog()
-
-	installedPlugins, err := gleann.LoadPlugins()
+	reg, err := gleann.LoadPlugins()
 	if err != nil {
-		installedPlugins = &gleann.PluginRegistry{}
+		reg = &gleann.PluginRegistry{}
+	}
+	installed := make(map[string]*gleann.Plugin, len(reg.Plugins))
+	for i := range reg.Plugins {
+		installed[reg.Plugins[i].Name] = &reg.Plugins[i]
 	}
 
-	type pluginResponse struct {
-		gleann.PluginMeta
-		Status string `json:"status"` // "not_installed" or "installed"
-	}
-
-	var response []pluginResponse
-	for _, meta := range catalog {
-		status := "not_installed"
-		for _, installed := range installedPlugins.Plugins {
-			if installed.Name == meta.Name {
-				status = "installed"
-				break
-			}
+	entries := []pluginEntry{}
+	for _, meta := range gleann.FetchPluginCatalog() {
+		e := pluginEntry{PluginMeta: meta, Status: "not_installed", InCatalog: true}
+		if installed[meta.Name] != nil {
+			e.Status = "installed"
 		}
-
-		response = append(response, pluginResponse{
-			PluginMeta: meta,
-			Status:     status,
-		})
+		entries = append(entries, e)
+	}
+	known := len(entries)
+	for i := range reg.Plugins {
+		p := &reg.Plugins[i]
+		if p.Name == "" || slices.ContainsFunc(entries[:known], func(e pluginEntry) bool { return e.Name == p.Name }) {
+			continue
+		}
+		// Whether it has a settings form is not known before it is asked;
+		// the settings request answers 501 when it has none.
+		entries = append(entries, pluginEntry{Status: "installed", PluginMeta: gleann.PluginMeta{
+			Name: p.Name, Extensions: p.Extensions, HasSettings: true,
+			Description: "Registered in plugins.json; not in the plugin catalog.",
+		}})
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"plugins": response})
+	// The health requests are short, but one that hangs must not add up.
+	var wg sync.WaitGroup
+	for i := range entries {
+		p := installed[entries[i].Name]
+		if p == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(e *pluginEntry) {
+			defer wg.Done()
+			e.State, e.InstalledVersion = pluginState(p)
+		}(&entries[i])
+	}
+	wg.Wait()
+
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": entries})
+}
+
+// pluginState asks a registered plugin for its health, without starting it.
+func pluginState(p *gleann.Plugin) (state, version string) {
+	h, err := (&gleann.PluginManager{}).PingPlugin(p)
+	var ue *url.Error
+	switch {
+	case errors.As(err, &ue) && ue.Timeout():
+		return "not_ready", p.Version // it runs, and does not answer in time
+	case err != nil || h == nil:
+		return "stopped", p.Version
+	case h.Version != "":
+		version = h.Version
+	default:
+		version = p.Version
+	}
+	if !h.Ready {
+		return "not_ready", version
+	}
+	return "ready", version
+}
+
+// catalogPlugin returns the catalog entry called name, or nil.
+func catalogPlugin(name string) *gleann.PluginMeta {
+	catalog := gleann.FetchPluginCatalog()
+	for i := range catalog {
+		if catalog[i].Name == name {
+			return &catalog[i]
+		}
+	}
+	return nil
+}
+
+// submitPluginTask runs work in the background and shows its progress lines on
+// the task; work returns the line to end with.
+func (s *Server) submitPluginTask(work func(progress chan<- string) (string, error)) string {
+	return s.bgManager.Submit(background.TaskTypeCustom, func(progress func(pct float64, msg string)) error {
+		lines := make(chan string, 100)
+		var result string
+		var err error
+		go func() {
+			defer close(lines)
+			result, err = work(lines)
+		}()
+		for msg := range lines {
+			progress(0.5, msg) // approximate progress
+		}
+		if err != nil {
+			return err
+		}
+		progress(1.0, "Completed: "+result)
+		return nil
+	})
+}
+
+// updatablePlugin returns the catalog entry of the installed plugin the request
+// names, or answers the request and returns nil.
+func (s *Server) updatablePlugin(w http.ResponseWriter, r *http.Request) *gleann.PluginMeta {
+	name := r.PathValue("name")
+	if err := gleann.ValidateName(name); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid plugin name: "+err.Error())
+		return nil
+	}
+	meta := catalogPlugin(name)
+	if meta == nil {
+		writeError(w, http.StatusNotFound, "plugin not found in catalog")
+		return nil
+	}
+	if installed, err := gleann.PluginInstalled(name); err != nil {
+		writeInternalError(w, http.StatusInternalServerError, "could not read the plugin registry", err)
+		return nil
+	} else if !installed {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("plugin %q is not installed", name))
+		return nil
+	}
+	return meta
+}
+
+// handleCheckPluginUpdate compares an installed plugin with its latest release.
+// GET /api/plugins/{name}/update
+func (s *Server) handleCheckPluginUpdate(w http.ResponseWriter, r *http.Request) {
+	// It asks GitHub: not for a request that a page of another origin caused.
+	if s.refuseForeignBrowserRequest(w, r) {
+		return
+	}
+	meta := s.updatablePlugin(w, r)
+	if meta == nil {
+		return
+	}
+	res, _, err := gleann.CheckPluginUpdate(r.Context(), *meta)
+	if err != nil {
+		writeInternalError(w, http.StatusBadGateway, "could not look up the latest release", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"installed": res.Installed, "latest": res.Latest, "newer": res.Newer})
+}
+
+// handleUpdatePlugin updates an installed plugin from its latest release in the
+// background, as `gleann plugin update <name>` does.
+// POST /api/plugins/{name}/update
+func (s *Server) handleUpdatePlugin(w http.ResponseWriter, r *http.Request) {
+	meta := s.updatablePlugin(w, r)
+	if meta == nil {
+		return
+	}
+	taskID := s.submitPluginTask(func(progress chan<- string) (string, error) {
+		res, err := gleann.UpdatePlugin(s.lifetime(), *meta, false, progress)
+		if err != nil {
+			return "", err
+		}
+		if !res.Newer {
+			return fmt.Sprintf("%s is up to date (%s)", meta.Name, res.Installed), nil
+		}
+		// Stop the copy this server started: the next use starts the new one.
+		s.closePluginManager()
+		return fmt.Sprintf("%s updated to %s", meta.Name, res.Latest), nil
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"task_id": taskID,
+		"message": "update started in background",
+	})
 }
 
 // handleInstallPlugin spawns a background task to install a plugin.
@@ -56,45 +214,15 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	catalog := gleann.FetchPluginCatalog()
-	var meta *gleann.PluginMeta
-	for i, c := range catalog {
-		if c.Name == name {
-			meta = &catalog[i]
-			break
-		}
-	}
-
+	meta := catalogPlugin(name)
 	if meta == nil {
 		writeError(w, http.StatusNotFound, "plugin not found in catalog")
 		return
 	}
 
-	taskID := s.bgManager.Submit(
-		background.TaskTypeCustom,
-		func(progress func(pct float64, msg string)) error {
-			progressCh := make(chan string, 100)
-
-			var installErr error
-			var result string
-
-			go func() {
-				defer close(progressCh)
-				result, installErr = gleann.InstallPlugin(*meta, progressCh)
-			}()
-
-			for msg := range progressCh {
-				progress(0.5, msg) // approximate progress
-			}
-
-			if installErr != nil {
-				return installErr
-			}
-
-			progress(1.0, fmt.Sprintf("Completed: %s", result))
-			return nil
-		},
-	)
+	taskID := s.submitPluginTask(func(progress chan<- string) (string, error) {
+		return gleann.InstallPlugin(*meta, progress)
+	})
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"task_id": taskID,

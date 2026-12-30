@@ -84,7 +84,7 @@ func TestCompletionCommandsMatchTheCLI(t *testing.T) {
 		t.Errorf("the completions offer %q, which is not a command", n)
 	}
 
-	aliases := []string{"plugin ls", "plugin add", "plugin upgrade"}
+	aliases := []string{"plugin ls", "plugin add", "plugin upgrade", "plugin uninstall", "plugin rm"}
 	for _, c := range tui.CompletionCommands {
 		sets, ok := completionSubcommands[c.Name]
 		if !ok {

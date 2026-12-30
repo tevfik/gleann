@@ -502,8 +502,10 @@ new version into the packs directory and call `POST /api/packs/reload`.
 | PUT | `/api/settings` | Save settings: `{"values":{...},"revision":"..."}`; `422` with per-key errors saves nothing, `409` when the config changed since the GET |
 | GET | `/api/docs` | Swagger UI |
 | GET | `/api/openapi.json` | OpenAPI 3.0 specification |
-| GET | `/api/plugins` | Plugin catalog with each plugin's status (`not_installed` or `installed`) |
+| GET | `/api/plugins` | Plugin catalog with each plugin's `status` (`not_installed` or `installed`), then the registered plugins outside the catalog (`in_catalog: false`); installed ones carry `state` (`ready`, `not_ready`, `stopped`) and `installed_version` |
 | POST | `/api/plugins/{name}/install` | Install a catalog plugin in the background; `202 {"task_id"}` |
+| GET | `/api/plugins/{name}/update` | Compare an installed plugin with its latest release: `{"installed","latest","newer"}` |
+| POST | `/api/plugins/{name}/update` | Update an installed plugin from its latest release in the background; `202 {"task_id"}` |
 | DELETE | `/api/plugins/{name}` | Uninstall a plugin (`404` when it is not installed) |
 | GET | `/api/plugins/{name}/settings` | The installed plugin's own settings form (proxied; the plugin is started if needed; `501` when it has none) |
 | PUT | `/api/plugins/{name}/settings` | Save the plugin's settings (proxied, `{"values":{...}}`) |

@@ -318,6 +318,8 @@ func (s *Server) buildMux() *http.ServeMux {
 	// Plugins.
 	mux.HandleFunc("GET /api/plugins", s.handleListPlugins)
 	mux.HandleFunc("POST /api/plugins/{name}/install", s.handleInstallPlugin)
+	mux.HandleFunc("GET /api/plugins/{name}/update", s.handleCheckPluginUpdate)
+	mux.HandleFunc("POST /api/plugins/{name}/update", s.handleUpdatePlugin)
 	mux.HandleFunc("DELETE /api/plugins/{name}", s.handleUninstallPlugin)
 	mux.HandleFunc("GET /api/plugins/{name}/settings", s.handlePluginSettings)
 	mux.HandleFunc("PUT /api/plugins/{name}/settings", s.handlePluginSettings)

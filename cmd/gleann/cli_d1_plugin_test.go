@@ -374,3 +374,41 @@ func TestCLID1PluginModels(t *testing.T) {
 	wantExit(t, r, 1)
 	mustContain(t, "noexec", r.Err, "failed to run gleann-plugin-noexec models")
 }
+
+// `gleann plugin remove` takes the short name too, removes the directory and the
+// registration, and fails for a plugin that is not installed.
+func TestPluginRemove(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".gleann", "plugins", "gleann-plugin-docs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := `{"plugins":[{"name":"gleann-plugin-docs","url":"http://127.0.0.1:1"},{"name":"gleann-plugin-sound","url":"http://127.0.0.1:1"}]}`
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "plugins.json"), []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pluginRemove([]string{"docs"})
+
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("the plugin directory is still there: %v", err)
+	}
+	left, err := gleann.LoadPlugins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left.Plugins) != 1 || left.Plugins[0].Name != "gleann-plugin-sound" {
+		t.Errorf("registered after the removal: %+v", left.Plugins)
+	}
+
+	code := 0
+	old := exitFunc
+	exitFunc = func(c int) { code = c }
+	defer func() { exitFunc = old }()
+	pluginRemove([]string{"docs"})
+	if code != 1 {
+		t.Errorf("removing it again exits with %d, want 1", code)
+	}
+}

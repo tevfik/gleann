@@ -40,6 +40,7 @@ gleann plugin install gleann-plugin-sound
 gleann plugin list                      # registered plugins and their live status
 gleann plugin models gleann-plugin-docs # local models of a plugin
 gleann plugin update                    # update from the latest release
+gleann plugin remove docs                # uninstall; its settings and models stay
 ```
 
 This is what the TUI does, too: it puts the plugin into `~/.gleann/plugins/<name>/`, downloads the release binary for your platform and lets the plugin register itself in `~/.gleann/plugins.json`. `gleann-plugin-docs` has release binaries for Linux (amd64, arm64) and macOS (arm64), `gleann-plugin-sound` also for Windows (amd64); on other platforms gleann builds the plugin from source, which needs Go and a C compiler. The macOS files can be added to a release some hours after the others.

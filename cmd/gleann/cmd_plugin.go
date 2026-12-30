@@ -54,6 +54,12 @@ func cmdPlugin(args []string) {
 		pluginInstall(args[1:])
 	case "update", "upgrade":
 		pluginUpdate(args[1:])
+	case "remove", "uninstall", "rm":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "usage: gleann plugin remove <name>")
+			exitFunc(1)
+		}
+		pluginRemove(args[1:])
 	case "info":
 		if len(args) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: gleann plugin info <name>")
@@ -81,6 +87,7 @@ func pluginUsage() {
 Usage:
   gleann plugin list                Show registered plugins + live status
   gleann plugin install <name>      Install & register plugin via CLI
+  gleann plugin remove <name>       Uninstall a plugin (its settings and models stay)
   gleann plugin info <name>         Fetch live /info from a plugin
   gleann plugin models <name> [...] Manage local models for a plugin (list, download, verify)
   gleann plugin update [name]       update installed plugins from their latest release
@@ -154,6 +161,42 @@ func pluginStatus(h *gleann.PluginHealth, err error) string {
 		return "unhealthy"
 	}
 	return "stopped"
+}
+
+// pluginRemove uninstalls the named plugins: the directory gleann installed them
+// to and their entry in plugins.json, as the terminal menu and the web UI do.
+func pluginRemove(names []string) {
+	reg, err := gleann.LoadPlugins()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "could not load plugins: %v\n", err)
+		exitFunc(1)
+	}
+	failed := false
+	for _, n := range names {
+		name := n
+		for _, p := range reg.Plugins { // "docs" is gleann-plugin-docs
+			if pluginShortName(p.Name) == pluginShortName(n) {
+				name = p.Name
+			}
+		}
+		installed, err := gleann.PluginInstalled(name)
+		if err == nil && !installed {
+			err = fmt.Errorf("plugin %q is not installed (see: gleann plugin list)", n)
+		}
+		msg := ""
+		if err == nil {
+			msg, err = gleann.UninstallPlugin(name)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			failed = true
+			continue
+		}
+		fmt.Println(msg)
+	}
+	if failed {
+		exitFunc(1)
+	}
 }
 
 func pluginInfo(name string) {

@@ -39,7 +39,7 @@ var CompletionCommands = []CompletionCommand{
 	{Name: "multimodal", Description: "Analyze media files with a multimodal model", Subcommands: []string{"analyze"}},
 	{Name: "tui", Description: "Interactive terminal menu"},
 	{Name: "agents", Description: "Generate or print AGENTS.md", Subcommands: []string{"dump"}},
-	{Name: "plugin", Description: "Install, update and list plugins", Subcommands: []string{"list", "install", "update", "info", "models"}},
+	{Name: "plugin", Description: "Install, update, remove and list plugins", Subcommands: []string{"list", "install", "update", "remove", "info", "models"}},
 	{Name: "models", Description: "Local GGUF models", Subcommands: []string{"list", "download"}},
 	{Name: "setup", Description: "Configuration wizard"},
 	{Name: "config", Description: "Show and change the configuration", Subcommands: []string{"show", "path", "edit", "validate", "get", "set"}},
