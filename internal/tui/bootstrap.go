@@ -108,7 +108,7 @@ func bootstrap(opts BootstrapOptions, saved *OnboardResult) (*OnboardResult, err
 		OllamaHost:        ollamaHost,
 		OllamaAPIKey:      ollamaAPIKey,
 		LLMProvider:       "ollama",
-		LLMModel:          "gemma3:4b",
+		LLMModel:          autosetup.DefaultLLMModel,
 		RerankEnabled:     false,
 		IndexDir:          indexDir,
 		MCPEnabled:        true,
@@ -116,7 +116,7 @@ func bootstrap(opts BootstrapOptions, saved *OnboardResult) (*OnboardResult, err
 		Completed:         true,
 
 		// Sensible chat defaults.
-		Temperature: 0.7,
+		Temperature: new(defaultTemperature),
 		MaxTokens:   4096,
 		TopK:        10,
 	}
@@ -221,7 +221,7 @@ func (o BootstrapOptions) withSaved(saved *OnboardResult) BootstrapOptions {
 // keepSavedDefaults puts the saved values back where result holds a default
 // that no option can change. The remaining keys are kept by SaveConfig.
 func keepSavedDefaults(result, saved *OnboardResult) {
-	if saved.Temperature != 0 {
+	if saved.Temperature != nil {
 		result.Temperature = saved.Temperature
 	}
 	if saved.MaxTokens != 0 {
@@ -247,9 +247,14 @@ func applyBootstrapOverrides(result *OnboardResult, opts BootstrapOptions) {
 	}
 }
 
-// SetupProblem says what keeps the chosen Ollama models from working: Ollama is
-// not there, or it lacks one of them. It is empty when all is well.
+// SetupProblem says what keeps the chosen models from working: Ollama is not
+// there or lacks one of them, or an OpenAI-compatible provider has no address.
+// It is empty when all is well.
 func SetupProblem(r OnboardResult) string {
+	noURL := gleann.ResolveOpenAIBaseURL(r.OpenAIBaseURL) == ""
+	if noURL && (r.LLMProvider == "openai" || r.EmbeddingProvider == "openai" && r.EmbeddingBaseURL == "") {
+		return gleann.ErrOpenAIEndpointUnset.Error()
+	}
 	var models []string
 	if r.EmbeddingProvider == "" || r.EmbeddingProvider == "ollama" {
 		models = append(models, r.EmbeddingModel)

@@ -55,6 +55,19 @@ func Settings() *settings.Registry[OnboardResult] {
 					c.EmbeddingMaxChars = &v
 				}
 			}
+			if c.temperatureEdit != c.temperatureShown {
+				c.Temperature = nil
+				if c.temperatureEdit != defaultTemperature {
+					c.Temperature = new(c.temperatureEdit)
+				}
+				c.temperatureShown = c.temperatureEdit
+			}
+			if c.a2aUnset && c.A2AEnabled != nil && *c.A2AEnabled {
+				c.A2AEnabled = nil
+			}
+			if c.translateUnset && c.TranslateQuestions != nil && *c.TranslateQuestions {
+				c.TranslateQuestions = nil
+			}
 			if err := applyPromptTexts(c); err != nil {
 				return err
 			}
@@ -87,9 +100,33 @@ func Settings() *settings.Registry[OnboardResult] {
 		// Install state, lists edited elsewhere (roles, format text in
 		// `gleann config`), the llama.cpp download defaults, and the
 		// first-run no-Ollama guidance (written by auto-setup/bootstrap).
-		Internal: []string{"completed", "llamacpp_config", "install_path", "install_completions", "roles", "format_text", "setup_notice", "rag"},
-		Fields:   fields,
+		Internal: []string{"completed", "llamacpp_config", "install_path", "install_completions", "roles", "format_text", "setup_notice", "rag",
+			"quiet"}, // written by older versions; nothing reads it
+		Fields: fields,
 	}
+}
+
+// defaultTemperature is the sampling temperature when config.json names none.
+const defaultTemperature = 0.7
+
+// resetSetting puts one setting back to its default. Registry.Reset stores the
+// zero value, which for these keys is a value of its own.
+func resetSetting(reg *settings.Registry[OnboardResult], c *OnboardResult, key string) error {
+	switch key {
+	case "embedding_max_chars":
+		return reg.Set(c, key, -1)
+	case "temperature":
+		c.Temperature = nil
+		c.temperatureEdit, c.temperatureShown = defaultTemperature, defaultTemperature
+		return nil
+	case "a2a_enabled":
+		c.A2AEnabled, c.a2aUnset = nil, true
+		return nil
+	case "translate_questions":
+		c.TranslateQuestions, c.translateUnset = nil, true
+		return nil
+	}
+	return reg.Reset(c, key)
 }
 
 // ParsePromptTemplate returns the prefix a prompt template setting stands for. The settings layer cuts surrounding
@@ -147,7 +184,7 @@ func promptPlaceholder(other func(*OnboardResult) string) func(*OnboardResult) s
 		if other(c) != "" {
 			return "none (the other prefix is set, so the automatic ones are off)"
 		}
-		return "automatic for e5 and EmbeddingGemma, else none"
+		return "the prefix of the e5 and EmbeddingGemma models, else none"
 	}
 }
 
@@ -429,6 +466,44 @@ func settingsFields() []settings.Field[OnboardResult] {
 				"rebuild existing indexes.",
 			Min: settings.F(-1), Max: settings.F(EmbeddingMaxCharsMax), Step: settings.F(100),
 			Bind: func(c *OnboardResult) any { return &c.embMaxChars }},
+		{Key: "embedding_query_timeout", Label: "Query embedding timeout", Type: settings.Text, Group: groupEmbedding, Default: gleann.DefaultEmbeddingQueryTimeout.String(),
+			Help: "How long a search waits for the embedding of its query, as a Go duration such as 10s or 1m. When it " +
+				"passes, the search answers from BM25 and the embedder is skipped for a short cool-down. Raise it for a big " +
+				"model or a slow server; the first query of a process only falls back, it does not start the cool-down. " +
+				"The in-process providers (eif, native) have no deadline. GLEANN_EMBEDDING_QUERY_TIMEOUT overrides it.",
+			Placeholder: func(*OnboardResult) string {
+				if _, err := gleann.ParseEmbeddingQueryTimeout(os.Getenv(gleann.EmbeddingQueryTimeoutEnv)); err == nil {
+					return "overridden by " + gleann.EmbeddingQueryTimeoutEnv
+				}
+				return gleann.DefaultEmbeddingQueryTimeout.String()
+			},
+			Bind: func(c *OnboardResult) any { return &c.EmbeddingQueryTimeout },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s == "" {
+					return "", nil
+				}
+				if _, err := gleann.ParseEmbeddingQueryTimeout(s); err != nil {
+					return nil, err
+				}
+				return s, nil
+			}},
+		{Key: "build_prompt_template", Label: "Passage prefix", Type: settings.Text, Group: groupEmbedding,
+			Help: "Text put before every passage when an index is built, for an embedding model trained with an instruction " +
+				"or a prefix (e5: \"passage: \"). A plain prefix, not a template: there is no placeholder. Setting either this or " +
+				"the query prefix replaces the automatic prefixes of the E5 and EmbeddingGemma families; leave the other empty " +
+				"to send plain text on that side. A value with surrounding spaces or line breaks is shown " +
+				"and edited in double quotes, as a Go string (\"passage: \", \"Instruct: ...\\nQuery: \"); type it that way to keep them. The prefix is recorded in each index when it is built " +
+				"and searches use the recorded one, so an existing index needs a rebuild to change it.",
+			Placeholder: promptPlaceholder(func(c *OnboardResult) string { return c.queryPromptText }),
+			Bind:        func(c *OnboardResult) any { return &c.buildPromptText },
+			Check:       checkPromptTemplate("build_prompt_template")},
+		{Key: "query_prompt_template", Label: "Query prefix", Type: settings.Text, Group: groupEmbedding,
+			Help: "Text put before every search query, as recorded by the index build (see the passage prefix). Instruction " +
+				"models such as harrier or Qwen3-Embedding want an instruction here and plain passages: set only this one.",
+			Placeholder: promptPlaceholder(func(c *OnboardResult) string { return c.buildPromptText }),
+			Bind:        func(c *OnboardResult) any { return &c.queryPromptText },
+			Check:       checkPromptTemplate("query_prompt_template")},
 
 		// ── Language model ──
 		{Key: "llm_provider", Label: "LLM provider", Type: settings.Select, Group: groupLLM,
@@ -513,8 +588,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Help: "Base URL of an OpenAI-compatible API (vLLM, LM Studio, llama-server, Ollama's /v1, ...). " +
 				"Required for the openai provider: empty is an error, never OpenAI's cloud. " +
 				"Enter https://api.openai.com/v1 to send your documents and questions to OpenAI.",
-			Placeholder: func(*OnboardResult) string { return "https://api.openai.com/v1" },
-			Bind:        func(c *OnboardResult) any { return &c.OpenAIBaseURL }},
+			Bind: func(c *OnboardResult) any { return &c.OpenAIBaseURL }},
 		{Key: "openai_api_key", Label: "OpenAI API key", Type: settings.Secret, Group: groupProviders,
 			Bind: func(c *OnboardResult) any { return &c.OpenAIKey }},
 		{Key: "anthropic_api_key", Label: "Anthropic API key", Type: settings.Secret, Group: groupProviders,
@@ -536,12 +610,49 @@ func settingsFields() []settings.Field[OnboardResult] {
 				string(gleann.StorageStore), "store — keep vectors, fast search (recommended)",
 				string(gleann.StorageRecompute), "recompute — prune vectors, smaller, slow search"),
 			Bind: func(c *OnboardResult) any { return &c.StorageMode }},
+		{Key: "plugin_start_timeout", Label: "Plugin start timeout", Type: settings.Text, Group: groupIndex, Default: gleann.DefaultPluginStartTimeout.String(),
+			Help: "How long gleann waits for a document reader plugin it starts (for example the one that reads PDFs) to " +
+				"become healthy, as a Go duration such as 30s or 4m. Raise it on a slow device whose reader needs minutes to " +
+				"start. Applies to the next build or upload, no restart needed. GLEANN_PLUGIN_START_TIMEOUT overrides it.",
+			Placeholder: func(*OnboardResult) string {
+				if _, err := gleann.ParsePluginStartTimeout(os.Getenv(gleann.PluginStartTimeoutEnv)); err == nil {
+					return "overridden by " + gleann.PluginStartTimeoutEnv
+				}
+				return gleann.DefaultPluginStartTimeout.String()
+			},
+			Bind: func(c *OnboardResult) any { return &c.PluginStartTimeout },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s == "" {
+					return "", nil
+				}
+				if _, err := gleann.ParsePluginStartTimeout(s); err != nil {
+					return nil, err
+				}
+				return s, nil
+			}},
+		{Key: "audio_language", Label: "Audio language", Type: settings.Text, Group: groupIndex,
+			Help: "Language of the speech in audio files, as a two or three letter code such as tr or en, or a list such as tr,en (the plugin picks the most probable one), sent to the transcription plugin with every " +
+				"file. Leave it empty to let the plugin detect the language, which can go wrong for short clips (Turkish heard as " +
+				"Hungarian). Applies to the next build, sync or upload, no restart needed. GLEANN_AUDIO_LANGUAGE overrides it. " +
+				"Needs a gleann-plugin-sound that accepts the field (gleann-plugin-sound 1.3.5 or newer); an older one ignores it.",
+			Placeholder: func(*OnboardResult) string {
+				if gleann.AudioLanguageEnvActive() {
+					return "overridden by " + gleann.AudioLanguageEnv
+				}
+				return "the plugin detects it"
+			},
+			Bind: func(c *OnboardResult) any { return &c.AudioLanguage },
+			Check: func(_ *OnboardResult, v any) (any, error) {
+				return gleann.ParseAudioLanguage(fmt.Sprint(v))
+			}},
 
 		// ── Chat ──
-		{Key: "temperature", Label: "Temperature", Type: settings.Number, Group: groupChat, Default: 0.7,
-			Help: "Lower (0.05) = focused and repeatable, higher (up to 2.0) = more creative.",
-			Min:  settings.F(0.05), Max: settings.F(2), Step: settings.F(0.05),
-			Bind: func(c *OnboardResult) any { return &c.Temperature }},
+		// No Default here: it would make the registry read 0 as "use the default", and 0 is a value.
+		{Key: "temperature", Label: "Temperature", Type: settings.Number, Group: groupChat,
+			Help: "0 = focused and repeatable, higher (up to 2.0) = more creative. The default is 0.7.",
+			Min:  settings.F(0), Max: settings.F(2), Step: settings.F(0.05),
+			Bind: func(c *OnboardResult) any { return &c.temperatureEdit }},
 		{Key: "repeat_penalty", Label: "Repeat penalty", Type: settings.Number, Group: groupChat, Default: 1.1,
 			Help: "1.0 = off, higher discourages the model from repeating itself.",
 			Min:  settings.F(1), Max: settings.F(2), Step: settings.F(0.05),
@@ -623,8 +734,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 				"Content-Type, Cache-Control and X-Request-Id (names are case-insensitive). Connection and other hop-by-hop " +
 				"headers, Set-Cookie, Content-Length, Access-Control-* and WWW-Authenticate are refused. " +
 				"GLEANN_PROXY_RESPONSE_HEADERS overrides it.",
-			Placeholder: func(*OnboardResult) string { return "none" },
-			Bind:        func(c *OnboardResult) any { return &c.proxyHeadersText },
+			Bind: func(c *OnboardResult) any { return &c.proxyHeadersText },
 			Check: func(_ *OnboardResult, v any) (any, error) {
 				names := gleann.SplitProxyResponseHeaders(fmt.Sprint(v))
 				for _, n := range names {
@@ -643,7 +753,7 @@ func settingsFields() []settings.Field[OnboardResult] {
 				if proxyUpstreamsEnvLocked() {
 					return "locked: GLEANN_PROXY_UPSTREAMS is set and replaces this list"
 				}
-				return "none"
+				return "only the configured server"
 			},
 			Bind: func(c *OnboardResult) any { return &c.proxyUpstreamsText },
 			Check: func(_ *OnboardResult, v any) (any, error) {
@@ -653,80 +763,6 @@ func settingsFields() []settings.Field[OnboardResult] {
 				}
 				return strings.Join(names, ", "), nil
 			}},
-		{Key: "plugin_start_timeout", Label: "Plugin start timeout", Type: settings.Text, Group: groupIndex, Default: gleann.DefaultPluginStartTimeout.String(),
-			Help: "How long gleann waits for a document reader plugin it starts (for example the one that reads PDFs) to " +
-				"become healthy, as a Go duration such as 30s or 4m. Raise it on a slow device whose reader needs minutes to " +
-				"start. Applies to the next build or upload, no restart needed. GLEANN_PLUGIN_START_TIMEOUT overrides it.",
-			Placeholder: func(*OnboardResult) string {
-				if _, err := gleann.ParsePluginStartTimeout(os.Getenv(gleann.PluginStartTimeoutEnv)); err == nil {
-					return "overridden by " + gleann.PluginStartTimeoutEnv
-				}
-				return gleann.DefaultPluginStartTimeout.String()
-			},
-			Bind: func(c *OnboardResult) any { return &c.PluginStartTimeout },
-			Check: func(_ *OnboardResult, v any) (any, error) {
-				s := strings.TrimSpace(fmt.Sprint(v))
-				if s == "" {
-					return "", nil
-				}
-				if _, err := gleann.ParsePluginStartTimeout(s); err != nil {
-					return nil, err
-				}
-				return s, nil
-			}},
-		{Key: "audio_language", Label: "Audio language", Type: settings.Text, Group: groupIndex,
-			Help: "Language of the speech in audio files, as a two or three letter code such as tr or en, or a list such as tr,en (the plugin picks the most probable one), sent to the transcription plugin with every " +
-				"file. Leave it empty to let the plugin detect the language, which can go wrong for short clips (Turkish heard as " +
-				"Hungarian). Applies to the next build, sync or upload, no restart needed. GLEANN_AUDIO_LANGUAGE overrides it. " +
-				"Needs a gleann-plugin-sound that accepts the field (gleann-plugin-sound 1.3.5 or newer); an older one ignores it.",
-			Placeholder: func(*OnboardResult) string {
-				if gleann.AudioLanguageEnvActive() {
-					return "overridden by " + gleann.AudioLanguageEnv
-				}
-				return "auto"
-			},
-			Bind: func(c *OnboardResult) any { return &c.AudioLanguage },
-			Check: func(_ *OnboardResult, v any) (any, error) {
-				return gleann.ParseAudioLanguage(fmt.Sprint(v))
-			}},
-		{Key: "embedding_query_timeout", Label: "Query embedding timeout", Type: settings.Text, Group: groupEmbedding, Default: gleann.DefaultEmbeddingQueryTimeout.String(),
-			Help: "How long a search waits for the embedding of its query, as a Go duration such as 10s or 1m. When it " +
-				"passes, the search answers from BM25 and the embedder is skipped for a short cool-down. Raise it for a big " +
-				"model or a slow server; the first query of a process only falls back, it does not start the cool-down. " +
-				"The in-process providers (eif, native) have no deadline. GLEANN_EMBEDDING_QUERY_TIMEOUT overrides it.",
-			Placeholder: func(*OnboardResult) string {
-				if _, err := gleann.ParseEmbeddingQueryTimeout(os.Getenv(gleann.EmbeddingQueryTimeoutEnv)); err == nil {
-					return "overridden by " + gleann.EmbeddingQueryTimeoutEnv
-				}
-				return gleann.DefaultEmbeddingQueryTimeout.String()
-			},
-			Bind: func(c *OnboardResult) any { return &c.EmbeddingQueryTimeout },
-			Check: func(_ *OnboardResult, v any) (any, error) {
-				s := strings.TrimSpace(fmt.Sprint(v))
-				if s == "" {
-					return "", nil
-				}
-				if _, err := gleann.ParseEmbeddingQueryTimeout(s); err != nil {
-					return nil, err
-				}
-				return s, nil
-			}},
-		{Key: "build_prompt_template", Label: "Passage prefix", Type: settings.Text, Group: groupEmbedding,
-			Help: "Text put before every passage when an index is built, for an embedding model trained with an instruction " +
-				"or a prefix (e5: \"passage: \"). A plain prefix, not a template: there is no placeholder. Setting either this or " +
-				"the query prefix replaces the automatic prefixes of the E5 and EmbeddingGemma families; leave the other empty " +
-				"to send plain text on that side. A value with surrounding spaces or line breaks is shown " +
-				"and edited in double quotes, as a Go string (\"passage: \", \"Instruct: ...\\nQuery: \"); type it that way to keep them. The prefix is recorded in each index when it is built " +
-				"and searches use the recorded one, so an existing index needs a rebuild to change it.",
-			Placeholder: promptPlaceholder(func(c *OnboardResult) string { return c.queryPromptText }),
-			Bind:        func(c *OnboardResult) any { return &c.buildPromptText },
-			Check:       checkPromptTemplate("build_prompt_template")},
-		{Key: "query_prompt_template", Label: "Query prefix", Type: settings.Text, Group: groupEmbedding,
-			Help: "Text put before every search query, as recorded by the index build (see the passage prefix). Instruction " +
-				"models such as harrier or Qwen3-Embedding want an instruction here and plain passages: set only this one.",
-			Placeholder: promptPlaceholder(func(c *OnboardResult) string { return c.buildPromptText }),
-			Bind:        func(c *OnboardResult) any { return &c.queryPromptText },
-			Check:       checkPromptTemplate("query_prompt_template")},
 		{Key: "proxy_cover", Label: "Cover every close index", Type: settings.Bool, Group: groupServices,
 			Help: "Pass-through answers over several indexes: an index whose best passage is close to the overall best keeps that " +
 				"passage in the context. X-Gleann-Cover overrides it per request.",
@@ -745,8 +781,10 @@ func settingsFields() []settings.Field[OnboardResult] {
 			Help: "The smallest BM25 score that counts as close at all. 0 = default 1.0. X-Gleann-Cover-Floor overrides it.",
 			Min:  settings.F(0), Max: settings.F(100), Step: settings.F(0.5),
 			Bind: func(c *OnboardResult) any { return &c.ProxyCoverFloor }},
-		{Key: "mcp_enabled", Label: "MCP server", Type: settings.Bool, Group: groupServices, Apply: settings.Restart,
-			Help: "Offer gleann's tools to AI agents (Claude Code, Cursor, ...) over MCP.",
+		{Key: "mcp_enabled", Label: "MCP for AI agents", Type: settings.Bool, Group: groupServices,
+			Help: "Register gleann's MCP server with the editors and AI agents found on this computer (Claude Code, Cursor, ...) " +
+				"when the setup screen installs gleann. It is read only then: `gleann mcp install` registers them at any time, " +
+				"and `gleann mcp` works either way.",
 			Bind: func(c *OnboardResult) any { return &c.MCPEnabled }},
 		{Key: "a2a_enabled", Label: "Agent-to-Agent (A2A)", Type: settings.Bool, Group: groupServices, Apply: settings.Restart,
 			Help: "Publish the A2A agent card and endpoints on the REST server.",
@@ -768,9 +806,6 @@ func settingsFields() []settings.Field[OnboardResult] {
 			}},
 
 		// ── Command line ──
-		{Key: "quiet", Label: "Quiet output", Type: settings.Bool, Group: groupCLI,
-			Help: "Suppress status messages in the command line.",
-			Bind: func(c *OnboardResult) any { return &c.Quiet }},
 		{Key: "word_wrap", Label: "Word wrap", Type: settings.Number, Group: groupCLI,
 			Help: "Wrap answers at this many columns. 0 = terminal width.",
 			Min:  settings.F(0), Max: settings.F(400), Step: settings.F(10),
@@ -783,6 +818,8 @@ func settingsFields() []settings.Field[OnboardResult] {
 func loadSettings() (*OnboardResult, error) {
 	var r OnboardResult
 	r.embMaxCharsLoaded, r.embMaxChars = true, -1
+	r.temperatureEdit, r.temperatureShown = defaultTemperature, defaultTemperature
+	r.a2aUnset, r.translateUnset = true, true
 	data, err := fsretry.ReadFile(configPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return &r, nil
@@ -811,6 +848,10 @@ func loadSettings() (*OnboardResult, error) {
 	if r.EmbeddingMaxChars != nil {
 		r.embMaxChars = *r.EmbeddingMaxChars
 	}
+	if r.Temperature != nil {
+		r.temperatureEdit, r.temperatureShown = *r.Temperature, *r.Temperature
+	}
+	r.a2aUnset, r.translateUnset = r.A2AEnabled == nil, r.TranslateQuestions == nil
 	r.buildPromptText, r.queryPromptText = promptTemplateText(r.BuildPromptTemplate), promptTemplateText(r.QueryPromptTemplate)
 	r.promptShown = [2]string{r.buildPromptText, r.queryPromptText}
 	r.corsText = strings.Join(r.CORSOrigins, ", ")

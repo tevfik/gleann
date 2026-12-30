@@ -124,3 +124,66 @@ func TestSettingsDuringAnswerKeepStreaming(t *testing.T) {
 		}
 	}
 }
+
+// Closing the panel writes what was changed in it and nothing else: a model
+// from --llm-model or a default must not end up in config.json.
+func TestSettingsSaveOnlyWhatChanged(t *testing.T) {
+	testHome(t)
+	saved := func() map[string]any {
+		cfg := LoadSavedConfig()
+		if cfg == nil {
+			return nil
+		}
+		keys := jsonKeys(*cfg)
+		for k, v := range keys {
+			if m, ok := v.(map[string]any); v == "" || v == false || v == nil || ok && allZero(m) {
+				delete(keys, k)
+			}
+		}
+		return keys
+	}
+	m := NewChatModel(testMockChat(), "idx", "from-a-flag")
+	m = chatKeys(t, m, "ctrl+s", "esc")
+	if got := saved(); len(got) != 0 {
+		t.Fatalf("an unchanged panel wrote %v", got)
+	}
+	m.temperature = 0.5
+	m = chatKeys(t, m, "ctrl+s")
+	m.settingsCursor = fieldTemperature
+	for m.temperature > 0 {
+		m = chatKeys(t, m, "left")
+	}
+	m = chatKeys(t, m, "esc")
+	if got := saved(); len(got) != 1 || got["temperature"] != 0.0 {
+		t.Fatalf("saved %v, want only temperature 0", got)
+	}
+	// 0 is the saved value of the next chat, not "unset".
+	if next := NewChatModel(testMockChat(), "idx", "mock"); next.temperature != 0 || next.chat.Config().Temperature != 0 {
+		t.Errorf("the next chat starts with temperature %v", next.temperature)
+	}
+}
+
+// Leaving a role brings the prompt back that it replaced.
+func TestSettingsRoleNoneRestoresThePrompt(t *testing.T) {
+	for name, own := range map[string]string{"own prompt": "My own prompt.", "built-in prompt": ""} {
+		t.Run(name, func(t *testing.T) {
+			saveRoles(t)
+			if err := UpdateConfig(func(c *OnboardResult) { c.SystemPrompt = own }); err != nil {
+				t.Fatal(err)
+			}
+			m := NewChatModel(testMockChat(), "idx", "mock")
+			before := m.systemPrompt
+			for _, role := range []string{"pirate", "reviewer", "(none)"} {
+				m = chatKeys(t, m, "ctrl+s")
+				m.roleIdx = testIdx(t, m.roleNames, role)
+				m = chatKeys(t, m, "esc")
+			}
+			if m.systemPrompt != before || m.chat.Config().SystemPrompt != before {
+				t.Errorf("prompt after (none): %q, want %q", m.systemPrompt, before)
+			}
+			if got := LoadSavedConfig().SystemPrompt; got != own {
+				t.Errorf("saved prompt %q, want %q", got, own)
+			}
+		})
+	}
+}

@@ -415,8 +415,8 @@ func mergeSavedConfig(config *gleann.Config, args []string, chatFlags bool) {
 	if savedCfg.SystemPrompt != "" && config.SystemPrompt == "" {
 		config.SystemPrompt = savedCfg.SystemPrompt
 	}
-	if savedCfg.Temperature > 0 && config.Temperature == nil {
-		t := savedCfg.Temperature
+	if savedCfg.Temperature != nil && config.Temperature == nil {
+		t := *savedCfg.Temperature
 		config.Temperature = &t
 	}
 	if savedCfg.RepeatPenalty > 0 && config.RepeatPenalty == 0 {

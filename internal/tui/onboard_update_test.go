@@ -135,8 +135,8 @@ func TestOnboardEmbProviderEnterOpenAI(t *testing.T) {
 	m.embProviderIdx = 1 // openai
 	result, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	om := result.(OnboardModel)
-	if om.phase != phaseEmbAPIKey {
-		t.Errorf("phase = %d, want %d", om.phase, phaseEmbAPIKey)
+	if om.phase != phaseEmbOpenAIURL {
+		t.Errorf("phase = %d, want %d", om.phase, phaseEmbOpenAIURL)
 	}
 }
 
@@ -194,8 +194,8 @@ func TestOnboardLLMProviderEnterDifferent(t *testing.T) {
 	m.llmProviderIdx = 1 // openai (different from emb ollama)
 	result, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	om := result.(OnboardModel)
-	if om.phase != phaseLLMAPIKey {
-		t.Errorf("phase = %d, want %d (phaseLLMAPIKey)", om.phase, phaseLLMAPIKey)
+	if om.phase != phaseLLMOpenAIURL {
+		t.Errorf("phase = %d, want %d", om.phase, phaseLLMOpenAIURL)
 	}
 }
 

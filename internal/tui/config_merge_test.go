@@ -17,7 +17,7 @@ func TestMergeConfig_IncomingOverlaysOnlyWhatItSets(t *testing.T) {
 	existing := &OnboardResult{
 		EmbeddingProvider: "ollama", EmbeddingModel: "old-emb", LLMProvider: "ollama", LLMModel: "old-llm",
 		OllamaHost: "http://old:11434", IndexDir: "/old/idx", Completed: true,
-		Temperature: 0.2, TopK: 3, SystemPrompt: "keep me",
+		Temperature: new(0.2), TopK: 3, SystemPrompt: "keep me",
 		RerankEnabled: true, RerankModel: "old-rr",
 	}
 	incoming := &OnboardResult{
@@ -42,7 +42,7 @@ func TestMergeConfig_IncomingOverlaysOnlyWhatItSets(t *testing.T) {
 		t.Errorf("install/roles not overlaid: %+v", got)
 	}
 	// Unset incoming fields keep the existing values.
-	if got.LLMModel != "old-llm" || got.OllamaHost != "http://old:11434" || got.IndexDir != "/old/idx" || got.Temperature != 0.2 || got.TopK != 3 || got.SystemPrompt != "keep me" {
+	if got.LLMModel != "old-llm" || got.OllamaHost != "http://old:11434" || got.IndexDir != "/old/idx" || got.Temperature == nil || *got.Temperature != 0.2 || got.TopK != 3 || got.SystemPrompt != "keep me" {
 		t.Errorf("unset fields must survive: %+v", got)
 	}
 	// An incoming config that is not "Completed" must not switch features off.

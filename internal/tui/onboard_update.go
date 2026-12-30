@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/tevfik/gleann/internal/autosetup"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/pkg/gleann"
 
@@ -61,7 +62,7 @@ func (m OnboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.llmModels = append(catalogOptions(modelcatalog.LLM, m.llmProviders[m.llmProviderIdx] == "eif", nil),
 						ModelInfo{Name: "(Custom) Enter HF Repo...", Tag: "custom"})
 				} else {
-					m.llmModels = []ModelInfo{{Name: "nemotron-3-nano:4b"}, {Name: "phi-4:14b"}, {Name: "qwen2.5:32b"}}
+					m.llmModels = []ModelInfo{{Name: autosetup.DefaultLLMModel}, {Name: "phi-4:14b"}, {Name: "qwen2.5:32b"}}
 				}
 				m.llmAllModels = m.llmModels
 				m.llmModels, m.llmModelIdx = selectModel(m.llmModels, m.currentLLMModel(), m.llmIsLocal())
@@ -137,7 +138,13 @@ func (m OnboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		next, cmd := m.handleKey(msg)
 		// The custom-model input belongs to the model list that opened it.
+		// The steps after a change of the provider belong to that change: esc
+		// in any of them brings the old provider back.
 		if nm, ok := next.(OnboardModel); ok && nm.menuMode && nm.phase != m.phase && nm.phase != phaseCustomHFInput {
+			if nm.newProvider && nm.phase != phaseMenu {
+				return nm, cmd
+			}
+			nm.newProvider = false
 			nm.confirmed = nm.snapshot()
 			return nm, cmd
 		}
@@ -168,7 +175,7 @@ func (m *OnboardModel) showEmbModels() {
 func (m OnboardModel) snapshot() *OnboardModel {
 	m.confirmed = nil
 	for _, in := range []*textinput.Model{
-		&m.embHostInput, &m.embKeyInput, &m.llmHostInput, &m.llmKeyInput, &m.ollamaKeyInput,
+		&m.embHostInput, &m.embKeyInput, &m.llmHostInput, &m.llmKeyInput, &m.ollamaKeyInput, &m.openAIURLInput,
 		&m.indexDirInput, &m.serverAddrInput, &m.customHFInput, &m.modelInput,
 	} {
 		in.SetValue(in.Value())
@@ -196,6 +203,12 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancelled = true
 		return m, tea.Quit
 	}
+	if m.askUninstall {
+		return m.handleInstallKeys(key) // esc answers the question
+	}
+	if m.askLeave {
+		return m.handleMenuKeys(key)
+	}
 	if key == "esc" {
 		m.fetchID++
 		// In menu mode, esc from a sub-phase returns to menu.
@@ -208,6 +221,10 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		// In menu mode at the menu, esc cancels.
 		if m.menuMode && m.phase == phaseMenu {
+			if m.changed() {
+				m.askLeave = true
+				return m, nil
+			}
 			m.cancelled = true
 			return m, tea.Quit
 		}
@@ -266,34 +283,31 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.focusActiveInput()
 				return m, textinput.Blink
 			}
-			if m.menuMode {
-				m.phase = phaseMenu
+			return m.leaveConnection(phaseEmbFetching)
+		}
+	case phaseEmbOpenAIURL, phaseLLMOpenAIURL:
+		if key == "enter" {
+			if m.fetchErr = m.openAIURLProblem(); m.fetchErr != "" {
 				return m, nil
 			}
-			m.phase = phaseEmbFetching
-			return m, m.fetchEmbModels()
+			m.openAIURLInput.SetValue(strings.TrimSpace(m.openAIURLInput.Value()))
+			if m.phase == phaseEmbOpenAIURL {
+				m.phase = phaseEmbAPIKey
+			} else {
+				m.phase = phaseLLMAPIKey
+			}
+			m.focusActiveInput()
+			return m, textinput.Blink
 		}
 	case phaseEmbOllamaKey:
 		if key == "enter" {
 			// Empty is fine — the key is optional.
 			m.ollamaKeyInput.SetValue(strings.TrimSpace(m.ollamaKeyInput.Value()))
-			if m.menuMode {
-				m.phase = phaseMenu
-				m.focusActiveInput()
-				return m, nil
-			}
-			m.phase = phaseEmbFetching
-			m.focusActiveInput()
-			return m, m.fetchEmbModels()
+			return m.leaveConnection(phaseEmbFetching)
 		}
 	case phaseEmbAPIKey:
 		if key == "enter" {
-			if m.menuMode {
-				m.phase = phaseMenu
-				return m, nil
-			}
-			m.phase = phaseEmbFetching
-			return m, m.fetchEmbModels()
+			return m.leaveConnection(phaseEmbFetching)
 		}
 	case phaseLLMHost:
 		if key == "enter" {
@@ -312,33 +326,16 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.focusActiveInput()
 				return m, textinput.Blink
 			}
-			if m.menuMode {
-				m.phase = phaseMenu
-				return m, nil
-			}
-			m.phase = phaseLLMFetching
-			return m, m.fetchLLMModels()
+			return m.leaveConnection(phaseLLMFetching)
 		}
 	case phaseLLMOllamaKey:
 		if key == "enter" {
 			m.ollamaKeyInput.SetValue(strings.TrimSpace(m.ollamaKeyInput.Value()))
-			if m.menuMode {
-				m.phase = phaseMenu
-				m.focusActiveInput()
-				return m, nil
-			}
-			m.phase = phaseLLMFetching
-			m.focusActiveInput()
-			return m, m.fetchLLMModels()
+			return m.leaveConnection(phaseLLMFetching)
 		}
 	case phaseLLMAPIKey:
 		if key == "enter" {
-			if m.menuMode {
-				m.phase = phaseMenu
-				return m, nil
-			}
-			m.phase = phaseLLMFetching
-			return m, m.fetchLLMModels()
+			return m.leaveConnection(phaseLLMFetching)
 		}
 
 	// ── Embedding model select ──
@@ -448,9 +445,48 @@ func (m OnboardModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m.updateActiveInput(msg)
 }
 
+// leaveConnection ends the address and key steps of a provider. The wizard, and
+// the menu after a change of the provider, go on to the model list.
+func (m OnboardModel) leaveConnection(next wizardPhase) (tea.Model, tea.Cmd) {
+	m.phase = next
+	if m.menuMode && !m.newProvider {
+		m.phase = phaseMenu
+	}
+	m.focusActiveInput()
+	switch m.phase {
+	case phaseEmbFetching:
+		return m, m.fetchEmbModels()
+	case phaseLLMFetching:
+		return m, m.fetchLLMModels()
+	}
+	return m, nil
+}
+
+// openAIURLProblem says why the typed server address cannot be used, "" when it
+// can.
+func (m OnboardModel) openAIURLProblem() string {
+	v := strings.TrimSpace(m.openAIURLInput.Value())
+	if gleann.ResolveOpenAIBaseURL(v) == "" {
+		if m.phase == phaseEmbOpenAIURL && m.existingCfg != nil && m.existingCfg.EmbeddingBaseURL != "" {
+			return "" // embeddings have a server of their own
+		}
+		return "Enter the address of your server. " + gleann.OpenAICloudURL + " sends your texts to OpenAI's cloud."
+	}
+	if _, err := CheckHTTPURL(v); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 func (m *OnboardModel) updateActiveInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
+	if m.onCustom && m.modelInputPhase == m.phase && isModelSelectPhase(m.phase) {
+		m.modelInput, cmd = m.modelInput.Update(msg) // a pasted model name
+		return *m, cmd
+	}
 	switch m.phase {
+	case phaseEmbOpenAIURL, phaseLLMOpenAIURL:
+		m.openAIURLInput, cmd = m.openAIURLInput.Update(msg)
 	case phaseEmbHost:
 		m.embHostInput, cmd = m.embHostInput.Update(msg)
 	case phaseEmbAPIKey:
@@ -478,12 +514,15 @@ func (m *OnboardModel) focusActiveInput() {
 	m.llmHostInput.Blur()
 	m.llmKeyInput.Blur()
 	m.ollamaKeyInput.Blur()
+	m.openAIURLInput.Blur()
 	m.indexDirInput.Blur()
 	m.serverAddrInput.Blur()
 
 	switch m.phase {
 	case phaseEmbOllamaKey, phaseLLMOllamaKey:
 		m.ollamaKeyInput.Focus()
+	case phaseEmbOpenAIURL, phaseLLMOpenAIURL:
+		m.openAIURLInput.Focus()
 	case phaseEmbHost:
 		m.embHostInput.Focus()
 	case phaseEmbAPIKey:
@@ -505,7 +544,8 @@ func (m OnboardModel) prevPhase() int {
 		phaseEmbHost:        phaseEmbProvider,
 		phaseEmbFetching:    phaseEmbProvider,
 		phaseEmbOllamaKey:   phaseEmbHost,
-		phaseEmbAPIKey:      phaseEmbProvider,
+		phaseEmbOpenAIURL:   phaseEmbProvider,
+		phaseEmbAPIKey:      phaseEmbOpenAIURL,
 		phaseEmbModel:       phaseEmbHost,
 		phaseCodeEmbModel:   phaseEmbModel,
 		phaseDocEmbModel:    phaseCodeEmbModel,
@@ -513,6 +553,7 @@ func (m OnboardModel) prevPhase() int {
 		phaseLLMHost:        phaseLLMProvider,
 		phaseLLMFetching:    phaseLLMProvider,
 		phaseLLMOllamaKey:   phaseLLMHost,
+		phaseLLMOpenAIURL:   phaseLLMProvider,
 		phaseLLMAPIKey:      phaseLLMProvider,
 		phaseLLMModel:       phaseLLMProvider,
 		phaseReranker:       phaseLLMModel,
@@ -537,6 +578,14 @@ func (m OnboardModel) prevPhase() int {
 		default:
 			return int(phaseEmbModel)
 		}
+	}
+	switch {
+	case m.phase == phaseEmbModel && m.embProviders[m.embProviderIdx] == "openai":
+		return int(phaseEmbAPIKey)
+	case m.phase == phaseEmbModel && m.embIsLocal():
+		return int(phaseEmbProvider)
+	case m.phase == phaseLLMAPIKey && m.llmProviders[m.llmProviderIdx] == "openai":
+		return int(phaseLLMOpenAIURL)
 	}
 	if p, ok := prev[m.phase]; ok {
 		return int(p)

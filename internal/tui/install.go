@@ -229,8 +229,6 @@ func InstallCompletions() []string {
 // This is needed because _python_argcomplete_global can override bash-completion's
 // dynamic loader, preventing automatic loading from ~/.local/share/bash-completion/.
 func ensureSourceLine(rcFile, completionPath string) {
-	sourceLine := "source " + completionPath + " # gleann completion"
-
 	// Check if line already exists.
 	if f, err := os.Open(rcFile); err == nil {
 		scanner := bufio.NewScanner(f)
@@ -250,7 +248,7 @@ func ensureSourceLine(rcFile, completionPath string) {
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "\n# gleann shell completion\n%s\n", sourceLine)
+	_, _ = f.WriteString(sourceBlock(completionPath))
 }
 
 // RunInstall performs the install/uninstall steps selected during onboarding.
@@ -517,7 +515,48 @@ func RemoveCompletions() []string {
 			}
 		}
 	}
+	if rc := filepath.Join(home, ".bashrc"); removeSourceLine(rc, paths[0]) {
+		removed = append(removed, "the completion line in "+rc)
+	}
 	return removed
+}
+
+// removeSourceLine undoes ensureSourceLine: it takes the line it added to
+// rcFile, with the comment above it, out again and leaves everything else as
+// it is. It reports whether the file was changed.
+func removeSourceLine(rcFile, completionPath string) bool {
+	info, err := os.Stat(rcFile)
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(rcFile)
+	if err != nil {
+		return false
+	}
+	text := string(data)
+	block := sourceBlock(completionPath)
+	switch {
+	case strings.Contains(text, block):
+		text = strings.ReplaceAll(text, block, "")
+	case strings.Contains(text, sourceLine(completionPath)+"\n"):
+		// The comment or the empty line was edited away: only our line goes.
+		text = strings.ReplaceAll(text, sourceLine(completionPath)+"\n", "")
+	default:
+		return false
+	}
+	// Written in place, not renamed: an rc file is often a symlink into a
+	// dotfiles repository.
+	return os.WriteFile(rcFile, []byte(text), info.Mode().Perm()) == nil
+}
+
+// sourceLine is the line ensureSourceLine adds to an rc file.
+func sourceLine(completionPath string) string {
+	return "source " + completionPath + " # gleann completion"
+}
+
+// sourceBlock is everything ensureSourceLine appends.
+func sourceBlock(completionPath string) string {
+	return "\n# gleann shell completion\n" + sourceLine(completionPath) + "\n"
 }
 
 // ── MCP Configuration ──────────────────────────────────────────

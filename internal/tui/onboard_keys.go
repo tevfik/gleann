@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/tevfik/gleann/pkg/gleann"
@@ -10,17 +12,40 @@ import (
 )
 
 func (m OnboardModel) handleMenuKeys(key string) (tea.Model, tea.Cmd) {
+	if m.askLeave {
+		m.askLeave = false
+		switch key {
+		case "y", "Y":
+			m.buildResult()
+			m.done = true
+			return m, tea.Quit
+		case "n", "N":
+			m.cancelled = true
+			return m, tea.Quit
+		}
+		return m, nil // stay in the menu
+	}
 	switch key {
 	case "up", "k":
-		if m.menuCursor > 0 {
-			m.menuCursor--
+		for i := m.menuCursor - 1; i >= 0; i-- {
+			if !m.menuItemUnused(m.menuItems[i]) {
+				m.menuCursor = i
+				break
+			}
 		}
 	case "down", "j":
-		if m.menuCursor < len(m.menuItems)-1 {
-			m.menuCursor++
+		for i := m.menuCursor + 1; i < len(m.menuItems); i++ {
+			if !m.menuItemUnused(m.menuItems[i]) {
+				m.menuCursor = i
+				break
+			}
 		}
 	case "enter":
+		m.fetchErr = ""
 		item := m.menuItems[m.menuCursor]
+		if m.menuItemUnused(item) {
+			return m, nil
+		}
 		if item.phase == phaseSummary {
 			m.buildResult()
 			m.done = true
@@ -33,20 +58,24 @@ func (m OnboardModel) handleMenuKeys(key string) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if item.phase == phaseSettingsScreen {
-			m.openSettings = true // nothing to save: the settings screen saves each change
+			// The settings screen loads the file and saves each change, so
+			// what was changed here has to be in the file first.
+			m.openSettings = true
+			if m.changed() {
+				m.buildResult()
+			}
 			m.done = true
 			return m, tea.Quit
 		}
 		target := item.phase
 		if target == phaseEmbHost && m.embProviders[m.embProviderIdx] == "openai" {
-			target = phaseEmbAPIKey
+			target = phaseEmbOpenAIURL
 		}
 		if target == phaseLLMHost {
-			prov := m.llmProviders[m.llmProviderIdx]
-			if prov == "llamacpp" || prov == "eif" {
-				return m, nil
-			}
-			if prov == "openai" || prov == "anthropic" {
+			switch m.llmProviders[m.llmProviderIdx] {
+			case "openai":
+				target = phaseLLMOpenAIURL
+			case "anthropic":
 				target = phaseLLMAPIKey
 			}
 		}
@@ -88,6 +117,26 @@ func (m OnboardModel) handleMenuKeys(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// knownOllamaHost is the saved Ollama address, else the default one.
+func (m OnboardModel) knownOllamaHost() string {
+	if m.existingCfg != nil && m.existingCfg.OllamaHost != "" {
+		return m.existingCfg.OllamaHost
+	}
+	return gleann.DefaultOllamaHost
+}
+
+// menuItemUnused reports whether a row of the menu has nothing to set: a
+// provider that runs inside gleann has neither an address nor a key.
+func (m OnboardModel) menuItemUnused(item settingsItem) bool {
+	switch item.phase {
+	case phaseEmbHost:
+		return m.embIsLocal()
+	case phaseLLMHost:
+		return m.llmIsLocal()
+	}
+	return false
+}
+
 func (m OnboardModel) handleQuickAdvKeys(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "up", "k":
@@ -101,7 +150,17 @@ func (m OnboardModel) handleQuickAdvKeys(key string) (tea.Model, tea.Cmd) {
 	case "enter":
 		if m.quickAdvOptionIdx == 0 {
 			m.buildResult()
-			host := m.embHostInput.Value()
+			// The same server every other command would use: a typed address,
+			// then OLLAMA_HOST, then the saved one.
+			typed, saved := m.embHostInput.Value(), ""
+			if gleann.NormalizeOllamaHost(typed) == gleann.DefaultOllamaHost {
+				typed = ""
+			}
+			if cfg := LoadSavedConfig(); cfg != nil {
+				saved = cfg.OllamaHost
+			}
+			host := gleann.ResolveOllamaHost(typed, saved)
+			m.result.OllamaHost = host
 			ollamaKey := m.ollamaKeyInput.Value()
 			if ollamaReachable(host, ollamaKey) {
 				models, err := fetchModels("ollama", host, ollamaKey)
@@ -131,16 +190,22 @@ func (m OnboardModel) handleEmbProviderKeys(key string) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		if m.menuMode {
-			m.phase = phaseMenu
-			return m, nil
+			if m.confirmed == nil || m.confirmed.embProviderIdx == m.embProviderIdx {
+				m.phase = phaseMenu
+				return m, nil
+			}
+			// Another provider needs its own address and model: the ones of
+			// the old provider would be saved with it.
+			m.newProvider, m.returnPhase = true, phaseMenu
+			m.embModels, m.embAllModels, m.embModelIdx, m.embShowAll = nil, nil, 0, false
 		}
 		prov := m.embProviders[m.embProviderIdx]
 		if prov == "ollama" {
 			if m.embHostInput.Value() == "" {
-				m.embHostInput.SetValue(gleann.DefaultOllamaHost)
+				m.embHostInput.SetValue(m.knownOllamaHost())
 			}
-			m.embHostInput.Focus()
 			m.phase = phaseEmbHost
+			m.focusActiveInput()
 			return m, textinput.Blink
 		} else if prov == "llamacpp" || prov == "sentence-transformers" || prov == "eif" {
 			if prov == "eif" {
@@ -149,9 +214,9 @@ func (m OnboardModel) handleEmbProviderKeys(key string) (tea.Model, tea.Cmd) {
 			m.phase = phaseEmbFetching
 			return m, m.fetchEmbModels()
 		}
-		// openai and other providers need API key
-		m.embKeyInput.Focus()
-		m.phase = phaseEmbAPIKey
+		// openai needs the address of the server, then its key
+		m.phase = phaseEmbOpenAIURL
+		m.focusActiveInput()
 		return m, textinput.Blink
 	}
 	return m, nil
@@ -169,8 +234,12 @@ func (m OnboardModel) handleLLMProviderKeys(key string) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		if m.menuMode {
-			m.phase = phaseMenu
-			return m, nil
+			if m.confirmed == nil || m.confirmed.llmProviderIdx == m.llmProviderIdx {
+				m.phase = phaseMenu
+				return m, nil
+			}
+			m.newProvider = true
+			m.llmModels, m.llmAllModels, m.llmModelIdx, m.llmShowAll = nil, nil, 0, false
 		}
 		prov := m.llmProviders[m.llmProviderIdx]
 		embProv := m.embProviders[m.embProviderIdx]
@@ -182,10 +251,10 @@ func (m OnboardModel) handleLLMProviderKeys(key string) (tea.Model, tea.Cmd) {
 			// The embedder is not Ollama (prov == embProv returned above), so
 			// its host field has no Ollama address to reuse.
 			if m.llmHostInput.Value() == "" {
-				m.llmHostInput.SetValue(gleann.DefaultOllamaHost)
+				m.llmHostInput.SetValue(m.knownOllamaHost())
 			}
-			m.llmHostInput.Focus()
 			m.phase = phaseLLMHost
+			m.focusActiveInput()
 			return m, textinput.Blink
 		} else if prov == "llamacpp" || prov == "eif" {
 			if prov == "eif" {
@@ -194,8 +263,11 @@ func (m OnboardModel) handleLLMProviderKeys(key string) (tea.Model, tea.Cmd) {
 			m.phase = phaseLLMFetching
 			return m, m.fetchLLMModels()
 		}
-		m.llmKeyField().Focus()
 		m.phase = phaseLLMAPIKey
+		if prov == "openai" {
+			m.phase = phaseLLMOpenAIURL
+		}
+		m.focusActiveInput()
 		return m, textinput.Blink
 	}
 	return m, nil
@@ -518,6 +590,17 @@ func (m OnboardModel) handleServerAddrKeys(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m OnboardModel) handleInstallKeys(key string) (tea.Model, tea.Cmd) {
+	if m.askUninstall {
+		m.askUninstall = false
+		if !saysYes(key) {
+			return m, nil // back to the list, nothing chosen
+		}
+		m.installChosen = m.installOptions[m.installOptionIdx]
+		m.buildResult()
+		m.done = true
+		return m, tea.Quit
+	}
+	m.fetchErr = ""
 	switch key {
 	case "up", "k":
 		if m.installOptionIdx > 0 {
@@ -528,6 +611,16 @@ func (m OnboardModel) handleInstallKeys(key string) (tea.Model, tea.Cmd) {
 			m.installOptionIdx++
 		}
 	case "enter":
+		if opt := m.installOptions[m.installOptionIdx]; opt.uninstall {
+			// A data directory gleann must not delete is reported before
+			// anything is removed, as `gleann uninstall --all` does.
+			if err := CheckDataDir(DataDir()); opt.uninstallData && err != nil && !errors.Is(err, fs.ErrNotExist) {
+				m.fetchErr = "Nothing was removed: " + err.Error()
+				return m, nil
+			}
+			m.askUninstall = true
+			return m, nil
+		}
 		m.installChosen = m.installOptions[m.installOptionIdx]
 		if m.menuMode && m.installChosen.path == "" && !m.installChosen.uninstall {
 			m.phase = phaseMenu

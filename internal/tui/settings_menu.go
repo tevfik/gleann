@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/tevfik/gleann/internal/modelcatalog"
 	"github.com/tevfik/gleann/modules/settings"
 )
@@ -19,6 +20,7 @@ type SettingsModel struct {
 	reg    *settings.Registry[OnboardResult]
 	cfg    *OnboardResult
 	cursor int
+	width  int
 	height int
 
 	editing bool   // typing a text, path, secret or number
@@ -26,10 +28,32 @@ type SettingsModel struct {
 	input   string // typed text, or the picker filter
 	pick    int    // highlighted option in the picker
 
+	// lists are the options a field reads at run time (the models a server or
+	// the models directory offers), by key. They are read in the background,
+	// so a server that does not answer never blocks the screen; an answer to
+	// a question of an older generation, asked before the last change, is
+	// dropped.
+	lists      map[string]optionList
+	generation int
+
 	downloading string // catalog model being downloaded
 	notice      string
 	err         error
 	done        bool
+}
+
+// optionList is the answer of a field's OptionsFrom.
+type optionList struct {
+	opts  []settings.Option
+	err   error
+	stale bool // a setting changed since: good for labels only
+}
+
+// settingsOptionsMsg delivers the options of one field.
+type settingsOptionsMsg struct {
+	key        string
+	generation int
+	list       optionList
 }
 
 // NewSettingsModel loads the current settings.
@@ -39,7 +63,7 @@ func NewSettingsModel() SettingsModel {
 	if cfg == nil {
 		cfg = &OnboardResult{}
 	}
-	return SettingsModel{reg: reg, cfg: cfg, err: err}
+	return SettingsModel{reg: reg, cfg: cfg, err: err, lists: map[string]optionList{}}
 }
 
 // rows are the keys of the visible fields; the last row is Back ("").
@@ -56,7 +80,43 @@ func (m SettingsModel) rows() []string {
 // Done reports that the user left the screen.
 func (m SettingsModel) Done() bool { return m.done }
 
-func (m SettingsModel) Init() tea.Cmd { return nil }
+func (m SettingsModel) Init() tea.Cmd { return m.loadOptions() }
+
+// loadOptions reads the run-time options of the visible fields, each in a
+// command of its own.
+func (m SettingsModel) loadOptions() tea.Cmd {
+	cfg := *m.cfg // the screen goes on using its own copy meanwhile
+	var cmds []tea.Cmd
+	for _, key := range m.rows() {
+		if key == "" || m.field(key).OptionsFrom == nil {
+			continue
+		}
+		from, generation := m.field(key).OptionsFrom, m.generation
+		cmds = append(cmds, func() tea.Msg {
+			opts, err := from(&cfg)
+			return settingsOptionsMsg{key: key, generation: generation, list: optionList{opts: opts, err: err}}
+		})
+	}
+	return tea.Batch(cmds...)
+}
+
+// invalidateOptions marks the run-time options as outdated; Update then reads
+// them again.
+func (m *SettingsModel) invalidateOptions() {
+	m.generation++
+	lists := make(map[string]optionList, len(m.lists))
+	for k, l := range m.lists {
+		l.stale = true
+		lists[k] = l
+	}
+	m.lists = lists
+}
+
+// loading reports whether the run-time options of key are still being read.
+func (m SettingsModel) loading(key string) bool {
+	l, ok := m.lists[key]
+	return m.field(key).OptionsFrom != nil && (!ok || l.stale)
+}
 
 type settingsDownloadedMsg struct {
 	name string
@@ -64,13 +124,42 @@ type settingsDownloadedMsg struct {
 }
 
 func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if next.generation != m.generation {
+		cmd = tea.Batch(cmd, next.loadOptions())
+	}
+	return next, cmd
+}
+
+func (m SettingsModel) update(msg tea.Msg) (SettingsModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.height = msg.Height
+		m.width, m.height = msg.Width, msg.Height
+		return m, nil
+	case settingsOptionsMsg:
+		if msg.generation == m.generation {
+			m.lists[msg.key] = msg.list
+			if m.picking && m.rows()[m.cursor] == msg.key {
+				if len(m.options(msg.key)) == 0 && m.field(msg.key).AllowCustom {
+					m.typeValue(msg.key, m.input) // nothing to choose from
+				} else {
+					m.pick = m.pickStart(msg.key)
+				}
+			}
+		}
+		return m, nil
+	case tea.PasteMsg:
+		if m.editing || m.picking {
+			m.input += pastedLine(msg.Content)
+			if m.picking {
+				m.pick = m.pickStart(m.rows()[m.cursor])
+			}
+		}
 		return m, nil
 	case settingsDownloadedMsg:
 		m.downloading = ""
 		ResetModelOptionsCache()
+		m.invalidateOptions()
 		if msg.err != nil {
 			m.err, m.notice = msg.err, ""
 		} else {
@@ -93,7 +182,7 @@ func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m SettingsModel) updateBrowsing(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+func (m SettingsModel) updateBrowsing(key tea.KeyPressMsg) (SettingsModel, tea.Cmd) {
 	rows := m.rows()
 	cur := rows[m.cursor]
 	switch key.String() {
@@ -114,55 +203,58 @@ func (m SettingsModel) updateBrowsing(key tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 			if s := key.String(); s == "left" || s == "h" {
 				dir = -1
 			}
-			m.change(cur, func(c *OnboardResult) error { return m.reg.Step(c, cur, dir) })
+			m.step(cur, dir)
 		}
 	case "delete", "backspace":
 		if cur != "" {
-			if cur == "embedding_max_chars" {
-				m.change(cur, func(c *OnboardResult) error { return m.reg.Set(c, cur, -1) })
-			} else {
-				m.change(cur, func(c *OnboardResult) error { return m.reg.Reset(c, cur) })
-			}
+			m.change(cur, func(c *OnboardResult) error { return resetSetting(m.reg, c, cur) })
 		}
 	case "d":
 		if e, ok := m.missingCatalogModel(cur); ok && m.downloading == "" {
 			m.downloading, m.notice, m.err = e.Name, "", nil
 			return m, downloadCatalogModel(e)
 		}
-	case "enter", " ":
+	case "enter", "space", " ":
 		if cur == "" {
 			m.done = true
 			return m, tea.Quit
 		}
 		f := m.field(cur)
 		switch {
-		case f.Type == settings.Select && len(m.options(cur)) > 0:
+		case f.Type == settings.Select && (len(m.options(cur)) > 0 || m.loading(cur)):
 			m.picking, m.input, m.notice, m.err = true, "", "", nil
-			m.pick = 0
-			for i, o := range m.filtered(cur) {
-				if o.Value == fmt.Sprint(m.reg.Value(m.cfg, cur)) {
-					m.pick = i
-				}
-			}
+			m.pick = m.pickStart(cur)
 		case typed(f):
-			m.editing, m.notice, m.err, m.input = true, "", nil, ""
-			if f.Type != settings.Secret {
-				m.input = fmt.Sprint(m.reg.Value(m.cfg, cur))
-			}
+			m.typeValue(cur, "")
 		default:
-			m.change(cur, func(c *OnboardResult) error { return m.reg.Step(c, cur, 1) })
+			m.step(cur, 1)
 		}
 	}
 	return m, nil
 }
 
-func (m SettingsModel) updateEditing(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+// typeValue opens the text input of a field, with text or else the current
+// value in it. A secret is never shown.
+func (m *SettingsModel) typeValue(key, text string) {
+	m.picking, m.editing, m.notice, m.err, m.input = false, true, "", nil, text
+	if text == "" && m.field(key).Type != settings.Secret {
+		m.input = fmt.Sprint(m.reg.Value(m.cfg, key))
+	}
+}
+
+func (m SettingsModel) updateEditing(key tea.KeyPressMsg) (SettingsModel, tea.Cmd) {
 	cur := m.rows()[m.cursor]
 	switch key.String() {
 	case "esc":
 		m.editing = false
 	case "enter":
 		v := m.input
+		if v == "" && m.field(cur).Type == settings.Secret {
+			// The field opens empty because a secret is never shown, so an
+			// empty one means "no change"; del clears it.
+			m.editing = false
+			return m, nil
+		}
 		m.change(cur, func(c *OnboardResult) error { return m.reg.Set(c, cur, v) })
 		if m.err == nil {
 			m.editing = false
@@ -173,12 +265,50 @@ func (m SettingsModel) updateEditing(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// step moves the value of key to the next (or previous) one.
+func (m *SettingsModel) step(key string, dir int) {
+	f := m.field(key)
+	if f.OptionsFrom == nil {
+		m.change(key, func(c *OnboardResult) error { return m.reg.Step(c, key, dir) })
+		return
+	}
+	// Registry.Step would ask the server again, and wait for it.
+	opts := m.options(key)
+	switch {
+	case m.loading(key):
+		m.notice, m.err = "Still reading the model list…", nil
+		return
+	case len(opts) == 0:
+		m.notice, m.err = "", m.lists[key].err
+		if m.err == nil {
+			m.err = fmt.Errorf("%s has no options to choose from", f.Label)
+		}
+		return
+	}
+	cur := fmt.Sprint(m.reg.Value(m.cfg, key))
+	at := -1
+	for i, o := range opts {
+		if o.Value == cur {
+			at = i
+		}
+	}
+	switch {
+	case at < 0 && dir < 0:
+		at = len(opts) - 1
+	case at < 0:
+		at = 0
+	default:
+		at = (at + dir + len(opts)) % len(opts)
+	}
+	m.change(key, func(c *OnboardResult) error { return m.reg.Set(c, key, opts[at].Value) })
+}
+
 // updatePicking handles the option list of a select: typing filters it,
-// enter takes the highlighted option (or, for a field that accepts custom
-// values, the typed text when nothing matches).
-func (m SettingsModel) updatePicking(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+// enter takes the highlighted entry (for a field that accepts custom values
+// the typed text is one of them).
+func (m SettingsModel) updatePicking(key tea.KeyPressMsg) (SettingsModel, tea.Cmd) {
 	cur := m.rows()[m.cursor]
-	opts := m.filtered(cur)
+	opts := m.choices(cur)
 	switch key.String() {
 	case "esc":
 		m.picking = false
@@ -191,22 +321,10 @@ func (m SettingsModel) updatePicking(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.pick++
 		}
 	case "enter":
-		var v string
-		switch {
-		case len(opts) > 0:
-			pick := m.pick
-			if pick >= len(opts) {
-				pick = len(opts) - 1
-			}
-			if pick < 0 {
-				pick = 0
-			}
-			v = opts[pick].Value
-		case m.field(cur).AllowCustom && strings.TrimSpace(m.input) != "":
-			v = strings.TrimSpace(m.input)
-		default:
+		if len(opts) == 0 {
 			return m, nil
 		}
+		v := opts[max(0, min(m.pick, len(opts)-1))].Value
 		m.change(cur, func(c *OnboardResult) error { return m.reg.Set(c, cur, v) })
 		if m.err == nil {
 			m.picking = false
@@ -216,9 +334,15 @@ func (m SettingsModel) updatePicking(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	default:
 		m.input = editText(m.input, key)
-		m.pick = 0
+		m.pick = m.pickStart(cur)
 	}
 	return m, nil
+}
+
+// pastedLine is pasted text for a one-line input: line breaks become spaces.
+func pastedLine(s string) string {
+	s = strings.TrimRight(s, "\r\n")
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
 }
 
 func editText(s string, key tea.KeyPressMsg) string {
@@ -242,12 +366,11 @@ func (m SettingsModel) field(key string) *settings.Field[OnboardResult] {
 	return f
 }
 
+// options are the fixed options of a field and the ones read at run time.
 func (m SettingsModel) options(key string) []settings.Option {
-	f := m.field(key)
-	opts := append([]settings.Option(nil), f.Options...)
-	if f.OptionsFrom != nil {
-		more, _ := f.OptionsFrom(m.cfg)
-		for _, o := range more {
+	opts := append([]settings.Option(nil), m.field(key).Options...)
+	if !m.loading(key) {
+		for _, o := range m.lists[key].opts {
 			dup := false
 			for _, p := range opts {
 				dup = dup || p.Value == o.Value
@@ -270,6 +393,72 @@ func (m SettingsModel) filtered(key string) []settings.Option {
 		}
 	}
 	return out
+}
+
+// choices are the entries of the picker: the options that match the filter
+// and, for a field that accepts custom values, the typed text itself unless
+// it is the name of an option.
+func (m SettingsModel) choices(key string) []settings.Option {
+	opts, typed := m.filtered(key), strings.TrimSpace(m.input)
+	if !m.field(key).AllowCustom || typed == "" {
+		return opts
+	}
+	for _, o := range opts {
+		if o.Value == typed || o.Label == typed {
+			return opts
+		}
+	}
+	return append(opts, settings.Option{Value: typed, Label: `use "` + typed + `"`})
+}
+
+// pickStart is the entry the picker highlights: the current value while
+// nothing is typed, else the option whose name was typed in full, else the
+// first match.
+func (m SettingsModel) pickStart(key string) int {
+	want := strings.TrimSpace(m.input)
+	if want == "" {
+		want = fmt.Sprint(m.reg.Value(m.cfg, key))
+	}
+	for i, o := range m.filtered(key) {
+		if o.Value == want || o.Label == want {
+			return i
+		}
+	}
+	return 0
+}
+
+// display is the value of a field as the list shows it. It never waits for
+// the run-time options, which only supply a nicer label.
+func (m SettingsModel) display(key string) string {
+	f := m.field(key)
+	if f.OptionsFrom == nil {
+		return m.reg.Display(m.cfg, key)
+	}
+	v := fmt.Sprint(m.reg.Value(m.cfg, key))
+	for _, o := range append(append([]settings.Option(nil), f.Options...), m.lists[key].opts...) {
+		if o.Value == v {
+			return o.Label
+		}
+	}
+	switch {
+	case v != "":
+		return v
+	case f.Placeholder != nil:
+		return "auto: " + f.Placeholder(m.cfg)
+	}
+	return "(not set)"
+}
+
+// listState is the line under a field whose options are still being read or
+// could not be read ("" otherwise).
+func (m SettingsModel) listState(key string) string {
+	switch {
+	case m.loading(key):
+		return DescStyle.Render(wrapText("reading the model list…", m.width, "    "))
+	case m.lists[key].err != nil:
+		return ErrorBadge.Render(wrapText(m.lists[key].err.Error(), m.width, "    "))
+	}
+	return ""
 }
 
 // missingCatalogModel returns the catalog model a field names when it is not
@@ -331,6 +520,7 @@ func (m *SettingsModel) change(key string, edit func(*OnboardResult) error) {
 		return
 	}
 	m.cfg, m.err, m.notice = cfg, nil, "Saved."
+	m.invalidateOptions()
 	if m.reg.NeedsRestart([]string{key}) {
 		m.notice = "Saved. " + m.reg.Note
 	}
@@ -345,13 +535,12 @@ func (m *SettingsModel) change(key string, edit func(*OnboardResult) error) {
 func (m SettingsModel) View() tea.View { return tea.NewView(m.render()) }
 
 func (m SettingsModel) render() string {
-	var b strings.Builder
-	b.WriteString("\n" + TitleStyle.Render("  ⚙  Settings") + "\n")
-	b.WriteString(SubtitleStyle.Render("  Each change is saved at once • the same settings as the web UI (System → Settings)") + "\n\n")
+	header := "\n" + TitleStyle.Render("  ⚙  Settings") + "\n" +
+		SubtitleStyle.Render(wrapText("Each change is saved at once • the same settings as the web UI (System → Settings)", m.width, "  ")) + "\n\n"
 
 	rows := m.rows()
 	if m.picking {
-		return b.String() + m.viewPicker(rows[m.cursor])
+		return header + m.viewPicker(rows[m.cursor], lipgloss.Height(header))
 	}
 
 	// One line per row plus a group header; keep the cursor in view.
@@ -372,10 +561,9 @@ func (m SettingsModel) render() string {
 			group = f.Group
 			lines = append(lines, DescStyle.Render(strings.ToUpper(group)))
 		}
-		val := m.reg.Display(m.cfg, key)
-		if e, ok := m.missingCatalogModel(key); ok {
+		val := m.display(key)
+		if _, ok := m.missingCatalogModel(key); ok {
 			val += "  ⬇ not downloaded (d)"
-			_ = e
 		}
 		if steppable(f) && i == m.cursor {
 			val = "◂ " + val + " ▸"
@@ -383,7 +571,7 @@ func (m SettingsModel) render() string {
 		if m.reg.IsDefault(m.cfg, key) && f.Default != nil {
 			val += "  (default)"
 		}
-		line := fmt.Sprintf("%-24s %s", f.Label, val)
+		line := cutLine(fmt.Sprintf("%-24s %s", f.Label, val), m.width, settingsIndent)
 		switch {
 		case i != m.cursor:
 			lines = append(lines, NormalItemStyle.Render("  "+line))
@@ -393,40 +581,63 @@ func (m SettingsModel) render() string {
 			if f.Type == settings.Secret {
 				shown = strings.Repeat("•", len([]rune(m.input)))
 			}
-			lines = append(lines, ActiveItemStyle.Render(fmt.Sprintf("▸ %-24s ", f.Label))+
-				lipgloss.NewStyle().Foreground(ColorAccent).Render(shown+"█"))
+			label := fmt.Sprintf("▸ %-24s ", f.Label)
+			lines = append(lines, ActiveItemStyle.Render(label)+
+				lipgloss.NewStyle().Foreground(ColorAccent).Render(m.inputTail(shown, lipgloss.Width(label))+"█"))
 		default:
 			cursorLine = len(lines)
 			lines = append(lines, ActiveItemStyle.Render("▸ "+line))
 		}
-		if i == m.cursor && f.Help != "" {
-			lines = append(lines, ActiveDescStyle.Render("  "+f.Help))
+		if i == m.cursor {
+			if f.Help != "" {
+				lines = append(lines, strings.Split(ActiveDescStyle.Render(wrapText(f.Help, m.width-settingsIndent, "  ")), "\n")...)
+			}
+			if state := m.listState(key); state != "" {
+				lines = append(lines, strings.Split(state, "\n")...)
+			}
 		}
 	}
-	b.WriteString(strings.Join(window(lines, cursorLine, m.height-9), "\n") + "\n\n")
 
+	var f strings.Builder
+	f.WriteString("\n\n")
 	switch {
 	case m.downloading != "":
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Render("  ⬇ Downloading "+m.downloading+"…") + "\n")
+		f.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Render("  ⬇ Downloading "+m.downloading+"…") + "\n")
 	case m.notice != "":
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorSuccess).Render("  "+m.notice) + "\n")
+		f.WriteString(lipgloss.NewStyle().Foreground(ColorSuccess).Render(wrapText(m.notice, m.width, "  ")) + "\n")
 	}
 	if m.err != nil {
-		b.WriteString(ErrorBadge.Render("  "+m.err.Error()) + "\n")
+		f.WriteString(ErrorBadge.Render(wrapText(m.err.Error(), m.width-settingsIndent, "  ")) + "\n")
 	}
-	b.WriteString(StatusBarStyle.Render(m.hint(rows[m.cursor])) + "\n")
-	return b.String()
+	f.WriteString(StatusBarStyle.Render(wrapText(m.hint(rows[m.cursor]), m.width-settingsIndent, "  ")))
+	return header + fitLines(lines, cursorLine, m.height, header, f.String()) + f.String()
 }
 
-func (m SettingsModel) viewPicker(key string) string {
+// settingsIndent is what the item, help and status styles add to the left and
+// right of their text.
+const settingsIndent = 6
+
+// inputTail is the end of the typed text that fits behind used columns.
+func (m SettingsModel) inputTail(s string, used int) string {
+	room := max(m.width-used-settingsIndent, 10)
+	if w := ansi.StringWidth(s); m.width > 0 && w > room {
+		return "…" + ansi.TruncateLeft(s, w-room+1, "")
+	}
+	return s
+}
+
+func (m SettingsModel) viewPicker(key string, headerHeight int) string {
 	f := m.field(key)
 	var b strings.Builder
 	b.WriteString(ActiveItemStyle.Render("  "+f.Label) + "\n")
 	if f.Help != "" {
-		b.WriteString(ActiveDescStyle.Render("  "+f.Help) + "\n")
+		b.WriteString(ActiveDescStyle.Render(wrapText(f.Help, m.width-settingsIndent, "  ")) + "\n")
 	}
-	b.WriteString("\n  " + lipgloss.NewStyle().Foreground(ColorAccent).Render("filter: "+m.input+"█") + "\n\n")
-	opts := m.filtered(key)
+	if state := m.listState(key); state != "" {
+		b.WriteString(state + "\n")
+	}
+	b.WriteString("\n  " + lipgloss.NewStyle().Foreground(ColorAccent).Render("filter: "+m.inputTail(m.input, 10)+"█") + "\n\n")
+	opts := m.choices(key)
 	cur := fmt.Sprint(m.reg.Value(m.cfg, key))
 	var lines []string
 	for i, o := range opts {
@@ -438,60 +649,45 @@ func (m SettingsModel) viewPicker(key string) string {
 		if label != o.Value && !strings.Contains(label, o.Value) {
 			label += "  [" + o.Value + "]"
 		}
+		label = cutLine(mark+label, m.width, settingsIndent)
 		if i == m.pick {
-			lines = append(lines, ActiveItemStyle.Render("▸ "+mark+label))
+			lines = append(lines, ActiveItemStyle.Render("▸ "+label))
 		} else {
-			lines = append(lines, NormalItemStyle.Render("  "+mark+label))
+			lines = append(lines, NormalItemStyle.Render("  "+label))
 		}
 	}
-	if len(opts) == 0 {
-		if f.AllowCustom && strings.TrimSpace(m.input) != "" {
-			lines = append(lines, NormalItemStyle.Render("  enter: use \""+strings.TrimSpace(m.input)+"\""))
-		} else {
-			lines = append(lines, NormalItemStyle.Render("  (no match)"))
-		}
+	if len(opts) == 0 && !m.loading(key) {
+		lines = append(lines, NormalItemStyle.Render("  (no match)"))
 	}
-	b.WriteString(strings.Join(window(lines, m.pick, m.height-12), "\n") + "\n\n")
+	footer := "\n\n"
 	if m.err != nil {
-		b.WriteString(ErrorBadge.Render("  "+m.err.Error()) + "\n")
+		footer += ErrorBadge.Render(wrapText(m.err.Error(), m.width-settingsIndent, "  ")) + "\n"
 	}
-	h := "  ↑/↓ choose • type to filter • enter select • esc cancel"
+	h := "↑/↓ choose • type to filter • enter select • esc cancel"
 	if f.AllowCustom {
-		h = "  ↑/↓ choose • type to filter or enter any name • enter select • esc cancel"
+		h = "↑/↓ choose • type to filter or enter any name • enter select • esc cancel"
 	}
-	b.WriteString(StatusBarStyle.Render(h) + "\n")
-	return b.String()
-}
-
-// window returns at most n lines of lines around line cur (all when n < 5).
-func window(lines []string, cur, n int) []string {
-	if n < 5 || len(lines) <= n {
-		return lines
-	}
-	start := cur - n/2
-	if start < 0 {
-		start = 0
-	}
-	if start+n > len(lines) {
-		start = len(lines) - n
-	}
-	return lines[start : start+n]
+	footer += StatusBarStyle.Render(wrapText(h, m.width-settingsIndent, "  "))
+	above := strings.Repeat("\n", headerHeight-1) + b.String()
+	return b.String() + fitLines(lines, m.pick, m.height, above, footer) + footer
 }
 
 func (m SettingsModel) hint(key string) string {
 	switch {
+	case m.editing && m.field(key).Type == settings.Secret:
+		return "enter save, empty keeps the current one • esc cancel"
 	case m.editing:
-		return "  enter save • ctrl+u clear • esc cancel"
+		return "enter save • ctrl+u clear • esc cancel"
 	case key == "":
-		return "  ↑/↓ navigate • enter back • esc back"
+		return "↑/↓ navigate • enter back • esc back"
 	}
 	f := m.field(key)
-	h := "  ↑/↓ navigate"
+	h := "↑/↓ navigate"
 	if steppable(f) {
 		h += " • ←/→ change"
 	}
 	switch {
-	case f.Type == settings.Select && len(m.options(key)) > 0:
+	case f.Type == settings.Select && (len(m.options(key)) > 0 || m.loading(key)):
 		h += " • enter choose"
 	case typed(f):
 		h += " • enter type a value"

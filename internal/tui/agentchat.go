@@ -723,7 +723,7 @@ func (ac *agentChat) editSettings(ctx context.Context, a *agenttui.App) (string,
 		{Label: "Repeat penalty", Kind: agenttui.FieldSlider, Value: rep, Options: sliderOptions(floatOpts(repeatPenaltyPresets, "%.2f"), rep),
 			Hint: "1.0 = off, higher discourages repeating itself"},
 		{Label: "Max tokens", Kind: agenttui.FieldSlider, Value: maxTok, Options: sliderOptions(intOpts(maxTokensPresets), maxTok),
-			Hint: "upper limit on the length of one answer (0 = unlimited)"},
+			Hint: "upper limit on the length of one answer"},
 		{Label: "Top-K", Kind: agenttui.FieldSlider, Value: topK, Options: sliderOptions(intOpts(topKPresets), topK),
 			Hint: "passages retrieved from the index for each question"},
 		{Label: "Reranker", Kind: agenttui.FieldBool, Value: rerank,
@@ -757,10 +757,12 @@ func (ac *agentChat) editSettings(ctx context.Context, a *agenttui.App) (string,
 	defer ac.refreshContextLimit(ctx) // model or max tokens may have changed the window
 	return ac.withState(func(cm *ChatModel) string {
 		cm.llmModelIdx = indexOf(cm.llmModels, vals[0], cm.llmModelIdx)
-		if v, e := strconv.ParseFloat(vals[1], 64); e == nil {
+		cm.settingsBase = cm.currentSettings()
+		// The form shows rounded numbers: one left as it was keeps the exact value.
+		if v, e := strconv.ParseFloat(vals[1], 64); e == nil && vals[1] != temp {
 			cm.temperature = v
 		}
-		if v, e := strconv.ParseFloat(vals[2], 64); e == nil {
+		if v, e := strconv.ParseFloat(vals[2], 64); e == nil && vals[2] != rep {
 			cm.repeatPenalty = v
 		}
 		if v, e := strconv.Atoi(vals[3]); e == nil {

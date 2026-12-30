@@ -246,7 +246,7 @@ func mergeConfig(existing, incoming *OnboardResult) OnboardResult {
 	if incoming.SystemPrompt != "" {
 		merged.SystemPrompt = incoming.SystemPrompt
 	}
-	if incoming.Temperature > 0 {
+	if incoming.Temperature != nil { // 0 is a value
 		merged.Temperature = incoming.Temperature
 	}
 	if incoming.RepeatPenalty > 0 {
@@ -346,13 +346,7 @@ func SaveConfig(r OnboardResult) error {
 		skipZero := existing == nil
 		if skipZero {
 			for k, v := range set {
-				if k == "a2a_enabled" && merged.A2AEnabled != nil {
-					continue
-				}
-				if k == "translate_questions" && merged.TranslateQuestions != nil {
-					continue
-				}
-				if k == "embedding_max_chars" && merged.EmbeddingMaxChars != nil {
+				if explicitZero(k) {
 					continue
 				}
 				if z, ok := v.(string); (ok && z == "") || v == false || v == nil || v == 0.0 {
@@ -414,16 +408,7 @@ func saveExactAdjusted(path string, merged OnboardResult, cleared []string, skip
 	set := jsonKeys(merged)
 	if skipZero {
 		for k, v := range set {
-			// Never drop explicit pointer fields (a2a_enabled: false,
-			// embedding_max_chars: 0) on first save: their zero values differ
-			// from being absent.
-			if k == "a2a_enabled" && merged.A2AEnabled != nil {
-				continue
-			}
-			if k == "translate_questions" && merged.TranslateQuestions != nil {
-				continue
-			}
-			if k == "embedding_max_chars" && merged.EmbeddingMaxChars != nil {
+			if explicitZero(k) {
 				continue
 			}
 			if z, ok := v.(string); (ok && z == "") || v == false || v == nil || v == 0.0 {
@@ -447,6 +432,18 @@ func saveExactAdjusted(path string, merged OnboardResult, cleared []string, skip
 		}
 		return set, remove, nil
 	})
+}
+
+// explicitZero reports whether the zero value of a serialised key differs from
+// the key being absent (a2a_enabled: false, embedding_max_chars: 0). These are
+// pointer fields, which are only serialised when they are set, so a first save
+// never drops them.
+func explicitZero(key string) bool {
+	switch key {
+	case "a2a_enabled", "translate_questions", "embedding_max_chars", "temperature":
+		return true
+	}
+	return false
 }
 
 func allZero(m map[string]any) bool {

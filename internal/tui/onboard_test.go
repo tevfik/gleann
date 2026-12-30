@@ -258,8 +258,8 @@ func TestOnboardMenuRoutes(t *testing.T) {
 
 	m := testMenu(t, OnboardResult{EmbeddingProvider: "openai", LLMProvider: "anthropic"})
 	m, _ = step(t, menuAt(m, phaseEmbHost), "enter")
-	if m.phase != phaseEmbAPIKey {
-		t.Errorf("openai host/key → phase %d, want API key", m.phase)
+	if m.phase != phaseEmbOpenAIURL {
+		t.Errorf("openai host/key → phase %d, want the address", m.phase)
 	}
 	m.phase = phaseMenu
 	m, _ = step(t, menuAt(m, phaseLLMHost), "enter")
@@ -453,7 +453,7 @@ func TestOnboardVisibleStep(t *testing.T) {
 	}
 	m.phase = phaseCustomHFInput
 	m.customHFForWhat = "reranker"
-	if got := m.visibleStep(); got != 8 {
+	if got := m.visibleStep(); got != 10 {
 		t.Errorf("custom HF reranker step = %d", got)
 	}
 }
@@ -466,7 +466,7 @@ func TestOnboardSettingsMenuValues(t *testing.T) {
 	m.embKeyInput.SetValue("short")
 	m.llmKeyInput.SetValue("sk-ant-1234567890")
 	v := values(m)
-	for _, want := range []string{"****", "sk-a...7890", "(select model)"} {
+	for _, want := range []string{"(key) (no address)", "sk-…", "(select model)"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("values lack %q:\n%s", want, v)
 		}
@@ -477,13 +477,13 @@ func TestOnboardSettingsMenuValues(t *testing.T) {
 
 	m = testMenu(t, OnboardResult{EmbeddingProvider: "ollama", LLMProvider: "llamacpp", OllamaHost: "http://h:1"})
 	m.llmKeyInput.SetValue("short")
-	if v := values(m); !strings.Contains(v, "(auto-scan default dirs)") {
-		t.Errorf("llamacpp with an http host must auto-scan:\n%s", v)
+	if v := values(m); !strings.Contains(v, "(none needed)") {
+		t.Errorf("llamacpp has no host:\n%s", v)
 	}
 
 	m = testMenu(t, OnboardResult{EmbeddingProvider: "ollama", LLMProvider: "openai"})
 	m.embKeyInput.SetValue("abc") // the one OpenAI key field
-	if v := values(m); !strings.Contains(v, "****") {
+	if v := values(m); !strings.Contains(v, "(key) ") || strings.Contains(v, "abc") {
 		t.Errorf("short OpenAI key not masked:\n%s", v)
 	}
 }
@@ -498,7 +498,7 @@ func TestOnboardRenderModelSelect(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		many = append(many, ModelInfo{Name: "m" + string(rune('a'+i)), Tag: "tag" + string(rune('a'+i))})
 	}
-	out := m.renderModelSelect("3", "Models", many, 8, true, true)
+	out := m.renderModelSelect("Models", many, 8, true, true)
 	for _, want := range []string{"(all, tab to filter)", "↑ more", "↓ more", "tag" + "h", "tab toggle filter"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
@@ -509,11 +509,11 @@ func TestOnboardRenderModelSelect(t *testing.T) {
 	}
 
 	m.fetchErr = "No local .gguf models found"
-	if out := m.renderModelSelect("3", "M", nil, 0, false, false); !strings.Contains(out, "download one to ~/.gleann/models") {
+	if out := m.renderModelSelect("M", nil, 0, false, false); !strings.Contains(out, "download one to ~/.gleann/models") {
 		t.Errorf("gguf error not shown:\n%s", out)
 	}
 	m.fetchErr = "connection refused"
-	if out := m.renderModelSelect("3", "M", nil, 0, false, false); !strings.Contains(out, "Could not list the service's models") {
+	if out := m.renderModelSelect("M", nil, 0, false, false); !strings.Contains(out, "Could not list the service's models") {
 		t.Errorf("fetch error not shown:\n%s", out)
 	}
 }
@@ -539,7 +539,7 @@ func TestOnboardRenderSummary(t *testing.T) {
 	m.embKeyInput.SetValue("sk-abcdefghijkl")
 	m.rerankEnabled = true
 	out = m.renderSummary()
-	if !strings.Contains(out, "sk-a...ijkl") || strings.Contains(out, "sk-abcdefghijkl") {
+	if !strings.Contains(out, "sk-…") || strings.Contains(out, "sk-abcdefghijkl") {
 		t.Error("OpenAI key not masked in the summary")
 	}
 	if !strings.Contains(out, "(no model selected)") {

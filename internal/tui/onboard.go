@@ -20,6 +20,7 @@ const (
 	phaseEmbProvider    wizardPhase = iota // select: ollama / openai
 	phaseEmbHost                           // text input: host URL
 	phaseEmbOllamaKey                      // text input: optional Ollama API key
+	phaseEmbOpenAIURL                      // text input: address of the OpenAI-compatible server
 	phaseEmbAPIKey                         // text input: API key (openai only)
 	phaseEmbFetching                       // spinner: fetching models
 	phaseEmbModel                          // select: pick from fetched list
@@ -28,6 +29,7 @@ const (
 	phaseLLMProvider                       // select: ollama / openai / anthropic
 	phaseLLMHost                           // text input: host URL (if different)
 	phaseLLMOllamaKey                      // text input: optional Ollama API key
+	phaseLLMOpenAIURL                      // text input: address of the OpenAI-compatible server
 	phaseLLMAPIKey                         // text input: API key
 	phaseLLMFetching                       // spinner: fetching LLM models
 	phaseLLMModel                          // select: pick LLM model
@@ -114,11 +116,12 @@ type OnboardResult struct {
 	LlamaCPPConfig gleann.LlamaCPPConfig `json:"llamacpp_config,omitempty"`
 
 	// Chat settings (persisted from settings panel).
-	SystemPrompt  string  `json:"system_prompt,omitempty"`
-	Temperature   float64 `json:"temperature,omitempty"`
-	RepeatPenalty float64 `json:"repeat_penalty,omitempty"`
-	MaxTokens     int     `json:"max_tokens,omitempty"`
-	TopK          int     `json:"top_k,omitempty"`
+	SystemPrompt string `json:"system_prompt,omitempty"`
+	// Temperature: unset (nil) means defaultTemperature; 0 is a value.
+	Temperature   *float64 `json:"temperature,omitempty"`
+	RepeatPenalty float64  `json:"repeat_penalty,omitempty"`
+	MaxTokens     int      `json:"max_tokens,omitempty"`
+	TopK          int      `json:"top_k,omitempty"`
 	// RAG is the shared retrieval/context pipeline config subtree. nil keeps
 	// legacy flat keys and DefaultRAGConfig defaults.
 	RAG *gleann.RAGConfig `json:"rag,omitempty"`
@@ -196,6 +199,13 @@ type OnboardResult struct {
 	embMaxChars       int
 	embMaxCharsLoaded bool // set by loadSettings; without it Save keeps EmbeddingMaxChars
 
+	// temperatureEdit is temperature as the settings screens edit it (the default when it is unset), and
+	// temperatureShown the value they were given: Save touches Temperature only when the two differ.
+	temperatureEdit, temperatureShown float64
+	// a2aUnset and translateUnset record that the file had no such key. The settings form cannot show "unset", it
+	// shows the default (on), so Save leaves the key out again unless it was turned off.
+	a2aUnset, translateUnset bool
+
 	// corsText is cors_origins as the settings screens edit it (comma-separated).
 	corsText string
 	// rootsText is allowed_roots as the settings screens edit it (comma-separated).
@@ -220,6 +230,10 @@ type OnboardResult struct {
 	// engine holds the keys of the file no settings screen shows (see ApplyEngineTo); never saved from here.
 	engine engineSettings
 
+	// menuEdits repeats what was changed in the settings menu on a config; nil
+	// for the wizard. See SaveSetup.
+	menuEdits func(*OnboardResult)
+
 	// Uninstall (transient, not persisted).
 	Uninstall     bool `json:"-"`
 	UninstallData bool `json:"-"`
@@ -243,6 +257,13 @@ type OnboardModel struct {
 	menuCursor  int
 	returnPhase wizardPhase // phase to return to after editing (-1 = menu)
 	existingCfg *OnboardResult
+	// initial is the result an untouched menu would give; Save & Exit writes
+	// what differs from it. askLeave: the question about unsaved changes is open.
+	initial  *OnboardResult
+	askLeave bool
+	// newProvider: a provider was just changed in the menu and its address, key
+	// and model steps follow. esc in one of them undoes all of it.
+	newProvider bool
 	// confirmed is the state when the open step was entered from the menu (or
 	// reached by confirming the step before it): esc goes back to it.
 	confirmed *OnboardModel
@@ -266,6 +287,10 @@ type OnboardModel struct {
 	llmHostInput  textinput.Model
 	llmKeyInput   textinput.Model // Anthropic API key
 	indexDirInput textinput.Model
+
+	// Address of the OpenAI-compatible server, shared by the embedding and
+	// LLM steps (one config field).
+	openAIURLInput textinput.Model
 
 	// Optional Ollama API key — a single value shared by the embedding and
 	// LLM Ollama steps since it maps to one OllamaAPIKey config field.
@@ -304,6 +329,7 @@ type OnboardModel struct {
 	installOptions   []installOption
 	installOptionIdx int           // cursor
 	installChosen    installOption // confirmed with enter; the zero value installs nothing
+	askUninstall     bool          // the y/N question before an uninstall is open
 
 	// Backend selector.
 	backendOptions   []string
@@ -350,7 +376,7 @@ type settingsItem struct {
 // settingsMenuItems returns the menu items for the settings menu.
 func settingsMenuItems() []settingsItem {
 	return []settingsItem{
-		{"All Settings (same as web UI)", phaseSettingsScreen},
+		{"All Settings", phaseSettingsScreen},
 		{"Embedding Provider", phaseEmbProvider},
 		{"Embedding Host/Key", phaseEmbHost},
 		{"Embedding Model", phaseEmbModel},
@@ -402,6 +428,12 @@ func NewOnboardModel() OnboardModel {
 	llmKey.SetWidth(44)
 	llmKey.EchoMode = textinput.EchoPassword
 
+	// Address of the OpenAI-compatible server.
+	openAIURL := textinput.New()
+	openAIURL.Placeholder = "e.g. http://localhost:8080"
+	openAIURL.CharLimit = 256
+	openAIURL.SetWidth(44)
+
 	// Optional Ollama API key (auth proxy / hosted Ollama).
 	ollamaKey := textinput.New()
 	ollamaKey.Placeholder = "optional — leave empty if not required"
@@ -452,6 +484,7 @@ func NewOnboardModel() OnboardModel {
 		llmHostInput:      llmHost,
 		llmKeyInput:       llmKey,
 		ollamaKeyInput:    ollamaKey,
+		openAIURLInput:    openAIURL,
 		indexDirInput:     indexDir,
 		rerankOptions:     []string{"Skip (no reranking)", "Enable reranker"},
 		rerankOptionIdx:   0,
@@ -550,27 +583,9 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	m.existingCfg = cfg
 	m.returnPhase = phaseMenu
 
-	// Pre-populate from existing config (normalizing bitllm alias to eif).
-	embProv := cfg.EmbeddingProvider
-	if embProv == "bitllm" {
-		embProv = "eif"
-	}
-	for i, p := range m.embProviders {
-		if p == embProv {
-			m.embProviderIdx = i
-			break
-		}
-	}
-	llmProv := cfg.LLMProvider
-	if llmProv == "bitllm" {
-		llmProv = "eif"
-	}
-	for i, p := range m.llmProviders {
-		if p == llmProv {
-			m.llmProviderIdx = i
-			break
-		}
-	}
+	// Pre-populate from existing config.
+	m.embProviders, m.embProviderIdx = selectProvider(m.embProviders, cfg.EmbeddingProvider)
+	m.llmProviders, m.llmProviderIdx = selectProvider(m.llmProviders, cfg.LLMProvider)
 	if cfg.OllamaHost != "" {
 		m.embHostInput.SetValue(cfg.OllamaHost)
 		m.llmHostInput.SetValue(cfg.OllamaHost)
@@ -578,6 +593,7 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 	if cfg.OpenAIKey != "" {
 		m.embKeyInput.SetValue(cfg.OpenAIKey)
 	}
+	m.openAIURLInput.SetValue(cfg.OpenAIBaseURL)
 	if cfg.AnthropicKey != "" {
 		m.llmKeyInput.SetValue(cfg.AnthropicKey)
 	}
@@ -621,7 +637,36 @@ func NewOnboardModelWithConfig(cfg *OnboardResult) OnboardModel {
 		}
 	}
 
+	m.collectResult()
+	initial := m.result
+	m.initial, m.result = &initial, OnboardResult{}
 	return m
+}
+
+// canonicalProvider maps the names a config.json may hold to the ones the
+// setup lists: "bitllm" is the old name of "eif", and an empty provider means
+// the default one.
+func canonicalProvider(p string) string {
+	switch p {
+	case "":
+		return "ollama"
+	case "bitllm":
+		return "eif"
+	}
+	return p
+}
+
+// selectProvider returns the list with the saved provider selected. One that is
+// not offered here (gemini, or eif in a build without it) is added, so that the
+// menu does not show, and save, another one.
+func selectProvider(list []string, saved string) ([]string, int) {
+	saved = canonicalProvider(saved)
+	for i, p := range list {
+		if p == saved {
+			return list, i
+		}
+	}
+	return append(list, saved), len(list)
 }
 
 func (m OnboardModel) Init() tea.Cmd {

@@ -84,7 +84,7 @@ func TestSaveAndLoadConfigCI(t *testing.T) {
 		LLMModel:          "gemma3:4b",
 		IndexDir:          filepath.Join(tmpDir, ".gleann", "indexes"),
 		Completed:         true,
-		Temperature:       0.7,
+		Temperature:       new(0.7),
 		MaxTokens:         4096,
 	}
 

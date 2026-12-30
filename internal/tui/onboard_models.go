@@ -136,14 +136,14 @@ func (m OnboardModel) llmIsLocal() bool {
 // unchanged, so reopening a setting keeps them selected instead of silently
 // switching to the first fetched or default entry.
 func (m OnboardModel) currentEmbModel() string {
-	if m.existingCfg == nil || m.existingCfg.EmbeddingProvider != m.embProviders[m.embProviderIdx] {
+	if m.existingCfg == nil || canonicalProvider(m.existingCfg.EmbeddingProvider) != m.embProviders[m.embProviderIdx] {
 		return ""
 	}
 	return m.existingCfg.EmbeddingModel
 }
 
 func (m OnboardModel) currentLLMModel() string {
-	if m.existingCfg == nil || m.existingCfg.LLMProvider != m.llmProviders[m.llmProviderIdx] {
+	if m.existingCfg == nil || canonicalProvider(m.existingCfg.LLMProvider) != m.llmProviders[m.llmProviderIdx] {
 		return ""
 	}
 	return m.existingCfg.LLMModel

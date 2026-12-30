@@ -17,6 +17,13 @@ import (
 func (m ChatModel) updateHistory(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		if m.historyAsk && msg.String() != "ctrl+c" {
+			m.historyAsk = false
+			if saysYes(msg.String()) {
+				return m.deleteConversation()
+			}
+			return m, nil
+		}
 		switch msg.String() {
 		case "ctrl+c":
 			m.quitting = true
@@ -84,32 +91,37 @@ func (m ChatModel) updateHistory(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case "d", "delete":
-			// Delete selected conversation.
-			if m.historyCursor < len(m.historyItems) {
-				conv := m.historyItems[m.historyCursor]
-				store := conversations.DefaultStore()
-				_ = store.Delete(conv.ID)
-				// Refresh list.
-				items, _ := store.List()
-				m.historyItems = items
-				if m.historyCursor >= len(m.historyItems) && m.historyCursor > 0 {
-					m.historyCursor--
-				}
-				if len(m.historyItems) == 0 {
-					m.showHistory = false
-					m.messages = append(m.messages, chatMsg{
-						role:    "system",
-						content: "All conversations deleted.",
-					})
-					m.viewport.SetContent(m.renderMessages())
-					m.viewport.GotoBottom()
-					focusCmd := m.textarea.Focus()
-					return m, focusCmd
-				}
-			}
+			m.historyAsk = m.historyCursor < len(m.historyItems)
 		}
 	}
 	return m, nil
+}
+
+// deleteConversation removes the highlighted conversation from the store.
+func (m ChatModel) deleteConversation() (tea.Model, tea.Cmd) {
+	if m.historyCursor >= len(m.historyItems) {
+		return m, nil
+	}
+	store := conversations.DefaultStore()
+	note := "All conversations deleted."
+	if err := store.Delete(m.historyItems[m.historyCursor].ID); err != nil {
+		note = "⚠ Conversation not deleted: " + err.Error()
+	} else {
+		// Refresh list.
+		m.historyItems, _ = store.List()
+		if m.historyCursor >= len(m.historyItems) && m.historyCursor > 0 {
+			m.historyCursor--
+		}
+		if len(m.historyItems) > 0 {
+			return m, nil
+		}
+	}
+	m.showHistory = false
+	m.messages = append(m.messages, chatMsg{role: "system", content: note})
+	m.viewport.SetContent(m.renderMessages())
+	m.viewport.GotoBottom()
+	focusCmd := m.textarea.Focus()
+	return m, focusCmd
 }
 
 func (m ChatModel) viewHistory() string {
@@ -122,6 +134,7 @@ func (m ChatModel) viewHistory() string {
 	if len(m.historyItems) == 0 {
 		b.WriteString("  No saved conversations.\n")
 	} else {
+		var lines []string
 		for i, conv := range m.historyItems {
 			active := i == m.historyCursor
 			shortID := conv.ID
@@ -158,11 +171,17 @@ func (m ChatModel) viewHistory() string {
 				metaStyle.Render(age),
 				msgCount,
 			)
-			b.WriteString(line + "\n")
+			lines = append(lines, line)
 		}
+		b.WriteString(strings.Join(window(lines, m.historyCursor, m.height-7), "\n") + "\n")
 	}
 
 	b.WriteString("\n")
+	if m.historyAsk {
+		title := textcut.Fit(m.historyItems[m.historyCursor].Title, 40)
+		b.WriteString(ErrorBadge.Render(fmt.Sprintf("  Delete %q? [y/N]", title)) + "\n")
+		return b.String()
+	}
 	hintStyle := lipgloss.NewStyle().Foreground(ColorDimFg).PaddingLeft(2)
 	b.WriteString(hintStyle.Render("↑↓ navigate • enter load • d delete • esc back") + "\n")
 	return b.String()

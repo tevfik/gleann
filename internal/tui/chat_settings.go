@@ -241,24 +241,60 @@ func (m *ChatModel) requestEnded() {
 	}
 }
 
+// chatSettings are the values of the settings panel.
+type chatSettings struct {
+	model, systemPrompt        string
+	temperature, repeatPenalty float64
+	maxTokens, topK            int
+	rerankEnabled              bool
+	rerankModel                string
+}
+
+// currentSettings returns the values the panel holds now.
+func (m *ChatModel) currentSettings() chatSettings {
+	s := chatSettings{
+		model: m.modelName, systemPrompt: m.systemPrompt,
+		temperature: m.temperature, repeatPenalty: m.repeatPenalty,
+		maxTokens: m.maxTokens, topK: m.topK,
+		rerankEnabled: m.rerankEnabled,
+	}
+	if m.rerankModelIdx >= 0 && m.rerankModelIdx < len(m.rerankModels) {
+		s.rerankModel = m.rerankModels[m.rerankModelIdx]
+	}
+	return s
+}
+
+// openSettings shows the panel and remembers the values it starts from.
+func (m *ChatModel) openSettings() {
+	m.showSettings = true
+	m.settingsBase = m.currentSettings()
+}
+
 func (m *ChatModel) applySettings() {
 	// Apply LLM model change.
 	if m.llmModelIdx >= 0 && m.llmModelIdx < len(m.llmModels) {
 		m.modelName = m.llmModels[m.llmModelIdx]
 	}
 
-	selectedRerankModel := ""
-	if len(m.rerankModels) > 0 && m.rerankModelIdx < len(m.rerankModels) {
-		selectedRerankModel = m.rerankModels[m.rerankModelIdx]
-	}
 	// Apply role.
 	selectedRole := "(none)"
 	if len(m.roleNames) > 0 && m.roleIdx > 0 && m.roleIdx < len(m.roleNames) {
 		selectedRole = m.roleNames[m.roleIdx]
 		if prompt := rolePrompt(selectedRole); prompt != "" {
-			m.systemPrompt = prompt
+			if m.appliedRole == 0 {
+				m.promptBeforeRole = m.settingsBase.systemPrompt
+			}
+			m.systemPrompt, m.appliedRole = prompt, m.roleIdx
 		}
+	} else if m.appliedRole > 0 {
+		// Back to "(none)": the prompt from before the role returns, unless
+		// the user wrote another one now.
+		if m.systemPrompt == m.settingsBase.systemPrompt {
+			m.systemPrompt = m.promptBeforeRole
+		}
+		m.appliedRole = 0
 	}
+	now := m.currentSettings()
 
 	// The engine is not safe for changes while a request reads it.
 	if m.waiting {
@@ -269,34 +305,61 @@ func (m *ChatModel) applySettings() {
 
 	// Build notification.
 	rerankStatus := "off"
-	if m.rerankEnabled && selectedRerankModel != "" {
-		rerankStatus = selectedRerankModel
+	if m.rerankEnabled && now.rerankModel != "" {
+		rerankStatus = now.rerankModel
 	}
 	roleInfo := ""
 	if selectedRole != "(none)" {
 		roleInfo = fmt.Sprintf(" • role: %s", selectedRole)
 	}
-	m.messages = append(m.messages, chatMsg{
-		role: "system",
-		content: fmt.Sprintf("Settings updated — model: %s • temp: %.1f • repeat penalty: %.2f • max tokens: %d • top-k: %d • reranker: %s%s",
-			m.modelName, m.temperature, m.repeatPenalty, m.maxTokens, m.topK, rerankStatus, roleInfo),
-	})
+	content := fmt.Sprintf("Settings updated — model: %s • temp: %.1f • repeat penalty: %.2f • max tokens: %d • top-k: %d • reranker: %s%s",
+		m.modelName, m.temperature, m.repeatPenalty, m.maxTokens, m.topK, rerankStatus, roleInfo)
+	if err := saveChatSettings(m.settingsBase, now); err != nil {
+		content += "\n⚠ Not saved for the next chat: " + err.Error()
+	}
+	m.settingsBase = now
+	m.messages = append(m.messages, chatMsg{role: "system", content: content})
 	if m.ready {
 		m.viewport.SetContent(m.renderMessages())
 		m.viewport.GotoBottom()
 	}
+}
 
-	// Persist settings to ~/.gleann/config.json.
-	_ = UpdateConfig(func(cfg *OnboardResult) {
-		cfg.LLMModel = m.modelName
-		cfg.SystemPrompt = m.systemPrompt
-		cfg.Temperature = m.temperature
-		cfg.RepeatPenalty = m.repeatPenalty
-		cfg.MaxTokens = m.maxTokens
-		cfg.TopK = m.topK
-		cfg.RerankEnabled = m.rerankEnabled
-		if selectedRerankModel != "" {
-			cfg.RerankModel = selectedRerankModel
+// saveChatSettings writes the values that differ between was and now to
+// config.json. The others are left alone: they can come from a flag or be
+// gleann's own defaults, and a saved default would never change again.
+func saveChatSettings(was, now chatSettings) error {
+	if was == now {
+		return nil
+	}
+	return UpdateConfig(func(cfg *OnboardResult) {
+		if now.model != was.model {
+			cfg.LLMModel = now.model
+		}
+		if now.systemPrompt != was.systemPrompt {
+			cfg.SystemPrompt = now.systemPrompt
+			if now.systemPrompt == gleann.DefaultChatConfig().SystemPrompt {
+				cfg.SystemPrompt = "" // the built-in prompt is the default
+			}
+		}
+		if now.temperature != was.temperature {
+			cfg.Temperature = new(now.temperature)
+		}
+		if now.repeatPenalty != was.repeatPenalty {
+			cfg.RepeatPenalty = now.repeatPenalty
+		}
+		if now.maxTokens != was.maxTokens {
+			cfg.MaxTokens = now.maxTokens
+		}
+		if now.topK != was.topK {
+			cfg.TopK = now.topK
+		}
+		if now.rerankEnabled != was.rerankEnabled {
+			cfg.RerankEnabled = now.rerankEnabled
+		}
+		turnedOn := now.rerankEnabled && !was.rerankEnabled
+		if now.rerankModel != "" && (now.rerankModel != was.rerankModel || turnedOn) {
+			cfg.RerankModel = now.rerankModel
 		}
 	})
 }

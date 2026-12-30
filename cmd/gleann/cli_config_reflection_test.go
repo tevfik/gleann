@@ -231,7 +231,7 @@ func savedConfigSentinelChecks() map[string]func(*testing.T, tui.OnboardResult, 
 				t.Errorf("Temperature = nil, want %v", s.Temperature)
 				return
 			}
-			eq(t, "Temperature", *c.Temperature, s.Temperature)
+			eq(t, "Temperature", *c.Temperature, *s.Temperature)
 		},
 		"RepeatPenalty": func(t *testing.T, s tui.OnboardResult, c gleann.Config) {
 			eq(t, "RepeatPenalty", c.RepeatPenalty, s.RepeatPenalty)

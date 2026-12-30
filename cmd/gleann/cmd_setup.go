@@ -96,7 +96,9 @@ func cmdSetup(args []string) {
 		if openPlugins {
 			// Save config so far, then open plugin manager.
 			if result.Completed {
-				_ = tui.SaveConfig(*result)
+				if err := tui.SaveSetup(*result); err != nil {
+					fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
+				}
 			}
 			tui.RunPlugins()
 			continue // return to setup after plugins
@@ -105,7 +107,7 @@ func cmdSetup(args []string) {
 			tui.RunInstall(result)
 			return
 		}
-		if err := tui.SaveConfig(*result); err != nil {
+		if err := tui.SaveSetup(*result); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
 		}
 		fmt.Println("✅ Configuration saved to ~/.gleann/config.json")

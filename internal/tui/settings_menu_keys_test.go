@@ -1,13 +1,18 @@
 package tui
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -41,8 +46,8 @@ func TestSettingsLeaveKeys(t *testing.T) {
 	if !r.(SettingsModel).Done() || cmd == nil {
 		t.Fatal("enter on Back must leave")
 	}
-	if NewSettingsModel().Init() != nil {
-		t.Fatal("Init has nothing to run")
+	if NewSettingsModel().Init() == nil {
+		t.Fatal("Init must read the model lists")
 	}
 }
 
@@ -174,6 +179,19 @@ func TestSettingsTextEditing(t *testing.T) {
 	if saved, _ := Settings().Load(); saved.OpenAIKey != "sk" {
 		t.Fatalf("secret not saved: %q", saved.OpenAIKey)
 	}
+	// Opening it again and pressing enter changes nothing; only del clears it.
+	m = spress(m, keyEnter)
+	if out := m.render(); !strings.Contains(out, "empty keeps the current one") {
+		t.Errorf("the hint must say what an empty field does:\n%s", out)
+	}
+	m = spress(m, keyEnter)
+	if saved, _ := Settings().Load(); saved.OpenAIKey != "sk" || m.editing {
+		t.Fatalf("an empty secret must keep the saved one: %q", saved.OpenAIKey)
+	}
+	m = spress(m, keyDel)
+	if saved, _ := Settings().Load(); saved.OpenAIKey != "" {
+		t.Fatal("del must clear the secret")
+	}
 }
 
 func TestSettingsPickerNavigationEscAndCustomValue(t *testing.T) {
@@ -181,6 +199,7 @@ func TestSettingsPickerNavigationEscAndCustomValue(t *testing.T) {
 	m := NewSettingsModel()
 	m = spress(cursorTo(t, m, "rerank_enabled"), keyRight)
 	m.cfg.RerankProvider = "cohere"
+	m.invalidateOptions()
 	m = cursorTo(t, m, "rerank_model")
 	m = spress(m, keyEnter)
 	if !m.picking {
@@ -315,7 +334,178 @@ func TestSettingsLoadErrorIsShown(t *testing.T) {
 	if m.err == nil || m.cfg == nil {
 		t.Fatalf("a broken config must be reported, with a usable empty config: err=%v", m.err)
 	}
-	if !strings.Contains(m.render(), "not valid JSON") {
+	if !strings.Contains(strings.Join(strings.Fields(ansi.Strip(m.render())), " "), "not valid JSON") {
 		t.Error("the error must be on screen")
+	}
+}
+
+// Zero and "not set" are different for these settings: 0 is saved and shown,
+// del removes the key, and a save of something else does not add it.
+func TestSettingsZeroIsNotUnset(t *testing.T) {
+	settingsHome(t)
+	raw := func() map[string]any {
+		data, err := os.ReadFile(configPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := cursorTo(t, NewSettingsModel(), "temperature")
+	if out := m.render(); !strings.Contains(out, "0.70") {
+		t.Errorf("an unset temperature shows the default:\n%s", out)
+	}
+	m = spress(m, keyEnter, keyCtrlU, keyText("0"), keyEnter)
+	if got := raw(); got["temperature"] != 0.0 || m.reg.Value(m.cfg, "temperature") != 0.0 {
+		t.Fatalf("saved temperature %v", got["temperature"])
+	}
+	for _, key := range []string{"a2a_enabled", "translate_questions"} {
+		if _, ok := raw()[key]; ok {
+			t.Errorf("saving the temperature wrote %s", key)
+		}
+		m = spress(cursorTo(t, m, key), keyEnter)
+		if raw()[key] != false {
+			t.Errorf("%s not turned off: %v", key, raw()[key])
+		}
+		m = spress(m, keyDel)
+		if v, ok := raw()[key]; ok || m.reg.Value(m.cfg, key) != true {
+			t.Errorf("del must bring back the default (on) of %s: %v", key, v)
+		}
+	}
+	m = spress(cursorTo(t, m, "temperature"), keyDel)
+	if v, ok := raw()["temperature"]; ok || m.reg.Value(m.cfg, "temperature") != 0.7 {
+		t.Errorf("del must reset the temperature: %v", v)
+	}
+	// A file of an older version is read as before.
+	if err := os.WriteFile(configPath(), []byte(`{"temperature":0.4,"quiet":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := LoadSavedConfig(); cfg == nil || cfg.Temperature == nil || *cfg.Temperature != 0.4 {
+		t.Errorf("old file: %+v", cfg)
+	}
+}
+
+// The model lists are read in the background: the screen works while a server
+// does not answer, and says what went wrong under the field.
+func TestSettingsModelListIsReadInTheBackground(t *testing.T) {
+	asked := make(chan struct{}, 10)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked <- struct{}{}
+		<-release
+		http.Error(w, "broken", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	m := testSettingsConfig(t, OnboardResult{LLMProvider: "openai", OpenAIBaseURL: srv.URL, LLMModel: "one"})
+	m = cursorTo(t, m, "llm_model")
+	if out := m.render(); !strings.Contains(out, "one") || !strings.Contains(out, "reading the model list") {
+		t.Fatalf("the screen must be there before the server answers:\n%s", out)
+	}
+	if r, _ := m.Update(keyRight); r.(SettingsModel).notice == "" {
+		t.Error("→ must say that the list is still being read")
+	}
+	r, _ := m.Update(keyEnter)
+	m = r.(SettingsModel)
+	if !m.picking {
+		t.Fatal("enter opens the picker while the list is being read")
+	}
+	if len(asked) != 0 {
+		t.Fatal("a key or a redraw asked the server")
+	}
+
+	close(release)
+	f := m.field("llm_model")
+	opts, err := f.OptionsFrom(m.cfg)
+	list := settingsOptionsMsg{key: "llm_model", generation: m.generation, list: optionList{opts: opts, err: err}}
+	old := list
+	old.generation--
+	if r, _ := m.Update(old); !r.(SettingsModel).loading("llm_model") {
+		t.Error("an answer from before the last change must be dropped")
+	}
+	r, _ = m.Update(list)
+	m = r.(SettingsModel)
+	if m.picking || !m.editing || m.input != "one" {
+		t.Fatalf("without a list the name is typed: picking=%v editing=%v input=%q", m.picking, m.editing, m.input)
+	}
+	if !strings.Contains(m.render(), "could not list openai models") {
+		t.Errorf("the reason must be under the field:\n%s", m.render())
+	}
+}
+
+func TestSettingsPickerTypedNameWins(t *testing.T) {
+	m := testSettingsConfig(t, OnboardResult{RerankEnabled: true, RerankProvider: "cohere"})
+	m = spress(cursorTo(t, m, "rerank_model"), keyEnter)
+	paste := func(s string) {
+		r, _ := m.Update(tea.PasteMsg{Content: s})
+		m = r.(SettingsModel)
+	}
+	// Part of the name of an option: still offered as a name of its own.
+	paste("rerank-v3\n")
+	if c := m.choices("rerank_model"); len(c) != 2 || c[1].Value != "rerank-v3" || m.pick != 0 {
+		t.Fatalf("choices = %+v, pick %d", c, m.pick)
+	}
+	m = spress(m, keyDown, keyEnter)
+	if m.err != nil || m.cfg.RerankModel != "rerank-v3" {
+		t.Fatalf("model = %q, %v", m.cfg.RerankModel, m.err)
+	}
+}
+
+func TestSettingsPasteIntoAField(t *testing.T) {
+	m := testSettingsConfig(t, OnboardResult{})
+	m = spress(cursorTo(t, m, "openai_base_url"), keyEnter, keyCtrlU)
+	r, _ := m.Update(tea.PasteMsg{Content: "http://127.0.0.1:9/v1\n"})
+	m = spress(r.(SettingsModel), keyEnter)
+	if m.err != nil || m.cfg.OpenAIBaseURL != "http://127.0.0.1:9/v1" {
+		t.Fatalf("pasted url = %q, %v", m.cfg.OpenAIBaseURL, m.err)
+	}
+}
+
+// Nothing on the screen may be wider or higher than the terminal, and every
+// group has one heading.
+func TestSettingsFitTheTerminal(t *testing.T) {
+	m := testSettingsConfig(t, OnboardResult{RerankEnabled: true, ProxyCover: true, SystemPrompt: strings.Repeat("long prompt ", 40)})
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 60, Height: 30}, {Width: 140, Height: 45}} {
+		r, _ := m.Update(size)
+		m = withOptions(r.(SettingsModel))
+		for i, key := range m.rows() {
+			m.cursor = i
+			out := ansi.Strip(m.render())
+			if h := lipgloss.Height(out); h > size.Height {
+				t.Errorf("%dx%d, %s: %d rows", size.Width, size.Height, key, h)
+			}
+			if w := lipgloss.Width(out); w > size.Width {
+				t.Errorf("%dx%d, %s: %d columns", size.Width, size.Height, key, w)
+			}
+			if key != "" && !strings.Contains(out, "▸ "+m.field(key).Label) {
+				t.Errorf("%dx%d: the cursor row %s is not on screen", size.Width, size.Height, key)
+			}
+		}
+	}
+	seen, group := map[string]bool{}, ""
+	for _, f := range m.reg.Fields {
+		if f.Group != group {
+			if group = f.Group; seen[group] {
+				t.Errorf("group %q has two headings (at %s)", group, f.Key)
+			}
+			seen[group] = true
+		}
+	}
+}
+
+// "quiet" is no setting any more; a config.json that has it still loads.
+func TestSettingsOldQuietKeyIsIgnored(t *testing.T) {
+	home := settingsHome(t)
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "config.json"), []byte(`{"quiet": true, "top_k": 7}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewSettingsModel()
+	if m.err != nil || m.cfg.TopK != 7 {
+		t.Fatalf("top_k = %d, %v", m.cfg.TopK, m.err)
+	}
+	if _, ok := m.reg.Field("quiet"); ok {
+		t.Error("nothing reads quiet, so it must not be offered")
 	}
 }

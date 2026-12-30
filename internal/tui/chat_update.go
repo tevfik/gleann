@@ -107,7 +107,7 @@ func (m ChatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "ctrl+s":
 			// Toggle settings panel.
-			m.showSettings = true
+			m.openSettings()
 			m.textarea.Blur()
 			return m, nil
 

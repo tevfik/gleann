@@ -61,6 +61,10 @@ type ollamaTagsResponse struct {
 	} `json:"models"`
 }
 
+// DefaultLLMModel is the chat model setup writes when it cannot pick one from
+// the models a server lists, in the wizard, --bootstrap and --auto alike.
+const DefaultLLMModel = "gemma3:4b"
+
 // DetectOllama probes the given host (or localhost:11434) and returns
 // the available model list. It is safe to call even when Ollama is down.
 func DetectOllama(host string) Result {
@@ -69,7 +73,7 @@ func DetectOllama(host string) Result {
 	res := Result{
 		OllamaHost:     host,
 		EmbeddingModel: "bge-m3",
-		LLMModel:       "gemma3:4b",
+		LLMModel:       DefaultLLMModel,
 	}
 
 	client := &http.Client{Timeout: 3 * time.Second}
@@ -99,7 +103,7 @@ func DetectOllama(host string) Result {
 
 	res.LLMModel = pickModel(res.ModelsFound, []string{
 		"gemma3", "gemma4", "qwen2.5", "qwen3", "llama3", "phi-4", "mistral",
-	}, "gemma3:4b")
+	}, DefaultLLMModel)
 
 	// A reranker model that Ollama lists is not usable: Ollama has no rerank
 	// API, so enabling one made every search warn and fall back. RerankModel

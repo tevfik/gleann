@@ -8,9 +8,23 @@ import (
 )
 
 func spress(m SettingsModel, keys ...tea.KeyPressMsg) SettingsModel {
+	m = withOptions(m)
 	for _, k := range keys {
 		r, _ := m.Update(k)
-		m = r.(SettingsModel)
+		m = withOptions(r.(SettingsModel))
+	}
+	return m
+}
+
+// withOptions delivers the run-time options that are being read, as the
+// program does with the command of Init and Update.
+func withOptions(m SettingsModel) SettingsModel {
+	for _, key := range m.rows() {
+		if key != "" && m.loading(key) {
+			opts, err := m.field(key).OptionsFrom(m.cfg)
+			r, _ := m.Update(settingsOptionsMsg{key: key, generation: m.generation, list: optionList{opts: opts, err: err}})
+			m = r.(SettingsModel)
+		}
 	}
 	return m
 }

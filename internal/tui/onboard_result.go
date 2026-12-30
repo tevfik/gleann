@@ -1,45 +1,74 @@
 package tui
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
 	"strings"
 
+	"github.com/tevfik/gleann/internal/autosetup"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // ── Build result ───────────────────────────────────────────────
 
 func (m *OnboardModel) buildResult() {
-	embModel := "bge-m3"
-	if len(m.embModels) > 0 && m.embModelIdx < len(m.embModels) {
-		if m.embProviders[m.embProviderIdx] == "llamacpp" || m.embProviders[m.embProviderIdx] == "eif" {
-			embModel = m.embModels[m.embModelIdx].Tag
-			if embModel == "" {
-				embModel = m.embModels[m.embModelIdx].Name
-			}
-		} else {
-			embModel = m.embModels[m.embModelIdx].Name
-		}
-	} else if m.existingCfg != nil && m.existingCfg.EmbeddingModel != "" {
-		embModel = m.existingCfg.EmbeddingModel
+	m.collectResult()
+	if !m.menuMode || m.initial == nil {
+		return
 	}
-	llmModel := "nemotron-3-nano:4b"
-	if len(m.llmModels) > 0 && m.llmModelIdx < len(m.llmModels) {
-		if m.llmProviders[m.llmProviderIdx] == "llamacpp" || m.llmProviders[m.llmProviderIdx] == "eif" {
-			llmModel = m.llmModels[m.llmModelIdx].Tag
-			if llmModel == "" {
-				llmModel = m.llmModels[m.llmModelIdx].Name
-			}
-		} else {
-			llmModel = m.llmModels[m.llmModelIdx].Name
+	// The menu shows a part of the settings: its result is the saved
+	// configuration with the ones changed here applied.
+	was, now := *m.initial, m.result
+	m.result = *m.existingCfg
+	m.result.menuEdits = func(c *OnboardResult) {
+		dst, src := reflect.ValueOf(c).Elem(), reflect.ValueOf(&now).Elem()
+		for _, i := range changedFields(&was, &now) {
+			dst.Field(i).Set(src.Field(i))
 		}
-	} else if m.existingCfg != nil && m.existingCfg.LLMModel != "" {
-		llmModel = m.existingCfg.LLMModel
 	}
+	m.result.menuEdits(&m.result)
+	m.result.Completed = true
+	m.result.InstallPath, m.result.InstallCompletions = now.InstallPath, now.InstallCompletions
+	m.result.Uninstall, m.result.UninstallData = now.Uninstall, now.UninstallData
+}
+
+// SaveSetup saves the result of the setup. The wizard's values are laid over a
+// configuration that `gleann config set` may have started; the settings menu
+// writes exactly what was changed in it, so a value that was cleared is gone
+// and everything the menu does not show stays as it is on disk.
+func SaveSetup(r OnboardResult) error {
+	if r.menuEdits == nil {
+		return SaveConfig(r)
+	}
+	cfg, err := LoadSavedConfigChecked()
+	if err != nil {
+		return err
+	}
+	if cfg == nil {
+		cfg = &OnboardResult{}
+	}
+	r.menuEdits(cfg)
+	cfg.Completed = true
+	err = saveExactAdjusted(configPath(), *cfg, nil, false, func(cur map[string]json.RawMessage, set map[string]any, remove *[]string) {
+		dropEmbeddingKeyOfMovedEndpoint(cur, cfg, set, remove)
+	})
+	for _, n := range cfg.notices {
+		fmt.Fprintln(os.Stderr, "Note: "+n.Message)
+	}
+	return err
+}
+
+// collectResult reads the values of all steps into m.result.
+func (m *OnboardModel) collectResult() {
 	rerankModel := ""
 	if m.rerankEnabled && len(m.rerankModels) > 0 && m.rerankModelIdx < len(m.rerankModels) {
 		rerankModel = localModelValue(m.rerankModels[m.rerankModelIdx])
 	} else if m.existingCfg != nil && m.rerankEnabled && m.existingCfg.RerankModel != "" {
 		rerankModel = m.existingCfg.RerankModel
+	} else if m.menuMode && m.existingCfg != nil {
+		rerankModel = m.existingCfg.RerankModel // turned off: still there when it is turned on again
 	}
 
 	var llamaCfg gleann.LlamaCPPConfig
@@ -100,24 +129,27 @@ func (m *OnboardModel) buildResult() {
 	}
 
 	ollamaHost = gleann.NormalizeOllamaHost(ollamaHost)
+	if m.menuMode && !embIsOllama && !llmIsOllama && m.existingCfg != nil {
+		ollamaHost = m.existingCfg.OllamaHost // not in use, not changed here
+	}
 
 	m.result = OnboardResult{
 		EmbeddingProvider:  m.embProviders[m.embProviderIdx],
-		EmbeddingModel:     embModel,
+		EmbeddingModel:     m.primaryEmbModel(),
 		OllamaHost:         ollamaHost,
 		OllamaAPIKey:       strings.TrimSpace(m.ollamaKeyInput.Value()),
 		OpenAIKey:          m.embKeyInput.Value(),
 		OpenAIBaseURL:      m.openAIBaseURL(),
 		AnthropicKey:       m.llmKeyInput.Value(),
 		LLMProvider:        m.llmProviders[m.llmProviderIdx],
-		LLMModel:           llmModel,
+		LLMModel:           m.primaryLLMModel(),
 		RerankEnabled:      m.rerankEnabled,
 		RerankModel:        rerankModel,
 		IndexDir:           m.indexDirInput.Value(),
 		Backend:            m.selectedBackend(),
 		InstallPath:        m.installChosen.path,
 		InstallCompletions: m.installChosen.path != "",
-		A2AEnabled:         &m.a2aEnabled,
+		A2AEnabled:         new(m.a2aEnabled),
 		MCPEnabled:         m.mcpEnabled,
 		ServerEnabled:      m.serverEnabled,
 		ServerAddr:         m.serverAddrInput.Value(),
@@ -130,20 +162,21 @@ func (m *OnboardModel) buildResult() {
 	roleIsOllama := m.codeEmbeddingProvider == "ollama" || m.docEmbeddingProvider == "ollama"
 	roleIsOpenAI := m.codeEmbeddingProvider == "openai" || m.docEmbeddingProvider == "openai"
 
-	// Clean up fields if neither embedding nor LLM uses Ollama
-	if !embIsOllama && !llmIsOllama && !roleIsOllama {
+	// Clean up fields if neither embedding nor LLM uses Ollama. The menu keeps
+	// what is saved for a provider that is not in use at the moment.
+	if !m.menuMode && !embIsOllama && !llmIsOllama && !roleIsOllama {
 		m.result.OllamaHost = ""
 		m.result.OllamaAPIKey = ""
 	}
 
 	// Clean up fields if neither embedding nor LLM uses OpenAI
-	if !embIsOpenAI && !llmIsOpenAI && !roleIsOpenAI {
+	if !m.menuMode && !embIsOpenAI && !llmIsOpenAI && !roleIsOpenAI {
 		m.result.OpenAIKey = ""
 		m.result.OpenAIBaseURL = ""
 	}
 
 	// Clean up fields if LLM does not use Anthropic
-	if !llmIsAnthropic {
+	if !m.menuMode && !llmIsAnthropic {
 		m.result.AnthropicKey = ""
 	}
 
@@ -160,7 +193,7 @@ func (m *OnboardModel) buildResult() {
 		m.result.MaxTokens = m.existingCfg.MaxTokens
 		m.result.TopK = m.existingCfg.TopK
 		m.result.RepeatPenalty = m.existingCfg.RepeatPenalty
-		if llmIsAnthropic && m.result.AnthropicKey == "" {
+		if !m.menuMode && llmIsAnthropic && m.result.AnthropicKey == "" {
 			m.result.AnthropicKey = m.existingCfg.AnthropicKey
 		}
 		// The wizard does not ask for the reranker engine: keep the saved one
@@ -174,6 +207,49 @@ func (m *OnboardModel) buildResult() {
 			// Already set above via m.mcpEnabled
 		}
 	}
+}
+
+// changed reports whether the menu holds settings that are not saved.
+func (m OnboardModel) changed() bool {
+	if !m.menuMode || m.initial == nil {
+		return false
+	}
+	m.collectResult()
+	return len(changedFields(m.initial, &m.result)) > 0
+}
+
+// changedFields lists the saved fields (their index in OnboardResult) that
+// differ between was and now.
+func changedFields(was, now *OnboardResult) []int {
+	var out []int
+	a, b := reflect.ValueOf(was).Elem(), reflect.ValueOf(now).Elem()
+	t := a.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() || f.Tag.Get("json") == "-" {
+			continue
+		}
+		if !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// primaryLLMModel is the chosen LLM: the entry highlighted in the fetched list,
+// else the saved one, else the default.
+func (m OnboardModel) primaryLLMModel() string {
+	if len(m.llmModels) > 0 && m.llmModelIdx < len(m.llmModels) {
+		if mdl := m.llmModels[m.llmModelIdx]; m.llmIsLocal() && mdl.Tag != "" {
+			return mdl.Tag
+		} else {
+			return mdl.Name
+		}
+	}
+	if m.existingCfg != nil && m.existingCfg.LLMModel != "" {
+		return m.existingCfg.LLMModel
+	}
+	return autosetup.DefaultLLMModel
 }
 
 // Result returns the onboarding result.

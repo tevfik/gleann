@@ -194,9 +194,9 @@ func TestOnboardProviderKeyPaths(t *testing.T) {
 		wantPhase wizardPhase
 		wantCmd   bool
 	}{
-		{"emb openai asks the key", phaseEmbProvider, "openai", phaseEmbAPIKey, true},
+		{"emb openai asks the address", phaseEmbProvider, "openai", phaseEmbOpenAIURL, true},
 		{"emb llamacpp goes fetching", phaseEmbProvider, "llamacpp", phaseEmbFetching, true},
-		{"llm openai asks the key", phaseLLMProvider, "openai", phaseLLMAPIKey, true},
+		{"llm openai asks the address", phaseLLMProvider, "openai", phaseLLMOpenAIURL, true},
 		{"llm anthropic asks the key", phaseLLMProvider, "anthropic", phaseLLMAPIKey, true},
 		{"llm llamacpp goes fetching", phaseLLMProvider, "llamacpp", phaseLLMFetching, true},
 		{"llm ollama asks the host", phaseLLMProvider, "ollama", phaseLLMHost, true},
@@ -741,8 +741,8 @@ func TestOnboardMenuEnterTargets(t *testing.T) {
 	t.Run("host rows depend on the provider", func(t *testing.T) {
 		m := open(phaseEmbHost)
 		m.embProviderIdx = provIdx(m.embProviders, "openai")
-		if m2, _ := step(t, m, "enter"); m2.phase != phaseEmbAPIKey {
-			t.Fatalf("openai edits the key, got %d", m2.phase)
+		if m2, _ := step(t, m, "enter"); m2.phase != phaseEmbOpenAIURL {
+			t.Fatalf("openai edits the address, got %d", m2.phase)
 		}
 		m = open(phaseLLMHost)
 		m.llmProviderIdx = provIdx(m.llmProviders, "llamacpp")
@@ -886,7 +886,7 @@ func TestOnboardModelsFetchedSuccess(t *testing.T) {
 }
 
 func TestOnboardCustomHFStepNum(t *testing.T) {
-	for what, want := range map[string]int{"emb": 3, "llm": 6, "reranker": 8, "": 8} {
+	for what, want := range map[string]int{"emb": 3, "llm": 8, "reranker": 10, "": 10} {
 		if got := (OnboardModel{customHFForWhat: what}).customHFStepNum(); got != want {
 			t.Errorf("%q: %d, want %d", what, got, want)
 		}

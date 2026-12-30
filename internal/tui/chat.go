@@ -113,6 +113,14 @@ type ChatModel struct {
 	// Settings changed during a request: the engine gets them when it ends.
 	settingsPending bool
 
+	// settingsBase are the values when the panel was opened: only what differs
+	// from them is written to config.json.
+	settingsBase chatSettings
+	// promptBeforeRole is the system prompt that role appliedRole replaced;
+	// "(none)" brings it back.
+	promptBeforeRole string
+	appliedRole      int
+
 	// Settings edit mode for system prompt.
 	editingPrompt bool
 	promptInput   textarea.Model
@@ -121,6 +129,7 @@ type ChatModel struct {
 	showHistory   bool
 	historyItems  []conversations.Conversation
 	historyCursor int
+	historyAsk    bool // the y/N question before a conversation is deleted is open
 
 	// Memory system.
 	memoryMgr *memory.Manager
@@ -254,8 +263,8 @@ func NewChatModel(chat *gleann.LeannChat, indexName, modelName string) ChatModel
 		if savedCfg.SystemPrompt != "" {
 			systemPrompt = savedCfg.SystemPrompt
 		}
-		if savedCfg.Temperature > 0 {
-			temperature = savedCfg.Temperature
+		if savedCfg.Temperature != nil {
+			temperature = *savedCfg.Temperature
 		}
 		if savedCfg.RepeatPenalty > 0 && (cfg.RepeatPenalty <= 0 || cfg.RepeatPenalty == 1.1) {
 			repeatPenalty = savedCfg.RepeatPenalty

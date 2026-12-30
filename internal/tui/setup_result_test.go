@@ -30,6 +30,11 @@ func TestSetupResultNamesWhatIsMissing(t *testing.T) {
 		}
 	}
 	r.EmbeddingProvider, r.LLMProvider = "eif", "openai"
+	t.Setenv("OPENAI_BASE_URL", "")
+	if p := SetupProblem(r); !strings.Contains(p, "openai_base_url") {
+		t.Errorf("no address for the openai provider: %q", p)
+	}
+	r.OpenAIBaseURL = "http://127.0.0.1:1"
 	if p := SetupProblem(r); p != "" {
 		t.Errorf("Ollama is not used: %q", p)
 	}

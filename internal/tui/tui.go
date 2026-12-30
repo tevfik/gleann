@@ -82,22 +82,46 @@ func runUpdate() {
 // RunOnboardWithPlugins runs the onboarding wizard and also returns whether
 // the user chose "Manage Plugins" from the settings menu.
 func RunOnboardWithPlugins() (*OnboardResult, bool, error) {
-	var m OnboardModel
-	if cfg := LoadSavedConfig(); cfg != nil && cfg.Completed {
-		m = NewOnboardModelWithConfig(cfg)
-	} else {
-		m = NewOnboardModel()
-	}
-	result, err := runProgram(m)
+	ob, err := runSetupScreens()
 	if err != nil {
-		return nil, false, fmt.Errorf("onboard: %w", err)
+		return nil, false, err
 	}
-	ob := result.(OnboardModel)
 	if ob.Cancelled() {
 		return nil, false, nil
 	}
 	r := ob.Result()
 	return &r, ob.OpenPlugins(), nil
+}
+
+// runSetupScreens shows the wizard or, for an existing configuration, the
+// settings menu, until it is left. "All Settings" opens the settings screen
+// and comes back to the menu.
+func runSetupScreens() (OnboardModel, error) {
+	for {
+		var m OnboardModel
+		if cfg := LoadSavedConfig(); cfg != nil && cfg.Completed {
+			m = NewOnboardModelWithConfig(cfg)
+		} else {
+			m = NewOnboardModel()
+		}
+		result, err := runProgram(m)
+		if err != nil {
+			return m, fmt.Errorf("onboard: %w", err)
+		}
+		ob := result.(OnboardModel)
+		if ob.Cancelled() || !ob.OpenSettings() {
+			return ob, nil
+		}
+		// "All Settings": the registry screen saves every change itself.
+		if r := ob.Result(); r.Completed {
+			if err := SaveSetup(r); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
+			}
+		}
+		if err := RunSettings(); err != nil {
+			return ob, err
+		}
+	}
 }
 
 // RunPlugins launches the plugin management screen standalone.
@@ -136,27 +160,12 @@ func RunChat(chat *gleann.LeannChat, indexName, modelName string) error {
 // --- internal multi-screen orchestration ---
 
 func runOnboard() error {
-	var m OnboardModel
-	if cfg := LoadSavedConfig(); cfg != nil && cfg.Completed {
-		m = NewOnboardModelWithConfig(cfg)
-	} else {
-		m = NewOnboardModel()
-	}
-	result, err := runProgram(m)
+	ob, err := runSetupScreens()
 	if err != nil {
-		return fmt.Errorf("onboard: %w", err)
+		return err
 	}
-	ob := result.(OnboardModel)
 	if ob.Cancelled() {
 		return nil // go back to home
-	}
-
-	// "All Settings": the registry screen saves every change itself.
-	if ob.OpenSettings() {
-		if err := RunSettings(); err != nil {
-			return err
-		}
-		return runOnboard()
 	}
 
 	// If the user chose "Manage Plugins", launch the plugin screen, then come
@@ -164,7 +173,9 @@ func runOnboard() error {
 	if ob.OpenPlugins() {
 		r := ob.Result()
 		if r.Completed {
-			_ = SaveConfig(r)
+			if err := SaveSetup(r); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
+			}
 		}
 		if err := runPlugins(); err != nil {
 			return err
@@ -182,10 +193,10 @@ func runOnboard() error {
 
 	if r.Completed {
 		// Save config to ~/.gleann/config.json
-		if err := SaveConfig(r); err != nil {
+		if err := SaveSetup(r); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
 		}
-		if p := SetupProblem(r); p != "" && !m.menuMode {
+		if p := SetupProblem(r); p != "" && !ob.menuMode {
 			fmt.Printf("⚠ %s\n\nPress Enter to return to main menu...\n", strings.TrimSpace(p))
 			fmt.Scanln()
 		}

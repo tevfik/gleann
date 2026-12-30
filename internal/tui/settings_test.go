@@ -28,6 +28,12 @@ func testEmbeddingCatalogEntry(t *testing.T) modelcatalog.Entry {
 
 func testSettingsWith(t *testing.T, cfg OnboardResult) SettingsModel {
 	t.Helper()
+	return withOptions(testSettingsConfig(t, cfg))
+}
+
+// testSettingsConfig is testSettingsWith before the model lists have arrived.
+func testSettingsConfig(t *testing.T, cfg OnboardResult) SettingsModel {
+	t.Helper()
 	testHome(t)
 	ResetModelOptionsCache()
 	t.Cleanup(ResetModelOptionsCache)

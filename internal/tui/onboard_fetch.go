@@ -11,6 +11,9 @@ func (m OnboardModel) openAIBaseURL() string {
 	// Never default to https://api.openai.com: preserve the saved endpoint so
 	// private/local OpenAI-compatible servers are never silently redirected to
 	// OpenAI's cloud.
+	if v := strings.TrimSpace(m.openAIURLInput.Value()); v != "" || m.menuMode {
+		return v
+	}
 	if m.existingCfg != nil {
 		return m.existingCfg.OpenAIBaseURL
 	}
@@ -21,7 +24,7 @@ func (m OnboardModel) openAIBaseURL() string {
 
 // modelList returns the request for prov's models. host is the input of the
 // step that asks: the Ollama address, or a local provider's model directory.
-// The OpenAI address has no input of its own, so host is never used for it.
+// The OpenAI address has an input of its own, so host is never used for it.
 func (m OnboardModel) modelList(prov, host string, embedding bool) func() ([]ModelInfo, error) {
 	var c OnboardResult
 	if m.existingCfg != nil {

@@ -194,7 +194,7 @@ func TestBuildResultWithExistingConfig(t *testing.T) {
 		EmbeddingModel: "custom-emb",
 		LLMModel:       "custom-llm",
 		SystemPrompt:   "You are special",
-		Temperature:    0.5,
+		Temperature:    new(0.5),
 		MaxTokens:      4096,
 		TopK:           20,
 		AnthropicKey:   "sk-ant-123",
@@ -328,7 +328,7 @@ func TestSettingsMenuValues(t *testing.T) {
 
 func TestRenderSelect(t *testing.T) {
 	m := NewOnboardModel()
-	out := m.renderSelect("1", "Pick a provider", "Choose wisely", []string{"A", "B", "C"}, 1, nil)
+	out := m.renderSelect("Pick a provider", "Choose wisely", []string{"A", "B", "C"}, 1, nil)
 	if !strings.Contains(out, "Pick a provider") {
 		t.Error("should contain title")
 	}
@@ -339,7 +339,7 @@ func TestRenderSelect(t *testing.T) {
 
 func TestRenderSelectWithDescriptions(t *testing.T) {
 	m := NewOnboardModel()
-	out := m.renderSelect("2", "Title", "Desc", []string{"X", "Y"}, 0, []string{"desc X", "desc Y"})
+	out := m.renderSelect("Title", "Desc", []string{"X", "Y"}, 0, []string{"desc X", "desc Y"})
 	if out == "" {
 		t.Error("should produce output")
 	}
@@ -349,7 +349,7 @@ func TestRenderSelectWithDescriptions(t *testing.T) {
 
 func TestRenderInput(t *testing.T) {
 	m := NewOnboardModel()
-	out := m.renderInput("3", "Enter host", "URL of the service", &m.embHostInput)
+	out := m.renderInput("Enter host", "URL of the service", &m.embHostInput)
 	if !strings.Contains(out, "Enter host") {
 		t.Error("should contain title")
 	}
@@ -392,7 +392,7 @@ func TestRenderModelSelect(t *testing.T) {
 		{Name: "model-a", Size: "3.5 GB"},
 		{Name: "model-b", Size: "1.2 GB"},
 	}
-	out := m.renderModelSelect("4", "Pick model", models, 0, false, false)
+	out := m.renderModelSelect("Pick model", models, 0, false, false)
 	if !strings.Contains(out, "Pick model") {
 		t.Error("should contain title")
 	}
@@ -518,7 +518,7 @@ func TestMenuModeEIFDisplay(t *testing.T) {
 	if len(vals) < 3 {
 		t.Fatalf("expected at least 3 settings menu values, got %d", len(vals))
 	}
-	if vals[2] != "(in-process CGO runtime)" {
-		t.Errorf("menu value for EIF host = %q, want (in-process CGO runtime)", vals[2])
+	if vals[2] != "(none needed)" {
+		t.Errorf("menu value for EIF host = %q, want (none needed)", vals[2])
 	}
 }

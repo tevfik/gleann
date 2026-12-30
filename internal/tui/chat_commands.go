@@ -223,7 +223,7 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 
 	case input == "/settings":
-		m.showSettings = true
+		m.openSettings()
 		m.textarea.Reset()
 		m.textarea.Blur()
 		return m, nil, true
@@ -285,6 +285,7 @@ func (m ChatModel) handleSlashCommand(input string) (tea.Model, tea.Cmd, bool) {
 		} else {
 			m.repeatPenalty = val
 			m.chat.SetRepeatPenalty(val)
+			m.settingsBase.repeatPenalty = val
 			_ = UpdateConfig(func(cfg *OnboardResult) {
 				cfg.RepeatPenalty = val
 			})

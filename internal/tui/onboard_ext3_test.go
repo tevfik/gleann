@@ -386,9 +386,13 @@ func TestSettingsMenuValuesOpenAI(t *testing.T) {
 	m.embProviderIdx = 1 // openai
 	m.embKeyInput.SetValue("sk-1234567890abcdef")
 	vals := m.settingsMenuValues()
-	// Should mask the key.
-	if !strings.Contains(vals[2], "...") && !strings.Contains(vals[2], "****") {
-		t.Errorf("expected masked key, got %q", vals[2])
+	// It says that there is a key, and where it goes.
+	if vals[2] != "(key) (no address)" {
+		t.Errorf("host/key = %q", vals[2])
+	}
+	m.openAIURLInput.SetValue("http://llm.local:8080")
+	if vals := m.settingsMenuValues(); vals[2] != "(key) http://llm.local:8080" {
+		t.Errorf("host/key = %q", vals[2])
 	}
 }
 
@@ -396,8 +400,8 @@ func TestSettingsMenuValuesLlamaCPP(t *testing.T) {
 	m := NewOnboardModel()
 	m.embProviderIdx = 2 // llamacpp
 	vals := m.settingsMenuValues()
-	if !strings.Contains(vals[2], "auto-scan") {
-		t.Errorf("expected auto-scan for llamacpp, got %q", vals[2])
+	if vals[2] != "(none needed)" {
+		t.Errorf("llamacpp has no host, got %q", vals[2])
 	}
 }
 
@@ -466,7 +470,7 @@ func TestBuildResultWithExistingConfigExt3(t *testing.T) {
 		EmbeddingModel: "existing-emb",
 		LLMModel:       "existing-llm",
 		SystemPrompt:   "You are helpful.",
-		Temperature:    0.7,
+		Temperature:    new(0.7),
 		MaxTokens:      2048,
 		TopK:           10,
 		AnthropicKey:   "ant-key",
@@ -478,8 +482,8 @@ func TestBuildResultWithExistingConfigExt3(t *testing.T) {
 	if res.SystemPrompt != "You are helpful." {
 		t.Errorf("system prompt = %q", res.SystemPrompt)
 	}
-	if res.Temperature != 0.7 {
-		t.Errorf("temperature = %f", res.Temperature)
+	if res.Temperature == nil || *res.Temperature != 0.7 {
+		t.Errorf("temperature = %v", res.Temperature)
 	}
 }
 
@@ -561,7 +565,7 @@ func TestFocusActiveInputExt3(t *testing.T) {
 
 func TestRenderSelectBasicExt3(t *testing.T) {
 	m := NewOnboardModel()
-	out := m.renderSelect("1", "Test Title", "Test Desc",
+	out := m.renderSelect("Test Title", "Test Desc",
 		[]string{"opt1", "opt2"}, 0, []string{"desc1", "desc2"})
 	if !strings.Contains(out, "Test Title") {
 		t.Error("should contain title")
@@ -573,7 +577,7 @@ func TestRenderSelectBasicExt3(t *testing.T) {
 
 func TestRenderInputBasicExt3(t *testing.T) {
 	m := NewOnboardModel()
-	out := m.renderInput("2", "Test Input", "Enter value", &m.embHostInput)
+	out := m.renderInput("Test Input", "Enter value", &m.embHostInput)
 	if !strings.Contains(out, "Test Input") {
 		t.Error("should contain title")
 	}
@@ -612,7 +616,7 @@ func TestRenderModelSelectWithModelsExt3(t *testing.T) {
 		{Name: "bge-m3", Size: "1.0 GB"},
 		{Name: "nomic-embed-text", Size: "2.0 GB"},
 	}
-	out := m.renderModelSelect("3", "Embedding Model", m.embModels, 0, false, true)
+	out := m.renderModelSelect("Embedding Model", m.embModels, 0, false, true)
 	if !strings.Contains(out, "Embedding Model") {
 		t.Error("should contain title")
 	}

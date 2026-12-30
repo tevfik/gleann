@@ -70,7 +70,7 @@ func TestNewChatModelUsesSavedProviderAndSettings(t *testing.T) {
 		LLMProvider:    "ollama",
 		OllamaHost:     srv.URL,
 		SystemPrompt:   "be terse",
-		Temperature:    0.3,
+		Temperature:    new(0.3),
 		RepeatPenalty:  1.3,
 		MaxTokens:      256,
 		TopK:           7,
@@ -334,8 +334,19 @@ func TestHistoryEnterLoadsAndDeleteRefreshes(t *testing.T) {
 	m.historyItems = items
 	m.historyCursor = len(items) - 1
 	m.showHistory = true
-	res, _ = m.Update(testKey("delete"))
-	m = res.(ChatModel)
+	m = testPress(m, "delete", "n").(ChatModel)
+	if len(m.historyItems) != len(items) || !m.showHistory {
+		t.Error("n must keep the conversation")
+	}
+	m = testPress(m, "delete", "enter").(ChatModel)
+	if left, _ := store.List(); len(left) != len(items) || m.historyAsk {
+		t.Error("enter must keep the conversation: the default answer is no")
+	}
+	m = testPress(m, "delete").(ChatModel)
+	if view := m.viewHistory(); !strings.Contains(view, "[y/N]") || !strings.Contains(view, "Delete ") {
+		t.Errorf("the question:\n%s", view)
+	}
+	m = testPress(m, "y").(ChatModel)
 	if len(m.historyItems) != 1 || m.historyCursor != 0 || !m.showHistory {
 		t.Errorf("after delete: items=%d cursor=%d show=%v", len(m.historyItems), m.historyCursor, m.showHistory)
 	}

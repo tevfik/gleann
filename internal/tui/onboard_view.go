@@ -56,78 +56,83 @@ func (m OnboardModel) View() tea.View {
 		return tea.NewView(b.String())
 
 	case phaseQuickOrAdv:
-		b.WriteString(m.renderSelect("", "Setup Mode",
-			"Choose how you'd like to configure gleann.\nQuick Setup auto-detects Ollama and picks optimal models — done in seconds.\nAdvanced Setup lets you configure every option manually.",
+		b.WriteString(m.renderSelect("Setup Mode",
+			"Choose how you'd like to configure gleann.\nQuick Setup finds Ollama and picks models it has — done in seconds.\nAdvanced Setup lets you configure every option manually.",
 			m.quickAdvOptions, m.quickAdvOptionIdx,
 			[]string{
 				"Auto-detect Ollama, pick best models, save & go (recommended)",
-				"Full wizard: embedding, LLM, reranker, MCP, plugins",
+				"Full wizard: embedding, LLM, reranker, index, MCP, server, install",
 			}))
 
 	case phaseEmbProvider:
 		options := m.embProviders
 		descriptions := []string{
 			"Local models via Ollama (free, private)",
-			"OpenAI embedding API (cloud)",
+			"An OpenAI-compatible server: your own (llama.cpp, vLLM, ...) or a cloud one",
 			"Embedded llama.cpp server (local, isolated)",
 		}
 		if gleann.IsEIFSupported() {
 			descriptions = append(descriptions, "EIF-Runtime (In-process CPU SIMD — zero daemon, GGUF/EIFM)")
 		}
 
-		b.WriteString(m.renderSelect("1", "Embedding Provider",
+		b.WriteString(m.renderSelect("Embedding Provider",
 			"Where should gleann compute embeddings?",
 			options, m.embProviderIdx,
 			descriptions))
 
 	case phaseEmbHost:
 		if m.embProviders[m.embProviderIdx] == "llamacpp" || m.embProviders[m.embProviderIdx] == "eif" {
-			b.WriteString(m.renderInput("2", "Embed Model Search Path",
+			b.WriteString(m.renderInput("Embed Model Search Path",
 				"Optional: Provide an absolute folder to scan for .gguf / .eifm files, or leave blank to search default dirs.",
 				&m.embHostInput))
 		} else {
-			b.WriteString(m.renderInput("2", "Ollama URL",
+			b.WriteString(m.renderInput("Ollama URL",
 				"Enter the Ollama server address — models will be fetched automatically",
 				&m.embHostInput))
 		}
 
 	case phaseEmbOllamaKey:
-		b.WriteString(m.renderInput("2b", "Ollama API Key (optional)",
+		b.WriteString(m.renderInput("Ollama API Key (optional)",
 			"Only needed if Ollama is behind an auth proxy or hosted — press enter to skip",
 			&m.ollamaKeyInput))
 
+	case phaseEmbOpenAIURL, phaseLLMOpenAIURL:
+		b.WriteString(m.renderInput("OpenAI-compatible Server URL",
+			"The address of your server, for example http://localhost:8080. For OpenAI's cloud enter https://api.openai.com: gleann sends nothing there on its own.",
+			&m.openAIURLInput))
+
 	case phaseEmbAPIKey:
-		b.WriteString(m.renderInput("2", "OpenAI API Key",
-			"Enter your OpenAI API key — models will be fetched automatically",
+		b.WriteString(m.renderInput("OpenAI API Key",
+			"The key of that server; leave it empty when it needs none — models will be fetched automatically",
 			&m.embKeyInput))
 
 	case phaseEmbFetching:
 		b.WriteString(m.renderFetching("Embedding"))
 
 	case phaseEmbModel:
-		b.WriteString(m.renderModelSelect("3", "Primary Embedding Model",
+		b.WriteString(m.renderModelSelect("Primary Embedding Model",
 			m.embModels, m.embModelIdx, m.embShowAll,
 			len(m.embAllModels) != len(m.embModels)))
 
 	case phaseCodeEmbModel:
-		b.WriteString(m.renderModelSelect("3b", "Code Embedding Model (Optional)",
+		b.WriteString(m.renderModelSelect("Code Embedding Model (Optional)",
 			m.codeModelOptions(), m.codeEmbModelIdx, false, false))
 
 	case phaseDocEmbModel:
-		b.WriteString(m.renderModelSelect("3c", "Docs Embedding Model (Optional)",
+		b.WriteString(m.renderModelSelect("Docs Embedding Model (Optional)",
 			m.docModelOptions(), m.docEmbModelIdx, false, false))
 
 	case phaseLLMProvider:
 		descs := []string{
 			"Local models via Ollama (free, private)",
-			"OpenAI GPT models (cloud)",
+			"An OpenAI-compatible server: your own (llama.cpp, vLLM, ...) or a cloud one",
 			"Anthropic Claude models (cloud)",
 			"Embedded llama.cpp server (local, isolated)",
 		}
 		if gleann.IsEIFSupported() {
 			descs = append(descs, "EIF high-performance in-process runtime (local CPU/GPU)")
 		}
-		b.WriteString(m.renderSelect("4", "LLM Provider",
+		b.WriteString(m.renderSelect("LLM Provider",
 			"Which LLM for chat / ask?",
 			m.llmProviders, m.llmProviderIdx,
 			descs))
@@ -135,23 +140,23 @@ func (m OnboardModel) View() tea.View {
 	case phaseLLMHost:
 		prov := m.llmProviders[m.llmProviderIdx]
 		if prov == "llamacpp" || prov == "eif" {
-			b.WriteString(m.renderInput("5", "LLM Model Search Path",
+			b.WriteString(m.renderInput("LLM Model Search Path",
 				"Optional: Provide an absolute folder to scan for .gguf files, or leave blank to search default dirs.",
 				&m.llmHostInput))
 		} else {
-			b.WriteString(m.renderInput("5", capitalize(prov)+" URL",
+			b.WriteString(m.renderInput(capitalize(prov)+" URL",
 				"Enter the service address — models will be fetched automatically",
 				&m.llmHostInput))
 		}
 
 	case phaseLLMOllamaKey:
-		b.WriteString(m.renderInput("5b", "Ollama API Key (optional)",
+		b.WriteString(m.renderInput("Ollama API Key (optional)",
 			"Only needed if Ollama is behind an auth proxy or hosted — press enter to skip",
 			&m.ollamaKeyInput))
 
 	case phaseLLMAPIKey:
 		prov := m.llmProviders[m.llmProviderIdx]
-		b.WriteString(m.renderInput("5", capitalize(prov)+" API Key",
+		b.WriteString(m.renderInput(capitalize(prov)+" API Key",
 			"Enter your API key — models will be fetched automatically",
 			m.llmKeyField()))
 
@@ -159,14 +164,14 @@ func (m OnboardModel) View() tea.View {
 		b.WriteString(m.renderFetching("LLM"))
 
 	case phaseLLMModel:
-		b.WriteString(m.renderModelSelect("6", "LLM Model",
+		b.WriteString(m.renderModelSelect("LLM Model",
 			m.llmModels, m.llmModelIdx, m.llmShowAll,
 			len(m.llmAllModels) != len(m.llmModels)))
 
 	case phaseReranker:
-		b.WriteString(m.renderSelect("7", "Reranker",
-			"A cross-encoder re-scores the best candidates before answering. Clearly better on hard and\n"+
-				"     multilingual questions (+6 to +9 nDCG@10 on Turkish); ~0.4 s per query with the recommended model.",
+		b.WriteString(m.renderSelect("Reranker",
+			"A cross-encoder re-scores the best candidates before answering. Clearly better on hard and "+
+				"multilingual questions (+6 to +9 nDCG@10 on Turkish); ~0.4 s per query with the recommended model.",
 			m.rerankOptions, m.rerankOptionIdx,
 			[]string{
 				"No reranking — faster, uses only embedding + keyword similarity",
@@ -177,40 +182,57 @@ func (m OnboardModel) View() tea.View {
 		b.WriteString(m.renderFetching("Reranker"))
 
 	case phaseRerankModel:
-		b.WriteString(m.renderModelSelect("7b", "Reranker Model",
+		b.WriteString(m.renderModelSelect("Reranker Model",
 			m.rerankModels, m.rerankModelIdx, m.rerankShowAll,
 			len(m.rerankAllModels) != len(m.rerankModels)))
 
 	case phaseIndexDir:
-		b.WriteString(m.renderInput("9", "Index Directory", "Absolute path to store vector/graph data", &m.indexDirInput))
+		b.WriteString(m.renderInput("Index Directory", "Absolute path to store vector/graph data", &m.indexDirInput))
 	case phaseBackend:
-		b.WriteString(m.renderSelect("10", "Vector Backend", "Select the vector indexing engine", m.backendOptions, m.backendOptionIdx, nil))
+		b.WriteString(m.renderSelect("Vector Backend", "Select the vector indexing engine", m.backendOptions, m.backendOptionIdx, nil))
 	case phaseA2A:
-		b.WriteString(m.renderSelect("11", "Agent-to-Agent (A2A)", "Enable collaborative multi-agent protocol?", m.a2aOptions, m.a2aOptionIdx, nil))
+		b.WriteString(m.renderSelect("Agent-to-Agent (A2A)", "Enable collaborative multi-agent protocol?", m.a2aOptions, m.a2aOptionIdx, nil))
 	case phaseMCP:
-		b.WriteString(m.renderSelect("12", "MCP Integration", "Enable Model Context Protocol server?", m.mcpOptions, m.mcpOptionIdx, nil))
+		b.WriteString(m.renderSelect("MCP Integration", "Enable Model Context Protocol server?", m.mcpOptions, m.mcpOptionIdx, nil))
 	case phaseServer:
 		b.WriteString(m.renderServerPhase())
 	case phaseServerAddr:
-		b.WriteString(m.renderInput("13", "REST API Server Address", "Listen address or port (e.g. :8080, :9090, 127.0.0.1:8080)", &m.serverAddrInput))
+		b.WriteString(m.renderInput("REST API Server Address", "Listen address or port (e.g. :8080, :9090, 127.0.0.1:8080)", &m.serverAddrInput))
 	case phaseCustomHFInput:
-		b.WriteString(m.renderInput(fmt.Sprintf("%d", m.customHFStepNum()), "Custom HF Model", "Enter HuggingFace ID (e.g. Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF)", &m.customHFInput))
+		b.WriteString(m.renderInput("Custom HF Model", "Enter HuggingFace ID (e.g. Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF)", &m.customHFInput))
 	case phaseSummary:
 		b.WriteString(m.renderSummary())
 
 	case phaseInstall:
+		if m.askUninstall {
+			b.WriteString(m.renderUninstallQuestion())
+			break
+		}
 		var labels, descs []string
 		for _, o := range m.installOptions {
 			labels = append(labels, o.label)
 			descs = append(descs, o.desc)
 		}
-		b.WriteString(m.renderSelect("14", "Install / Uninstall",
-			"Install gleann to your PATH, or uninstall a previous installation.\n  CLI: gleann install --user | gleann install --system | gleann uninstall [--all]",
+		b.WriteString(m.renderSelect("Install / Uninstall",
+			"Install gleann to your PATH, or uninstall a previous installation.\nCLI: gleann install --user | gleann install --system | gleann uninstall [--all]",
 			labels, m.installOptionIdx, descs))
 	}
 
 	b.WriteString("\n")
 	return tea.NewView(b.String())
+}
+
+// renderUninstallQuestion says what an uninstall removes and asks first.
+func (m OnboardModel) renderUninstallQuestion() string {
+	dir := DataDir()
+	text := "The gleann binary and the shell completions are removed.\nConfiguration, indexes and memory in " + dir + " are kept."
+	if m.installOptions[m.installOptionIdx].uninstallData {
+		text = "The gleann binary and the shell completions are removed, and ALL configuration, indexes and memory in " + dir + ".\nThis cannot be undone."
+	}
+	return ErrorBadge.Render("  Uninstall gleann?") + "\n\n" +
+		wrapText(text, m.width, "  ") + "\n\n" +
+		LabelStyle.Render("  Uninstall? [y/N]") + "\n" +
+		HelpStyle.Render("  y uninstall • any other key goes back")
 }
 
 func (m OnboardModel) renderSettingsMenu() string {
@@ -253,17 +275,58 @@ func (m OnboardModel) renderSettingsMenu() string {
 	}
 
 	b.WriteString("\n")
+	if m.askLeave {
+		b.WriteString(LabelStyle.Render("  Your changes are not saved. Save them? [y/n]"))
+		b.WriteString("\n")
+		b.WriteString(HelpStyle.Render("  y save and leave • n leave without saving • any other key stays here"))
+		return b.String()
+	}
 	b.WriteString(HelpStyle.Render("  ↑/↓ select • enter edit • esc quit"))
 	return b.String()
 }
 
-// openAIEndpointLabel stands in for the key of an OpenAI-compatible server that
-// needs none: its address.
+// connectionLabel is the Host/Key value of a provider: its address, with a mark
+// when a key is set, or the masked key of a provider that has no address.
+func (m OnboardModel) connectionLabel(prov, ollamaHost string) string {
+	address, key := ollamaHost, m.ollamaKeyInput.Value()
+	switch prov {
+	case "llamacpp", "eif":
+		return "(none needed)"
+	case "openai":
+		address, key = m.openAIEndpointLabel(), m.embKeyInput.Value()
+	case "anthropic":
+		if m.llmKeyInput.Value() == "" {
+			return "(no key)"
+		}
+		return gleann.MaskSecret(m.llmKeyInput.Value())
+	}
+	if key != "" {
+		return "(key) " + address
+	}
+	return address
+}
+
+// openAIEndpointLabel is the address of the OpenAI-compatible server in use.
 func (m OnboardModel) openAIEndpointLabel() string {
 	if u := m.openAIBaseURL(); u != "" {
 		return u
 	}
-	return "(no key)"
+	if u := gleann.ResolveOpenAIBaseURL(""); u != "" { // OPENAI_BASE_URL
+		return u
+	}
+	return "(no address)"
+}
+
+// chosenModelNames are the names to show for the models that would be saved.
+func (m OnboardModel) chosenModelNames() (emb, llm string) {
+	emb, llm = m.primaryEmbModel(), m.primaryLLMModel()
+	if m.embModelIdx < len(m.embModels) {
+		emb = m.embModels[m.embModelIdx].Name // a list entry's name reads better than its path
+	}
+	if m.llmModelIdx < len(m.llmModels) {
+		llm = m.llmModels[m.llmModelIdx].Name
+	}
+	return emb, llm
 }
 
 func (m OnboardModel) settingsMenuValues() []string {
@@ -275,74 +338,10 @@ func (m OnboardModel) settingsMenuValues() []string {
 	embProv := m.embProviders[m.embProviderIdx]
 	llmProv := m.llmProviders[m.llmProviderIdx]
 
-	embModel := cfg.EmbeddingModel
-	if len(m.embModels) > 0 && m.embModelIdx < len(m.embModels) {
-		embModel = m.embModels[m.embModelIdx].Name
-	}
-	if embModel == "" {
-		embModel = "bge-m3"
-	}
+	embModel, llmModel := m.chosenModelNames()
 
-	llmModel := cfg.LLMModel
-	if len(m.llmModels) > 0 && m.llmModelIdx < len(m.llmModels) {
-		llmModel = m.llmModels[m.llmModelIdx].Name
-	}
-	if llmModel == "" {
-		llmModel = "nemotron-3-nano:4b"
-	}
-
-	host := m.embHostInput.Value()
-
-	// Show host or masked API key depending on provider.
-	embHostOrKey := host
-	if strings.HasPrefix(embHostOrKey, "http://") && (embProv == "llamacpp" || embProv == "eif") {
-		embHostOrKey = ""
-	}
-	if embProv == "openai" {
-		k := m.embKeyInput.Value()
-		if len(k) > 8 {
-			embHostOrKey = k[:4] + "..." + k[len(k)-4:]
-		} else if k != "" {
-			embHostOrKey = "****"
-		} else {
-			embHostOrKey = m.openAIEndpointLabel()
-		}
-	} else if embProv == "ollama" && m.ollamaKeyInput.Value() != "" {
-		embHostOrKey = "(key) " + embHostOrKey
-	} else if embProv == "eif" {
-		if embHostOrKey == "" {
-			embHostOrKey = "(in-process CGO runtime)"
-		}
-	} else if embProv == "llamacpp" {
-		if embHostOrKey == "" {
-			embHostOrKey = "(auto-scan default dirs)"
-		}
-	}
-
-	llmHostOrKey := m.llmHostInput.Value()
-	if strings.HasPrefix(llmHostOrKey, "http://") && (llmProv == "llamacpp" || llmProv == "eif") {
-		llmHostOrKey = ""
-	}
-	if llmProv == "openai" || llmProv == "anthropic" {
-		k := m.llmKeyField().Value()
-		if len(k) > 8 {
-			llmHostOrKey = k[:4] + "..." + k[len(k)-4:]
-		} else if k != "" {
-			llmHostOrKey = "****"
-		} else if llmProv == "openai" {
-			llmHostOrKey = m.openAIEndpointLabel()
-		} else {
-			llmHostOrKey = "(no key)"
-		}
-	} else if llmProv == "ollama" && m.ollamaKeyInput.Value() != "" {
-		llmHostOrKey = "(key) " + llmHostOrKey
-	} else if llmProv == "eif" {
-		if llmHostOrKey == "" {
-			llmHostOrKey = "(in-process CGO runtime)"
-		}
-	} else if llmProv == "llamacpp" && llmHostOrKey == "" {
-		llmHostOrKey = "(auto-scan default dirs)"
-	}
+	embHostOrKey := m.connectionLabel(embProv, m.embHostInput.Value())
+	llmHostOrKey := m.connectionLabel(llmProv, m.llmHostInput.Value())
 
 	reranker := "disabled"
 	if m.rerankEnabled {
@@ -391,7 +390,7 @@ func (m OnboardModel) settingsMenuValues() []string {
 	}
 
 	return []string{
-		"",           // All Settings (same as web UI)
+		"",           // All Settings
 		embProv,      // Embedding Provider
 		embHostOrKey, // Embedding Host / API Key
 		embModel,     // Embedding Model
@@ -418,7 +417,7 @@ func (m OnboardModel) visibleStep() int {
 	switch m.phase {
 	case phaseEmbProvider:
 		return 1
-	case phaseEmbHost, phaseEmbOllamaKey, phaseEmbAPIKey:
+	case phaseEmbHost, phaseEmbOllamaKey, phaseEmbOpenAIURL, phaseEmbAPIKey:
 		return 2
 	case phaseEmbFetching:
 		return 2
@@ -430,7 +429,7 @@ func (m OnboardModel) visibleStep() int {
 		return 5
 	case phaseLLMProvider:
 		return 6
-	case phaseLLMHost, phaseLLMOllamaKey, phaseLLMAPIKey:
+	case phaseLLMHost, phaseLLMOllamaKey, phaseLLMOpenAIURL, phaseLLMAPIKey:
 		return 7
 	case phaseLLMFetching:
 		return 7
@@ -464,11 +463,20 @@ func (m OnboardModel) visibleStep() int {
 
 // ── Render helpers ─────────────────────────────────────────────
 
-func (m OnboardModel) renderSelect(num, title, desc string, options []string, cursor int, descriptions []string) string {
+// stepTitle is the heading of a step: in the wizard with the number the
+// progress bar shows, in the settings menu without one.
+func (m OnboardModel) stepTitle(title string) string {
+	if m.menuMode || m.phase == phaseQuickOrAdv {
+		return "  " + title
+	}
+	return fmt.Sprintf("  %d. %s", m.visibleStep(), title)
+}
+
+func (m OnboardModel) renderSelect(title, desc string, options []string, cursor int, descriptions []string) string {
 	var b strings.Builder
-	b.WriteString(LabelStyle.Render(fmt.Sprintf("  %s. %s", num, title)))
+	b.WriteString(LabelStyle.Render(m.stepTitle(title)))
 	b.WriteString("\n")
-	b.WriteString(SubtitleStyle.Render("     " + desc))
+	b.WriteString(SubtitleStyle.Render(wrapText(desc, m.width, "     ")))
 	b.WriteString("\n\n")
 
 	for i, opt := range options {
@@ -477,7 +485,7 @@ func (m OnboardModel) renderSelect(num, title, desc string, options []string, cu
 			b.WriteString(ActiveItemStyle.Render(opt))
 			if i < len(descriptions) {
 				b.WriteString("\n")
-				b.WriteString(ActiveDescStyle.Render("    " + descriptions[i]))
+				b.WriteString(ActiveDescStyle.Render(wrapText(descriptions[i], m.width-2, "    ")))
 			}
 		} else {
 			b.WriteString("  " + UnselectedDot.String())
@@ -487,7 +495,7 @@ func (m OnboardModel) renderSelect(num, title, desc string, options []string, cu
 	}
 	if m.fetchErr != "" {
 		b.WriteString("\n")
-		b.WriteString(ErrorBadge.Render("  ⚠ " + m.fetchErr))
+		b.WriteString(ErrorBadge.Render(wrapText("⚠ "+m.fetchErr, m.width, "  ")))
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
@@ -495,14 +503,18 @@ func (m OnboardModel) renderSelect(num, title, desc string, options []string, cu
 	return b.String()
 }
 
-func (m OnboardModel) renderInput(num, title, desc string, input *textinput.Model) string {
+func (m OnboardModel) renderInput(title, desc string, input *textinput.Model) string {
 	var b strings.Builder
-	b.WriteString(LabelStyle.Render(fmt.Sprintf("  %s. %s", num, title)))
+	b.WriteString(LabelStyle.Render(m.stepTitle(title)))
 	b.WriteString("\n")
-	b.WriteString(SubtitleStyle.Render("     " + desc))
+	b.WriteString(SubtitleStyle.Render(wrapText(desc, m.width, "     ")))
 	b.WriteString("\n\n")
 	b.WriteString(FocusedInputStyle.MarginLeft(2).Render(input.View()))
 	b.WriteString("\n\n")
+	if m.fetchErr != "" {
+		b.WriteString(ErrorBadge.Render(wrapText("⚠ "+m.fetchErr, m.width, "  ")))
+		b.WriteString("\n")
+	}
 	b.WriteString(HelpStyle.Render("  enter confirm • esc back"))
 	return b.String()
 }
@@ -524,9 +536,9 @@ func (m OnboardModel) renderFetching(kind string) string {
 	return b.String()
 }
 
-func (m OnboardModel) renderModelSelect(num, title string, models []ModelInfo, cursor int, showAll, hasFiltered bool) string {
+func (m OnboardModel) renderModelSelect(title string, models []ModelInfo, cursor int, showAll, hasFiltered bool) string {
 	var b strings.Builder
-	b.WriteString(LabelStyle.Render(fmt.Sprintf("  %s. %s", num, title)))
+	b.WriteString(LabelStyle.Render(m.stepTitle(title)))
 	b.WriteString("\n")
 
 	if m.fetchErr != "" {
@@ -622,14 +634,7 @@ func (m OnboardModel) renderSummary() string {
 	var b strings.Builder
 
 	// Build the result temporarily to display.
-	embModel := "bge-m3"
-	if len(m.embModels) > 0 && m.embModelIdx < len(m.embModels) {
-		embModel = m.embModels[m.embModelIdx].Name
-	}
-	llmModel := "nemotron-3-nano:4b"
-	if len(m.llmModels) > 0 && m.llmModelIdx < len(m.llmModels) {
-		llmModel = m.llmModels[m.llmModelIdx].Name
-	}
+	embModel, llmModel := m.chosenModelNames()
 
 	b.WriteString(SuccessBadge.Render("  ✓ Configuration Summary"))
 	b.WriteString("\n\n")
@@ -652,11 +657,14 @@ func (m OnboardModel) renderSummary() string {
 	} else if m.embProviders[m.embProviderIdx] == "llamacpp" {
 		rows = append(rows, row{"Llama Engine", "Embedded llama-server"})
 	} else {
-		mask := m.embKeyInput.Value()
-		if len(mask) > 8 {
-			mask = mask[:4] + "..." + mask[len(mask)-4:]
+		key := "(none)"
+		if k := m.embKeyInput.Value(); k != "" {
+			key = gleann.MaskSecret(k)
 		}
-		rows = append(rows, row{"API Key", mask})
+		rows = append(rows, row{"API Key", key})
+	}
+	if m.embProviders[m.embProviderIdx] == "openai" || m.llmProviders[m.llmProviderIdx] == "openai" {
+		rows = append(rows, row{"OpenAI-compatible URL", m.openAIEndpointLabel()})
 	}
 	rows = append(rows,
 		row{"LLM Provider", m.llmProviders[m.llmProviderIdx]},
@@ -682,6 +690,11 @@ func (m OnboardModel) renderSummary() string {
 		row{"Index Directory", m.indexDirInput.Value()},
 		row{"Vector Backend", m.selectedBackend()},
 	)
+	if m.a2aEnabled {
+		rows = append(rows, row{"Agent-to-Agent (A2A)", "enabled"})
+	} else {
+		rows = append(rows, row{"Agent-to-Agent (A2A)", "disabled"})
+	}
 	if m.mcpEnabled {
 		rows = append(rows, row{"MCP Server", "enabled"})
 	} else {
@@ -693,12 +706,16 @@ func (m OnboardModel) renderSummary() string {
 		rows = append(rows, row{"REST API Server", "disabled"})
 	}
 
-	box := BoxStyle.Width(56)
+	width := defaultWidth
+	if m.width > 0 {
+		width = min(m.width, defaultWidth)
+	}
+	box := BoxStyle.Width(width - 2)
 	var lines []string
 	for _, r := range rows {
-		label := lipgloss.NewStyle().Foreground(ColorAccent).Width(22).Render(r.label)
-		value := lipgloss.NewStyle().Foreground(ColorFg).Render(r.value)
-		lines = append(lines, fmt.Sprintf("  %s  %s", label, value))
+		label := lipgloss.NewStyle().Foreground(ColorAccent).Width(24).Render(r.label)
+		value := lipgloss.NewStyle().Foreground(ColorFg).Width(max(width-34, 10)).Render(r.value) // wraps under itself
+		lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, "  "+label, value))
 	}
 
 	b.WriteString(box.Render(strings.Join(lines, "\n")))
@@ -713,13 +730,13 @@ func (m OnboardModel) customHFStepNum() int {
 	if m.customHFForWhat == "emb" {
 		return 3
 	} else if m.customHFForWhat == "llm" {
-		return 6
+		return 8
 	}
-	return 8
+	return 10
 }
 
 func (m OnboardModel) renderServerPhase() string {
-	return m.renderSelect("13", "REST API Server",
+	return m.renderSelect("REST API Server",
 		"Enable the REST API server for programmatic access.\nRun with: gleann serve --addr "+m.serverAddrInput.Value(),
 		m.serverOptions, m.serverOptionIdx,
 		[]string{

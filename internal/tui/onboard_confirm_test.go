@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -60,6 +61,12 @@ func TestOnboardInstallChoiceFollowsTheEntry(t *testing.T) {
 			}
 
 			m, _ = step(t, open(), "enter")
+			if opt.uninstall {
+				if m.done || !m.askUninstall {
+					t.Fatalf("%s: %q must ask first", goos, opt.label)
+				}
+				m, _ = step(t, m, "y")
+			}
 			if !m.done {
 				m, _ = step(t, menuAt(t, m, phaseSummary))
 			}
@@ -131,7 +138,7 @@ func TestOnboardMenuEscDiscardsTheStep(t *testing.T) {
 		got := menuSave(t, m)
 		if got.EmbeddingProvider != want.EmbeddingProvider || got.LLMProvider != want.LLMProvider || got.Backend != want.Backend ||
 			got.IndexDir != want.IndexDir || got.OllamaHost != want.OllamaHost || got.RerankEnabled != want.RerankEnabled ||
-			*got.A2AEnabled != *want.A2AEnabled || got.MCPEnabled != want.MCPEnabled || got.ServerEnabled != want.ServerEnabled {
+			!reflect.DeepEqual(got.A2AEnabled, want.A2AEnabled) || got.MCPEnabled != want.MCPEnabled || got.ServerEnabled != want.ServerEnabled {
 			t.Errorf("%s: esc changed the saved settings:\n got %+v\nwant %+v", tc.name, got, want)
 		}
 	}
