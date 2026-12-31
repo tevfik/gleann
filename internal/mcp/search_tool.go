@@ -100,7 +100,7 @@ func (s *Server) buildSearchTool() mcp.Tool {
 var (
 	dateFromProperty = map[string]interface{}{
 		"type":        "string",
-		"description": "Only documents dated from this time on: a year, a month, a day or a minute (2026, 2026-11, 2026-11-03, 2026-11-03T09:30). The date of a document is the one stated for it (when a mail was sent, an event starts, an invoice was issued), else the one in its file name, else the one in the properties of a PDF or an Office file, else when the file was last written; results show it. For 'last month', 'in 2023' or 'this week' work out the dates yourself.",
+		"description": "Only documents dated from this time on: a year, a month, a day or a minute (2026, 2026-11, 2026-11-03, 2026-11-03T09:30). The date of a document is the one stated for it (when a mail was sent, an event starts, an invoice was issued), else the one in its file name, else the one in the properties of a PDF, an Office file, a photo or a recording, else when the file was last written; results show it. For 'last month', 'in 2023' or 'this week' work out the dates yourself.",
 	}
 	dateToProperty = map[string]interface{}{
 		"type":        "string",

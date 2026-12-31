@@ -233,8 +233,9 @@ CLI flags override both defaults and config file values.
                         # The documents that hold the words of the query, by their dates instead of the
                         # best first; without a query, the passages of the index by date. The date of a
                         # document is the one stated for it (a mail sent, an event, an invoice issued),
-                        # else the one in its file name, else the one in the properties of a PDF or an
-                        # Office file, else when the file was last written. The words
+                        # else the one in its file name, else the one in the properties of the file (a PDF
+                        # created, an Office file saved, a photo taken, a recording made), else when the
+                        # file was last written. The words
                         # "latest" or "last month" in a query are not read: use these flags.
                         # An index built by v1.30.2 or older needs `gleann index rebuild <name>` first.
 --explain               # Show why each result matched: most important segments

@@ -226,7 +226,7 @@ section and of the sections below it get the date as `date` in their metadata wi
 `date_source: document`, and the line is taken out of their text; a search can then be
 limited and ordered by it (`date_from`, `date_to`, `order` in the [REST API](api.md#search)).
 A document without such a line gets the date in its file name, the one in the properties
-of the file (when a PDF was created, an Office file last saved) or the time the file was
+of the file (when a PDF was created, an Office file last saved, a photo taken, a recording made) or the time the file was
 last written. The same line works in a Markdown file of your own, and the built-in
 readers write it for mails, mailboxes, calendar events and electronic invoices.
 
