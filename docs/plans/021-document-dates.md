@@ -236,7 +236,8 @@ request, 0.5 s here), and a model weaker than this one will read fewer questions
   folder of 49 papers from 1997 to 2004 that had been copied once, all file times were of
   2018.)
 - A question over all documents of a time ("the highest bill of this year") gets the
-  best passages of that time, as many as `top_k`, not all of them.
+  passages of that time up to the size of `top_k` long ones, and four times `top_k` at
+  most. That is a year of bills, not a year of mails.
 - The plan and the translation of a question in another language are two requests; one
   could do both.
 - A query that names a date ("invoice 14.05.2026") is no longer ranked up by the removed

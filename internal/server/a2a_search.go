@@ -86,7 +86,8 @@ func (m indexesSearcher) Search(ctx context.Context, query string, opts ...glean
 	if topK <= 0 {
 		topK = 10
 	}
-	out := make([]gleann.SearchResult, 0, topK)
+	topK = gleann.FilledTopK(opts, len(ranked), topK, func(i int) int { return len(ranked[i].Text) })
+	out := make([]gleann.SearchResult, 0, min(topK, len(ranked)))
 	for _, r := range ranked[:min(topK, len(ranked))] {
 		out = append(out, r.SearchResult)
 	}

@@ -62,7 +62,10 @@ type BuildInput struct {
 	Alpha    float32
 	K        int // 0 = keep all hits from the single index (still bounded by MaxChars)
 	MaxChars int
-	Cover    *CoverConfig
+	// Search are the options of the search: one that fills a time (gleann.WithFilledTime)
+	// lets more than K short passages in.
+	Search []gleann.SearchOption
+	Cover  *CoverConfig
 }
 
 // BuildResult is the numbered context block plus structured sources/passages.
@@ -188,7 +191,8 @@ func SelectHits(ranked []Hit, k, maxChars int, cover *CoverConfig, alpha float32
 // drift.
 func Build(in BuildInput) BuildResult {
 	ranked := RankHits(in.Order, in.PerIndex, in.Names, in.Alpha)
-	selected := SelectHits(ranked, in.K, in.MaxChars, in.Cover, in.Alpha)
+	k := gleann.FilledTopK(in.Search, len(ranked), in.K, func(i int) int { return len(ranked[i].Result.Text) })
+	selected := SelectHits(ranked, k, in.MaxChars, in.Cover, in.Alpha)
 	var parts []string
 	var sources []Source
 	var passages []Passage

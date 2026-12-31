@@ -43,7 +43,7 @@ func (p SearchPlan) Options() []SearchOption {
 	if !p.ByDate() {
 		return nil
 	}
-	opts := []SearchOption{WithDates(p.From, p.To), WithOrder(p.Order), func(c *SearchConfig) { c.Asked = p.asked }}
+	opts := []SearchOption{WithDates(p.From, p.To), WithOrder(p.Order), WithFilledTime(), func(c *SearchConfig) { c.Asked = p.asked }}
 	if len(p.Ext) > 0 {
 		opts = append(opts, func(c *SearchConfig) {
 			if c.FilterLogic != "or" || len(c.MetadataFilters) == 0 {

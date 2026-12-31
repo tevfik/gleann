@@ -734,6 +734,10 @@ type SearchConfig struct {
 	// itself (SearchPlan): the language of a question is read from it.
 	Asked string `json:"-"`
 
+	// FillTime lets more than TopK short passages in when DateFrom or DateTo limit the
+	// search (WithFilledTime).
+	FillTime bool `json:"-"`
+
 	// UseGraphContext enables graph-augmented search: each result is enriched
 	// with symbols from the same file and their caller/callee relationships.
 	UseGraphContext bool `json:"use_graph_context,omitempty"`

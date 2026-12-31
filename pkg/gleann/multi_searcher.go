@@ -148,6 +148,9 @@ func (ms *MultiSearcher) Search(ctx context.Context, query string, opts ...Searc
 	if topK <= 0 {
 		topK = 10
 	}
+	if searchOpts.fills() {
+		topK = filled(len(merged), topK, func(i int) int { return len(merged[i].Text) })
+	}
 	if len(merged) > topK {
 		merged = merged[:topK]
 	}

@@ -33,3 +33,22 @@ func TestContextNamesTheDatesOfDocuments(t *testing.T) {
 		}
 	}
 }
+
+// TestContextFillsATime: the results of several indexes for a question about a time
+// are cut to the size of K passages, not to K short ones (gleann.WithFilledTime).
+func TestContextFillsATime(t *testing.T) {
+	per := map[string][]gleann.SearchResult{}
+	for _, name := range []string{"bills", "mails"} {
+		for i := range 6 {
+			per[name] = append(per[name], gleann.SearchResult{ID: int64(i), Text: name, Score: 1})
+		}
+	}
+	in := BuildInput{PerIndex: per, Names: []string{"bills", "mails"}, K: 5}
+	if got := len(Build(in).Passages); got != 5 {
+		t.Errorf("%d passages, want 5", got)
+	}
+	in.Search = []gleann.SearchOption{gleann.WithFilledTime(), gleann.WithDates("2026", "")}
+	if got := len(Build(in).Passages); got != 12 {
+		t.Errorf("a question about a time: %d passages, want all 12", got)
+	}
+}

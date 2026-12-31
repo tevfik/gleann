@@ -750,6 +750,7 @@ func (s *Server) retrieveProxyContextLimited(
 		K:        k,
 		MaxChars: maxChars,
 		Cover:    cover,
+		Search:   searchOpts,
 	})
 	if note != "" && built.Context != "" {
 		built.Context = note + "\n\n" + built.Context

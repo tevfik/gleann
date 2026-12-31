@@ -403,7 +403,7 @@ func (s *LeannSearcher) Search(ctx context.Context, query string, opts ...Search
 	return results, nil
 }
 
-func (s *LeannSearcher) search(ctx context.Context, query string, opts ...SearchOption) ([]SearchResult, error) {
+func (s *LeannSearcher) search(ctx context.Context, query string, opts ...SearchOption) (found []SearchResult, err error) {
 	if !s.loaded {
 		return nil, fmt.Errorf("no index loaded; call Load() first")
 	}
@@ -421,12 +421,17 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 	if err := s.checkDated(ctx, searchOpts); err != nil {
 		return nil, err
 	}
+	if searchOpts.fills() {
+		few := topK
+		topK *= fillFactor
+		searchOpts.TopK = topK
+		defer func() { found = found[:filled(len(found), few, func(i int) int { return len(found[i].Text) })] }()
+	}
 	query = s.withTurkishLetters(ctx, query)
 	if f, ok := s.scorer.(*FTSScorer); ok {
 		query = store.SpellQueryDates(query, f.analyzer.Language == textlang.Turkish)
 	}
 	var results []SearchResult
-	var err error
 	if other, ok := s.otherLanguage(ctx, query, searchOpts); ok {
 		rr := searchOpts.CustomReranker
 		if rr == nil {

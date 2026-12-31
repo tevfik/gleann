@@ -688,6 +688,14 @@ month and so on), is cached, and is skipped when `translate_questions` is off or
 The prompt of the answer names today's date, and each passage of a document is headed
 with its date. This step costs one more request to the LLM per question.
 
+A question about a time is about all documents of that time: "what did I pay for
+electricity in 2026" needs twelve bills, not the ten best ones. So when a question is
+limited to a time and has no order, short passages after the first `top_k` go to the
+model as well, up to four times `top_k` and as long as all of them together are no
+longer than `top_k` passages of 1,500 characters. Long passages are not affected, and
+neither is a search, which returns `top_k` results. The same holds for the dates of
+`gleann ask --from --to` and of the MCP tool `gleann_ask`, and for the proxy.
+
 A note in front of the passages tells the model what the search did: which time they
 are limited to and that they come newest or oldest first. When nothing is found with the
 limits of the plan, or the index has no dates, the question is searched as it was typed
