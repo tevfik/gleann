@@ -598,7 +598,7 @@ func (sp *storePassages) Add(items []Item) ([]int64, error) {
 		delta := store.SourceDelta{Source: src}
 		for _, i := range groups[src] {
 			it := items[i]
-			_, metaJSON := splitItemMeta(withDate(it.Metadata, src, 0))
+			_, metaJSON := splitItemMeta(withDate(it.Metadata, src, 0, nil))
 			sectionID, sectionNodeID := store.DeriveSectionFields(src, it.Metadata)
 			kind := itemKind(src, it.Metadata)
 			s := slot

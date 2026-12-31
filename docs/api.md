@@ -633,7 +633,8 @@ index) and a `date_source` that says where it is from:
 | `date_source` | The date is |
 |---|---|
 | `document` | stated for the document: when a mail was sent, when an event starts, when an invoice was issued, or a [date mark](plugins.md#the-date-of-a-document) in its Markdown |
-| `name` | in the path of the file, which names at least a year and a month (`2026-11 rent.pdf`, `Bills/2026/03/…`, `03.11.2026.pdf`); a month without a day counts as its first day |
+| `name` | in the path of the file, which names at least a year and a month (`2026-11 rent.pdf`, `Bills/2026/03/…`, `03.11.2026.pdf`); a month without a day counts as its first day, or as the day in the properties of the file when that is in the same month |
+| `properties` | in the properties of the file: when a PDF was created, when an Office file (OOXML, OpenDocument) was last saved. Copying or downloading a file changes its time and not its properties |
 | `file` | when the file was last written |
 | `added` | when the passage was added, for text that is not from a file |
 

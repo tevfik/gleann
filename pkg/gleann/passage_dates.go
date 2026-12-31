@@ -22,10 +22,11 @@ const (
 
 // Where the date of a passage is from, the most telling first.
 const (
-	DateFromDocument = "document" // stated for it: when a message was sent, an event starts, an invoice was issued
-	DateFromName     = "name"     // in the name of the file: "2023-05 electricity.pdf"
-	DateFromFile     = "file"     // when the file was last written
-	DateFromAdding   = "added"    // when the passage was added, for one that is not from a file
+	DateFromDocument = "document"   // stated for it: when a message was sent, an event starts, an invoice was issued
+	DateFromName     = "name"       // in the name of the file: "2023-05 electricity.pdf"
+	DateFromProps    = "properties" // in the properties of the file: when a PDF was created, an Office file last saved
+	DateFromFile     = "file"       // when the file was last written
+	DateFromAdding   = "added"      // when the passage was added, for one that is not from a file
 )
 
 const dateWithClock = "2006-01-02T15:04"
@@ -42,10 +43,11 @@ func passageDate(md map[string]any) string {
 }
 
 // withDate returns the metadata of a passage of source with its date: the one stated
-// for it, else the one in the name of its file, else the time written, at which the
-// file was last written (0 for a passage that is not from a file: now). md is not
-// changed.
-func withDate(md map[string]any, source string, writtenNS int64) map[string]any {
+// for it, else the one in the name of its file, else the one in the properties of the
+// file (made, which may be nil), else the time written, at which the file was last
+// written (0 for a passage that is not from a file: now). A name that states a
+// month without a day takes the day from properties of that month. md is not changed.
+func withDate(md map[string]any, source string, writtenNS int64, made func() time.Time) map[string]any {
 	date, from := passageDate(md), DateFromDocument
 	if date != "" && md[MetaDateSource] != nil {
 		return md
@@ -54,8 +56,17 @@ func withDate(md map[string]any, source string, writtenNS int64) map[string]any 
 		if _, has := md[MetaDate]; has {
 			return md // not a date of ours: left as its writer meant it
 		}
+		var props time.Time
+		if made != nil {
+			props = made()
+		}
 		if named, ok := store.NameDate(source); ok {
 			date, from = named, DateFromName
+			if n, _ := store.ReadName(source); n.Day == 0 && props.Year() == n.Year && int(props.Month()) == n.Month {
+				date, from = props.Format(dateWithClock), DateFromProps
+			}
+		} else if !props.IsZero() {
+			date, from = props.Format(dateWithClock), DateFromProps
 		} else if writtenNS != 0 {
 			date, from = time.Unix(0, writtenNS).Format(dateWithClock), DateFromFile
 		} else {
@@ -95,6 +106,8 @@ func (r SearchResult) DateNote() string {
 		from = " (stated in the document)"
 	case DateFromName:
 		from = " (from the file name)"
+	case DateFromProps:
+		from = " (in the properties of the file)"
 	case DateFromFile:
 		from = " (file last written)"
 	case DateFromAdding:

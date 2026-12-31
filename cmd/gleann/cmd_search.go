@@ -50,7 +50,8 @@ Options:
                           2026-11-03, 2026-11-03T09:30). The date of a document
                           is the one stated for it (a mail sent, an event, an
                           invoice issued), else the one in its file name, else
-                          when the file was last written
+                          the one in the properties of a PDF or an Office file,
+                          else when the file was last written
   --newest, --oldest      Return the documents that hold the words of the query
                           by their dates instead of the best first; without a
                           query, list the documents by date

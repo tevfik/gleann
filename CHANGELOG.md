@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **PDF and Office files are dated by their own properties.** A document without a stated date and without one in its name had the time its file was last written, and copying, downloading or syncing a folder sets that to the day of the copy. Now the time a PDF was created or an Office file (`.docx`, `.xlsx`, `.pptx`, `.odt`, ...) was last saved comes first, with `date_source: properties`; a file name with a month and no day takes the day from there when the month is the same. A folder of old papers copied in 2018 is now dated 1997 to 2004. Files get the better date when they are indexed again: `gleann index rebuild <name>` does it for a whole index.
+
 ## [v1.30.3] — 2026-12-31
 
 ### Added

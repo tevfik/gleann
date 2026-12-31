@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tevfik/gleann/internal/analysis"
@@ -90,10 +91,11 @@ func sourceDeltas(an analysis.Analyzer, items []Item, slots []int64, sourceDir s
 	idxs := make([][]int, 0, len(order))
 	for _, src := range order {
 		delta := store.SourceDelta{Source: src, File: readFileRow(src, sourceDir, states)}
+		made := sync.OnceValue(func() time.Time { return sourceMade(src, sourceDir, delta.File.MtimeNS) })
 		for _, i := range groups[src] {
 			it := items[i]
 			kind := itemKind(src, it.Metadata)
-			_, metaJSON := splitItemMeta(withDate(it.Metadata, src, delta.File.MtimeNS))
+			_, metaJSON := splitItemMeta(withDate(it.Metadata, src, delta.File.MtimeNS, made))
 			sectionID, sectionNodeID := store.DeriveSectionFields(src, it.Metadata)
 			np := store.NewPassage{
 				Text:          it.Text,

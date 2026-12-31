@@ -46,6 +46,7 @@ that builds the index.
 |---|---|
 | `document` | stated for the document: a date mark (2.2), or a `date` the item already carries |
 | `name` | the path of the file, when it names a year and a month (`store.NameDate`) |
+| `properties` | the properties of a PDF (created) or an Office file (last saved); added after v1.30.3 |
 | `file` | the time the file was last written |
 | `added` | now, for a passage that is not from a file |
 
@@ -229,8 +230,11 @@ request, 0.5 s here), and a model weaker than this one will read fewer questions
   appointment" does not find the next one of a weekly event.
 - Versions in names (`offer_v3.docx`) no longer order documents; the time of the file
   does.
-- PDFs and scans get the time of the file. The creation date in the metadata of a PDF
-  would be a stated date; the document plugin can send it as a mark (not done).
+- Pictures and recordings get the time of the file. (PDF and Office files did too, up to
+  v1.30.3. gleann reads their properties itself instead of having the document plugin send
+  a mark: it works with every reader, and the date in a file name still comes first. In a
+  folder of 49 papers from 1997 to 2004 that had been copied once, all file times were of
+  2018.)
 - The MCP tools for progressive retrieval have no date parameters, and `gleann ask` has
   no flags for them (the plan sets them).
 - A question over all documents of a time ("the highest bill of this year") gets the

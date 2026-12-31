@@ -131,18 +131,18 @@ func TestWithDate(t *testing.T) {
 		{"a year is no date", map[string]any{}, "report 2023.pdf", written, "2024-03-09T14:05", DateFromFile},
 		{"its own source is kept", map[string]any{MetaDate: "2026-01-02", MetaDateSource: "plugin"}, "a.pdf", written, "2026-01-02", "plugin"},
 	} {
-		got := withDate(tc.md, tc.source, tc.written)
+		got := withDate(tc.md, tc.source, tc.written, nil)
 		if got[MetaDate] != tc.date || got[MetaDateSource] != tc.by {
 			t.Errorf("%s: %v (%v), want %s (%s)", tc.name, got[MetaDate], got[MetaDateSource], tc.date, tc.by)
 		}
 	}
 	md := map[string]any{"k": 1}
-	if got := withDate(md, "", 0); got[MetaDateSource] != DateFromAdding || passageDate(got) == "" || len(md) != 1 {
+	if got := withDate(md, "", 0, nil); got[MetaDateSource] != DateFromAdding || passageDate(got) == "" || len(md) != 1 {
 		t.Errorf("a passage that is not from a file: %v, its metadata %v", got, md)
 	}
 	// Text under the key that is no date of this form is left to its writer.
 	other := map[string]any{MetaDate: "15.12.2026"}
-	if got := withDate(other, "a.md", written); !reflect.DeepEqual(got, other) || passageDate(got) != "" {
+	if got := withDate(other, "a.md", written, nil); !reflect.DeepEqual(got, other) || passageDate(got) != "" {
 		t.Errorf("a date in another form: %v", got)
 	}
 }
