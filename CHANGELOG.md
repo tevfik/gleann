@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - **`gleann ask` takes `--from`, `--to`, `--newest` and `--oldest`**, like `gleann search`. The model still reads the time out of a question without them; the flags are for a script, for a model that reads it wrong, and they save the request for the plan. The MCP tools `gleann_search_ids`, `gleann_retrieve` and `gleann_ask` take `date_from`, `date_to` and `order`, which only `gleann_search` and `gleann_search_multi` had.
+- **The web UI searches by date.** In search mode there are two dates and an order (best, newest or oldest first) next to the index, and every source of a document shows its date.
 
 ### Changed
 - **PDFs, Office files, photos and recordings are dated by their own properties.** A document without a stated date and without one in its name had the time its file was last written, and copying, downloading or syncing a folder sets that to the day of the copy. Now the time a PDF was created or an Office file (`.docx`, `.xlsx`, `.pptx`, `.odt`, ...) was last saved, a photo (`.jpg`) was taken or a recording (`.m4a`, `.mp4`, `.mov`) was made comes first, with `date_source: properties`; a file name with a month and no day takes the day from there when the month is the same. A folder of old papers copied in 2018 is now dated 1997 to 2004. Files get the better date when they are indexed again: `gleann index rebuild <name>` does it for a whole index.

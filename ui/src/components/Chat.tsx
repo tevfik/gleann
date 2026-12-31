@@ -8,7 +8,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router-dom';
 import type { Source, Message, ConversationSummary } from '../types';
-import { copiesNote, isLocalImage, uploadIndexName } from './chatModel';
+import { copiesNote, dateOptions, isLocalImage, sourceDate, uploadIndexName, type SearchDates } from './chatModel';
 import { Modal } from './Modal';
 
 // The conversation on screen, kept while another page is open and over a reload.
@@ -246,6 +246,9 @@ const ChatMessageItem = memo(function ChatMessageItem({
                           {src.metadata.source}
                         </span>
                       )}
+                      {sourceDate(src) && (
+                        <span className="text-gray-400 text-[10px] whitespace-nowrap">{sourceDate(src)}</span>
+                      )}
                       {src.score !== undefined && (
                         <span className="text-gray-500 text-[10px]">score: {src.score.toFixed(3)}</span>
                       )}
@@ -274,6 +277,7 @@ export function Chat() {
   const [selectedIndex, setSelectedIndex] = useState<string>('');
   
   const [mode, setMode] = useState<'ask' | 'search'>('ask');
+  const [dates, setDates] = useState<SearchDates>({ from: '', to: '', order: '' });
   const [visionRAG, setVisionRAG] = useState(false);
   
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -450,7 +454,7 @@ export function Chat() {
         const response = await fetch(`/api/indexes/${selectedIndex}/search`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: userQuery, top_k: 10 })
+          body: JSON.stringify({ query: userQuery, top_k: 10, ...dateOptions(dates) })
         });
         
         if (!response.ok) {
@@ -843,6 +847,41 @@ export function Chat() {
                     </select>
                   </div>
                   
+                  {mode === 'search' && (
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-gray-300">
+                      <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Dated:</span>
+                      <input
+                        type="date"
+                        aria-label="Documents dated from"
+                        title="Only documents dated from this day on"
+                        value={dates.from}
+                        max={dates.to || undefined}
+                        onChange={e => setDates({ ...dates, from: e.target.value })}
+                        className="bg-black/30 border border-white/10 rounded-lg px-2 py-0.5 outline-none hover:bg-white/5 [color-scheme:dark]"
+                      />
+                      <span className="text-gray-500">to</span>
+                      <input
+                        type="date"
+                        aria-label="Documents dated up to"
+                        title="Only documents dated up to this day"
+                        value={dates.to}
+                        min={dates.from || undefined}
+                        onChange={e => setDates({ ...dates, to: e.target.value })}
+                        className="bg-black/30 border border-white/10 rounded-lg px-2 py-0.5 outline-none hover:bg-white/5 [color-scheme:dark]"
+                      />
+                      <select
+                        aria-label="Order of the results"
+                        value={dates.order}
+                        onChange={e => setDates({ ...dates, order: e.target.value as SearchDates['order'] })}
+                        className="bg-black/30 border border-white/10 rounded-lg px-2 py-1 outline-none hover:bg-white/5 cursor-pointer"
+                      >
+                        <option value="">Best first</option>
+                        <option value="newest">Newest first</option>
+                        <option value="oldest">Oldest first</option>
+                      </select>
+                    </div>
+                  )}
+
                   {mode === 'ask' && (
                     <div className="flex items-center ml-auto">
                       <button

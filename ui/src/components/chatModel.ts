@@ -25,3 +25,22 @@ export function copiesNote(src: { also_in?: string[]; copies?: number }): string
   if (files.length === 0) return '';
   return `Also in: ${files.join(', ')}${(src.copies ?? 0) > files.length ? ', ...' : ''}`;
 }
+
+// SearchDates are the dates and the order chosen for a search, '' for none.
+export type SearchDates = { from: string; to: string; order: '' | 'newest' | 'oldest' };
+
+// dateOptions are the fields of a search request for them, only those that are set.
+export function dateOptions(d: SearchDates): { date_from?: string; date_to?: string; order?: string } {
+  return {
+    ...(d.from && { date_from: d.from }),
+    ...(d.to && { date_to: d.to }),
+    ...(d.order && { order: d.order }),
+  };
+}
+
+// sourceDate is when the document of a source is from, or ''. The date of source code
+// is only that of its file and says nothing.
+export function sourceDate(src: { metadata?: { date?: unknown; kind?: unknown } }): string {
+  const { date, kind } = src.metadata ?? {};
+  return typeof date === 'string' && kind !== 'code' ? date.replace('T', ' ') : '';
+}
