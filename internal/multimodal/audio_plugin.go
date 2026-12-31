@@ -5,7 +5,7 @@
 //
 //	POST /convert (multipart file=<audio>) → { "markdown": "<transcript>" }
 //
-// This matches the gleann-plugin-sound API so installing the whisper.cpp
+// This matches the gleann-plugin-sound API so installing that
 // plugin transparently enables high-quality multilingual transcription
 // without code changes.
 package multimodal

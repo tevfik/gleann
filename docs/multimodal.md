@@ -126,10 +126,10 @@ The pipeline:
 
 Audio files can be processed in two ways:
 
-1. **Plugin-based transcription**: `gleann-plugin-sound` uses whisper.cpp for speech-to-text
+1. **Plugin-based transcription**: `gleann-plugin-sound` runs the speech model on your machine (TinyASR by default; Whisper and others), or asks a server
 2. **Model-native**: Multimodal models with audio support (e.g., Gemma 4) process audio directly
 
-Whisper detects the spoken language itself, which can go wrong for short clips (Turkish heard as Hungarian). If your audio is in one language, set it: `gleann config set audio_language tr` (or `GLEANN_AUDIO_LANGUAGE=tr`; needs gleann-plugin-sound 1.3.5 or newer, a running `gleann index watch` keeps its start-up config). gleann then sends the language to the transcription plugin with every file of a build, sync, watch update and upload. For a corpus in a few known languages, set a list (`gleann config set audio_language tr,en`): the plugin detects among those languages only, then transcribes with the most probable one. A single code on a mixed corpus makes the other clips come out wrong (or be refused as having no speech). Already indexed audio is not read again by `index sync`; rebuild the index. See `audio_language` in [configuration](configuration.md).
+The plugin hears the spoken language itself, which can go wrong for short clips (Whisper heard Turkish as Hungarian). If your audio is in one language, set it: `gleann config set audio_language tr` (or `GLEANN_AUDIO_LANGUAGE=tr`; needs gleann-plugin-sound 1.3.5 or newer, a running `gleann index watch` keeps its start-up config). gleann then sends the language to the transcription plugin with every file of a build, sync, watch update and upload. For a corpus in a few known languages, set a list (`gleann config set audio_language tr,en`): the plugin detects among those languages only, then transcribes with the most probable one. A single code on a mixed corpus makes the other clips come out wrong (or be refused as having no speech). Already indexed audio is not read again by `index sync`; rebuild the index. See `audio_language` in [configuration](configuration.md).
 
 In the TUI, use `/audio` to attach audio files (50 MB limit).
 

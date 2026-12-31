@@ -16,7 +16,7 @@ Plugins are standalone executables that expose a local HTTP API. Gleann manages 
 | Plugin | Formats | Backend | Description |
 |--------|---------|---------|-------------|
 | [gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs) | PDF, DOCX, DOC, XLSX, XLS, PPTX, PPT, CSV, TXT, MD, PNG, JPG | Go + C (`bitllm.c` Docling BitNet 1.58b VLM) | Standalone native document extraction with OCR & OTSL table parsing |
-| [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, WEBM, MP4, MKV, AVI | whisper.cpp | Audio/video transcription |
+| [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, WEBM, MP4, MKV, AVI | Go + `gleann-asr-helper` (TinyASR, Whisper and other GGUF models) or an OpenAI-compatible server | Audio/video transcription |
 
 `gleann-plugin-marker` (Python, marker-pdf + Surya OCR) is archived and no longer
 listed in the catalog; gleann-plugin-docs replaces it. `gleann plugin install marker`
@@ -339,7 +339,7 @@ cat ~/.gleann/logs/my-plugin.log
 
 - [gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs) — PDF/DOCX/Office (Go + C: in-process Docling BitNet VLM + OTSL table parser, fast pdftotext hybrid)
 - [gleann-plugin-marker](https://github.com/tevfik/gleann-plugin-marker) — archived; High-accuracy PDF/DOCX/images (Python: marker-pdf + Surya OCR)
-- [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) — Audio transcription (Go + whisper.cpp)
+- [gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound) — Audio transcription (Go; the models run in a helper process: TinyASR, transcribe.cpp)
 ## Formats gleann Reads without a Plugin
 
 The built-in readers know PDF with a text layer, DOCX, PPTX, XLSX (also with macros and as templates, such as `.xlsm`), UDF documents of UYAP, electronic invoices (UBL `.xml`), ODT, ODS, ODP, RTF, EPUB, HTML, CSV, Jupyter notebooks, saved e-mail (`.eml` and the `.msg` of Outlook), mailboxes (`.mbox`), calendars (`.ics`), contacts (`.vcf`) and web archives (`.mht`). Scans, images and the old `.doc`, `.xls` and `.ppt` need the docs plugin.

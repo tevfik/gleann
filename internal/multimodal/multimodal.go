@@ -257,7 +257,7 @@ func (p *Processor) ProcessFile(path string) ProcessResult {
 	}
 
 	// Bug #1: audio files are routed to a dedicated transcription plugin
-	// (e.g. gleann-plugin-sound running whisper.cpp) when GLEANN_AUDIO_PLUGIN_URL
+	// (e.g. gleann-plugin-sound) when GLEANN_AUDIO_PLUGIN_URL
 	// is configured. The fallback (Ollama VLM) only works for the small set
 	// of audio-capable vision models (Gemma 4) and produces unusable
 	// transcripts for the rest.

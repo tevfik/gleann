@@ -7,7 +7,7 @@ Step-by-step instructions for installing gleann plugins.
 | Plugin | Formats | What It Does |
 |--------|---------|-------------|
 | **[gleann-plugin-docs](https://github.com/tevfik/gleann-plugin-docs)** | PDF, DOCX, DOC, XLSX, XLS, PPTX, PPT, CSV, TXT, MD, PNG, JPG | Extracts text, tables and structure from documents, scans and images |
-| **[gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound)** | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, WEBM, MP4, MKV, AVI | Transcribes audio/video files using whisper.cpp |
+| **[gleann-plugin-sound](https://github.com/tevfik/gleann-plugin-sound)** | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, WEBM, MP4, MKV, AVI | Transcribes audio/video files on your machine (TinyASR, Whisper and others) |
 
 ## Method 1: Via TUI (Recommended)
 
