@@ -218,8 +218,7 @@ type OnboardResult struct {
 	proxyUpstreamsShown string
 
 	// CLI behavior.
-	Quiet    bool `json:"quiet,omitempty"`     // Suppress status messages.
-	WordWrap int  `json:"word_wrap,omitempty"` // Wrap output at N columns (0 = terminal width).
+	WordWrap int `json:"word_wrap,omitempty"` // Wrap output at N columns (0 = terminal width).
 
 	// Custom roles: name → []system-prompt-lines.
 	Roles map[string][]string `json:"roles,omitempty"`

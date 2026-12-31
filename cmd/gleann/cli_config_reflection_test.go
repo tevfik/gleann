@@ -37,7 +37,6 @@ var savedConfigFieldAllowlist = map[string]string{
 	"MCPEnabled":         "MCP server toggle consumed by the MCP command/TUI; gleann.Config has no field",
 	"InstallPath":        "installer-only value (cmd_install)",
 	"InstallCompletions": "installer-only value (cmd_install)",
-	"Quiet":              "CLI output formatting",
 	"WordWrap":           "CLI output formatting (cmd_query)",
 	"Roles":              "custom agent prompts read by the agent registry, not an index setting",
 	"FormatText":         "output-format templates read by chat, not an index setting",
