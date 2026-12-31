@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file.
 - **A question about a time is answered from all short documents of that time.** "What did I pay for electricity in 2026?" needs twelve bills, and the model got the ten best passages. When a question is limited to a time, short passages after the first `top_k` go to the model as well: up to four times `top_k`, and as long as all together are no longer than `top_k` passages of 1,500 characters. Holds for `ask`, the chats, the proxy, A2A and MCP `gleann_ask`; a search still returns `top_k` results. On a made-up archive of 144 bills, the twelve of a year were ranked first for each of eight questions and ten of them reached the model; now all do.
 - **PDFs, Office files, photos and recordings are dated by their own properties.** A document without a stated date and without one in its name had the time its file was last written, and copying, downloading or syncing a folder sets that to the day of the copy. Now the time a PDF was created or an Office file (`.docx`, `.xlsx`, `.pptx`, `.odt`, ...) was last saved, a photo (`.jpg`) was taken or a recording (`.m4a`, `.mp4`, `.mov`) was made comes first, with `date_source: properties`; a file name with a month and no day takes the day from there when the month is the same. A folder of old papers copied in 2018 is now dated 1997 to 2004. Files get the better date when they are indexed again: `gleann index rebuild <name>` does it for a whole index.
 
+### Fixed
+- **A table with cells far apart no longer fills the memory.** Every row of a CSV, Excel or OpenDocument table was filled up to the width of the widest one, so a file of a few megabytes with one very wide row, or with cells in far columns, could need hundreds of gigabytes. Such a table is now written without its empty cells; ordinary tables are written as before.
+
 ## [v1.30.3] — 2026-12-31
 
 ### Added

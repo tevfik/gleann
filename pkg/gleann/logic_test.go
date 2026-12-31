@@ -192,7 +192,7 @@ func TestParseReActStep_Empty(t *testing.T) {
 	}
 }
 
-// ── doc_native: renderMarkdownTable, padRow ───────────────────
+// ── doc_native: renderMarkdownTable ───────────────────
 
 func TestRenderMarkdownTable_Empty_(t *testing.T) {
 	if renderMarkdownTable(nil) != "" {
@@ -231,13 +231,6 @@ func TestRenderMarkdownTable_UnevenRows(t *testing.T) {
 	result := renderMarkdownTable(rows)
 	if result == "" {
 		t.Fatal("expected non-empty table")
-	}
-}
-
-func TestPadRow_Wider(t *testing.T) {
-	row := padRow([]string{"a"}, 3)
-	if len(row) != 3 || row[0] != "a" || row[1] != "" || row[2] != "" {
-		t.Fatalf("unexpected: %v", row)
 	}
 }
 

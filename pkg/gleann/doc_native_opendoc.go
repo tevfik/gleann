@@ -130,7 +130,11 @@ func (o *openReader) end(name string) {
 		}
 	case "table":
 		if o.depth == 1 {
-			o.rows = compactRows(o.rows)
+			var cells sheetCells
+			for _, row := range o.rows {
+				cells.add(row)
+			}
+			o.rows = cells.table()
 		}
 		o.endTable("tbl")
 	}

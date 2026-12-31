@@ -29,34 +29,6 @@ func TestRenderMarkdownTable(t *testing.T) {
 	}
 }
 
-func TestPadRowEdgeCases(t *testing.T) {
-	tests := []struct {
-		name  string
-		row   []string
-		width int
-		want  int
-	}{
-		{"shorter", []string{"a"}, 3, 3},
-		{"exact", []string{"a", "b"}, 2, 2},
-		{"empty", nil, 3, 3},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := padRow(tt.row, tt.width)
-			if len(got) != tt.want {
-				t.Errorf("len = %d, want %d", len(got), tt.want)
-			}
-			// Verify original values preserved
-			for i := 0; i < len(tt.row) && i < len(got); i++ {
-				if got[i] != tt.row[i] {
-					t.Errorf("got[%d] = %q, want %q", i, got[i], tt.row[i])
-				}
-			}
-		})
-	}
-}
-
 func TestHtmlToMarkdownExtended(t *testing.T) {
 	tests := []struct {
 		name     string

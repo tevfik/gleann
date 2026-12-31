@@ -206,27 +206,12 @@ func (n *NativeExtractor) extractCSV(filePath string) (string, error) {
 	if len(records) == 0 {
 		return "", nil
 	}
-	// A row can have more cells than the header; none is dropped.
-	width := 0
 	for _, row := range records {
-		width = max(width, len(row))
-	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", filepath.Base(filePath))
-	cells := make([]string, width)
-	for r, row := range records {
-		clear(cells)
 		for i, cell := range row {
-			cells[i] = csvCell.Replace(cell)
-		}
-		b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
-		if r == 0 {
-			b.WriteString("|" + strings.Repeat(" --- |", width) + "\n")
+			row[i] = csvCell.Replace(cell)
 		}
 	}
-
-	return b.String(), nil
+	return fmt.Sprintf("# %s\n\n", filepath.Base(filePath)) + renderMarkdownTable(records), nil
 }
 
 // csvCell keeps the text of a cell inside its table row.
@@ -262,37 +247,43 @@ func csvDelimiter(text string) (string, rune) {
 }
 
 // renderMarkdownTable converts a 2D string grid into a markdown table.
-// The first row is treated as the header.
+// The first row is treated as the header. A row can have more cells than the
+// header; none is dropped. Short rows are filled up to the width of the table,
+// unless that is out of proportion.
 func renderMarkdownTable(rows [][]string) string {
-	if len(rows) == 0 {
-		return ""
-	}
-
-	// Find max column count.
-	maxCols := 0
+	width, cells := 0, 0
 	for _, row := range rows {
-		if len(row) > maxCols {
-			maxCols = len(row)
-		}
+		width = max(width, len(row))
+		cells += len(row)
 	}
-	if maxCols == 0 {
+	if width == 0 {
 		return ""
 	}
+	fill := worthFilling(len(rows), width, cells)
 
 	var b strings.Builder
-
-	// Header row.
-	header := padRow(rows[0], maxCols)
-	b.WriteString("| " + strings.Join(header, " | ") + " |\n")
-	b.WriteString("|" + strings.Repeat(" --- |", maxCols) + "\n")
-
-	// Data rows.
-	for _, row := range rows[1:] {
-		cells := padRow(row, maxCols)
-		b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+	for i, row := range rows {
+		b.WriteString("|")
+		for _, cell := range row {
+			b.WriteString(" " + cell + " |")
+		}
+		n := max(len(row), 1)
+		if fill {
+			n = width
+		}
+		b.WriteString(strings.Repeat("  |", n-len(row)) + "\n")
+		if i == 0 {
+			b.WriteString("|" + strings.Repeat(" --- |", n) + "\n")
+		}
 	}
-
 	return b.String()
+}
+
+// worthFilling reports whether a table with that many cells gets the empty cells
+// that make all its rows equally wide. One very wide row among many short ones, or
+// cells far apart, would turn a file of a megabyte into gigabytes of empty cells.
+func worthFilling(rows, width, cells int) bool {
+	return rows*width-cells <= max(1_000_000, 10*cells)
 }
 
 // ── XLSX ───────────────────────────────────────────────────────
@@ -311,71 +302,86 @@ func (n *NativeExtractor) extractXLSX(filePath string) (string, error) {
 	for _, sheet := range f.GetSheetList() {
 		b.WriteString(fmt.Sprintf("## %s\n\n", sheet))
 
-		rows, err := f.GetRows(sheet)
-		if err != nil || len(rows) == 0 {
+		rows, err := f.Rows(sheet)
+		if err != nil {
 			continue
 		}
-
-		// A sheet can hold a few cells far apart: rows and columns without any
-		// text are left out, or they would fill the index with empty tables.
-		rows = compactRows(rows)
-		if len(rows) == 0 {
-			continue
-		}
-		for i, row := range rows {
-			b.WriteString("| " + strings.Join(row, " | ") + " |\n")
-			if i == 0 {
-				b.WriteString("|" + strings.Repeat(" --- |", len(row)) + "\n")
+		// Row by row: together, rows with a cell in a far column need the memory of
+		// all the empty cells before it.
+		var cells sheetCells
+		for rows.Next() {
+			row, err := rows.Columns()
+			cells.add(row)
+			if err != nil {
+				break
 			}
 		}
-		b.WriteString("\n")
+		_ = rows.Close() // of a damaged sheet, the rows before the damage are kept
+		if table := renderMarkdownTable(cells.table()); table != "" {
+			b.WriteString(table + "\n")
+		}
 	}
 
 	return b.String(), nil
 }
 
-// compactRows drops the rows and columns without text, pads all rows to the same
-// width and keeps the text of each cell inside its table cell.
-func compactRows(rows [][]string) [][]string {
-	var used []bool
-	var kept [][]string
-	for _, row := range rows {
-		empty := true
-		for i, cell := range row {
-			if strings.TrimSpace(cell) == "" {
-				continue
-			}
-			empty = false
-			for len(used) <= i {
-				used = append(used, false)
-			}
-			used[i] = true
+// sheetCells collects the cells with text of a sheet, which can lie far apart. Rows
+// and columns without any text are left out, or they would fill the index with
+// empty tables.
+type sheetCells struct {
+	rows  [][]sheetCell
+	used  []bool // the columns with text
+	cells int
+}
+
+type sheetCell struct {
+	column int
+	text   string
+}
+
+func (s *sheetCells) add(row []string) {
+	var cells []sheetCell
+	for i, cell := range row {
+		if strings.TrimSpace(cell) == "" {
+			continue
 		}
-		if !empty {
-			kept = append(kept, row)
+		for len(s.used) <= i {
+			s.used = append(s.used, false)
+		}
+		s.used[i] = true
+		cells = append(cells, sheetCell{i, csvCell.Replace(cell)})
+	}
+	if len(cells) > 0 {
+		s.rows = append(s.rows, cells)
+		s.cells += len(cells)
+	}
+}
+
+// table returns the rows with each cell in its column. Where the cells are so far
+// apart that this is out of proportion, a row has only its cells with text.
+func (s *sheetCells) table() [][]string {
+	columns, width := make([]int, len(s.used)), 0
+	for i, used := range s.used {
+		columns[i] = width
+		if used {
+			width++
 		}
 	}
-	out := make([][]string, len(kept))
-	for r, row := range kept {
-		row = padRow(row, max(len(used), len(row)))
-		for i, u := range used {
-			if u {
-				out[r] = append(out[r], csvCell.Replace(row[i]))
+	fill := worthFilling(len(s.rows), width, s.cells)
+	out := make([][]string, len(s.rows))
+	for r, cells := range s.rows {
+		if fill {
+			out[r] = make([]string, width)
+		}
+		for _, c := range cells {
+			if fill {
+				out[r][columns[c.column]] = c.text
+			} else {
+				out[r] = append(out[r], c.text)
 			}
 		}
 	}
 	return out
-}
-
-// padRow pads a row to the given width with empty strings.
-func padRow(row []string, width int) []string {
-	cells := make([]string, width)
-	for i := range cells {
-		if i < len(row) {
-			cells[i] = row[i]
-		}
-	}
-	return cells
 }
 
 // ── PDF ────────────────────────────────────────────────────────

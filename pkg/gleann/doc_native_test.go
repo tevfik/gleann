@@ -318,17 +318,6 @@ func TestHtmlToMarkdown(t *testing.T) {
 	}
 }
 
-func TestPadRow(t *testing.T) {
-	row := []string{"a", "b"}
-	padded := padRow(row, 4)
-	if len(padded) != 4 {
-		t.Fatalf("expected 4 cells, got %d", len(padded))
-	}
-	if padded[0] != "a" || padded[1] != "b" || padded[2] != "" || padded[3] != "" {
-		t.Errorf("unexpected padding: %v", padded)
-	}
-}
-
 // ── Test helpers ───────────────────────────────────────────────
 
 type docxParagraph struct {
