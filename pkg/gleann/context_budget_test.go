@@ -218,8 +218,18 @@ func TestSelectBudgetedContext100CandidatesLatency(t *testing.T) {
 	}
 	t.Logf("CELF 100 candidates -> selected=%d tokens=%d/%d branch=%s elapsed=%s",
 		rep.SelectedCount, rep.TokensUsed, rep.TokenBudget, rep.ChosenBranch, rep.Elapsed.Round(time.Microsecond))
-	if rep.Elapsed > 200*time.Millisecond {
-		t.Errorf("CELF took %s on 100 candidates, expected fast execution", rep.Elapsed)
+	// It takes 2 to 7 ms. One run can be held up by whatever else the machine
+	// does, so only a selection that is slow every time fails.
+	fastest := rep.Elapsed
+	for range 4 {
+		if fastest <= 200*time.Millisecond {
+			break
+		}
+		_, again := SelectBudgetedContext(context.Background(), results, BudgetedSelectConfig{TokenBudget: 1500})
+		fastest = min(fastest, again.Elapsed)
+	}
+	if fastest > 200*time.Millisecond {
+		t.Errorf("CELF took %s on 100 candidates at best, expected fast execution", fastest)
 	}
 }
 
