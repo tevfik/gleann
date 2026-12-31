@@ -836,3 +836,4 @@ a 2-core machine it raises search time from ~60 ms to ~1.1 s per query.
 | LLM listwise rerank (qwen3.5:9b, 20 files) | MRR +0.10 | 2.6 s per query, no better than HyDE + cross-encoder |
 | gte-modernbert cross-encoder ⊕ RRF | MRR +0.095 | 11.8 s per query on CPU |
 | LLM entity/relation KG for retrieval | MRR +0.017 (n.s.) | 16–38 h to extract a full index |
+| Telling from the best reranker score (mMARCO MiniLM-L12, raw) that no passage answers the question | the same question with and without its passage among the results. XQuAD, 298 questions in two languages: AUC 0.96, one score for both languages refuses 5% of the answerable questions and catches 79% of the others. A made-up personal archive (mail, contacts, calendar, bills), 127 questions: AUC 0.72, the same score catches 17% | the passage left behind is somebody else's phone number or the bill of another month, which the reranker finds nearly as good; each kind of question would need a limit of its own |
