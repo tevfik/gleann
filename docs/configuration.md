@@ -229,7 +229,8 @@ CLI flags override both defaults and config file values.
                         # A missing value, an empty --filter= or a bad operator exits 2.
 --from <date>           # Only documents dated from this time on: 2026, 2026-11, 2026-11-03 or 2026-11-03T09:30
 --to <date>             # Only documents dated up to this time; a year or a month includes all of it
---newest, --oldest      # The documents that hold the words of the query, by their dates instead of the
+--newest, --oldest      # (all four also for `ask`, which then does not let the model read the time out of the question)
+                        # The documents that hold the words of the query, by their dates instead of the
                         # best first; without a query, the passages of the index by date. The date of a
                         # document is the one stated for it (a mail sent, an event, an invoice issued),
                         # else the one in its file name, else the one in the properties of a PDF or an

@@ -209,6 +209,38 @@ func TestCLIAskIndexResolution(t *testing.T) {
 	mustContain(t, "unquoted question", r.Err, "Available indexes")
 }
 
+func TestCLIAskByDate(t *testing.T) {
+	e := newCLIEnv(t)
+	for name, text := range map[string]string{
+		"2026-08-01 internet.md": "# Invoice\n\nThe internet invoice of the summer: 310.",
+		"2026-10-01 internet.md": "# Invoice\n\nThe internet invoice of the autumn: 470.",
+	} {
+		if err := os.WriteFile(filepath.Join(e.Docs, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.build("bills")
+	for _, c := range []struct {
+		flags     []string
+		has, hasn string
+	}{
+		{[]string{"--from", "2026-09"}, "470", "310"},
+		{[]string{"--to=2026-09"}, "310", "470"},
+		{[]string{"--newest", "--top-k", "1"}, "470", "310"},
+		{[]string{"--oldest", "--top-k", "1", "--agent"}, "", ""},
+	} {
+		r := e.run(append([]string{"ask", "bills", "internet invoice", "--no-cache"}, c.flags...)...)
+		wantExit(t, r, 0)
+		body := e.Ollama.lastBody("/api/chat")
+		if !strings.Contains(body, c.has) || c.hasn != "" && strings.Contains(body, c.hasn) {
+			t.Errorf("%v: the model got %s", c.flags, body)
+		}
+	}
+	r := e.run("ask", "bills", "internet invoice", "--from", "last month")
+	wantExit(t, r, 2)
+	mustContain(t, "a wrong date", r.Err, "--from")
+}
+
 func TestCLIAskErrors(t *testing.T) {
 	e := newCLIEnv(t)
 	r := e.run("ask")

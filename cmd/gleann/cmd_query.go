@@ -266,6 +266,14 @@ func cmdAsk(args []string) {
 		// here to reach both single- and multi-index retrieval.
 		config.SearchConfig.MetadataFilters = askFilters
 	}
+	dateOpts, err := parseCLIDates(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: "+err.Error())
+		exitFunc(2)
+	}
+	for _, o := range dateOpts { // for the searches of the agent, which are not the chat's
+		o(&config.SearchConfig)
+	}
 
 	positional, attachFiles := extractPositionalArgs(args)
 
@@ -320,6 +328,7 @@ func cmdAsk(args []string) {
 	if cb, _ := numberFlag(args, "--context-budget", 0); cb > 0 {
 		chatConfig.ContextBudget = cb
 	}
+	chatConfig.SearchOptions = dateOpts
 
 	if err := startLlamaChat(context.Background(), &chatConfig, config, quiet); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -868,6 +877,8 @@ func printCmdAskUsage() {
 	fmt.Fprintln(os.Stderr, "  --fusion MODE        Hybrid fusion method: rrf (default) or convex (alias: cc)")
 	fmt.Fprintln(os.Stderr, "  --adaptive-alpha     Lower the vector weight for queries with numbers, years or quotes too")
 	fmt.Fprintln(os.Stderr, "  --filter 'f op val'  Keep only retrieved passages whose metadata matches; repeatable. Operators: eq, ne, gt, gte, lt, lte, in, nin, contains, startswith, endswith, exists; the value is taken verbatim as a string (number for gt/gte/lt/lte, JSON array for in/nin, null or a scalar is refused; quote to keep edge spaces) and may be omitted for exists (--filter 'lang exists'; 'lang exists false' = field absent)")
+	fmt.Fprintln(os.Stderr, "  --from D, --to D     Only documents dated in that time: 2026, 2026-11, 2026-11-03 or 2026-11-03T09:30")
+	fmt.Fprintln(os.Stderr, "  --newest, --oldest   Take the documents that hold the words of the question by their dates. Without these four the model reads the time out of the question")
 	fmt.Fprintln(os.Stderr, "  --rerank             Rerank retrieved passages with a cross-encoder")
 	fmt.Fprintln(os.Stderr, "  --no-rerank          Do not rerank, even when the saved settings enable it")
 	fmt.Fprintln(os.Stderr, "  --rerank-model M     Reranker model (default: saved reranker settings)")

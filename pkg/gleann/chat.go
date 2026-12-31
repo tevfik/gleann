@@ -49,6 +49,10 @@ var errLlamaCPPChat = errors.New("LLM provider llamacpp works only in gleann ask
 
 // ChatConfig holds configuration for LLM chat.
 type ChatConfig struct {
+	// SearchOptions are options of every search of the chat, before those of a question.
+	// With dates or an order among them the model is not asked for a search plan.
+	SearchOptions []SearchOption `json:"-"`
+
 	Provider                LLMProvider   `json:"provider"`
 	Model                   string        `json:"model"`
 	BaseURL                 string        `json:"base_url,omitempty"`

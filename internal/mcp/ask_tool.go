@@ -42,7 +42,11 @@ func (s *Server) buildAskTool() mcp.Tool {
 					"type":        "string",
 					"description": "Logic to combine filters ('and' or 'or'). Default is 'and'.",
 					"enum":        []string{"and", "or"},
-				}, "graph_context": map[string]interface{}{
+				},
+				"date_from": dateFromProperty,
+				"date_to":   dateToProperty,
+				"order":     orderProperty,
+				"graph_context": map[string]interface{}{
 					"type":        "boolean",
 					"description": "When true, enrich each result with graph-derived context: symbols in the same file and their caller/callee relationships. Requires a graph index to exist.",
 				}},
@@ -81,6 +85,11 @@ func (s *Server) handleAsk(ctx context.Context, request mcp.CallToolRequest) (*m
 		searchOpts = append(searchOpts, gleann.WithMetadataFilter(filters...))
 		searchOpts = append(searchOpts, gleann.WithFilterLogic(logic))
 	}
+	dateOpts, derr := dateArgs(args)
+	if derr != nil {
+		return mcp.NewToolResultError(derr.Error()), nil
+	}
+	searchOpts = append(searchOpts, dateOpts...)
 	if gc, ok := args["graph_context"].(bool); ok && gc {
 		searchOpts = append(searchOpts, gleann.WithGraphContext(true))
 	}

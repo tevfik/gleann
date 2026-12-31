@@ -42,6 +42,9 @@ func (s *Server) buildRetrieveTool() mcp.Tool {
 		mcp.WithNumber("cover_floor", mcp.Description("Cover minimum BM25 floor")),
 		mcp.WithBoolean("include_tests", mcp.Description("Include test files without demotion")),
 		mcp.WithString("kind", mcp.Description("Filter by content type: all, code, docs")),
+		mcp.WithString("date_from", mcp.Description(dateFromProperty["description"].(string))),
+		mcp.WithString("date_to", mcp.Description(dateToProperty["description"].(string))),
+		mcp.WithString("order", mcp.Description(orderProperty["description"].(string)), mcp.Enum("newest", "oldest")),
 		mcp.WithBoolean("rerank", mcp.Description("Enable reranking")),
 		mcp.WithString("rerank_model", mcp.Description("Optional reranker model; implies rerank=true")),
 		mcp.WithNumber("rerank_pool", mcp.Description("Candidates sent to the reranker")),
@@ -153,6 +156,8 @@ func retrieveSkipReason(err error, searching bool) string {
 		return "old store format; run: gleann index migrate"
 	case gleann.IsStoreBusy(err):
 		return "busy; retry"
+	case errors.Is(err, gleann.ErrNoDates):
+		return "no dates; run: gleann index rebuild"
 	case searching:
 		return "search failed"
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, gleann.ErrIndexNotFound):
@@ -212,6 +217,12 @@ func (s *Server) retrieveSearchOptions(args map[string]any) ([]gleann.SearchOpti
 	} else if len(filters) > 0 {
 		opts = append(opts, gleann.WithMetadataFilter(filters...), gleann.WithFilterLogic(logic))
 	}
+
+	dates, err := dateArgs(args)
+	if err != nil {
+		return nil, 0, err
+	}
+	opts = append(opts, dates...)
 
 	// Rerank: same semantics as the proxy's rerank header/pool.
 	rerankModel, _ := args["rerank_model"].(string)

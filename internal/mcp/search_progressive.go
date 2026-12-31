@@ -74,6 +74,9 @@ func (s *Server) buildSearchIDsTool() mcp.Tool {
 					"description": "Filter by content type: 'code' (source code), 'docs' (documentation and markdown), or 'all'. Default is 'all'.",
 					"enum":        []string{"all", "code", "docs"},
 				},
+				"date_from": dateFromProperty,
+				"date_to":   dateToProperty,
+				"order":     orderProperty,
 				"one_per_file": map[string]interface{}{
 					"type":        "boolean",
 					"description": "If true, return at most one result per source file (retrieval widens first so the survivors stay relevant). Default is false.",
@@ -97,6 +100,7 @@ type compactResult struct {
 	Ext    string  `json:"ext,omitempty"`
 	Type   string  `json:"type,omitempty"`
 	Title  string  `json:"title,omitempty"`
+	Date   string  `json:"date,omitempty"`
 	Peek   string  `json:"peek"` // first 120 chars of text
 }
 
@@ -131,6 +135,11 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 		searchOpts = append(searchOpts, gleann.WithMetadataFilter(filters...))
 		searchOpts = append(searchOpts, gleann.WithFilterLogic(logic))
 	}
+	dateOpts, derr := dateArgs(args)
+	if derr != nil {
+		return mcp.NewToolResultError(derr.Error()), nil
+	}
+	searchOpts = append(searchOpts, dateOpts...)
 	if incTests, ok := args["include_tests"].(bool); ok {
 		searchOpts = append(searchOpts, gleann.WithIncludeTests(incTests))
 	}
@@ -174,6 +183,9 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 		}
 		if v, ok := r.Metadata["title"].(string); ok {
 			cr.Title = v
+		}
+		if v, ok := r.Metadata[gleann.MetaDate].(string); ok {
+			cr.Date = v
 		}
 		// Include a short peek so the LLM can decide without fetching.
 		cr.Peek = cutPreview(r.Text, 120)

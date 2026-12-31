@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -92,5 +93,38 @@ func TestSearchByDate(t *testing.T) {
 	out = callTool(t, s.handleSearchMulti, map[string]interface{}{"query": "internet invoice", "order": "newest", "top_k": 2.0})
 	if !inOrder(out, "reminder.eml", "internet-10.md") || strings.Contains(out, "internet-08.md") {
 		t.Errorf("gleann_search_multi, newest:\n%s", out)
+	}
+	// The other tools that search take the same parameters.
+	for name, call := range map[string]func(map[string]interface{}) string{
+		"gleann_search_ids": func(a map[string]interface{}) string {
+			a["index"] = "bills"
+			return callTool(t, s.handleSearchIDs, a)
+		},
+		"gleann_retrieve": func(a map[string]interface{}) string {
+			a["indexes"] = []any{"bills"}
+			return callTool(t, s.handleRetrieve, a)
+		},
+	} {
+		if out := call(map[string]interface{}{"query": "invoice", "date_from": "2026-09", "date_to": "2026-10"}); !strings.Contains(out, "internet-10.md") || strings.Contains(out, "internet-08.md") || strings.Contains(out, "gas-12.md") {
+			t.Errorf("%s, from September to October:\n%s", name, out)
+		}
+		if out := call(map[string]interface{}{"query": "internet invoice", "order": "oldest", "top_k": 1.0}); !strings.Contains(out, "internet-08.md") || strings.Contains(out, "internet-10.md") {
+			t.Errorf("%s, oldest:\n%s", name, out)
+		}
+	}
+	if out := callTool(t, s.handleSearchIDs, map[string]interface{}{"index": "bills", "query": "gas invoice", "order": "newest"}); !strings.Contains(out, `"date": "2026-12-01"`) {
+		t.Errorf("gleann_search_ids does not show the date:\n%s", out)
+	}
+	if got := retrieveSkipReason(fmt.Errorf("index x: %w", gleann.ErrNoDates), true); !strings.Contains(got, "rebuild") {
+		t.Errorf("an index without dates is left out because of %q", got)
+	}
+	for name, res := range map[string]*mcpsdk.CallToolResult{
+		"gleann_search_ids": callToolResult(t, s.handleSearchIDs, map[string]interface{}{"index": "bills", "query": "x", "order": "latest"}),
+		"gleann_retrieve":   callToolResult(t, s.handleRetrieve, map[string]interface{}{"indexes": []any{"bills"}, "query": "x", "order": "latest"}),
+		"gleann_ask":        callToolResult(t, s.handleAsk, map[string]interface{}{"index": "bills", "question": "x", "order": "latest"}),
+	} {
+		if text := res.Content[0].(mcpsdk.TextContent).Text; !res.IsError || !strings.Contains(text, "order") {
+			t.Errorf("%s does not refuse a wrong order: %s", name, text)
+		}
 	}
 }

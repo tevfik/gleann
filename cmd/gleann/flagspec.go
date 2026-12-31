@@ -113,6 +113,7 @@ var askFlags = configFlags.union(rerankExpandFlags, flagSet{
 	"--no-parent-merge": false, "--no-crossref": false, "--preserve-top-m": true,
 	"--base-url": true, "--api-key": true,
 	"--filter": true,
+	"--from":   true, "--to": true, "--newest": false, "--oldest": false,
 })
 
 // checkFlags returns an error for the first --flag in args that is not in
