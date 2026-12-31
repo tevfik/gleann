@@ -1280,10 +1280,13 @@ type anthropicImageSource struct {
 }
 
 type anthropicResponse struct {
-	StopReason string `json:"stop_reason"`
-	Content    []struct {
-		Text string `json:"text"`
-	} `json:"content"`
+	StopReason string                `json:"stop_reason"`
+	Content    []anthropicReplyBlock `json:"content"`
+}
+
+type anthropicReplyBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
 }
 
 // toAnthropicMultimodalMessages converts ChatMessages with images to Anthropic format.
@@ -1314,6 +1317,34 @@ func toAnthropicMultimodalMessages(messages []ChatMessage) []interface{} {
 
 // noTemperature remembers the temperatures a model of a server refused.
 var noTemperature sync.Map
+
+// anthropicThinks remembers the models of a server that think before they answer.
+var anthropicThinks sync.Map
+
+// anthropicThinkingRoom is what such a model gets on top of the length of the
+// answer. Claude counts its thinking toward max_tokens: a plan or a translation,
+// which are asked for with 400, came back empty when the thinking took it all.
+const anthropicThinkingRoom = 8192
+
+// anthropicMaxOutput is the most Claude models write in one reply.
+const anthropicMaxOutput = 128_000
+
+func (c *LeannChat) anthropicModelKey() string { return c.config.BaseURL + "\x00" + c.config.Model }
+
+// anthropicMaxTokens is the max_tokens of a request: the length of the answer, and
+// room to think for a model that does. thinks is whether that is known already.
+func (c *LeannChat) anthropicMaxTokens() (limit int, thinks bool) {
+	limit = c.config.MaxTokens
+	if limit <= 0 {
+		limit = 2048
+	}
+	if _, thinks = anthropicThinks.Load(c.anthropicModelKey()); thinks && limit < anthropicMaxOutput {
+		limit = min(limit+anthropicThinkingRoom, anthropicMaxOutput)
+	}
+	return limit, thinks
+}
+
+func isThinkingBlock(kind string) bool { return kind == "thinking" || kind == "redacted_thinking" }
 
 // postAnthropic sends body to the messages endpoint and returns the reply, whose
 // status is 200. Newer Claude models refuse a temperature, some of them any but
@@ -1382,10 +1413,7 @@ func (c *LeannChat) chatAnthropic(ctx context.Context, messages []ChatMessage) (
 		systemBlocks[len(systemBlocks)-1].CacheControl = map[string]any{"type": "ephemeral"}
 	}
 
-	maxTokens := c.config.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 2048
-	}
+	maxTokens, knownToThink := c.anthropicMaxTokens()
 
 	var msgs any = userMessages
 	if hasImages(userMessages) {
@@ -1411,16 +1439,28 @@ func (c *LeannChat) chatAnthropic(ctx context.Context, messages []ChatMessage) (
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 
+	var parts []string
+	thought := false
+	for _, block := range result.Content {
+		parts = append(parts, block.Text)
+		thought = thought || isThinkingBlock(block.Type)
+	}
+	cut := result.StopReason == "max_tokens"
+	if thought || (cut && len(result.Content) == 0) {
+		anthropicThinks.Store(c.anthropicModelKey(), true)
+		if cut && !knownToThink {
+			return c.chatAnthropic(ctx, messages) // again, with room to think
+		}
+	}
 	if len(result.Content) == 0 {
 		return "", fmt.Errorf("no content in response")
 	}
-
-	var parts []string
-	for _, c := range result.Content {
-		parts = append(parts, c.Text)
-	}
 	c.noteFinish(result.StopReason)
-	return strings.Join(parts, ""), nil
+	answer := strings.Join(parts, "")
+	if cut {
+		return answer, openaichat.CheckAnswer(answer, "length", thought)
+	}
+	return answer, nil
 }
 
 // --- Ollama Streaming ---
@@ -1689,6 +1729,10 @@ type anthropicStreamEvent struct {
 		Type       string `json:"type"`
 		Text       string `json:"text"`
 	} `json:"delta"`
+	// ContentBlock comes with "content_block_start".
+	ContentBlock struct {
+		Type string `json:"type"`
+	} `json:"content_block"`
 	// Error comes with an event of type "error" (overloaded, ...).
 	Error json.RawMessage `json:"error,omitempty"`
 }
@@ -1696,10 +1740,7 @@ type anthropicStreamEvent struct {
 func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMessage, callback StreamCallback) error {
 	system, userMessages := splitSystem(messages)
 
-	maxTokens := c.config.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 2048
-	}
+	maxTokens, knownToThink := c.anthropicMaxTokens()
 
 	var msgs interface{} = userMessages
 	if hasImages(userMessages) {
@@ -1747,6 +1788,7 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
+	stopReason, wrote := "", false
 	for scanner.Scan() {
 		data, ok := sseData(scanner.Text())
 		if !ok {
@@ -1758,15 +1800,31 @@ func (c *LeannChat) chatAnthropicStream(ctx context.Context, messages []ChatMess
 			continue
 		}
 
-		c.noteFinish(event.Delta.StopReason)
+		if event.Delta.StopReason != "" {
+			stopReason = event.Delta.StopReason
+		}
 		switch event.Type {
+		case "content_block_start":
+			if isThinkingBlock(event.ContentBlock.Type) {
+				anthropicThinks.Store(c.anthropicModelKey(), true)
+			}
 		case "content_block_delta":
 			if event.Delta.Text != "" {
+				wrote = true
 				callback(event.Delta.Text)
 			}
 		case "error":
 			return fmt.Errorf("POST %s: the server stopped with an error: %s", url, event.Error)
 		case "message_stop":
+			if stopReason == "max_tokens" && !wrote {
+				if knownToThink {
+					return openaichat.ErrOnlyThought
+				}
+				// Nothing but thinking fitted: again, with room for it.
+				anthropicThinks.Store(c.anthropicModelKey(), true)
+				return c.chatAnthropicStream(ctx, messages, callback)
+			}
+			c.noteFinish(stopReason)
 			return nil
 		}
 	}

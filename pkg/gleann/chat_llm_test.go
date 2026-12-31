@@ -282,9 +282,7 @@ func TestChatAnthropic_Success(t *testing.T) {
 			t.Errorf("expected x-api-key header, got: %s", key)
 		}
 		resp := anthropicResponse{
-			Content: []struct {
-				Text string `json:"text"`
-			}{
+			Content: []anthropicReplyBlock{
 				{Text: "Anthropic answer"},
 			},
 		}
@@ -333,9 +331,7 @@ func TestChatAnthropic_NoContent(t *testing.T) {
 func TestChatAnthropic_WithImages(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := anthropicResponse{
-			Content: []struct {
-				Text string `json:"text"`
-			}{
+			Content: []anthropicReplyBlock{
 				{Text: "I see the image"},
 			},
 		}
@@ -423,9 +419,7 @@ func TestChatAnthropic_DefaultMaxTokens(t *testing.T) {
 		if req.MaxTokens != 2048 {
 			t.Errorf("expected default max_tokens 2048, got %d", req.MaxTokens)
 		}
-		resp := anthropicResponse{Content: []struct {
-			Text string `json:"text"`
-		}{{Text: "ok"}}}
+		resp := anthropicResponse{Content: []anthropicReplyBlock{{Text: "ok"}}}
 		json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
@@ -467,9 +461,7 @@ func TestChatAnthropic_PromptCaching(t *testing.T) {
 			t.Errorf("expected cache_control type ephemeral")
 		}
 
-		resp := anthropicResponse{Content: []struct {
-			Text string `json:"text"`
-		}{{Text: "cached ok"}}}
+		resp := anthropicResponse{Content: []anthropicReplyBlock{{Text: "cached ok"}}}
 		json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
@@ -554,9 +546,7 @@ func TestAsk_OpenAIIntegration(t *testing.T) {
 func TestAsk_AnthropicIntegration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := anthropicResponse{
-			Content: []struct {
-				Text string `json:"text"`
-			}{{Text: "Anthropic RAG"}},
+			Content: []anthropicReplyBlock{{Text: "Anthropic RAG"}},
 		}
 		json.NewEncoder(w).Encode(resp)
 	}))
