@@ -52,7 +52,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -79,12 +79,12 @@ jobs:
     needs: check-tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false # a release is not built from the cache CI runs write
@@ -136,10 +136,10 @@ jobs:
             suffix: windows-arm64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false # a release is not built from the cache CI runs write
@@ -183,7 +183,7 @@ jobs:
           fi
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gleann-${{ matrix.suffix }}
           path: dist/*
@@ -210,12 +210,12 @@ jobs:
             suffix: linux-arm64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false # a release is not built from the cache CI runs write
@@ -270,7 +270,7 @@ jobs:
           rm -f "dist/${SUFFIX}"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gleann-eif-${{ matrix.suffix }}
           path: dist/*
@@ -284,9 +284,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
@@ -295,7 +295,7 @@ jobs:
           (cd ui && npm ci --ignore-scripts)
           mkdir -p dist
           scripts/third_party_notices.py dist/THIRD_PARTY_NOTICES.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: third-party-notices
           path: dist/*
@@ -314,10 +314,10 @@ jobs:
     steps:
       # Check out first: checkout cleans the workspace, which would delete the
       # artifacts downloaded below.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -361,7 +361,7 @@ jobs:
         run: scripts/release-checksums.sh core "$GITHUB_REF_NAME" dist
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: dist/*
           body_path: ${{ steps.notes.outputs.path }}
@@ -386,12 +386,12 @@ jobs:
     # measured on a green run yet.
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false # a release is not built from the cache CI runs write
@@ -407,7 +407,7 @@ jobs:
       # The cross-compiled archive is published by publish-release without ever
       # having run on a Mac: this is where it does.
       - name: Download the pure Go build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: gleann-darwin-arm64
           path: pure
@@ -437,7 +437,7 @@ jobs:
           tar czf "dist/${NAME}.tar.gz" -C build "${NAME}"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-darwin-arm64
           path: dist/*
@@ -455,7 +455,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The published files are the input: SHA256SUMS must describe what users
       # download, also when this job runs hours later.
@@ -465,7 +465,7 @@ jobs:
           cd dist && sha256sum --check --strict SHA256SUMS
 
       - name: Download the macOS files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: macos-darwin-arm64
           path: macos
@@ -527,7 +527,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           # No checkout here (the job installs from the module proxy, as a user
           # would), so there is no go.mod to read: use the current stable Go.
