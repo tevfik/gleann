@@ -229,8 +229,12 @@ func (s *Store) PassagesByDate(ctx context.Context, key string, oldest bool, lim
 	}
 	const date = `CASE WHEN json_valid(meta) THEN json_extract(meta, ?) END`
 	path := `$."` + key + `"`
-	rows, err := s.reader.QueryContext(ctx, `SELECT id FROM (SELECT id, `+date+` AS date FROM passages)
+	return s.passageIDs(ctx, `SELECT id FROM (SELECT id, `+date+` AS date FROM passages)
 		WHERE typeof(date) = 'text' ORDER BY date `+order+`, id LIMIT ? OFFSET ?`, path, limit, offset)
+}
+
+func (s *Store) passageIDs(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing passages by date: %w", err)
 	}
@@ -244,6 +248,12 @@ func (s *Store) PassagesByDate(ctx context.Context, key string, oldest bool, lim
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// PassagesWithMetaKey returns up to limit passages that have text under key in their
+// metadata.
+func (s *Store) PassagesWithMetaKey(ctx context.Context, key string, limit int) ([]int64, error) {
+	return s.passageIDs(ctx, `SELECT id FROM passages WHERE json_valid(meta) AND json_type(meta, ?) = 'text' ORDER BY id LIMIT ?`, `$."`+key+`"`, limit)
 }
 
 // HasMetaKey reports whether a passage has key in its metadata.

@@ -641,7 +641,13 @@ index) and a `date_source` that says where it is from:
 `date_from` and `date_to` take a year, a month, a day or a minute (`2026`, `2026-11`,
 `2026-11-03`, `2026-11-03T09:30`); both ends are included, and a year or a month
 includes all of it, so `date_from: "2026-11"` with `date_to: "2026-11"` is November.
-They are metadata filters on `date` and behave like those. Another form answers `400`.
+They work like metadata filters. Another form answers `400`.
+
+A calendar event that lasts for days is found on each of them, and one that repeats at
+every time it takes place, except for the days it was cancelled or moved. (A rule that
+gleann does not read, as the last day of every month, counts for the first time only.) The `date` of
+such a result is the time that was found: the first one in the time asked for, or the
+last one with `order: newest` (without `date_to`, the last one before now).
 
 `order` is `newest` or `oldest`. The documents that hold most of the words of the
 query (more than half of them, the same documents for every one that holds the largest

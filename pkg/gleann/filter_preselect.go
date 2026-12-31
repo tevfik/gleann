@@ -216,6 +216,31 @@ func compileFilterBranch(f MetadataFilter) (string, []any, bool) {
 		return "", nil, false
 	}
 
+	if r, ok := f.Value.(timeRange); ok && f.Operator == opInTime {
+		// An event that lasts or repeats is of other times too: the engine decides.
+		var parts []string
+		var args []any
+		for op, bound := range map[FilterOperator]string{OpGreaterEqual: r.from, OpLessEqual: r.to} {
+			if bound == "" {
+				continue
+			}
+			if op == OpLessEqual {
+				bound += "~"
+			}
+			p, pa, ok := compileFilterBranch(MetadataFilter{Field: f.Field, Operator: op, Value: bound})
+			if !ok {
+				return "", nil, false
+			}
+			parts, args = append(parts, "("+p+")"), append(args, pa...)
+		}
+		where := "(" + strings.Join(parts, " AND ") + ")"
+		for _, key := range []string{MetaDateEnd, MetaDateRepeats} {
+			p, pa := candidatePresent(filterCandidate{metaKey: key})
+			where, args = where+" OR "+p, append(args, pa...)
+		}
+		return where, args, true
+	}
+
 	if f.Operator == OpExists {
 		want := existsWanted(f)
 		var parts []string

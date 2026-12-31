@@ -41,17 +41,13 @@ func ParseDateBound(bound string) (string, error) {
 	return b, nil
 }
 
-// dateFilters are the conditions that keep the passages dated from DateFrom to DateTo.
-// Dates of one form are ordered like their text, and "~" comes after every character
-// of a date, so that "2026-11~" is after every minute of November.
-func dateFilters(opts SearchConfig) (filters []MetadataFilter) {
-	if opts.DateFrom != "" {
-		filters = append(filters, MetadataFilter{Field: MetaDate, Operator: OpGreaterEqual, Value: opts.DateFrom})
+// dateFilters are the conditions that keep the passages dated from DateFrom to DateTo
+// (dateIn).
+func dateFilters(opts SearchConfig) []MetadataFilter {
+	if opts.DateFrom == "" && opts.DateTo == "" {
+		return nil
 	}
-	if opts.DateTo != "" {
-		filters = append(filters, MetadataFilter{Field: MetaDate, Operator: OpLessEqual, Value: opts.DateTo + "~"})
-	}
-	return filters
+	return []MetadataFilter{{Field: MetaDate, Operator: opInTime, Value: timeRange{opts.DateFrom, opts.DateTo}}}
 }
 
 // WithDates keeps the passages of documents dated from the first to the last of the
@@ -167,12 +163,12 @@ func (s *LeannSearcher) inOrder(ctx context.Context, query string, results []Sea
 			if err != nil {
 				return nil, fmt.Errorf("ordering by date: %w", err)
 			}
-			found = append(slices.Clone(results), keep(more)...)
+			found = append(slices.Clone(results), onDates(keep(more), opts)...)
 		case strings.TrimSpace(query) == "":
 			if found, err = s.listByDate(ctx, opts, keep); err != nil {
 				return nil, err
 			}
-			listed = true
+			found, listed = onDates(found, opts), true
 		}
 	}
 
@@ -286,23 +282,39 @@ func compareDates(order, a, b string) int {
 // that keep leaves fill the results of a search with whole documents.
 func (s *LeannSearcher) listByDate(ctx context.Context, opts SearchConfig, keep func([]SearchResult) []SearchResult) (found []SearchResult, err error) {
 	f := s.scorer.(*FTSScorer)
-	enough := max(opts.TopK, 10) * maxPerDocument
+	read := func(rows []int64, repeating bool) ([]SearchResult, error) {
+		ids, err := f.searcherIDs(ctx, rows)
+		if err != nil {
+			return nil, fmt.Errorf("listing passages by date: %w", err)
+		}
+		var some []SearchResult
+		for _, id := range ids {
+			if p, err := s.passages.Get(id); err == nil && (p.Metadata[MetaDateRepeats] != nil) == repeating {
+				some = append(some, SearchResult{ID: id, Text: p.Text, Metadata: p.Metadata, pid: p.PID})
+			}
+		}
+		return keep(some), nil
+	}
+	// The place of an event that repeats is not that of its first time: all of them are
+	// read before the others.
+	rows, err := f.store.PassagesWithMetaKey(ctx, MetaDateRepeats, maxDated*maxDatedPages)
+	if err != nil {
+		return nil, err
+	}
+	if found, err = read(rows, true); err != nil {
+		return nil, err
+	}
+	enough := len(found) + max(opts.TopK, 10)*maxPerDocument
 	for page := range maxDatedPages {
 		rows, err := f.store.PassagesByDate(ctx, MetaDate, opts.Order == OrderOldest, maxDated, page*maxDated)
 		if err != nil {
 			return nil, err
 		}
-		ids, err := f.searcherIDs(ctx, rows)
+		more, err := read(rows, false)
 		if err != nil {
-			return nil, fmt.Errorf("listing passages by date: %w", err)
+			return nil, err
 		}
-		var more []SearchResult
-		for _, id := range ids {
-			if p, err := s.passages.Get(id); err == nil {
-				more = append(more, SearchResult{ID: id, Text: p.Text, Metadata: p.Metadata, pid: p.PID})
-			}
-		}
-		found = append(found, keep(more)...)
+		found = append(found, more...)
 		if len(rows) < maxDated || len(found) >= enough {
 			break
 		}

@@ -116,6 +116,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 	}
 
 	var chunks []MarkdownChunk
+	var rules repeatRules
 	currentPage := 0
 
 	for _, section := range doc.Sections {
@@ -134,7 +135,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		}
 
 		// Split section content into sub-chunks using table-aware splitter.
-		textPieces := mc.under(contextHeader).chunkSectionContent(section.Content)
+		textPieces := mc.under(contextHeader).chunkSectionContent(rules.shorten(section.Content))
 
 		// A piece that holds only page marks (a page ends where a table or the
 		// section ends) moves the page on, but is not a passage of its own.
@@ -216,7 +217,7 @@ func (mc *MarkdownChunker) ChunkDocument(doc *StructuredDocument) []MarkdownChun
 		}
 	}
 
-	takeDateMarks(chunks)
+	takeDateMarks(chunks, rules)
 	return chunks
 }
 
@@ -227,7 +228,8 @@ func (mc *MarkdownChunker) ChunkMarkdown(markdown string, source string) []Markd
 	sections := ParseMarkdownHeadings(markdown)
 	if len(sections) == 0 {
 		// No headings — fall back to table-aware splitter.
-		textPieces := mc.chunkSectionContent(markdown)
+		var rules repeatRules
+		textPieces := mc.chunkSectionContent(rules.shorten(markdown))
 		chunks := make([]MarkdownChunk, 0, len(textPieces))
 		for i, piece := range textPieces {
 			meta := map[string]any{
@@ -251,7 +253,7 @@ func (mc *MarkdownChunker) ChunkMarkdown(markdown string, source string) []Markd
 				Metadata: meta,
 			})
 		}
-		takeDateMarks(chunks)
+		takeDateMarks(chunks, rules)
 		return chunks
 	}
 

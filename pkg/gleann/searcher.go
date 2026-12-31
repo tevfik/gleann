@@ -444,6 +444,7 @@ func (s *LeannSearcher) search(ctx context.Context, query string, opts ...Search
 		}
 		results, err = s.searchOne(ctx, query, searchOpts)
 	}
+	results = onDates(results, searchOpts)
 	if err != nil || searchOpts.Order == "" {
 		return results, err
 	}

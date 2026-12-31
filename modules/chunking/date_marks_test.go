@@ -42,3 +42,39 @@ func TestDateMarks(t *testing.T) {
 		t.Error("a mark without a date")
 	}
 }
+
+// The days on which an event does not take place can be more text than a chunk holds.
+func TestLongDateMarks(t *testing.T) {
+	rule := "weekly except 2020-01-06"
+	for day := time.Date(2020, 1, 13, 0, 0, 0, 0, time.UTC); len(rule) < 2000; day = day.AddDate(0, 0, 7) {
+		rule += ", " + day.Format(time.DateOnly)
+	}
+	event := EventMark(time.Date(2019, 12, 2, 10, 0, 0, 0, time.UTC), true, time.Time{}, rule) + "\n- Repeats: weekly\n\nBring the numbers.\n"
+	note := "\n" + EventMark(time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC), false, time.Time{}, "daily until 2026-03-09") + "\nA short one.\n"
+	for name, md := range map[string]string{"sections": "# Calendar\n\n## Meeting\n\n" + event + "\n## Trip\n" + note, "no headings": event} {
+		mc := NewMarkdownChunker(400, 0)
+		mc.SetMaxTokens(120)
+		seen := map[any]int{}
+		for _, c := range mc.ChunkMarkdown(md, "a.ics") {
+			seen[c.Metadata[DateRepeatsKey]]++
+			if strings.Contains(c.Text+c.RawText, "2020-") || strings.Contains(c.Text+c.RawText, "<!--") {
+				t.Errorf("%s: a part of the mark is in the text: %q", name, c.Text)
+			}
+		}
+		if seen[rule] != 1 || name == "sections" && seen["daily until 2026-03-09"] != 1 {
+			t.Errorf("%s: %d chunks with the rule", name, seen[rule])
+		}
+	}
+	// A document that has such a number of its own gets no rule by it, also in the middle
+	// of a line, where a chunk can begin.
+	for _, mark := range []string{"#7", "\uE0007", "\uE00099999999999999999999"} {
+		for words := range 60 {
+			text := strings.Repeat("word ", words) + "<!-- date: 2026-01-05 repeats: " + mark + " --> Text.\n\n<!-- date: 2026-01-05 repeats: " + mark + " -->\nText.\n"
+			for _, c := range NewMarkdownChunker(20, 0).ChunkMarkdown("# A\n\n"+text, "a.md") {
+				if rule, _ := c.Metadata[DateRepeatsKey].(string); rule != "" && rule != mark {
+					t.Fatalf("%v", c.Metadata)
+				}
+			}
+		}
+	}
+}

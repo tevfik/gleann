@@ -35,6 +35,15 @@ func wantAll(t *testing.T, text string, want ...string) {
 	}
 }
 
+// utcAsHere is a time in UTC as a calendar without a time zone shows it on this machine.
+func utcAsHere(y, m, d, h, min int) string {
+	t := time.Date(y, time.Month(m), d, h, min, 0, 0, time.UTC).Local()
+	if name, _ := t.Zone(); name == "UTC" {
+		return t.Format(eventMinutes) + " UTC"
+	}
+	return t.Format(eventMinutes)
+}
+
 func TestExtractCalendar(t *testing.T) {
 	text := extractText(t, "home.ics", strings.ReplaceAll(`BEGIN:VCALENDAR
 X-WR-CALNAME:Family
@@ -78,7 +87,7 @@ END:VEVENT
 END:VCALENDAR
 `, "\n", "\r\n"))
 	wantAll(t, text, "Family", "## Diş hekimi\n\n- Date: 2026-09-14 14:30 - 15:00\n- Place: Kadıköy, Moda Cad. 5\n- Organizer: Kaya: Klinik\n- With: ali@example.com\n\nRöntgen getir.\nAç gelme; su içilebilir.\n",
-		"- Date: 2026-08-01 - 2026-08-15\n", "Hotel booked\n", "- Date: 2026-05-14\n- Repeats: yearly\n", "- Date: 2026-09-14 11:30 UTC\n- Status: cancelled\n")
+		"- Date: 2026-08-01 - 2026-08-15\n", "Hotel booked\n", "- Date: 2026-05-14\n- Repeats: yearly\n", "- Date: "+utcAsHere(2026, 9, 14, 11, 30)+"\n- Status: cancelled\n")
 	if strings.Contains(text, "reminder") || strings.Contains(text, "2016") {
 		t.Errorf("reminder or time zone in the text:\n%s", text)
 	}

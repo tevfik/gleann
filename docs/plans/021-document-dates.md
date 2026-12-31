@@ -74,6 +74,12 @@ the document graph and of the text an agent reads.
 This is the only interface between "a reader knows a date" and the index, so a new
 format needs no change in the search.
 
+An event of several days adds `ends: 2026-08-15`, and one that repeats adds
+`repeats: weekly on Monday until 2026-06-30 except 2026-04-06`. The passage keeps the
+date of the first time; the condition for the dates of a search looks at all times
+(`dateIn`) and the result gets the date of the one it found. In SQL the condition selects
+every passage with one of the two keys, and the filter in Go decides.
+
 ### 2.3 Search by date
 
 `SearchConfig` gets `DateFrom`, `DateTo` and `Order`.
@@ -226,8 +232,12 @@ request, 0.5 s here), and a model weaker than this one will read fewer questions
 
 ## 5. Known gaps
 
-- A repeating calendar event has the date of its first occurrence: "my next
-  appointment" does not find the next one of a weekly event.
+- A repeating calendar event is found at its times only when its rule is one that gleann
+  reads: the last day of a month, or two days of a month, count as the first time only.
+  Single additional times (`RDATE`) are not found, and of an event cancelled more than
+  150 times only the last 150 are left out.
+- `gleann_fetch` reads a passage by its ID and shows the first time of a repeating event,
+  not the one a search found.
 - Versions in names (`offer_v3.docx`) no longer order documents; the time of the file
   does.
 - Encrypted PDFs without Poppler (`pdfinfo`) installed, and pictures and recordings in formats other than JPEG and MP4, get the

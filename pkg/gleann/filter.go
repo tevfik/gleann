@@ -302,6 +302,8 @@ func evaluateFilter(f MetadataFilter, metadata map[string]any) bool {
 	}
 
 	switch f.Operator {
+	case opInTime:
+		return inTime(metadata, f.Value)
 	case OpEqual:
 		return compareEqual(value, f.Value)
 	case OpNotEqual:

@@ -230,6 +230,20 @@ of the file (when a PDF was created, an Office file last saved, a photo taken, a
 last written. The same line works in a Markdown file of your own, and the built-in
 readers write it for mails, mailboxes, calendar events and electronic invoices.
 
+An event that lasts for days or repeats says so in the same line:
+
+```markdown
+<!-- date: 2026-08-01 ends: 2026-08-15 -->
+<!-- date: 2026-01-05T10:00 repeats: every 2 weeks on Monday, Friday until 2026-06-30 except 2026-04-06 -->
+```
+
+`ends` is the last day. `repeats` is `daily`, `weekly`, `monthly` or `yearly`, or
+`every 2 weeks`; then, when needed, the days (`on Monday, Friday`, or `on the 2nd
+Tuesday` of a month), the last day (`until`) and the days it does not take place
+(`except`, separated by commas). Weeks begin on Monday; `every 2 weeks from Sunday on
+Tuesday, Sunday` has them begin on another day. A search by date finds such a passage at every time it
+takes place. The values are in the metadata as `date_end` and `date_repeats`.
+
 ### `GET /settings` and `PUT /settings` (optional)
 
 A plugin that wants to be configurable from the Web UI (**System → Plugins → Configure**)
