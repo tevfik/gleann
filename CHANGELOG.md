@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.30.3] — 2026-12-31
+
 ### Added
 - **Documents have dates, and a search can use them.** Every passage carries a `date` and where it is from (`date_source`): stated by the document (when a mail was sent, when an event starts, when an invoice was issued), else the date in the file name, else the time the file was last written. `gleann search --from 2026-11 --to 2026-11` keeps the documents of a time, `--newest` and `--oldest` return the documents that hold the words of the query by their dates, and without a query they list a folder by date. REST and the MCP search tools take `date_from`, `date_to` and `order`; results show the date. **An index built by v1.30.2 or older has no dates: run `gleann index rebuild <name>` once.** A search by date says so; other searches work as before. See [RFC 021](docs/plans/021-document-dates.md).
 - **A reader can state the date of a document.** A line `<!-- date: 2026-12-15T10:00 -->` in the Markdown of a plugin, or of a file of your own, dates the section it is in and the sections below it, and is taken out of the text. The built-in readers write it for `.eml`, `.mbox`, `.msg`, `.ics` and UBL invoices.
