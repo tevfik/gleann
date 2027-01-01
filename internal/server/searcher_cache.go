@@ -169,9 +169,28 @@ func (s *Server) search(ctx context.Context, name string, sr *gleann.LeannSearch
 	return gleann.SearchShared(ctx, sr, s.borrow(name), query, opts...)
 }
 
-// borrow lends searchers of the index name.
+// borrow lends searchers of the index name. Its errors are marked as loadError.
 func (s *Server) borrow(name string) gleann.Borrow {
-	return func(ctx context.Context) (*gleann.LeannSearcher, func(), error) { return s.acquireSearcher(ctx, name) }
+	return func(ctx context.Context) (*gleann.LeannSearcher, func(), error) {
+		sr, release, err := s.acquireSearcher(ctx, name)
+		if err != nil {
+			return nil, nil, loadError{err}
+		}
+		return sr, release, nil
+	}
+}
+
+// loadError is the error of acquireSearcher in the middle of a search: the index
+// was deleted meanwhile, say. Without the mark it looks like an error of the search.
+type loadError struct{ error }
+
+func (e loadError) Unwrap() error { return e.error }
+
+// searcherLost reports whether a search failed for want of a searcher that is up to
+// date; writeSearcherError answers it.
+func searcherLost(err error) bool {
+	var load loadError
+	return errors.As(err, &load) || indexBusy(err)
 }
 
 // errSearcherBusy: every load attempt of a searcher was invalidated by a

@@ -345,11 +345,11 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if errAsk != nil {
-		status := http.StatusInternalServerError
-		if indexBusy(errAsk) {
-			status = http.StatusServiceUnavailable
+		if searcherLost(errAsk) {
+			writeSearcherError(w, r, name, errAsk)
+			return
 		}
-		writeError(w, status, "ask failed: "+errAsk.Error())
+		writeError(w, http.StatusInternalServerError, "ask failed: "+errAsk.Error())
 		return
 	}
 

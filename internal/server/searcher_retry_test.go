@@ -3,8 +3,14 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // A search waits while the index changes several times in a row, and gives up
@@ -34,5 +40,35 @@ func TestSearchWaitsForAnIndexThatIsWritten(t *testing.T) {
 	searcherRetryTime = 100 * time.Millisecond
 	if _, _, err := s.acquireSearcher(context.Background(), "watched"); !errors.Is(err, errSearcherBusy) {
 		t.Errorf("an index that keeps changing gave %v", err)
+	}
+}
+
+// An index that is gone, or keeps changing, when a search asks for a newer searcher
+// is answered like one that is so from the start; a file the search itself misses
+// (a model) is not "index not found".
+func TestErrorsOfASearcherLostDuringASearch(t *testing.T) {
+	s, _, _, _ := watchTestServer(t)
+	_, _, gone := s.borrow("missing")(context.Background())
+	for _, tc := range []struct {
+		err    error
+		lost   bool
+		status int
+	}{
+		{fmt.Errorf("search: %w", gone), true, http.StatusNotFound},
+		{fmt.Errorf("search: %w", loadError{ErrModelMismatch}), true, http.StatusConflict},
+		{fmt.Errorf("search: %w", gleann.ErrIndexChanged), true, http.StatusServiceUnavailable},
+		{fmt.Errorf("model file: %w", fs.ErrNotExist), false, 0},
+	} {
+		if got := searcherLost(tc.err); got != tc.lost {
+			t.Errorf("searcherLost(%v) = %v", tc.err, got)
+		}
+		if !tc.lost {
+			continue
+		}
+		w := httptest.NewRecorder()
+		writeSearcherError(w, httptest.NewRequest(http.MethodPost, "/", nil), "missing", tc.err)
+		if w.Code != tc.status {
+			t.Errorf("%v: status %d, want %d", tc.err, w.Code, tc.status)
+		}
 	}
 }

@@ -278,7 +278,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	var status gleann.SearchStatus // whether this search fell back to BM25
 	opts = append(opts, gleann.WithSearchStatus(&status))
 	results, err := s.search(r.Context(), name, searcher, req.Query, opts...)
-	if indexBusy(err) {
+	if searcherLost(err) {
 		serverMetrics.RecordSearch(time.Since(start), true)
 		writeSearcherError(w, r, name, err)
 		return
