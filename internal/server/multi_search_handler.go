@@ -322,16 +322,7 @@ func (s *Server) handleMultiSearch(w http.ResponseWriter, r *http.Request) {
 			}
 			defer release()
 
-			res, err := searcher.Search(gctx, req.Query, opts...)
-			if errors.Is(err, gleann.ErrIndexChanged) {
-				release()
-				searcher, release, err = s.acquireSearcher(gctx, name)
-				if err != nil {
-					return fmt.Errorf("load index %q: %w", name, err)
-				}
-				defer release()
-				res, err = searcher.Search(gctx, req.Query, opts...)
-			}
+			res, err := s.search(gctx, name, searcher, req.Query, opts...)
 			if errors.Is(err, gleann.ErrNoDates) {
 				allParts[i] = indexResults{name: name, undated: err}
 				return nil

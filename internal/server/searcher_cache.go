@@ -155,12 +155,23 @@ func (s *Server) acquireSearcherLocked(ctx context.Context, name string) (*glean
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		case res := <-ch:
-			if res.Err != nil {
+			if res.Err != nil && !errors.Is(res.Err, gleann.ErrIndexChanged) {
 				return nil, nil, res.Err
 			}
 		}
 	}
 	return nil, nil, fmt.Errorf("index %q was invalidated repeatedly while loading: %w", name, errSearcherBusy)
+}
+
+// search searches the index name with sr, which acquireSearcher gave, and with a
+// newer searcher when the index changes meanwhile.
+func (s *Server) search(ctx context.Context, name string, sr *gleann.LeannSearcher, query string, opts ...gleann.SearchOption) ([]gleann.SearchResult, error) {
+	return gleann.SearchShared(ctx, sr, s.borrow(name), query, opts...)
+}
+
+// borrow lends searchers of the index name.
+func (s *Server) borrow(name string) gleann.Borrow {
+	return func(ctx context.Context) (*gleann.LeannSearcher, func(), error) { return s.acquireSearcher(ctx, name) }
 }
 
 // errSearcherBusy: every load attempt of a searcher was invalidated by a
@@ -393,6 +404,12 @@ func (s *Server) cachedSearcherCount() int {
 	return len(s.searchers)
 }
 
+// indexBusy reports whether err means that the index kept changing: the request can
+// be sent again.
+func indexBusy(err error) bool {
+	return errors.Is(err, errSearcherBusy) || errors.Is(err, gleann.ErrIndexChanged)
+}
+
 // writeSearcherError answers a failed acquireSearcher by class: an index that
 // does not exist (not-exist, or a plain file where its directory should be) is
 // 404; one in the old store format is a conflict the caller can resolve with
@@ -411,7 +428,7 @@ func writeSearcherError(w http.ResponseWriter, r *http.Request, name string, err
 		// The request's own context is done: the client went away.
 		log.Printf("load index %q: client went away: %v", name, err)
 		w.WriteHeader(statusClientClosedRequest)
-	case errors.Is(err, errSearcherBusy), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case indexBusy(err), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		// A canceled load with a live client is the server shutting down (the
 		// load runs on the server's lifetime and every waiter gets its error).
 		// Transient, not "not found": the client should retry.

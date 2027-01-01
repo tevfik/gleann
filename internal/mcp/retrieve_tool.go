@@ -422,7 +422,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 			continue
 		}
 		results, serr := gleann.SearchFollowUp(earlier, retrievalQuery, func(q string) ([]gleann.SearchResult, error) {
-			return searcher.Search(ctx, q, opts...)
+			return s.search(ctx, name, searcher, q, opts...)
 		})
 		release()
 		if serr != nil {

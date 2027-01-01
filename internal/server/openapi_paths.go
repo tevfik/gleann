@@ -1420,7 +1420,7 @@ func openAPIPathsProxy() map[string]any {
 					"499": map[string]any{"description": "Pass-through mode: the request was stopped (POST /stop) before it reached the upstream"},
 					"500": map[string]any{"description": "LLM or RAG error"},
 					"502": map[string]any{"description": "Pass-through mode: the LLM server could not be reached"},
-					"503": map[string]any{"description": "Pass-through mode: no LLM server is configured"},
+					"503": map[string]any{"description": "Pass-through mode: no LLM server is configured; or the index kept changing while it was searched, retry"},
 				},
 			},
 		},

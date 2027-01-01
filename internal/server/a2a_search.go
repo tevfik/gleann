@@ -95,16 +95,10 @@ func (m indexesSearcher) Search(ctx context.Context, query string, opts ...glean
 }
 
 func (m indexesSearcher) searchOne(ctx context.Context, name, query string, opts []gleann.SearchOption) ([]gleann.SearchResult, error) {
-	for attempt := 0; ; attempt++ {
-		searcher, release, err := m.s.acquireSearcher(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		results, err := searcher.Search(ctx, query, opts...)
-		release()
-		if attempt == 0 && errors.Is(err, gleann.ErrIndexChanged) {
-			continue
-		}
-		return results, err
+	searcher, release, err := m.s.acquireSearcher(ctx, name)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
+	return m.s.search(ctx, name, searcher, query, opts...)
 }

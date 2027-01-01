@@ -75,6 +75,7 @@ func (s *Server) handleAsk(ctx context.Context, request mcp.CallToolRequest) (*m
 	defer release()
 
 	chat := gleann.NewChat(searcher, s.chatConfig())
+	chat.ShareSearcher(s.borrow(indexName))
 
 	var searchOpts []gleann.SearchOption
 	filters, logic, ferr := parseFilters(args)

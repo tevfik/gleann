@@ -277,19 +277,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	var status gleann.SearchStatus // whether this search fell back to BM25
 	opts = append(opts, gleann.WithSearchStatus(&status))
-	results, err := searcher.Search(r.Context(), req.Query, opts...)
-	if errors.Is(err, gleann.ErrIndexChanged) {
-		status.Reset()
-		// Another process published the index while this query ran: the
-		// searcher is stale now, so take a fresh one and run the query once more.
-		release()
-		if searcher, release, err = s.acquireSearcher(r.Context(), name); err != nil {
-			serverMetrics.RecordSearch(time.Since(start), true)
-			writeSearcherError(w, r, name, err)
-			return
-		}
-		defer release()
-		results, err = searcher.Search(r.Context(), req.Query, opts...)
+	results, err := s.search(r.Context(), name, searcher, req.Query, opts...)
+	if indexBusy(err) {
+		serverMetrics.RecordSearch(time.Since(start), true)
+		writeSearcherError(w, r, name, err)
+		return
 	}
 	if errors.Is(err, gleann.ErrNoDates) {
 		// Like an index in an old format: the request is fine, the index has to be

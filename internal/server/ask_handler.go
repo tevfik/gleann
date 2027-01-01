@@ -237,6 +237,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		chatConfig.NoTranslate = true
 	}
 	chat := gleann.NewChat(searcher, chatConfig)
+	chat.ShareSearcher(s.borrow(name))
 
 	// Restore conversation history if continuing.
 	if conv != nil {
@@ -289,7 +290,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if req.VisionRAG {
 		meta, err := gleann.GetIndexMeta(s.cfg().IndexDir, name)
 		if err == nil && meta.SourceDir != "" {
-			sources, _ := searcher.Search(r.Context(), req.Question, opts...)
+			sources, _ := s.search(r.Context(), name, searcher, req.Question, opts...)
 			renderedPages := make(map[string]bool)
 
 			for _, src := range sources {
@@ -344,7 +345,11 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if errAsk != nil {
-		writeError(w, http.StatusInternalServerError, "ask failed: "+errAsk.Error())
+		status := http.StatusInternalServerError
+		if indexBusy(errAsk) {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, "ask failed: "+errAsk.Error())
 		return
 	}
 

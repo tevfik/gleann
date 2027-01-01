@@ -231,7 +231,7 @@ func (s *Server) handleDeepRefactorPrompt(ctx context.Context, request mcp.GetPr
 
 	// Retrieve context about the component
 	query := fmt.Sprintf("architecture and implementation of %s", component)
-	results, err := searcher.Search(ctx, query, gleann.WithTopK(10), gleann.WithGraphContext(true))
+	results, err := s.search(ctx, indexName, searcher, query, gleann.WithTopK(10), gleann.WithGraphContext(true))
 	if err != nil {
 		return nil, fmt.Errorf("failed to search for component: %v", err)
 	}
@@ -288,7 +288,7 @@ func (s *Server) handleBugHunterPrompt(ctx context.Context, request mcp.GetPromp
 	defer release()
 
 	// Retrieve context about the error
-	results, err := searcher.Search(ctx, errorDesc, gleann.WithTopK(10), gleann.WithGraphContext(true))
+	results, err := s.search(ctx, indexName, searcher, errorDesc, gleann.WithTopK(10), gleann.WithGraphContext(true))
 	if err != nil {
 		return nil, fmt.Errorf("failed to search for error context: %v", err)
 	}

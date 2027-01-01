@@ -291,9 +291,11 @@ func (s *LeannSearcher) Refresh(ctx context.Context) (bool, error) {
 
 // searchFresh is the chat's retrieval: it first reloads the searcher when the
 // index changed on disk since the session loaded it (a sync in another
-// terminal), and retries once when a publication lands during the query.
+// terminal), and retries once when a publication lands during the query. A shared
+// searcher is left alone (see SearchShared).
 func (c *LeannChat) searchFresh(ctx context.Context, question string, opts ...SearchOption) ([]SearchResult, error) {
 	ls, refreshable := c.searcher.(*LeannSearcher)
+	refreshable = refreshable && c.borrow == nil
 	if refreshable {
 		if _, err := ls.Refresh(ctx); err != nil {
 			return nil, err
@@ -306,7 +308,7 @@ func (c *LeannChat) searchFresh(ctx context.Context, question string, opts ...Se
 	opts = append(opts, WithFilledTime(), WithWholeTables())
 	search := func() ([]SearchResult, error) {
 		return SearchFollowUp(c.earlierQuestions(), question, func(query string) ([]SearchResult, error) {
-			return c.searcher.Search(ctx, query, opts...)
+			return c.search(ctx, query, opts)
 		})
 	}
 	// A question about a time is searched by the dates of the documents. Its plan
@@ -315,7 +317,7 @@ func (c *LeannChat) searchFresh(ctx context.Context, question string, opts ...Se
 	if plan, ok := PlanSearch(ctx, question, c.earlierQuestions(), opts); ok {
 		planned, typed := append(opts[:len(opts):len(opts)], plan.Options()...), search
 		search = func() ([]SearchResult, error) {
-			results, note, err := SearchByPlan(plan, func() ([]SearchResult, error) { return c.searcher.Search(ctx, plan.Query, planned...) }, typed)
+			results, note, err := SearchByPlan(plan, func() ([]SearchResult, error) { return c.search(ctx, plan.Query, planned) }, typed)
 			c.searchNote = note
 			return results, err
 		}

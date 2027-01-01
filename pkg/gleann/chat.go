@@ -214,6 +214,7 @@ type LeannChat struct {
 	translate *LLMQueryExpander // see translator
 
 	searcher      Searcher
+	borrow        Borrow // set when the searcher is shared, see ShareSearcher
 	config        ChatConfig
 	history       []ChatMessage
 	client        *http.Client

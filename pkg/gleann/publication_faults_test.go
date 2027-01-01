@@ -278,13 +278,13 @@ func TestRecoverVectorPublicationFailures(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
-	t.Run("staged file cannot be examined", func(t *testing.T) {
+	t.Run("staged file has an impossible name", func(t *testing.T) {
 		_, base, _ := fxBuilt(t)
-		// A NUL byte is an invalid name on every platform: stat fails with
+		// A NUL byte is an invalid name on every platform: the rename fails with
 		// something other than "does not exist".
 		setPending(t, base, "bad\x00name.tmp", "3")
 		err := recoverVectorPublication(context.Background(), fxOpen(t, base), base)
-		if err == nil || !strings.Contains(err.Error(), "checking staged vector file") {
+		if err == nil || !strings.Contains(err.Error(), "rolling forward vector publication") {
 			t.Fatalf("err = %v", err)
 		}
 	})

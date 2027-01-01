@@ -115,7 +115,7 @@ func (s *Server) handleSearchMulti(ctx context.Context, request mcp.CallToolRequ
 			skip(name, err)
 			continue
 		}
-		res, err := searcher.Search(ctx, query, opts...)
+		res, err := s.search(ctx, name, searcher, query, opts...)
 		release()
 		if err != nil {
 			skip(name, err)

@@ -219,6 +219,7 @@ func (s *Server) a2aAskHandler(ctx a2a.SkillContext) (string, error) {
 	}
 
 	chat := gleann.NewChat(searcher, chatCfg)
+	chat.ShareSearcher(s.borrow(targetIndexes[0]))
 
 	// If A2A message includes file attachments (images/audio), use multimodal path.
 	if len(ctx.Files) > 0 {

@@ -685,12 +685,10 @@ func recoverVectorPublication(ctx context.Context, st *store.Store, basePath str
 				n, filepath.Base(basePath))
 		}
 		tmpPath := filepath.Join(dir, n)
-		if _, err := os.Stat(tmpPath); err == nil {
-			if err := fsretry.Rename(tmpPath, strings.TrimSuffix(tmpPath, ".tmp")); err != nil {
-				return fmt.Errorf("rolling forward vector publication: %w", err)
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("checking staged vector file: %w", err)
+		// A file that is gone is in place already: the publisher renames its files
+		// without the write lock, so it can do that at any moment here.
+		if err := fsretry.Rename(tmpPath, strings.TrimSuffix(tmpPath, ".tmp")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("rolling forward vector publication: %w", err)
 		}
 	}
 	if err := commitVectorGeneration(ctx, st, tx, gen); err != nil {

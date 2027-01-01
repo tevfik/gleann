@@ -607,7 +607,7 @@ func skipReason(err error, searching bool) string {
 	switch {
 	case errors.Is(err, gleann.ErrOldStoreFormat):
 		return "old store format; run: gleann index migrate"
-	case errors.Is(err, errSearcherBusy):
+	case indexBusy(err):
 		return "busy; retry"
 	case errors.Is(err, gleann.ErrNoDates):
 		return "no dates; run: gleann index rebuild"
@@ -690,7 +690,7 @@ func (s *Server) retrieveProxyContextLimited(
 				}
 			}
 			results, err := gleann.SearchFollowUp(earlier, query, func(q string) ([]gleann.SearchResult, error) {
-				return searcher.Search(ctx, q, searchOpts...)
+				return s.search(ctx, name, searcher, q, searchOpts...)
 			})
 			release()
 			if byPlan && errors.Is(err, gleann.ErrNoDates) {
@@ -1093,10 +1093,14 @@ func validateProxyHost(host string) error {
 }
 
 // retrievalStatus is the status of a chat request whose retrieval failed: an
-// index that does not exist is the client's mistake.
+// index that does not exist is the client's mistake, and one that keeps changing
+// can be asked again.
 func retrievalStatus(err error) int {
 	if errors.Is(err, fs.ErrNotExist) {
 		return http.StatusNotFound
+	}
+	if indexBusy(err) {
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
 }

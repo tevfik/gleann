@@ -17,6 +17,19 @@ import (
 // When exceeded, the least recently used searcher is evicted.
 const maxCachedSearchers = 16
 
+// search searches the index name with sr, which acquireSearcherCtx gave, and with a
+// newer searcher when the index changes meanwhile.
+func (s *Server) search(ctx context.Context, name string, sr *gleann.LeannSearcher, query string, opts ...gleann.SearchOption) ([]gleann.SearchResult, error) {
+	return gleann.SearchShared(ctx, sr, s.borrow(name), query, opts...)
+}
+
+// borrow lends searchers of the index name.
+func (s *Server) borrow(name string) gleann.Borrow {
+	return func(ctx context.Context) (*gleann.LeannSearcher, func(), error) {
+		return s.acquireSearcherCtx(ctx, name)
+	}
+}
+
 // acquireSearcherCtx is acquireSearcher bound to a request context so an
 // embedding host can abort a load or leave the request while waiting.
 func (s *Server) acquireSearcherCtx(ctx context.Context, name string) (*gleann.LeannSearcher, func(), error) {

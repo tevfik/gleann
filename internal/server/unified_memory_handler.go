@@ -491,7 +491,7 @@ func (s *Server) recallVector(ctx context.Context, req UnifiedRecallRequest) []R
 	}
 	defer release()
 
-	results, err := searcher.Search(ctx, req.Query, gleann.WithTopK(req.TopK))
+	results, err := s.search(ctx, indexName, searcher, req.Query, gleann.WithTopK(req.TopK))
 	if err != nil {
 		return nil
 	}

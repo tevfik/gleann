@@ -145,6 +145,7 @@ func (s *Server) handleBatchAsk(ctx context.Context, req mcpsdk.CallToolRequest)
 
 			start := time.Now()
 			chat := gleann.NewChat(searcher, s.chatConfig())
+			chat.ShareSearcher(s.borrow(indexName))
 
 			opts := []gleann.SearchOption{gleann.WithTopK(topK)}
 			answer, err := chat.Ask(ctx, question, opts...)

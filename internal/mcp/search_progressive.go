@@ -157,7 +157,7 @@ func (s *Server) handleSearchIDs(ctx context.Context, request mcp.CallToolReques
 		searchOpts = append(searchOpts, gleann.WithCustomReranker(gleann.NewReranker(rc)))
 	}
 
-	results, err := searcher.Search(ctx, query, searchOpts...)
+	results, err := s.search(ctx, indexName, searcher, query, searchOpts...)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("search error: %v", err)), nil
 	}

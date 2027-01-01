@@ -270,7 +270,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 				continue
 			}
 			var status gleann.SearchStatus
-			res, err := searcher.Search(ctx, query, append(searchOpts[:len(searchOpts):len(searchOpts)], gleann.WithSearchStatus(&status))...)
+			res, err := s.search(ctx, name, searcher, query, append(searchOpts[:len(searchOpts):len(searchOpts)], gleann.WithSearchStatus(&status))...)
 			// Read after the search: it is this search that tells whether it fell back.
 			warnings = append(warnings, searcher.Warnings()...)
 			if lw := status.LexicalWarning(); lw != "" {
@@ -305,7 +305,7 @@ func (s *Server) handleSearch(ctx context.Context, request mcp.CallToolRequest) 
 		defer release()
 
 		var status gleann.SearchStatus
-		res, err := searcher.Search(ctx, query, append(searchOpts[:len(searchOpts):len(searchOpts)], gleann.WithSearchStatus(&status))...)
+		res, err := s.search(ctx, indexName, searcher, query, append(searchOpts[:len(searchOpts):len(searchOpts)], gleann.WithSearchStatus(&status))...)
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Error searching memory: %v", err)), nil
 		}
