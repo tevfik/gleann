@@ -394,6 +394,13 @@ func (s *LeannSearcher) Search(ctx context.Context, query string, opts ...Search
 	if err != nil {
 		return nil, err
 	}
+	c := s.config.SearchConfig
+	for _, opt := range opts {
+		opt(&c)
+	}
+	if c.WholeTables {
+		s.noteWholeTables(ctx, results, c)
+	}
 	if stale, serr := s.mainChanged(ctx); stale {
 		if serr != nil {
 			return nil, fmt.Errorf("%w: %v", ErrIndexChanged, serr)

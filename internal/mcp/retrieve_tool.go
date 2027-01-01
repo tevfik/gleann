@@ -396,6 +396,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 
 	cfg := s.currentConfig()
 	single := len(resolved) == 1
+	opts = append(opts, gleann.WithWholeTables())
 	perIndex := make(map[string][]gleann.SearchResult)
 	var skipped []retrieveSkip
 	for _, name := range resolved {

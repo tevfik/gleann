@@ -40,9 +40,11 @@ type SectionExpandConfig struct {
 	LoadDocument func(ctx context.Context, source string) (string, bool)
 }
 
+const defaultMaxSectionChars = 6000
+
 func (cfg SectionExpandConfig) withDefaults() SectionExpandConfig {
 	if cfg.MaxSectionChars <= 0 {
-		cfg.MaxSectionChars = 6000
+		cfg.MaxSectionChars = defaultMaxSectionChars
 	}
 	if cfg.MaxTotalChars <= 0 {
 		cfg.MaxTotalChars = 24000

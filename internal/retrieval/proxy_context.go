@@ -192,7 +192,8 @@ func SelectHits(ranked []Hit, k, maxChars int, cover *CoverConfig, alpha float32
 func Build(in BuildInput) BuildResult {
 	ranked := RankHits(in.Order, in.PerIndex, in.Names, in.Alpha)
 	k := gleann.FilledTopK(in.Search, len(ranked), in.K, func(i int) int { return len(ranked[i].Result.Text) })
-	selected := SelectHits(ranked, k, in.MaxChars, in.Cover, in.Alpha)
+	selected := gleann.WholeTables(SelectHits(ranked, k, in.MaxChars, in.Cover, in.Alpha),
+		func(h *Hit) *gleann.SearchResult { return &h.Result }, in.MaxChars)
 	var parts []string
 	var sources []Source
 	var passages []Passage

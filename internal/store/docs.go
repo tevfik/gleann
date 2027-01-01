@@ -52,8 +52,14 @@ type SourceSummary struct {
 // SourcePassages returns the passages of one source in chunk order. An unknown
 // source returns an empty slice.
 func (s *Store) SourcePassages(ctx context.Context, source string) ([]Passage, error) {
+	return s.SourcePassagesFrom(ctx, source, 0, -1)
+}
+
+// SourcePassagesFrom returns up to n passages of one source in chunk order, from number
+// first on. n < 0 is all of them.
+func (s *Store) SourcePassagesFrom(ctx context.Context, source string, first, n int) ([]Passage, error) {
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT `+s.passageCols()+` FROM passages WHERE source = ? ORDER BY chunk_no, id`, source)
+		`SELECT `+s.passageCols()+` FROM passages WHERE source = ? AND chunk_no >= ? ORDER BY chunk_no, id LIMIT ?`, source, first, n)
 	if err != nil {
 		return nil, fmt.Errorf("reading passages of %q: %w", source, err)
 	}

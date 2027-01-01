@@ -346,6 +346,8 @@ func (c *LeannChat) prepareContextResults(ctx context.Context, results []SearchR
 		strategy = "budget"
 		return c.finishTrace(results, selected, strategy, start)
 	}
+	found := results
+	results = WholeTables(results, func(r *SearchResult) *SearchResult { return r }, 0)
 	if idxDir != "" && (mode == "auto" || mode == "expand") {
 		expanded := ExpandDocumentSections(ctx, results, SectionExpandConfig{
 			IndexDir:           idxDir,
@@ -358,9 +360,9 @@ func (c *LeannChat) prepareContextResults(ctx context.Context, results []SearchR
 			MaxCrossRefs:       c.config.CrossRefMaxRefs,
 			CrossRefScanTopK:   c.config.CrossRefScanTopK,
 		})
-		return c.finishTrace(results, expanded, "expand", start)
+		return c.finishTrace(found, expanded, "expand", start)
 	}
-	return c.finishTrace(results, results, "none", start)
+	return c.finishTrace(found, results, "none", start)
 }
 
 func (c *LeannChat) finishTrace(input, output []SearchResult, strategy string, start time.Time) []SearchResult {

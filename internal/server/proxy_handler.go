@@ -649,6 +649,7 @@ func (s *Server) retrieveProxyContextLimited(
 	}
 
 	single := len(resolvedNames) == 1
+	searchOpts = append(searchOpts[:len(searchOpts):len(searchOpts)], gleann.WithWholeTables())
 	// A question about a time is searched by the dates of the documents
 	// (gleann.SearchPlan), and as it was typed when that finds nothing in any index;
 	// the note then tells the model so (gleann.SearchByPlan).

@@ -108,6 +108,8 @@ type SearchResult struct {
 	words *resultWords
 	// tableRow is how much of the query one row of this table holds (rankTables).
 	tableRow float32
+	// table is the whole table that this is a part of (noteWholeTables).
+	table *wholeTable
 	// wholeName: this is a contact whose whole name the query holds (rankTables).
 	wholeName bool
 	// dated: this one was placed by the date of its document, which holds this part of
@@ -737,6 +739,9 @@ type SearchConfig struct {
 	// FillTime lets more than TopK short passages in when DateFrom or DateTo limit the
 	// search (WithFilledTime).
 	FillTime bool `json:"-"`
+
+	// WholeTables notes on the parts of a long table the whole of it (WithWholeTables).
+	WholeTables bool `json:"-"`
 
 	// UseGraphContext enables graph-augmented search: each result is enriched
 	// with symbols from the same file and their caller/callee relationships.

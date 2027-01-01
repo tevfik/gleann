@@ -303,7 +303,7 @@ func (c *LeannChat) searchFresh(ctx context.Context, question string, opts ...Se
 	if t := c.translator(); t != nil { // first, so that an option of the caller wins
 		opts = append([]SearchOption{WithQueryTranslator(t)}, opts...)
 	}
-	opts = append(opts, WithFilledTime())
+	opts = append(opts, WithFilledTime(), WithWholeTables())
 	search := func() ([]SearchResult, error) {
 		return SearchFollowUp(c.earlierQuestions(), question, func(query string) ([]SearchResult, error) {
 			return c.searcher.Search(ctx, query, opts...)

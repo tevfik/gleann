@@ -235,7 +235,7 @@ or searched (for example an index in the old store format) is left out and logge
 | Header | Effect |
 |---|---|
 | `X-Gleann-Context: user` | Put the passages into the last user message (before its text) instead of the first system message. The conversation before it then stays the same from turn to turn, so the LLM server can reuse its prompt cache. |
-| `X-Gleann-Max-Context-Chars: N` | Keep the best passages up to N characters (at least one passage). |
+| `X-Gleann-Max-Context-Chars: N` | Keep the best passages up to N characters (at least one passage). A long table of which parts were found is given whole when it fits into N characters and into `top_k` passages of 1,500 characters. |
 | `X-Gleann-Hybrid-Alpha: A` | Vector/lexical weight for this request (0 to 1, `0` = lexical only); see the custom headers above. |
 | `X-Gleann-Cover: true` | Several indexes: an index whose best passage is close to the overall best keeps that passage in the context, replacing the lowest-ranked extra passage of another index. The context keeps its top-k and `X-Gleann-Max-Context-Chars` size, no index loses its only passage, and the order of the others stays. "Close" means a vector distance at most the overall best plus a margin, or a BM25 score at least a share of the overall best and above a floor (vector test only when the search weighs vectors, lexical only when it weighs BM25). Config `proxy_cover` turns it on by default; `false` turns it off for a request. |
 | `X-Request-Id: ID` | Names the request (`[A-Za-z0-9._:-]`, 1 to 128 characters; anything else is `400`). It goes to the LLM server, whose `X-Request-Id` response header comes back to the client. A second request with an id that is still in flight answers `409` and the first is unaffected. |
