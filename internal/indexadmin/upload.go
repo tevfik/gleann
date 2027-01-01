@@ -14,13 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tevfik/gleann/internal/indexing"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
 
 // UploadTempPrefix names the temporary folder of one upload build.
-const UploadTempPrefix = "gleann_upload_"
+const UploadTempPrefix = indexing.UploadDirPrefix
 
 // DefaultUploadRetryAfter is the default Retry-After (seconds) when a
 // document plugin is unavailable.
@@ -96,7 +97,27 @@ func SanitizeUploadFilename(name string) (string, bool) {
 	if fileName == "" || fileName == "." || fileName == ".." || fileName == "/" {
 		return "", false
 	}
-	return fileName, true
+	return shortFileName(fileName), true
+}
+
+// maxFileNameBytes is the longest file name that Linux and most file systems take.
+// Windows counts letters: a name of 200 letters with Turkish ones in it can be longer.
+const maxFileNameBytes = 255
+
+// shortFileName cuts the end of a name that is too long to be written, not its extension.
+func shortFileName(name string) string {
+	if len(name) <= maxFileNameBytes {
+		return name
+	}
+	ext := path.Ext(name)
+	if len(ext) > 20 { // a dot somewhere in a long name
+		ext = ""
+	}
+	stem := name[:maxFileNameBytes-len(ext)]
+	for !utf8.ValidString(stem) {
+		stem = stem[:len(stem)-1]
+	}
+	return strings.TrimSpace(stem) + ext
 }
 
 // UploadFile copies Content to a temp directory containing only that file and
@@ -116,7 +137,7 @@ func UploadFile(ctx context.Context, req UploadRequest) (UploadResult, error) {
 	if req.Content == nil {
 		return UploadResult{}, &UploadError{Kind: UploadErrInvalidFilename, Message: "invalid file upload"}
 	}
-	if meta, err := gleann.GetIndexMeta(req.IndexDir, req.Index); err == nil && meta.NumPassages > 0 {
+	if meta, err := gleann.GetIndexMeta(req.IndexDir, req.Index); err == nil && meta.NumPassages > 0 && !indexing.LeftByUpload(meta) {
 		return UploadResult{}, &UploadError{
 			Kind:    UploadErrAlreadyExists,
 			Message: fmt.Sprintf("index %q already has %d passages; uploading would replace them. Upload into a new index name, or add the file to the index's source directory and run sync", req.Index, meta.NumPassages),
@@ -165,6 +186,7 @@ func UploadFile(ctx context.Context, req UploadRequest) (UploadResult, error) {
 	opts.NoTracker = true
 	opts.NoEmbeddingDiskCache = true
 	opts.StrictReads = true
+	opts.JustWritten = true
 	opts.NewIndexOnly = true
 	opts.BeforeDiscard = req.Hooks.BeforeDiscard
 	opts.BeforeCommit = req.Hooks.BeforeCommit

@@ -147,6 +147,34 @@ func TestWithDate(t *testing.T) {
 	}
 }
 
+func TestWithoutFileTimes(t *testing.T) {
+	written := time.Date(2024, 3, 9, 14, 5, 0, 0, time.Local).UnixNano()
+	made := func() time.Time { return time.Date(2023, 2, 1, 8, 0, 0, 0, time.Local) }
+	shared := map[string]any{"k": 1}
+	for _, c := range []struct {
+		md     map[string]any
+		source string
+		made   func() time.Time
+		want   map[string]any
+	}{
+		{shared, "contract.md", nil, map[string]any{"k": 1}},
+		{nil, "contract.md", nil, map[string]any{}},
+		{nil, "2026-01-31 contract.md", nil, map[string]any{MetaDate: "2026-01-31", MetaDateSource: DateFromName}},
+		{nil, "contract.pdf", made, map[string]any{MetaDate: "2023-02-01T08:00", MetaDateSource: DateFromProps}},
+		{map[string]any{MetaDate: "2026-12-15T10:00"}, "a.eml", nil, map[string]any{MetaDate: "2026-12-15T10:00", MetaDateSource: DateFromDocument}},
+		{map[string]any{MetaDate: "15.12.2026"}, "a.md", nil, map[string]any{MetaDate: "15.12.2026"}},
+	} {
+		items := []Item{{Metadata: c.md}}
+		WithoutFileTimes(items)
+		if got := withDate(items[0].Metadata, c.source, written, c.made); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.source, got, c.want)
+		}
+	}
+	if len(shared) != 1 {
+		t.Errorf("the metadata of the caller was changed: %v", shared)
+	}
+}
+
 func invoiceItems() []Item {
 	items := []Item{
 		plainItem("bills/2026-01 internet.txt", "Fatura. Fiber internet abonelik bedeli 399 TL."),

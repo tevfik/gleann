@@ -160,8 +160,8 @@ type IndexMeta struct {
 	// (store.PassageName). Updates of an index built without them go on without.
 	NamesEmbedded bool `json:"names_embedded,omitempty"`
 
-	// Dated: every passage has the date of its document (MetaDate), so searches can be limited to a time and ordered
-	// by it. An index built before passages had dates has it only for the files that were indexed since.
+	// Dated: every passage has the date of its document (MetaDate), if one is known, so searches can be limited to a
+	// time and ordered by it. An index built before passages had dates has it only for the files that were indexed since.
 	Dated bool `json:"dated,omitempty"`
 
 	// EmbeddingEngine is the embedding provider that computed the vectors ("eif", "llamacpp", "openai", "ollama",

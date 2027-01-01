@@ -16,6 +16,9 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - **A broken PDF can no longer hang or end gleann.** The built-in PDF reader, which reads a file when `pdftotext` is not installed or finds no text in it, ran for ever or filled the memory on some damaged files (a text that is cut off, pages that refer to each other in a circle), and lists nested a million deep ended the whole process, a server included. Such a file now gives the text that can be read, or none. It is also about nine times as fast: 590 PDFs took 87 s instead of 801 s. 577 of them give the same text as before; five that did not finish within 20 seconds and three that gave none are read now, and five more have the right Greek letters. The reader also no longer prints `DEBUG` lines to standard output, where they could disturb an MCP client.
 - **A table with cells far apart no longer fills the memory.** Every row of a CSV, Excel or OpenDocument table was filled up to the width of the widest one, so a file of a few megabytes with one very wide row, or with cells in far columns, could need hundreds of gigabytes. Such a table is now written without its empty cells; ordinary tables are written as before.
+- **An uploaded document is no longer dated by its upload.** One without a date of its own had the minute of the upload, so a contract of last year was "dated" today, and the model took that for the date of the contract. It now has the date that the document, its name or its properties state, or none. Upload a document again to correct its date.
+- **Uploads with long names.** Windows takes names of 255 letters, which with letters such as `ü` are more than the 255 bytes of Linux; the upload failed with `500`. Such a name is now cut before its extension.
+- **An upload replaces what a killed upload left.** When gleann was killed while it indexed an upload, half an index stayed and the same upload was refused with `409`.
 
 ## [v1.30.3] — 2026-12-31
 

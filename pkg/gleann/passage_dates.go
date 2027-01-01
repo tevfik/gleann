@@ -1,6 +1,7 @@
 package gleann
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -27,6 +28,10 @@ const (
 	DateFromProps    = "properties" // in the properties of the file: when a PDF was created, an Office file last saved
 	DateFromFile     = "file"       // when the file was last written
 	DateFromAdding   = "added"      // when the passage was added, for one that is not from a file
+
+	// noFileTime marks an item of a file that was only just written here
+	// (WithoutFileTimes). It is not stored.
+	noFileTime = "no file time"
 )
 
 const dateWithClock = "2006-01-02T15:04"
@@ -42,11 +47,29 @@ func passageDate(md map[string]any) string {
 	return ""
 }
 
+// WithoutFileTimes tells that the files of items were only just written here, as the
+// file of an upload is. When a file was written then says nothing about its document: a
+// contract that is uploaded today is not of today. Its passages have the date that the
+// document states, or that of its name or its properties, or none.
+func WithoutFileTimes(items []Item) {
+	for i := range items {
+		if items[i].Metadata[MetaDate] != nil {
+			continue
+		}
+		md := make(map[string]any, len(items[i].Metadata)+1)
+		maps.Copy(md, items[i].Metadata)
+		md[MetaDateSource] = noFileTime
+		items[i].Metadata = md
+	}
+}
+
 // withDate returns the metadata of a passage of source with its date: the one stated
 // for it, else the one in the name of its file, else the one in the properties of the
 // file (made, which may be nil), else the time written, at which the file was last
 // written (0 for a passage that is not from a file: now). A name that states a
-// month without a day takes the day from properties of that month. md is not changed.
+// month without a day takes the day from properties of that month. A passage of a file
+// that was only just written (WithoutFileTimes) has no date when only that time is left.
+// md is not changed.
 func withDate(md map[string]any, source string, writtenNS int64, made func() time.Time) map[string]any {
 	date, from := passageDate(md), DateFromDocument
 	if date != "" && md[MetaDateSource] != nil {
@@ -67,6 +90,10 @@ func withDate(md map[string]any, source string, writtenNS int64, made func() tim
 			}
 		} else if !props.IsZero() {
 			date, from = props.Format(dateWithClock), DateFromProps
+		} else if md[MetaDateSource] == noFileTime {
+			out := maps.Clone(md)
+			delete(out, MetaDateSource)
+			return out
 		} else if writtenNS != 0 {
 			date, from = time.Unix(0, writtenNS).Format(dateWithClock), DateFromFile
 		} else {

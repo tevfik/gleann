@@ -37,6 +37,18 @@ var ErrIndexExists = errors.New("index already has passages")
 // caller must not promise that no index exists.
 var ErrIndexLeftBehind = errors.New("a partly built index was left behind")
 
+// UploadDirPrefix begins the name of the temporary directory that an upload's
+// file is indexed from.
+const UploadDirPrefix = "gleann_upload_"
+
+// LeftByUpload reports whether an index is what an upload left when its process
+// was killed or the power went away: the passages without their vectors, made from
+// a file that is gone. Nobody was told that this index exists, and nothing but the
+// same upload again can finish it. While the upload still runs it holds the index lock.
+func LeftByUpload(meta *gleann.IndexMeta) bool {
+	return meta.VectorsUnfinished() && strings.HasPrefix(filepath.Base(meta.SourceDir), UploadDirPrefix)
+}
+
 // BuildOptions configures Build.
 type BuildOptions struct {
 	Options
@@ -84,12 +96,17 @@ type BuildOptions struct {
 	// start one more start attempt. Directory builds leave it off.
 	StrictReads bool
 
+	// JustWritten says that the files of DocsDir were only written for this build, as
+	// that of an upload is, so that the time they were written is not the date of
+	// the document (gleann.WithoutFileTimes).
+	JustWritten bool
+
 	// NewIndexOnly makes the build create the index and nothing else: under the
 	// index lock it fails with ErrIndexExists if the index already holds
 	// passages (it never replaces them), and when it fails it removes what it
 	// created, but only if the index directory did not exist when the lock was
 	// taken, so an index another request or process built stays. For a REST
-	// upload.
+	// upload. What an earlier upload left unfinished (LeftByUpload) counts as no index.
 	NewIndexOnly bool
 	// BeforeDiscard, with NewIndexOnly, runs under the index lock right before
 	// a failed build's index is removed: the caller drops what it holds open
@@ -360,7 +377,16 @@ func buildOne(ctx context.Context, opts BuildOptions) (_ *BuildResult, buildErr 
 		// index between this check and the build, or between the build's
 		// failure and its cleanup.
 		if meta, merr := gleann.GetIndexMeta(cfg.IndexDir, name); merr == nil && meta.NumPassages > 0 {
-			return nil, fmt.Errorf("%w: index %q has %d passages", ErrIndexExists, name, meta.NumPassages)
+			if !LeftByUpload(meta) {
+				return nil, fmt.Errorf("%w: index %q has %d passages", ErrIndexExists, name, meta.NumPassages)
+			}
+			// The lock is ours, so the upload that made it is no longer running.
+			if opts.BeforeDiscard != nil {
+				opts.BeforeDiscard()
+			}
+			if !discardNewIndex(cfg.IndexDir, name, p) {
+				return nil, fmt.Errorf("%w: index %q has %d passages", ErrIndexExists, name, meta.NumPassages)
+			}
 		}
 		// What the build may take back: an index directory that did not exist,
 		// or one that exists and is empty (it is put back empty). A directory
@@ -518,6 +544,9 @@ func buildLocked(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 			if len(batchItems) == 0 {
 				return nil
 			}
+			if opts.JustWritten {
+				gleann.WithoutFileTimes(batchItems)
+			}
 			batchNum++
 			if !builtFirst {
 				p.Printf("⚡ Streaming batch %d: storing %d passages and computing embeddings...\n", batchNum, len(batchItems))
@@ -569,6 +598,9 @@ func buildLocked(ctx context.Context, opts BuildOptions) (*BuildResult, error) {
 			return nil, ErrNoDocuments
 		}
 		totalChunks = len(items)
+		if opts.JustWritten {
+			gleann.WithoutFileTimes(items)
+		}
 
 		p.Printf("📝 Found %d text chunks\n", len(items))
 		if cfg.ChunkConfig.SignaturesOnly {
