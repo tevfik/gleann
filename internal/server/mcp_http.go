@@ -51,6 +51,10 @@ func (a mcpRuntimeAdapter) ToolTimeout(toolName string) time.Duration {
 	return globalTimeouts.mcpTool(toolName, a.s.uploadExtraTime("/mcp"))
 }
 
+func (a mcpRuntimeAdapter) ContextIntro(question string) string {
+	return a.s.passthroughIntro(question)
+}
+
 func (a mcpRuntimeAdapter) DeleteIndex(ctx context.Context, name string) (bool, error) {
 	return a.s.deleteIndex(ctx, name)
 }

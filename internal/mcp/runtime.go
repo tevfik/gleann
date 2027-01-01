@@ -39,6 +39,12 @@ type ToolLimiter interface {
 	ToolTimeout(toolName string) time.Duration
 }
 
+// PromptRuntime is optionally implemented by a Runtime so gleann_retrieve returns the
+// text that the host server's proxy puts before the passages of a question.
+type PromptRuntime interface {
+	ContextIntro(question string) string
+}
+
 // IndexDeleter is optionally implemented by a Runtime so gleann_index_delete
 // executes the host server's full deletion lifecycle (watch stop, deleting
 // marker, hooks, cache invalidation, metrics, and webhooks).

@@ -47,16 +47,40 @@ func TestMCPRetrieveFollowUpAndModelMarksLikeProxy(t *testing.T) {
 	res := callMCPTool(t, c, "gleann_retrieve", map[string]any{"indexes": []string{"main"}, "query": "its leader", "earlier_questions": []string{"zebra herd"}})
 	raw, _ := json.Marshal(res.StructuredContent)
 	var got struct {
+		Intro   string `json:"intro"`
 		Context string `json:"context"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil || res.IsError {
 		t.Fatalf("retrieve: %s (%v)", raw, err)
 	}
-	if want := s.passthroughIntro("its leader") + got.Context; sent.Messages[0].Content != want {
+	if want := got.Intro + got.Context; got.Intro == "" || sent.Messages[0].Content != want {
 		t.Errorf("context differs:\nproxy: %q\nmcp:   %q", sent.Messages[0].Content, want)
 	}
 	if strings.Contains(got.Context, "<|im_end|>") {
 		t.Errorf("a mark of a model stands in the context: %q", got.Context)
+	}
+	// The intro follows the language of the question and the configured text; without passages there is none.
+	retrieve := func(query string, filters ...any) (intro, context string) {
+		t.Helper()
+		res := callMCPTool(t, c, "gleann_retrieve", map[string]any{"indexes": []string{"main"}, "query": query, "filters": filters})
+		raw, _ := json.Marshal(res.StructuredContent)
+		got.Intro, got.Context = "", ""
+		if err := json.Unmarshal(raw, &got); err != nil || res.IsError {
+			t.Fatalf("retrieve %q: %s (%v)", query, raw, err)
+		}
+		return got.Intro, got.Context
+	}
+	if intro, _ := retrieve("zebra sürüsü nereye göç ediyor?"); intro != passthroughContextTR {
+		t.Errorf("intro of a Turkish question: %q", intro)
+	}
+	s.cfgMu.Lock()
+	s.config.ProxyContextIntro = "From the handbook."
+	s.cfgMu.Unlock()
+	if intro, _ := retrieve("zebra herd"); !strings.HasPrefix(intro, "From the handbook. ") {
+		t.Errorf("configured intro: %q", intro)
+	}
+	if intro, context := retrieve("zebra herd", map[string]any{"field": "source", "operator": "eq", "value": "none.md"}); intro != "" || context != "" {
+		t.Errorf("without passages: intro %q, context %q", intro, context)
 	}
 	if res := callMCPTool(t, c, "gleann_retrieve", map[string]any{"indexes": []string{"main"}, "query": "its leader", "earlier_questions": "zebra"}); !res.IsError {
 		t.Error("earlier_questions as a text was taken")

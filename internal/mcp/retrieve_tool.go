@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,9 +18,13 @@ import (
 
 type retrievePayload struct {
 	Passages []retrieval.Passage `json:"passages"`
-	Context  string              `json:"context"`
-	Sources  []retrieval.Source  `json:"sources"`
-	Skipped  []retrieveSkip      `json:"skipped_indexes,omitempty"`
+	// Intro is the text that the proxy puts before the passages for this question: what
+	// they are, and the language to answer in. Only gleann serve has it, and only when
+	// there are passages.
+	Intro   string             `json:"intro,omitempty"`
+	Context string             `json:"context"`
+	Sources []retrieval.Source `json:"sources"`
+	Skipped []retrieveSkip     `json:"skipped_indexes,omitempty"`
 }
 
 type retrieveSkip struct {
@@ -29,7 +34,7 @@ type retrieveSkip struct {
 
 func (s *Server) buildRetrieveTool() mcp.Tool {
 	return mcp.NewTool("gleann_retrieve",
-		mcp.WithDescription("Retrieve passages using the same ranking, cover, context-block formatting and source ordering as the REST proxy. Supports multiple indexes (or @tag), per-call top_k, hybrid_alpha, min_score, max_context_chars, cover thresholds, rerank options and an optional retrieval_query. Returns structured passages, the exact injectable context block, ordered sources and skipped indexes."),
+		mcp.WithDescription("Retrieve passages using the same ranking, cover, context-block formatting and source ordering as the REST proxy. Supports multiple indexes (or @tag), per-call top_k, hybrid_alpha, min_score, max_context_chars, cover thresholds, rerank options and an optional retrieval_query. Returns structured passages, the exact injectable context block, ordered sources and skipped indexes; from gleann serve also intro, the text to put before the block in a prompt."),
 		mcp.WithArray("indexes", mcp.Required(), mcp.Description("Index names or @tag collections to search"), mcp.Items(map[string]any{"type": "string"})),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Question or query text")),
 		mcp.WithString("retrieval_query", mcp.Description("Optional query sent to retrieval instead of query")),
@@ -458,6 +463,9 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 		Context:  modelmarks.Plain(built.Context), // it is made to be put into a prompt
 		Sources:  built.Sources,
 		Skipped:  skipped,
+	}
+	if rt, ok := s.runtime.(PromptRuntime); ok && payload.Context != "" { // without passages the proxy adds nothing
+		payload.Intro = rt.ContextIntro(cmp.Or(query, retrievalQuery))
 	}
 	if payload.Passages == nil {
 		payload.Passages = []retrieval.Passage{}
