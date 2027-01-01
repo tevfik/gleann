@@ -19,6 +19,8 @@ All notable changes to this project will be documented in this file.
 - **An uploaded document is no longer dated by its upload.** One without a date of its own had the minute of the upload, so a contract of last year was "dated" today, and the model took that for the date of the contract. It now has the date that the document, its name or its properties state, or none. Upload a document again to correct its date.
 - **Uploads with long names.** Windows takes names of 255 letters, which with letters such as `ü` are more than the 255 bytes of Linux; the upload failed with `500`. Such a name is now cut before its extension.
 - **An upload replaces what a killed upload left.** When gleann was killed while it indexed an upload, half an index stayed and the same upload was refused with `409`.
+- **Uploads of `.odt`, `.ods`, `.odp` and `.rtf` files work without LibreOffice.** The document plugin needs it for these formats, and without it the upload was answered with `503` every time. gleann now reads them itself, as it does for a folder.
+- **An Excel file or a PDF that is only called `.csv`, `.txt` or `.md` is refused** (an upload with `422`) and no longer indexed as rubbish.
 
 ## [v1.30.3] — 2026-12-31
 

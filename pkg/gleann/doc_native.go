@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -187,7 +188,7 @@ func (n *NativeExtractor) Extract(filePath string) (text string, err error) {
 // ── CSV ────────────────────────────────────────────────────────
 
 func (n *NativeExtractor) extractCSV(filePath string) (string, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := readTextFile(filePath)
 	if err != nil {
 		return "", err
 	}
@@ -548,9 +549,28 @@ func extractPDFPageSafe(r *gopdf.Reader, pageNum int) (text string) {
 // ── Plain Text / Markdown ──────────────────────────────────────
 
 func (n *NativeExtractor) extractText(filePath string) (string, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := readTextFile(filePath)
 	if err != nil {
 		return "", err
 	}
 	return textenc.WithoutBase64(textenc.Decode(data)), nil
+}
+
+// notText are the first bytes of a PDF, of a ZIP file (.xlsx, .docx, .ods) and of an old
+// Office file (.xls, .doc).
+var notText = []string{"%PDF-", "PK\x03\x04", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"}
+
+// readTextFile reads a file whose name says that it is text. An Excel file or a PDF
+// that was only given such a name is an error: read as text it is a table of rubbish.
+func readTextFile(filePath string) ([]byte, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	for _, begin := range notText {
+		if bytes.HasPrefix(data, []byte(begin)) {
+			return nil, errors.New("the file is a PDF or an Office file, not the text that its name says")
+		}
+	}
+	return data, nil
 }

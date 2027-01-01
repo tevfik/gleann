@@ -535,7 +535,8 @@ func readFileBatch(
 					if plugin := pluginManager.FindDocumentExtractor(ext); plugin != nil {
 						pResult, perr := pluginManager.ProcessStructuredOpts(plugin, fe.Path, gleann.ProcessOptions{Context: ctx, RetryStart: ro.RetryPluginStart, WaitBusy: !ro.PluginErrorsFatal})
 						if perr != nil {
-							if strict && ro.PluginErrorsFatal {
+							here := readHere(ext, perr) && ctx.Err() == nil
+							if strict && ro.PluginErrorsFatal && !here {
 								// A strict read fails on a plugin failure; the
 								// native reader would hand back less text
 								// (a scanned PDF: only its title). The error is
@@ -546,7 +547,9 @@ func readFileBatch(
 								out[job.idx] = result{err: fmt.Errorf("extracting %s: %w", fe.Path, perr)}
 								continue
 							}
-							recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
+							if !ro.PluginErrorsFatal || !here {
+								recordErr(fmt.Errorf("extracting %s: %w", fe.Path, perr))
+							}
 							if pluginRejectsFile(perr) {
 								nt.damaged = perr
 							} else {

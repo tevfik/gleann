@@ -38,6 +38,19 @@ func pluginRejectsFile(err error) bool {
 	return false
 }
 
+// readHere reports whether an upload is read by the built-in reader when the document
+// plugin failed with err: a format whose whole text it reads, and a plugin that is away
+// or has no program for it (.odt and .rtf need LibreOffice there). The caller of the
+// upload would be told to wait for something that does not come. A scanned PDF is not
+// among them: without the plugin only its title is left.
+func readHere(ext string, err error) bool {
+	switch ext {
+	case ".odt", ".ods", ".odp", ".rtf":
+		return !pluginRejectsFile(err)
+	}
+	return false
+}
+
 // ErrDamagedFile marks the error of a build of one explicit file (StrictReads)
 // whose content the built-in reader could not make sense of.
 var ErrDamagedFile = errors.New("the file is damaged, needs a password or is not what its name says")
