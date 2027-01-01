@@ -7,8 +7,8 @@ import (
 	"github.com/tevfik/gleann/pkg/configpath"
 )
 
-// Reranker defaults. The in-process (eif) default is the model the RAG
-// benchmark (gleann-rag-test) recommends for CPUs: multilingual, 0.4 to 1.3 s
+// Reranker defaults. The in-process (eif) default is the model the internal
+// benchmark recommends for CPUs: multilingual, 0.4 to 1.3 s
 // per query for 20 candidates (see DefaultEIFRerankChars). Server providers keep their usual model name.
 const (
 	DefaultEIFRerankModel    = "mmarco-mMiniLMv2-L12-H384-v1-Q8_0.gguf"

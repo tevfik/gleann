@@ -6,7 +6,7 @@ short/medium lifetime policy (sections 2-3, 5) is **not implemented yet**.
 Decision basis: maintainer, 2026-11-21 12:02 — "the long tier must not expire
 by age but must stay changeable; the short tier must expire, with a lifetime
 that may come from the fact itself, a user setting, or a fixed default"
-(`gleann-review/progress/ROADMAP-PROGRESS.md`, row `mem-validity-decay`).
+(internal roadmap, row `mem-validity-decay`).
 Builds on: `pkg/memory` (`block.go`, `validity.go`, `manager.go`, `store.go`),
 `docs/memory_engine.md` "Memory Compaction & Bayesian Pruning".
 Release: not assigned. No SQLite schema migration, no index format change,

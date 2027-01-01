@@ -323,7 +323,7 @@ gleann search my-docs "query" --rerank          # uses rerank_model; mmarco when
 
 Measured on MTEB TurHistQuadRetrieval (Turkish) on an ARM CPU, hybrid
 retrieval with multilingual-e5-small, 20 candidates: nDCG@10 0.436 → 0.493
-with mmarco, MRR@10 0.57 → 0.72 (full report: the gleann-rag-test benchmark).
+with mmarco, MRR@10 0.57 → 0.72 (internal benchmark).
 When most candidates are source code, the built-in engine blends the order of
 the reranker with that of the first stage. On 1,500 questions about functions
 in three code bases without comments this raised MRR from 0.36 to 0.40, where

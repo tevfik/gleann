@@ -8,7 +8,7 @@ Release: v1.20.0 (part of RFC 004 B0, before B1)
 
 Format 2 has no in-place vector update. `updateIndexFormat2` (`pkg/gleann/builder_format2.go`) treats every add, change or delete alike: it reads all passages (`storeDB.ForEach`), embeds all of them again (`b.embedder.Compute` over every text), builds a new graph (`b.backend.Build`), renumbers every unchanged slot (`ReassignSlotsTx`) and publishes the new file (`publishVectorFormat2`).
 
-Measured in gleann-rag-test `results/scale/phase2-ecc1036/README.md` (fake 64-d embedder, so almost all of it is graph and I/O):
+Measured with the internal benchmark (fake 64-d embedder, so almost all of it is graph and I/O):
 
 | size | full build | one-file sync | 5 % budget |
 |---|---:|---:|---:|
@@ -23,7 +23,7 @@ Format 1 had `appendInPlace` (`pkg/gleann/builder.go`), which only appended and 
 
 | # | Goal | Pass condition |
 |---|---|---|
-| G1 | Fast one-file sync | gleann-rag-test `scale` `sync-1` at 100K ≤ 4.5 s and at 1M ≤ 57 s (≤ 5 % of that run's full build); embed calls = the changed file's chunks only |
+| G1 | Fast one-file sync | internal benchmark `scale` `sync-1` at 100K ≤ 4.5 s and at 1M ≤ 57 s (≤ 5 % of that run's full build); embed calls = the changed file's chunks only |
 | G2 | Add, change and delete | each passes G1 on its own |
 | G3 | Crash safety as today | every crash point (`crashBeforeCommit`, `crashAfterCommit`, `crashAfterRename`, `crashAfterFinish`) and the new ones recover to the old or the new state; a vector hit never returns the wrong passage |
 | G4 | Readers in other processes see the old or the new generation | `serve` running + CLI sync: the next search returns the right text; no hit maps to a wrong passage, even mid-publication |
@@ -91,7 +91,7 @@ New indexes: none. Existing format-2 indexes: no `.delta` = empty; `vector_slots
 | unit, `modules/hnsw` | `AddVectorsWithIDs` with non-contiguous IDs; `BuildWithIDs`; mmap search on sparse IDs; recompute returns nil for dead slots |
 | crash | the four existing points for a delta publication; `after_rename_main`/`after_merge_commit` for merge and full build; after each: reopen, doctor clean, every vector hit's text equals its source |
 | cross-process (G4) | `serve` + CLI add/change/delete; next search correct; a reader loaded before the sync never returns wrong text |
-| scale (G1) | gleann-rag-test `scale` 100K and 1M: `sync-1` add/change/delete separately; a no-op sync first as the floor; merge and compaction timed separately; embed calls counted |
+| scale (G1) | internal benchmark `scale` 100K and 1M: `sync-1` add/change/delete separately; a no-op sync first as the floor; merge and compaction timed separately; embed calls counted |
 | quality (G5) | quality gate on an index built at 50 % and grown incrementally to 100 % |
 | drift (G6) | `pkg/gleann` test (tag `drift`, 100K synthetic): 50 rounds, recall@10 vs exact vs a fresh build |
 
@@ -105,7 +105,7 @@ New indexes: none. Existing format-2 indexes: no `.delta` = empty; `vector_slots
 7. DiskANN and faiss merge = rebuild from stored vectors; the full build stages the empty delta.
 8. Health and doctor sparse-slot rule.
 9. Reader freshness: load-then-verify; delta-only vs full reload in `searcher_cache.go`, watch and TUI (extends RFC 004 B0 item 1).
-10. Benchmarks (scale, quality gate, drift); results in gleann-rag-test `results/scale/`; RFC 004 B0 marked done.
+10. Benchmarks (scale, quality gate, drift); results in the internal benchmark; RFC 004 B0 marked done.
 
 ## 10. Risks
 - Distance mismatch between the legs (DiskANN PQ vs exact delta): merge on the backend's full-precision distance (DiskANN reranks with full vectors); a unit test compares the merged order with brute force.
@@ -122,5 +122,5 @@ New indexes: none. Existing format-2 indexes: no `.delta` = empty; `vector_slots
   - Compaction defaults: dead share 5 % (also for pruned indexes) and at least 256 dead slots (`GLEANN_DEAD_MIN`); an explicit `GLEANN_DEAD_SHARE` sets the minimum to 0. With 25 % the G6 drift test failed (0.855 against 0.917); with these defaults it passes (0.941 against 0.917).
   - Faiss and pruned (recompute) indexes take the full re-embedding path, because they cannot return stored vectors.
   - Merge and compaction cost about 87 % of a full build with a 0 ms embedder (109.6 s and 110.3 s against 126.2 s at 100K); they save only the embedding calls. Inserting the delta into the existing graph (`AddVectorsWithIDs`) is left as a later optimisation.
-  - Measured at 100K (gleann-rag-test `results/scale/rfc005-README.md`): one-file add 0.349 s, change 0.334 s, delete 0.320 s, no-op 0.087 s (G1 target 4.5 s; before: 73 s). The 1M run belongs to the v1.20 test campaign.
+  - Measured at 100K (internal benchmark): one-file add 0.349 s, change 0.334 s, delete 0.320 s, no-op 0.087 s (G1 target 4.5 s; before: 73 s). The 1M run belongs to the v1.20 test campaign.
 - 2026-11-22: `EntityService.InjectEntities` now publishes one inject request in ONE vector publication instead of one per entity: it calls the optional `gleann.VectorBatchSyncer` (`LeannSyncer.AddContents`) when the configured syncer implements it and keeps the per-entity `AddContent` loop otherwise, so existing `VectorSyncer` implementations and mocks are unaffected. A node repeated in one batch keeps its last content (matching the database upsert); an entity whose content is cleared still leaves its old passage in the index (unchanged from before). Measured in `internal/memsync/entity_inject_batch_test.go`: 1000 entities injected in one request, 1000 → 1 publication (`vector_generation`) and 71.7 s → 9.8 s with the test's 8-dimensional embedder.

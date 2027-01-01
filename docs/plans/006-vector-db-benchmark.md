@@ -8,7 +8,7 @@ Release: none. This is a measurement tool; it changes nothing in gleann. A decis
 
 gleann stores vectors in its own backends: HNSW (`modules/hnsw`, default) and DiskANN (`modules/diskann`), plus FAISS behind `-tags faiss`. They live next to the index database `<name>/<name>.db`, are published crash-safely with it (RFC 003 section 3.4) and are updated incrementally (RFC 005).
 
-Dedicated vector databases such as Qdrant and Chroma are a natural question: are they faster, more accurate, or cheaper to update than our backends? We have never measured them. The only numbers we have are for our own backends (gleann-rag-test `results/scale/v120-README.md`):
+Dedicated vector databases such as Qdrant and Chroma are a natural question: are they faster, more accurate, or cheaper to update than our backends? We have never measured them. The only numbers we have are for our own backends (internal benchmark):
 
 | 1M passages, fake embedder | v1.20 |
 |---|---:|

@@ -3,7 +3,7 @@
 * **Status:** Approved by the maintainer 2026-11-16, including the two post-audit choices in 9.16 (graph through SQL and recursive CTEs only, no CSR; embedding cache kept as per-vector files in R1). Audited 2026-11-16 (section 10). Implementation follows section 8; the other open questions in section 9 are settled by the measurement or step named there.
 * **v1.20 note (2026-11-17):** superseded in part by [RFC 004](./004-v1.20-sqlite-only.md). Format 2 is the only index format as of v1.20.0; there was no bridge release: steps 8 and 9 (Kùzu behind `-tags kuzu`, then removal) collapsed into one, Kùzu and the format-1 read paths are removed in v1.20.0, `gleann index migrate` is the only reader of format 1 (kept for v1.20.x), and memory entities of old Kùzu stores are carried over with `kuzu-memory-export` + `gleann memory import-graph` (question 11). See [the decision record](../decisions/kuzu-to-sqlite.md).
 * **Related RFCs:** [001](./001-code-graph-rebuild.md) (graph schema and extraction), [002](./002-retrieval-quality.md) (retrieval stages that sit on top of the lexical leg)
-* **Evidence:** storage decision record D4 and the spike code in `gleann-rag-test/bench/sqlbench` (`main.go`, `spike/main.go`, `drivers/main.go`). Every number below comes from those measurements; where something was not measured, the text says so.
+* **Evidence:** storage decision record D4 and the spike code of the internal benchmark. Every number below comes from those measurements; where something was not measured, the text says so.
 * **Code references** are to commit 05863e4 (v1.9.0).
 
 ---
@@ -585,7 +585,7 @@ Further gates for the rest of the work (not reversal conditions):
 * XQuAD-tr / TurHistQuad paired bench for the Turkish rules (WP-2.4).
 * Binary size delta of the real binary against 72.8 MB unstripped.
 
-### 7.3 E2E cases (`gleann-rag-test/e2e/TEST_MATRIX.md`)
+### 7.3 E2E cases (internal benchmark)
 
 | ID | Case | Provided by |
 |---|---|---|

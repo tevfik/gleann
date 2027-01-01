@@ -4,7 +4,7 @@ Status: accepted by the maintainer on 2026-11-21 (audited 2026-11-20); step 0a (
 Builds on: ROADMAP W6 and item 5.1; WORKPLAN WP-5.1; `docs/architecture.md` "Planned refactors"; `internal/indexing` as the write-side precedent
 Release: not assigned. No index format, `config.json` key, REST route, MCP tool name or CLI flag is renamed or removed.
 Tree: main `11f4538` (v1.20.1) plus the uncommitted next-release work. Line numbers were written on 2026-11-20 and re-read on 2026-11-21 wherever the audit touched them; the working tree is still changing (section 11). Paths are relative to the repository root.
-Audit record: `gleann-review/progress/wave-2026-11-20/008-audit.md` (35 findings, two lenses).
+Audit record: internal (35 findings, two lenses).
 
 ## 1. Problem & Motivation
 
@@ -94,7 +94,7 @@ Found by reading; none was executed. Step 0c turns each into a test before it co
 | 20 | The proxy checks `mcp_exposed` and not `GLEANN_TAGS`. No reference to the variable or to the two REST access helpers exists in `internal/server/proxy_*.go`; whether a caller applies the tags before these files was not traced | `proxy_handler.go:355-387, 559-567` |
 | 21 | REST single-index search and ask do not check `mcp_exposed`, so a private index is searchable through `POST /api/indexes/{name}/search` (the web UI path); MCP and `/api/search` refuse the same index. Possibly intended; decision D7 | `server.go:1674-1695` |
 
-No existing test covers the class. `internal/doccheck` checks routes, environment variables, MCP tool names and CLI commands against the docs; `cmd/gleann/command_flags_test.go` checks that flags are accepted or rejected. The sibling repository `gleann-rag-test/e2e/parity_test.go` has PAR-01, 02, 03 and 06 (same ranking, `top_k`, flag position, `--flag=value`) as black-box tests; its `TEST_MATRIX.md:100-101` lists PAR-04 (option matrix) and PAR-05 (multi-index parity) as not written. Nothing walks `SearchConfig` against the surfaces.
+No existing test covers the class. `internal/doccheck` checks routes, environment variables, MCP tool names and CLI commands against the docs; `cmd/gleann/command_flags_test.go` checks that flags are accepted or rejected. The internal benchmark has PAR-01, 02, 03 and 06 (same ranking, `top_k`, flag position, `--flag=value`) as black-box tests; its `TEST_MATRIX.md:100-101` lists PAR-04 (option matrix) and PAR-05 (multi-index parity) as not written. Nothing walks `SearchConfig` against the surfaces.
 
 ### 1.5 Sizes
 
@@ -634,7 +634,7 @@ The export file is binary and is not committed (AGENTS.md 4.2); CI regenerates i
 Latency, black box, through `gleann serve` and the CLI, with the driver that produced the v1.20 numbers quoted in RFC 006 section 1:
 
 ```
-cd ../gleann-rag-test
+# in the internal benchmark
 go run ./scale -bin <gleann binary> -src <checkout of the step 0 commit> -sizes 10000,100000 \
     -queries 300 -skip-sync -label <step> -out results/scale/rfc008.jsonl
 ```
@@ -734,7 +734,7 @@ The text above is written with the recommended answer. Each decision changes onl
 ## 11. Audit
 
 - 2026-11-20: first draft, written by a read-only subagent from two source maps of the working tree. Nothing was built, run or measured.
-- 2026-11-20: audited from two lenses, invariants and compatibility (19 findings) and plan and tests (16 findings): 4 blockers, 18 majors, 11 minors, 2 questions. The record with every finding, the evidence checked and its disposition is `gleann-review/progress/wave-2026-11-20/008-audit.md`.
+- 2026-11-20: audited from two lenses, invariants and compatibility (19 findings) and plan and tests (16 findings): 4 blockers, 18 majors, 11 minors, 2 questions. The record with every finding, the evidence checked and its disposition is kept internally.
 - 2026-11-21: all 4 blockers and all 18 majors were checked against the working tree before being accepted. None was found wrong as a whole. Two carried a wrong detail: an explicitly named private index on `/api/search` is refused with 403, not answered with an empty result (`multi_search_handler.go:162-170`); and the count of 77 `NewServer(` calls in `internal/server` tests includes 55 `httptest.NewServer` calls, the package's own constructor is called 21 times. Where the two auditors disagreed (what `Acquire` returns, the scope of T4, how tests reach the cache, who builds the service), the choice and its reason are in the audit record under "Disagreements".
 - What the audit confirmed in the draft: no step breaks AGENTS.md section 1 (no Python, no Docker, no new CGo, no new build-tagged file); the import claim of 3.1; no exported identifier of `pkg/gleann` moves, is renamed or changes signature; the counts of 16 `With*` constructors, 19 MCP and 8 REST `acquireSearcher` sites, 9 `NewSearcher` sites in the surfaces; the arithmetic of the matrix (64 R, 4 ✗, 4 E, 2 C, 122 unreachable of 196); the scale driver's flags; that the draft says what was not run.
 - What changed, by section:

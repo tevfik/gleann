@@ -497,7 +497,7 @@ The text above is written with the recommended answer. Each decision changes onl
 
 ## 12. Audit
 
-- 2026-11-20: the draft was audited from three lenses (protocol conformance, feasibility, failure modes). The record with every finding, the evidence checked and its disposition is `gleann-review/progress/wave-2026-11-20/007-audit.md`. Nothing was built or run for the audit; code claims are from reading the working tree (main at v1.20.1 plus uncommitted work), spec claims from the two files named in the header.
+- 2026-11-20: the draft was audited from three lenses (protocol conformance, feasibility, failure modes). The record with every finding, the evidence checked and its disposition is kept internally. Nothing was built or run for the audit; code claims are from reading the working tree (main at v1.20.1 plus uncommitted work), spec claims from the two files named in the header.
 - What the audit confirmed in the draft: `taskId` on the `Message` and not on the request envelope; the HTTP statuses 404 and 400; rejecting a message to a `WORKING` task; `contextId` handling on resume; the check-and-claim under one server lock without a per-task mutex; no stream endpoint; no build tag or platform impact; the line references of section 1.
 - What changed, by section:
   - Header and section 1: the conformance claim narrowed to what is implemented; item 3 and item 5 corrected (a `contextId` is silently replaced today; waiting tasks would never be dropped, not "unpredictably"); the silent first-index choice added as the concrete failure; the statement that no built-in skill asks.
