@@ -10,6 +10,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/tevfik/gleann/internal/indexadmin"
+	"github.com/tevfik/gleann/internal/modelmarks"
 	"github.com/tevfik/gleann/internal/retrieval"
 	"github.com/tevfik/gleann/pkg/gleann"
 )
@@ -32,6 +33,7 @@ func (s *Server) buildRetrieveTool() mcp.Tool {
 		mcp.WithArray("indexes", mcp.Required(), mcp.Description("Index names or @tag collections to search"), mcp.Items(map[string]any{"type": "string"})),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Question or query text")),
 		mcp.WithString("retrieval_query", mcp.Description("Optional query sent to retrieval instead of query")),
+		mcp.WithArray("earlier_questions", mcp.Description("What the user asked before query in this conversation, oldest first; it says what a follow-up question is about"), mcp.Items(map[string]any{"type": "string"})),
 		mcp.WithNumber("top_k", mcp.Description("Maximum passages in the context for multi-index retrieval (default: configured top_k or 10)")),
 		mcp.WithNumber("hybrid_alpha", mcp.Description("Vector vs BM25 weight in [0,1]; 0 = lexical only, 1 = vector only")),
 		mcp.WithNumber("min_score", mcp.Description("Minimum score threshold")),
@@ -378,6 +380,20 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 		return newStructuredError(mcpErrInvalidArgument, err.Error(), 0), nil
 	}
 
+	var earlier []string
+	if v, ok := args["earlier_questions"]; ok && v != nil {
+		list, ok := v.([]any)
+		for _, q := range list {
+			text, isText := q.(string)
+			if ok = ok && isText; ok {
+				earlier = append(earlier, text)
+			}
+		}
+		if !ok {
+			return newStructuredError(mcpErrInvalidArgument, "earlier_questions must be an array of strings", 0), nil
+		}
+	}
+
 	cfg := s.currentConfig()
 	single := len(resolved) == 1
 	perIndex := make(map[string][]gleann.SearchResult)
@@ -404,7 +420,9 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 			skipped = append(skipped, retrieveSkip{Index: name, Reason: retrieveSkipReason(serr, false)})
 			continue
 		}
-		results, serr := searcher.Search(ctx, retrievalQuery, opts...)
+		results, serr := gleann.SearchFollowUp(earlier, retrievalQuery, func(q string) ([]gleann.SearchResult, error) {
+			return searcher.Search(ctx, q, opts...)
+		})
 		release()
 		if serr != nil {
 			if single {
@@ -436,7 +454,7 @@ func (s *Server) handleRetrieve(ctx context.Context, request mcp.CallToolRequest
 	})
 	payload := retrievePayload{
 		Passages: built.Passages,
-		Context:  built.Context,
+		Context:  modelmarks.Plain(built.Context), // it is made to be put into a prompt
 		Sources:  built.Sources,
 		Skipped:  skipped,
 	}

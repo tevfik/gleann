@@ -934,7 +934,7 @@ Required parameters are in bold.
 |------|------------|
 | `gleann_search_multi` | **`query`**, `indexes`, `top_k`, `max_tokens`, `include_tests`, `kind`, `one_per_file` |
 | `gleann_ask` | **`index`**, **`question`**, `graph_context`, `filters`, `filter_logic` |
-| `gleann_retrieve` | **`indexes`**, **`query`**, `retrieval_query`, `top_k`, `min_score`, `hybrid_alpha`, `filters`, `filter_logic`, `include_tests`, `kind`, `rerank`, `rerank_model`, `rerank_pool`, `cover`, `cover_share`, `cover_floor`, `cover_margin`, `max_context_chars`, `max_tokens` |
+| `gleann_retrieve` | **`indexes`**, **`query`**, `retrieval_query`, `earlier_questions`, `top_k`, `min_score`, `hybrid_alpha`, `filters`, `filter_logic`, `include_tests`, `kind`, `rerank`, `rerank_model`, `rerank_pool`, `cover`, `cover_share`, `cover_floor`, `cover_margin`, `max_context_chars`, `max_tokens` |
 | `gleann_index_file` | **`index`**, `source_name`, and `content_base64` or `path` |
 | `gleann_list` | `all` |
 | `gleann_passages`, `gleann_sections` | **`index`**, `limit`, `offset` |

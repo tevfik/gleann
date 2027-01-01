@@ -328,8 +328,8 @@ func TestHandleTraverseKG_EmptyGraph(t *testing.T) {
 	if result.IsError {
 		t.Errorf("traverse on empty graph should not error: %+v", result.Content)
 	}
-	if result == nil || len(result.Content) == 0 {
-		t.Error("traverse should return non-empty tool result content")
+	if result == nil || !strings.Contains(textOf(result), "has no entity") {
+		t.Errorf("the answer does not say that there is no such entity: %+v", result)
 	}
 }
 

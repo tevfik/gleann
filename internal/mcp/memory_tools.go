@@ -324,6 +324,10 @@ func (s *Server) handleTraverseKG(ctx context.Context, req mcpsdk.CallToolReques
 		return mcpsdk.NewToolResultError("traverse: " + err.Error()), nil
 	}
 
+	if len(nodes) == 0 { // the start itself is the first node
+		return mcpsdk.NewToolResultText(fmt.Sprintf("memory store %q has no entity %q: there is nothing to walk from", indexName, startID)), nil
+	}
+
 	// Format output as readable text for agent consumption.
 	out := &strings.Builder{}
 

@@ -21,6 +21,8 @@ All notable changes to this project will be documented in this file.
 - **An upload replaces what a killed upload left.** When gleann was killed while it indexed an upload, half an index stayed and the same upload was refused with `409`.
 - **Uploads of `.odt`, `.ods`, `.odp` and `.rtf` files work without LibreOffice.** The document plugin needs it for these formats, and without it the upload was answered with `503` every time. gleann now reads them itself, as it does for a folder.
 - **An Excel file or a PDF that is only called `.csv`, `.txt` or `.md` is refused** (an upload with `422`) and no longer indexed as rubbish.
+- **The MCP tool `gleann_retrieve` finds what the proxy finds for a follow-up question.** It takes the questions before it as `earlier_questions`, and control marks of a model (`<|im_end|>`) in a document are made harmless in its `context`, as the proxy does.
+- **`traverse_knowledge_graph` says when an entity does not exist** instead of "0 nodes, 0 edges".
 
 ## [v1.30.3] — 2026-12-31
 
